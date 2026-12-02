@@ -16,9 +16,17 @@ declare(strict_types=1);
  * are recording stubs: PATH holds only the case's stub directory.
  * `--self-test` runs the reference against itself (the harness must report
  * no difference).
+ *
+ * Since the switch (stage 4.9) the PHP CLI builds no Rust engine: CMake
+ * compiles engine/ with the app, so there is no cargo/rustup step, no
+ * prebuilt Android engine download and no Rust lines in the doctors. The
+ * cases listed by parity_switch_divergences() differ from the Rust reference
+ * by design and are skipped (counted in the summary) unless
+ * `--switch-divergences` is given; their parity before the switch is
+ * recorded in docs/rustless-plan.md.
  */
 
-$options = getopt('', ['reference:', 'work::', 'stage::', 'filter::', 'self-test', 'keep', 'verbose', 'show']);
+$options = getopt('', ['reference:', 'work::', 'stage::', 'filter::', 'self-test', 'keep', 'verbose', 'show', 'switch-divergences']);
 $reference = $options['reference'] ?? getenv('PAM_NATIVE_CLI_REFERENCE');
 if (!is_string($reference) || !is_file($reference)) {
     fwrite(STDERR, "usage: php tests/cli/parity.php --reference=<pam-native-cli binary> [--work=dir] [--stage=4.1] [--filter=text] [--self-test]\n");
@@ -41,8 +49,14 @@ $cases = pam_native_parity_cases($repository);
 $passed = 0;
 $failed = [];
 $counts = [];
+$divergences = parity_switch_divergences();
+$skipped = [];
 foreach ($cases as $case) {
     if (($stage !== null && $case['stage'] !== $stage) || ($filter !== null && !str_contains($case['name'], $filter))) {
+        continue;
+    }
+    if (!$selfTest && !isset($options['switch-divergences']) && isset($divergences[$case['name']])) {
+        $skipped[$divergences[$case['name']]] = ($skipped[$divergences[$case['name']]] ?? 0) + 1;
         continue;
     }
     $results = [];
@@ -74,6 +88,9 @@ if (!isset($options['keep'])) {
 }
 foreach ($counts as $name => [$ok, $total]) {
     echo "stage {$name}: {$ok}/{$total}\n";
+}
+foreach ($skipped as $reason => $count) {
+    echo "skipped {$count} (diverge by design since 4.9: {$reason})\n";
 }
 echo ($selfTest ? 'self-test ' : '') . "parity: {$passed}/" . ($passed + count($failed)) . " cases identical\n";
 exit($failed === [] ? 0 : 1);
