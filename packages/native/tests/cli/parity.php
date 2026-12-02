@@ -205,7 +205,10 @@ function normalize_transient(string $text): string
 {
     $text = (string) preg_replace('/\b(pam-android-runtime|pam-native-renderer|pam-native-update)-\d+-\d+/', '$1-PID-NANOS', $text);
     // Diagnostics request ids hash the process id and the clock.
-    $text = (string) preg_replace('/\b(pam-diagnostics-|requestId )[0-9a-f]{32}\b/', '$1REQUEST', $text);
+    $text = (string) preg_replace('/\b(pam-diagnostics-|requestId |diagnostics\/)[0-9a-f]{32}\b/', '$1REQUEST', $text);
+    // iOS screenshots and Apple downloads are staged under the process id.
+    $text = (string) preg_replace('/\b(capture)-\d+\.png\b/', '$1-PID.png', $text);
+    $text = (string) preg_replace('/\.download-\d+-\d+\b/', '.download-PID-NANOS', $text);
 
     return (string) preg_replace('/\.(pam-tmp|a\.tmp)-\d+\b/', '.$1-PID', $text);
 }

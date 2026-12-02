@@ -19,6 +19,7 @@ const PARITY_TOOLS = ['adb', 'java', 'cargo', 'rustc', 'rustup', 'xcodebuild', '
 
 require_once __DIR__ . '/parity_android_cases.php';
 require_once __DIR__ . '/parity_build_cases.php';
+require_once __DIR__ . '/parity_apple_cases.php';
 
 /** @return list<array{name: string, stage: string, setup: Closure, commands: list<array>}> */
 function pam_native_parity_cases(string $repository): array
@@ -192,6 +193,7 @@ function pam_native_parity_cases(string $repository): array
 
     // 4.4: Android builds and device commands (Gradle and adb stubbed).
     parity_build_cases($add, $layout, $repository);
+    parity_apple_cases($add, $layout, $repository);
 
     return $cases;
 }
@@ -205,7 +207,7 @@ function parity_layout(string $work, string $repository, array $options): void
     }
     // Tool stubs: log the call, then run the configured behaviour.
     $tools = array_merge(parity_default_tools(), $options['tools'] ?? []);
-    foreach (PARITY_TOOLS as $tool) {
+    foreach (array_unique([...PARITY_TOOLS, ...array_keys($options['tools'] ?? [])]) as $tool) {
         if (in_array($tool, $options['missingTools'] ?? [], true)) {
             continue;
         }
