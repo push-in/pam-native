@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Pam\Native\Cli;
 
+use Pam\Native\Cli\Commands\Android;
 use Pam\Native\Cli\Commands\Audit;
 use Pam\Native\Cli\Commands\Generators;
 use Pam\Native\Cli\Commands\Inspect;
@@ -23,6 +24,7 @@ final class Application
         '--help', '-h', 'help', 'doctor', 'audit', 'sign', 'ios:sign', 'ios:doctor',
         'plugin:list', 'plugin:doctor', 'runtime:list', 'runtime:info',
         'make:screen', 'make:component', 'make:feature', 'make:native-view', 'safe-area-lint',
+        'prepare', 'codegen', 'runtime:use', 'runtime:install', 'runtime:update',
     ];
 
     /** Whether the PHP CLI runs these arguments (`pam-native` argv without the program). */
@@ -87,6 +89,11 @@ final class Application
             'make:feature' => Generators::feature(Generators::parse($arguments)),
             'make:native-view' => Generators::nativeView(Generators::parse($arguments)),
             'safe-area-lint' => SafeAreaLint::run(SafeAreaLint::parse($arguments)),
+            'prepare' => Android::prepare(Android::parseOptions($arguments)),
+            'codegen' => Android::codegen(self::projectOnly($arguments)),
+            'runtime:use' => Android::runtimeUse(Android::parseRuntimeUse($arguments)),
+            'runtime:install' => Android::runtimeInstall(self::projectOnly($arguments)),
+            'runtime:update' => Android::runtimeUpdate(self::projectOnly($arguments)),
             default => throw new Failure('unknown mobile command ' . Rust::debug($command) . '; run `pam mobile --help`'),
         };
     }
