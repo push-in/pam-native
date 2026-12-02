@@ -115,10 +115,7 @@ jobs:
       - uses: android-actions/setup-android@v4
       - name: Install Android build dependencies
         run: scripts/ci-sdkmanager.sh "platforms;android-36" "ndk;27.1.12297006" "cmake;3.22.1"
-      - uses: dtolnay/rust-toolchain@1.88.0
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: android
+      # The engine is C (engine/): CMake compiles it with the app.
       - name: Prepare checksummed runtime and native engine
         run: scripts/prepare-android-runtime.sh
       - name: Route Maven Central through Google's mirror
@@ -185,12 +182,6 @@ jobs:
         with:
           php-version: '8.5'
           tools: composer:v2
-      - uses: dtolnay/rust-toolchain@1.88.0
-        if: matrix.api-level == 36
-      - uses: Swatinem/rust-cache@v2
-        if: matrix.api-level == 36
-        with:
-          key: android-macrobenchmark
       - name: Install Android build dependencies
         run: scripts/ci-sdkmanager.sh "platforms;android-36" "ndk;27.1.12297006" "cmake;3.22.1"
       - uses: actions/download-artifact@v8
@@ -221,7 +212,7 @@ jobs:
             scripts/ci-ime-ready.sh
             scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest
             if [ "${{ matrix.api-level }}" = "36" ]; then composer install --working-dir=examples/showcase --no-interaction --prefer-dist --no-progress; fi
-            if [ "${{ matrix.api-level }}" = "36" ]; then PAM_HOME="$GITHUB_WORKSPACE" PAM_NATIVE_HOME="$GITHUB_WORKSPACE" cargo run --locked --release --package pam-native-cli -- prepare examples/showcase; fi
+            if [ "${{ matrix.api-level }}" = "36" ]; then PAM_HOME="$GITHUB_WORKSPACE" PAM_NATIVE_HOME="$GITHUB_WORKSPACE" php packages/native/bin/pam-native prepare examples/showcase; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then ./examples/showcase/.pam-native/android/gradlew -p examples/showcase/.pam-native/android -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR :macrobenchmark:connectedBenchmarkAndroidTest; fi
       - uses: actions/upload-artifact@v7
         if: always()
