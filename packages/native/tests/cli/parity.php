@@ -34,6 +34,7 @@ $selfTest = isset($options['self-test']);
 $verbose = isset($options['verbose']);
 
 require __DIR__ . '/parity_cases.php';
+require __DIR__ . '/parity_dev.php';
 
 /** @var list<array{name: string, stage: string, setup: Closure, commands: list<array>}> $cases */
 $cases = pam_native_parity_cases($repository);
@@ -112,6 +113,21 @@ function run_case(array $case, ?string $cli, string $work, string $package, stri
         $env = array_filter($env, static fn ($value): bool => $value !== null);
         assert_stubbed_tools($env, $work);
         $arguments = array_map(static fn (string $argument): string => str_replace('{work}', $work, $argument), $command['args']);
+        if (isset($command['session'])) {
+            // A development session: the CLI in the background, driven by
+            // the scripted device client (parity_dev.php).
+            $session = parity_run_session($command, $env, $arguments, $work, $package, $work . '/' . ($command['cwd'] ?? 'app'));
+            $outputs[] = [
+                'args' => implode(' ', $command['args']),
+                'status' => $session['status'],
+                'stdout' => parity_normalize_dev(normalize_transient((string) file_get_contents($work . '/.stdout'))),
+                'stderr' => parity_normalize_dev(normalize_transient((string) file_get_contents($work . '/.stderr'))),
+            ];
+            $outputs[] = ['args' => 'device client', 'status' => 0, 'stdout' => $session['transcript'], 'stderr' => ''];
+            unlink($work . '/.stdout');
+            unlink($work . '/.stderr');
+            continue;
+        }
         $pipes = [];
         $process = proc_open(
             [PHP_BINARY, '-n', $package . '/bin/pam-native', ...$arguments],
@@ -120,7 +136,9 @@ function run_case(array $case, ?string $cli, string $work, string $package, stri
             $work . '/' . ($command['cwd'] ?? 'app'),
             $env,
         );
-        $status = is_resource($process) ? proc_close($process) : -1;
+        // A command that never ends (a server started by mistake) is stopped
+        // after 10 minutes instead of blocking the run.
+        $status = is_resource($process) ? parity_wait_process($process, 600.0) : -1;
         $outputs[] = [
             'args' => implode(' ', $command['args']),
             'status' => $status,
@@ -131,7 +149,9 @@ function run_case(array $case, ?string $cli, string $work, string $package, stri
         unlink($work . '/.stderr');
     }
 
-    return ['outputs' => $outputs, 'tree' => snapshot($work)];
+    $stub = is_file($work . '/stub.log') ? parity_normalize_adb_log(normalize_transient((string) file_get_contents($work . '/stub.log'))) : '';
+
+    return ['outputs' => $outputs, 'tree' => snapshot($work), 'stub' => $stub];
 }
 
 /**
@@ -209,6 +229,9 @@ function normalize_transient(string $text): string
     // iOS screenshots and Apple downloads are staged under the process id.
     $text = (string) preg_replace('/\b(capture)-\d+\.png\b/', '$1-PID.png', $text);
     $text = (string) preg_replace('/\.download-\d+-\d+\b/', '.download-PID-NANOS', $text);
+    // Development events carry the clock and a session id (pid-ms).
+    $text = (string) preg_replace('/"occurredAtUnixMs":\d+/', '"occurredAtUnixMs":0', $text);
+    $text = (string) preg_replace('/"sessionId":"\d+-\d+"/', '"sessionId":"PID-MS"', $text);
 
     return (string) preg_replace('/\.(pam-tmp|a\.tmp)-\d+\b/', '.$1-PID', $text);
 }
@@ -266,7 +289,7 @@ function snapshot(string $root): array
         } elseif (is_dir((string) $path)) {
             $entries[$key] = 'dir ' . $mode;
         } elseif ($relative === 'stub.log') {
-            $entries[$key] = 'file ' . $mode . ' ' . hash('sha256', normalize_transient((string) file_get_contents((string) $path)));
+            $entries[$key] = 'file ' . $mode . ' ' . hash('sha256', parity_normalize_adb_log(normalize_transient((string) file_get_contents((string) $path))));
         } elseif (str_ends_with($relative, '.pnb')) {
             $entries[$key] = 'pack ' . $mode . ' ' . describe_pack((string) $path);
         } else {
@@ -296,6 +319,9 @@ function compare_results(array $expected, array $actual): ?string
         $right = $actual['tree'][$path] ?? '(absent)';
         if ($left !== $right) {
             $report[] = "  tree {$path}: rust={$left} php={$right}";
+            if ($path === 'stub.log') {
+                $report[] = diff_text($expected['stub'], $actual['stub']);
+            }
         }
     }
 

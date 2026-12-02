@@ -13,7 +13,14 @@ use Pam\Native\Cli\Commands\Apple;
 use Pam\Native\Cli\Commands\Audit;
 use Pam\Native\Cli\Commands\Generators;
 use Pam\Native\Cli\Commands\Inspect;
+use Pam\Native\Cli\Commands\Release;
 use Pam\Native\Cli\Commands\SafeAreaLint;
+use Pam\Native\Cli\Dev\AdbReverse;
+use Pam\Native\Cli\Dev\AndroidDevAdb;
+use Pam\Native\Cli\Dev\DevEvent;
+use Pam\Native\Cli\Dev\DevScanner;
+use Pam\Native\Cli\Dev\DevServer;
+use Pam\Native\Cli\Dev\Manifest;
 use Pam\Native\Cli\Failure;
 use Pam\Native\Cli\Json\Deserializer;
 use Pam\Native\Cli\Json\JsonError;
@@ -417,8 +424,8 @@ $assert(ValueDeserializer::deserialize(Schema::shareConfig(), $decode('{"multipl
 
 // Dispatcher: the PHP CLI handles only ported commands.
 $assert(Application::handles([]) && Application::handles(['mobile', 'help']) && Application::handles(['doctor', '.']) && Application::handles(['doctor', '--fix']), 'doctor runs in PHP, with --fix too');
-$assert(Application::handles(['build']) && Application::handles(['mobile', 'update:bundle']) && !Application::handles(['dev']) && !Application::handles(['release'])
-    && Application::handles(['make:feature', 'X']), 'unported commands use the binary');
+$assert(Application::handles(['build']) && Application::handles(['mobile', 'update:bundle']) && Application::handles(['dev']) && Application::handles(['release']) && Application::handles(['certify'])
+    && Application::handles(['make:feature', 'X']), 'every command runs in PHP');
 
 // Android build helpers (stage 4.4).
 $assert(AndroidBuild::humanBytes(0) === '0 B' && AndroidBuild::humanBytes(1023) === '1023 B' && AndroidBuild::humanBytes(1024) === '1.0 KiB'
@@ -669,6 +676,190 @@ $assert(Apple::packageArguments('/w/build/PamNativeApp.xcarchive', '/w/build/exp
         'DEVELOPMENT_TEAM=ABCDE12345', '-allowProvisioningUpdates', 'archive'],
     ['-exportArchive', '-archivePath', '/w/build/PamNativeApp.xcarchive', '-exportPath', '/w/build/export', '-exportOptionsPlist', '/s/ExportOptions.plist', '-allowProvisioningUpdates'],
 ], 'iOS archive and export command lines');
+
+// dev_event.rs, dev_sync.rs, android_dev_port.rs and android_dev_adb.rs.
+$envelope = DevEvent::envelope(DevEvent::RELOAD_SUCCEEDED, DevEvent::SURFACE_DESKTOP, '/tmp/app', [['reloadCode', 2]], 7);
+$assert($envelope->get('schemaVersion') === 1 && $envelope->get('eventCode') === 5 && $envelope->get('surfaceCode') === 4
+    && $envelope->get('sequence') === 7 && $envelope->get('data')->get('reloadCode') === 2, 'event envelopes use versioned integer codes');
+$assert($envelope->keys() === ['data', 'eventCode', 'occurredAtUnixMs', 'projectRoot', 'schemaVersion', 'sequence', 'sessionId', 'surfaceCode'], 'event keys are sorted like serde_json maps');
+$assert(DevEvent::SESSION_STARTING === 1 && DevEvent::SESSION_STOPPED === 8 && DevEvent::SURFACE_SERVER === 1 && DevEvent::SURFACE_DESKTOP === 4, 'public event codes are sequential');
+$devEntry = static fn (string $path, string $contents): array => Manifest::memoryEntry($path, $contents);
+$devManifest = static fn (array $files): Manifest => Manifest::create(array_map($devEntry, array_keys($files), array_values($files)));
+$first = $devManifest(['src/B.php' => 'b', 'index.php' => '<?php']);
+$second = $devManifest(['index.php' => '<?php', 'src/B.php' => 'b']);
+$assert($first->version === $second->version && $first->version === hash('sha256', $first->text), 'the manifest version is the digest of its sorted text');
+$assert(str_starts_with($first->text, Manifest::MANIFEST_MAGIC) && str_ends_with($first->text, " 1 src/B.php\n") && str_contains($first->text, " 5 index.php\n"), 'manifest lines are sorted by path');
+$assert($fails(static fn () => Manifest::create([$devEntry('src/A.php', 'a')])) === 'hot reload bundle must contain index.php', 'a manifest needs index.php');
+$assert($fails(static fn () => Manifest::create([$devEntry('index.php', 'a'), $devEntry('index.php', 'b')])) === 'duplicate hot reload path index.php', 'paths are unique');
+$base = $devManifest(['index.php' => '<?php', 'src/A.php' => 'a', 'src/Old.php' => 'o']);
+$next = $devManifest(['index.php' => '<?php', 'src/A.php' => 'a2', 'src/New.php' => 'n']);
+$changes = $next->changesFrom($base);
+$assert($changes === ['changed' => ['src/A.php', 'src/New.php'], 'removed' => ['src/Old.php'], 'bytes' => 3], 'changes name edited, added and removed files');
+$assert(Manifest::summary($changes) === '3 files changed (src/A.php, src/New.php, src/Old.php)', 'change summaries name the first paths');
+$assert(Manifest::summary(['changed' => ['a', 'b', 'c', 'd'], 'removed' => ['e'], 'bytes' => 0]) === '5 files changed (a, b, c and 2 more)'
+    && Manifest::summary(['changed' => ['a'], 'removed' => [], 'bytes' => 0]) === '1 file changed (a)', 'long summaries are shortened');
+$delta = explode("\n", rtrim($next->deltaFrom($base), "\n"));
+$assert(count($delta) === 4 && $delta[0] === 'PNMD1 ' . $base->version && str_starts_with($delta[1], '+ ') && str_ends_with($delta[1], ' 2 src/A.php')
+    && str_ends_with($delta[2], ' 1 src/New.php') && $delta[3] === '- src/Old.php', 'deltas list added, edited and removed files');
+$assert($next->changesFrom($next)['changed'] === [] && count($next->changesFrom(null)['changed']) === 3, 'no changes against itself, all against nothing');
+$assert(count($devManifest(['index.php' => 'x', 'a' => 'same', 'b' => 'same'])->addedFrom($devManifest(['index.php' => 'x']))) === 1, 'identical contents are sent once');
+$assert(Manifest::formatBytes(1023) === '1023 B' && Manifest::formatBytes(1536) === '1.5 KiB' && Manifest::formatBytes(5 * 1024 * 1024) === '5.0 MiB'
+    && Manifest::formatBytes('18446744073709551615') === '17592186044416.0 MiB', 'byte counts are formatted like Rust');
+$request = DevServer::parseRequest("POST /objects?version=ab&wait=1 HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello", false);
+$assert(is_array($request) && $request['method'] === 'POST' && $request['path'] === '/objects' && DevServer::parameter($request, 'version') === 'ab' && $request['body'] === 'hello', 'requests parse bodies');
+$assert(DevServer::parameter(DevServer::parseRequest("GET /status?version=a&version=b HTTP/1.1\r\n\r\n", false), 'version') === null, 'repeated parameters are refused');
+$assert(DevServer::parseRequest("GET /status HTTP/2\r\n\r\n", false) === 'malformed request line', 'only HTTP/1.x is served');
+$assert(DevServer::parseRequest("POST /objects HTTP/1.1\r\nContent-Length: " . (DevServer::MAX_REQUEST_BODY_BYTES + 1) . "\r\n\r\n", false) === 'request body is too large', 'bodies are bounded');
+$assert(DevServer::parseRequest("GET /status HTTP/1.1\r\n", false) === null && DevServer::parseRequest("GET /status HTTP/1.1\r\n", true) === 'connection closed before the request head'
+    && DevServer::parseRequest(str_repeat('x', DevServer::MAX_REQUEST_HEAD_BYTES + 1), false) === 'request head is too large', 'incomplete heads wait, closed or huge ones fail');
+$assert(DevServer::parseRequest("POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nab", false) === null && DevServer::parseRequest("POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nab", true) === 'connection closed before the request body', 'bodies are read to their length');
+$assert(DevServer::parseUnsigned('+007') === '7' && DevServer::parseUnsigned('18446744073709551616') === null && DevServer::parseUnsigned('-1') === null && DevServer::parseUnsigned('') === null, 'u64 parameters parse like Rust');
+$assert(AndroidDevAdb::devicePort('dev.pam.biotest.debug') === AndroidDevAdb::devicePort('dev.pam.biotest.debug')
+    && AndroidDevAdb::devicePort('dev.pam.biotest.debug') !== AndroidDevAdb::devicePort('com.pushin.pushinpay.pam.debug'), 'device ports are stable per package and differ between apps');
+foreach (['a', 'dev.pam.nativeapp', 'com.example.app.debug'] as $package) {
+    $devicePort = AndroidDevAdb::devicePort($package);
+    $assert($devicePort >= 39_100 && $devicePort < 39_900, 'device ports stay in 39100-39899');
+}
+$fnv = array_reduce(str_split('dev.pam.nativeapp'), static fn (int $hash, string $byte): int => (($hash ^ ord($byte)) * 0x01000193) & 0xffffffff, 0x811c9dc5);
+$assert(AndroidDevAdb::devicePort('dev.pam.nativeapp') === 39_100 + $fnv % 800, 'device ports are an FNV-1a hash of the package');
+$assert(AndroidDevAdb::parsePort('39102') === 39102 && AndroidDevAdb::parsePort('1024') === 1024 && AndroidDevAdb::parsePort('65535') === 65535 && AndroidDevAdb::parsePort('+2000') === 2000, 'alternate host ports are accepted');
+foreach (['', '0', '1023', '65536', '-1', '39102.5', 'abc'] as $value) {
+    $assert(AndroidDevAdb::parsePort($value) === null, "host port {$value} is rejected");
+}
+$assert(AndroidDevAdb::parseDevices("List of devices attached\nemulator-5554\tdevice\nadb-RQ8N-x._adb-tls-connect._tcp\tdevice\nZY22\tunauthorized\nZY23\toffline\n\n")
+    === ['emulator-5554', 'adb-RQ8N-x._adb-tls-connect._tcp'] && AndroidDevAdb::parseDevices("List of devices attached\n\n") === [], 'only devices in the device state are candidates');
+$listing = "UsbFfs tcp:39100 tcp:39102\nhost-19 tcp:8081 tcp:8081\n";
+$assert(AndroidDevAdb::reverseState($listing, 39_100, 39_102) === AndroidDevAdb::OURS && AndroidDevAdb::reverseState($listing, 39_100, 39_100) === 'tcp:39102'
+    && AndroidDevAdb::reverseState($listing, 39_573, 39_573) === AndroidDevAdb::ABSENT && AndroidDevAdb::reverseState('', 39_573, 39_573) === AndroidDevAdb::ABSENT
+    && AndroidDevAdb::reverseState("x tcp:3957 tcp:3957\n", 39_573, 39_573) === AndroidDevAdb::ABSENT, 'a device port mapped elsewhere belongs to another session');
+$assert(AndroidDevAdb::reverseAddArgs('emulator-5554', 39_573, 40_000) === ['-s', 'emulator-5554', 'reverse', '--no-rebind', 'tcp:39573', 'tcp:40000'], 'adding the mapping names the device and never rebinds');
+foreach (['--remove-all', 'disconnect', 'reconnect', 'kill-server', 'start-server', 'tcpip', ' usb', 'reboot', ' root', 'settings', 'svc '] as $forbidden) {
+    $assert(!str_contains(AndroidDevAdb::TEARDOWN_SCRIPT, $forbidden), "the teardown never runs {$forbidden}");
+}
+foreach (explode("\n", AndroidDevAdb::TEARDOWN_SCRIPT) as $line) {
+    if (str_contains($line, 'adb ')) {
+        $assert(str_contains($line, 'adb -s "$serial"'), 'every teardown adb call names the device');
+    }
+}
+// The real watcher against a fake adb: nothing while pam dev runs, then
+// force-stop, then the removal of this session's mapping only.
+$teardownRoot = sys_get_temp_dir() . '/pam-dev-teardown-' . getmypid() . '-' . hrtime(true);
+mkdir($teardownRoot);
+foreach (['S tcp:39573 tcp:39573\nS tcp:39100 tcp:39100\n' => true, 'S tcp:39573 tcp:40001\n' => false] as $reverses => $removes) {
+    @unlink($teardownRoot . '/adb.log');
+    file_put_contents($teardownRoot . '/adb', "#!/bin/sh\necho \"\$*\" >> '{$teardownRoot}/adb.log'\ncase \"\$*\" in\n  *'reverse --list'*) printf '{$reverses}' ;;\nesac\n");
+    chmod($teardownRoot . '/adb', 0755);
+    $previousPath = (string) getenv('PATH');
+    putenv('PATH=' . $teardownRoot . ':' . $previousPath);
+    $transport = new AdbReverse('S', 'dev.pam.app.debug', 39573, 39573);
+    $arm = new ReflectionMethod(AdbReverse::class, 'arm');
+    $arm->invoke($transport, 'S');
+    usleep(300_000);
+    $assert(!is_file($teardownRoot . '/adb.log'), 'the watcher does not call adb while pam dev is running');
+    $transport->finish();
+    putenv('PATH=' . $previousPath);
+    $calls = explode("\n", trim((string) @file_get_contents($teardownRoot . '/adb.log')));
+    $assert($calls === ($removes
+        ? ['-s S shell am force-stop dev.pam.app.debug', '-s S reverse --list', '-s S reverse --remove tcp:39573']
+        : ['-s S shell am force-stop dev.pam.app.debug', '-s S reverse --list']), 'the watcher stops the app first and removes only its own mapping');
+}
+array_map('unlink', glob($teardownRoot . '/*') ?: []);
+rmdir($teardownRoot);
+// The server in a child PHP: long poll woken with a delta, manifests,
+// objects, reports, method errors and a file edited after publication.
+$serverRoot = sys_get_temp_dir() . '/pam-dev-sync-' . getmypid() . '-' . hrtime(true);
+mkdir($serverRoot);
+file_put_contents($serverRoot . '/A.php', 'one');
+$serverScript = '<?php require ' . var_export(dirname(__DIR__, 2) . '/cli/bootstrap.php', true) . ';
+use Pam\Native\Cli\Dev\DevServer; use Pam\Native\Cli\Dev\Manifest;
+$root = $argv[1];
+$listener = stream_socket_server("tcp://127.0.0.1:0");
+$entry = ["path" => "src/A.php", "sha256" => hash("sha256", "one", true), "size" => 3, "file" => $root . "/A.php", "memory" => null];
+$server = new DevServer($listener, Manifest::create([$entry, Manifest::memoryEntry("index.php", "<?php")]), "Test");
+echo stream_socket_get_name($listener, false), "\n";
+$server->run(static function (DevServer $server) use ($root): void {
+    if (is_file($root . "/publish")) {
+        unlink($root . "/publish");
+        $server->publish(Manifest::create([Manifest::memoryEntry("index.php", "<?php"), Manifest::memoryEntry("src/A.php", "edited")]), microtime(true));
+    }
+    if (is_file($root . "/stop")) {
+        throw new RuntimeException("stopped");
+    }
+});';
+file_put_contents($serverRoot . '/server.php', $serverScript);
+$serverPipes = [];
+$serverProcess = proc_open([PHP_BINARY, '-n', $serverRoot . '/server.php', $serverRoot], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $serverRoot . '/stderr', 'w']], $serverPipes);
+$address = trim((string) fgets($serverPipes[1]));
+$call = static function (string $request) use ($address): array {
+    $socket = stream_socket_client('tcp://' . $address, $errno, $error, 5);
+    fwrite($socket, $request);
+    $response = (string) stream_get_contents($socket);
+    fclose($socket);
+    [$head, $body] = explode("\r\n\r\n", $response, 2) + [1 => ''];
+
+    return [strtok($head, "\r\n"), $body];
+};
+[$status, $firstVersion] = $call("GET /status HTTP/1.1\r\n\r\n");
+$assert($status === 'HTTP/1.1 200 OK' && strlen($firstVersion) === 64, 'the server reports its version');
+$waiting = stream_socket_client('tcp://' . $address, $errno, $error, 5);
+fwrite($waiting, "GET /status?version={$firstVersion}&wait=1&delta=1 HTTP/1.1\r\n\r\n");
+usleep(150_000);
+touch($serverRoot . '/publish');
+$sync = (string) stream_get_contents($waiting);
+fclose($waiting);
+$sync = explode("\r\n\r\n", $sync, 2)[1] ?? '';
+$headerEnd = strpos($sync, "\n") + 1;
+$fields = explode(' ', rtrim(substr($sync, 0, $headerEnd)));
+$deltaText = substr($sync, $headerEnd, (int) ($fields[2] ?? 0));
+$objects = substr($sync, $headerEnd + (int) ($fields[2] ?? 0));
+$assert($fields[0] === 'PNS1' && str_starts_with($deltaText, 'PNMD1 ' . $firstVersion . "\n+ ") && substr($objects, 0, 4) === 'PNO1' && substr($objects, 44) === 'edited',
+    'a parked long poll answers with the delta and the edited file in one round trip');
+$secondVersion = $fields[1] ?? '';
+[, $plain] = $call("GET /status?version=unknown&delta=1 HTTP/1.1\r\n\r\n");
+$assert($plain === $secondVersion, 'unknown bases fall back to the plain version');
+[, $deltaBody] = $call("GET /manifest?version={$secondVersion}&base={$firstVersion} HTTP/1.1\r\n\r\n");
+[, $full] = $call("GET /manifest?version={$secondVersion}&base=unknown HTTP/1.1\r\n\r\n");
+[$stale] = $call("GET /manifest?version=abc HTTP/1.1\r\n\r\n");
+$assert(str_starts_with($deltaBody, 'PNMD1 ' . $firstVersion . "\n+ ") && hash('sha256', $full) === $secondVersion && $stale === 'HTTP/1.1 409 Conflict', 'manifests are served whole or as deltas');
+$digest = hash('sha256', 'edited');
+[$status, $objects] = $call("POST /objects HTTP/1.1\r\nContent-Length: 65\r\n\r\n{$digest}\n");
+$assert($status === 'HTTP/1.1 200 OK' && substr($objects, 0, 4) === 'PNO1' && bin2hex(substr($objects, 4, 32)) === $digest
+    && unpack('P', substr($objects, 36, 8))[1] === 6 && substr($objects, 44) === 'edited', 'objects stream with digest and size');
+[$missing] = $call("POST /objects HTTP/1.1\r\nContent-Length: 65\r\n\r\n" . str_repeat('0', 64) . "\n");
+[$reported] = $call("POST /reloaded?version={$secondVersion}&outcome=1&ms=120&bytes=6&files=1 HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
+[$method] = $call("POST /status HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
+$assert($missing === 'HTTP/1.1 409 Conflict' && $reported === 'HTTP/1.1 204 No Content' && $method === 'HTTP/1.1 405 Method Not Allowed', 'unknown objects, reports and wrong methods');
+// A file edited after publication is not served under the old digest.
+file_put_contents($serverRoot . '/A.php', 'two');
+[$status, $objects] = $call("POST /objects HTTP/1.1\r\nContent-Length: 65\r\n\r\n" . hash('sha256', 'one') . "\n");
+$assert($status === 'HTTP/1.1 200 OK' && !str_ends_with($objects, 'one'), 'served files are re-verified against the published digest');
+touch($serverRoot . '/stop');
+$log = (string) stream_get_contents($serverPipes[1]);
+fclose($serverPipes[1]);
+proc_close($serverProcess);
+$assert(str_contains($log, 'Test sync: sent 1 file (6 B) in ') && str_contains($log, 'Test reload ' . substr($secondVersion, 0, 12) . ': screen updated in 120 ms, 1 file (6 B) applied; change to screen '), 'the server logs transfers and reloads');
+array_map('unlink', glob($serverRoot . '/*') ?: []);
+rmdir($serverRoot);
+$scannerRoot = sys_get_temp_dir() . '/pam-dev-scan-' . getmypid() . '-' . hrtime(true);
+mkdir($scannerRoot . '/src', 0755, true);
+file_put_contents($scannerRoot . '/index.php', '<?php');
+file_put_contents($scannerRoot . '/src/A.php', 'one');
+$scanner = new DevScanner();
+$before = $scanner->fingerprint($scannerRoot);
+$firstScan = $scanner->manifestAt($scannerRoot, 'index.php');
+file_put_contents($scannerRoot . '/src/A.php', 'two');
+$assert($scanner->fingerprint($scannerRoot) !== $before, 'a same-size edit within the second changes the fingerprint');
+$assert($scanner->manifestAt($scannerRoot, 'index.php')->version !== $firstScan->version, 'a same-size edit within the second is indexed again');
+$shim = $scanner->manifestAt($scannerRoot, 'src/A.php');
+$assert(str_contains($shim->text, ' ' . strlen("<?php\n\ndeclare(strict_types=1);\n\nrequire __DIR__.'/src/A.php';\n") . ' index.php') && count($shim->entries) === 2, 'another entry gets an index.php shim');
+$assert($fails(static fn () => $scanner->manifestAt($scannerRoot, "it's.php")) === 'mobile entry cannot contain a single quote', 'entries with quotes are refused');
+unlink($scannerRoot . '/src/A.php');
+unlink($scannerRoot . '/index.php');
+rmdir($scannerRoot . '/src');
+rmdir($scannerRoot);
+$assert(Release::parse([]) === ['project' => '.', 'platform' => PHP_OS_FAMILY === 'Darwin' ? 'all' : 'android'] && Release::parse(['app', '--platform', 'ios'])['platform'] === 'ios', 'release options');
+$assert($fails(static fn () => Release::parse(['--platform'])) === '--platform requires android, ios, or all' && $fails(static fn () => Release::parse(['-x'])) === 'unknown release option -x'
+    && $fails(static fn () => Release::parse(['a', 'b'])) === 'release accepts at most one project directory', 'release option errors');
 
 /** A PNG signature and IHDR of the given width. */
 function parity_unit_png(int $width): string

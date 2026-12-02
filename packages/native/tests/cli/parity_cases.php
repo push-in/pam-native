@@ -20,6 +20,7 @@ const PARITY_TOOLS = ['adb', 'java', 'cargo', 'rustc', 'rustup', 'xcodebuild', '
 require_once __DIR__ . '/parity_android_cases.php';
 require_once __DIR__ . '/parity_build_cases.php';
 require_once __DIR__ . '/parity_apple_cases.php';
+require_once __DIR__ . '/parity_dev_cases.php';
 
 /** @return list<array{name: string, stage: string, setup: Closure, commands: list<array>}> */
 function pam_native_parity_cases(string $repository): array
@@ -194,6 +195,9 @@ function pam_native_parity_cases(string $repository): array
     // 4.4: Android builds and device commands (Gradle and adb stubbed).
     parity_build_cases($add, $layout, $repository);
     parity_apple_cases($add, $layout, $repository);
+
+    // 4.6 and 4.7: development sessions, release and certification.
+    parity_dev_cases($add, $layout, $repository);
 
     return $cases;
 }
