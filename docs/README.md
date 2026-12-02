@@ -10,12 +10,12 @@
 - [UI Language 2](ui-language-2.md)
 - [Migrating to UI Language 2](migration-ui-language-2.md)
 
-The published guides at <https://push-in.github.io/pam-docs/native/overview/>
-are built from these files: [Performance and memoization](https://push-in.github.io/pam-docs/native/performance/),
-[Gestures and animation](https://push-in.github.io/pam-docs/native/gestures-and-animation/),
-[Keyboard, sheets and safe areas](https://push-in.github.io/pam-docs/native/keyboard-and-sheets/),
-[Appearance and theming](https://push-in.github.io/pam-docs/native/appearance/) and the
-[CSS reference](https://push-in.github.io/pam-docs/native/css/). Update both when a
+The published guides at <https://pamphp.com/native/overview/>
+are built from these files: [Performance and memoization](https://pamphp.com/native/performance/),
+[Gestures and animation](https://pamphp.com/native/gestures/),
+[Keyboard, sheets and safe areas](https://pamphp.com/native/safe-areas/),
+[Appearance and theming](https://pamphp.com/native/theming/) and the
+[CSS reference](https://pamphp.com/native/styling/). Update both when a
 behaviour changes.
 
 Every public feature added to Pam Native must include a copyable example. Start

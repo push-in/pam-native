@@ -11,7 +11,7 @@ This repository is an immutable release split of [pam-native](https://github.com
 ![PHP](https://img.shields.io/badge/PHP-8.5-777BB4?style=flat-square&logo=php&logoColor=white)
 ![Status](https://img.shields.io/badge/repository-release%20mirror-64748b?style=flat-square)
 
-**[Canonical source](https://github.com/push-in/pam-native) · [Documentation](https://push-in.github.io/pam-docs/native/overview/) · [Packagist](https://packagist.org/packages/pushinbr/pam-native) · [Issues](https://github.com/push-in/pam-native/issues)**
+**[Canonical source](https://github.com/push-in/pam-native) · [Documentation](https://pamphp.com/native/overview/) · [Packagist](https://packagist.org/packages/pushinbr/pam-native) · [Issues](https://github.com/push-in/pam-native/issues)**
 
 </div>
 
