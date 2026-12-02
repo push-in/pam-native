@@ -193,3 +193,69 @@ proven by running both CLIs on `examples/showcase`, `examples/tv` and
 | 3e. Build scripts: Android CMake compiles `engine/` sources; iOS script builds the same `libpam_native_engine.a` slices with clang into the same xcframework; fingerprints hash the C sources | small | medium | Hosts keep `pam_native_engine.h` unchanged. |
 | 4. CLI → PHP | ≈ 9–12k lines PHP | high | Huge surface (Android/iOS/tvOS project generation, signing, release). Needs its own staged port with per-command parity runs. |
 | 5. Remove crates, `Cargo.*`, Rust CI steps; update docs | small | low | Only after 3 and 4 pass. |
+
+## 7. Step 3 status (C engine)
+
+- Every engine module reached by the ABI is C under `engine/src` (protocol,
+  core, text measurement, font metrics + TTF reader, layout, grid template,
+  surfaces, automatic safe area).
+- Golden parity: `python3 tests/golden/golden.py verify <C driver> --reference
+  <Rust driver>` matches 1734/1734 scripts (234 captured + 1500 random), and
+  4500 further random seeds (1501..6000) match byte for byte.
+- The whole corpus runs clean under AddressSanitizer + UBSan + LeakSanitizer
+  (`-O1 -g -fsanitize=address,undefined`), and `make test` / `make asan` pass.
+- Android CMake compiles `engine/src` for every ABI (verified with Gradle for
+  arm64-v8a and x86_64; armeabi-v7a and x86 compile clean with the NDK
+  clang); `scripts/build-ios-engine.sh` builds the xcframework slices from the
+  same sources.
+- Known gap: the gvar phantom-point advance fallback of ttf-parser (a
+  variable font with no `HVAR` table) is not ported; such a face keeps its
+  default `hmtx` advances. No font in the corpus or on the build machines
+  needs it.
+- Still on Rust, to be moved with step 4: the CLI's prebuilt Android engine
+  flow (`engine_ready_at`, the renderer archive with four `.a` files,
+  `cargo build` per target) and `release.yml`'s renderer archive and engine
+  fingerprint. CMake no longer links those archives, so the flow only costs
+  build time in a source checkout, but a packaged install still expects the
+  archives in the release asset.
+
+## 8. Step 4 plan: CLI → PHP
+
+The CLI is 18.6k lines of Rust (11.2k code, 7.4k tests), 14.3k of them in
+`mobile.rs`; its only crates are `serde_json`, `sha2` and `miniz_oxide`
+(PHP has `json`, `hash` and `zlib`/`ZipArchive`) and it links the engine
+only for `safe-area-lint`. The PHP CLI lives in `packages/native/cli/`
+(PSR-4 `Pam\Native\Cli\`), and `bin/pam-native` keeps its current contract:
+same arguments, exit codes, stdout/stderr text and generated files.
+
+### Ground rules
+- One command group per stage; a stage lands only when its parity run is
+  green. The Rust CLI stays the reference until step 5.
+- Parity harness first (stage 4.0): a PHP script runs a command with both
+  CLIs on a scratch copy of `examples/showcase`, `examples/tv` and
+  `examples/community-plugin` (and fixture projects for error paths), then
+  diffs exit code, stdout, stderr and the whole output tree (paths, bytes,
+  modes). External tools (`adb`, `xcrun`, `gradle`, `xcodebuild`, `security`)
+  are replaced by recording stubs on `PATH`, so the comparison also covers
+  every command line the CLI runs, without devices or emulators.
+- The Rust unit tests (132) are ported as PHPUnit tests stage by stage.
+- Routing: `bin/pam-native` dispatches ported commands to PHP and the rest
+  to the Rust binary, so every stage ships on its own. `PAM_NATIVE_CLI`
+  keeps forcing the binary for comparisons.
+
+### Stages
+| Stage | Scope (Rust source) | Size (PHP) | Risk | Parity check |
+|---|---|---|---|---|
+| 4.0 | Harness, stubs, dispatcher in `bin/pam-native`, shared helpers (project loading, `pam.json`/properties parsing, fingerprints, sha256 checks, release downloads with size limits) | ≈ 1k | low | Harness self-test: Rust vs Rust is empty. |
+| 4.1 | Read-only commands: `help`, `doctor`, `audit`, `plugin:list`, `plugin:doctor`, `runtime:list`, `runtime:info`, `sign`, `ios:sign`, `ios:doctor` | ≈ 1.5k | low | Text output on the three examples and broken fixtures. |
+| 4.2 | Generators: `make:screen`, `make:component`, `make:feature`, `make:native-view`, `codegen`, `routes.rs`, `appearance.rs`, `app_icon.rs` (PNG resize: GD or a pure PHP scaler with the same filter) | ≈ 1.5k | medium | Generated trees byte-identical, including icons. |
+| 4.3 | Android `prepare` (project generation, Gradle properties, plugins, bundle paths, runtime install/use/update, engine marker) | ≈ 2.5k | high | Whole generated Android project identical; `gradlew assembleDebug` on the result. |
+| 4.4 | Android `build`, `package`, `run`, `logs`, `devices`, `screenshot`, `diagnostics`, `benchmark`, `profile`, `devtools`, `update:bundle` (zip with `ZipArchive`/deflate and the same entry order and timestamps) | ≈ 2k | medium | Stubbed command lines identical; bundle zips byte-identical. |
+| 4.5 | iOS/tvOS: `ios:prepare`, `tvos:prepare`, Xcode project writer, `ios:build`/`run`/`package`/`logs`/`devices`/`screenshot`/`devtools`/`diagnostics`, `tvos:build`/`run`; web TV targets (`web_tv.rs`) | ≈ 2.5k | high | Generated `.xcodeproj` and plists identical (pbxproj ids are derived, not random); real build on the Mac VM. |
+| 4.6 | Dev loop: `dev`, `ios:dev`, `dev:serve`, `dev_sync.rs`, `dev_event.rs`, the adb port helpers | ≈ 1.5k | high | Recorded sync sessions replayed against both; manual hot-reload check on a device. |
+| 4.7 | `release`, `certify`, `plugin_share.rs` | ≈ 1k | high | Dry runs with stubbed signing produce identical artifacts and logs. |
+| 4.8 | `safe-area-lint` on the C engine: a small C helper `pam-native-layout` built from `engine/` (or PHP FFI when available) | ≈ 0.3k PHP + 0.2k C | medium | Lint output identical on the examples and the captured golden trees. |
+| 4.9 | Switch: drop the Rust binary download from `bin/pam-native`; packaged installs compile the engine from `engine/` (CMake on Android, `build-ios-engine.sh` or a release xcframework on iOS) instead of prebuilt `.a` files; `release.yml` packs `engine/` and fingerprints the C sources | small | medium | `pam init` / `pam dev` journeys of `release.yml` pass with the PHP CLI only. |
+
+Step 5 (remove `crates/`, `Cargo.*`, the Rust CI jobs and the Rust
+toolchain from the workflows) starts after 4.9.
