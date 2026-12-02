@@ -36,10 +36,12 @@ fn is_core_host_directory(directories: &[&str], name: &str) -> bool {
     let first = directories.first().copied().unwrap_or(name);
     matches!(
         first,
-        "certification" | "crates" | "editors" | "ios-host" | "native" | "runtime"
+        "certification" | "crates" | "editors" | "engine" | "ios-host" | "native" | "runtime"
     ) || match directories {
         // The web/TV compiler is not autoloaded on Android or iOS.
         ["packages", "web", ..] => true,
+        // The developer CLI runs on the build host only.
+        ["packages", "native", "cli", ..] => true,
         // bin/ stays: the PAM toolchain resolves the package's Composer
         // scripts there when the build host runs PHP inside the bundle.
         ["packages", "native", "tests", ..] => true,
@@ -84,6 +86,10 @@ mod tests {
             "vendor/pushinbr/pam-native/android/app/build.gradle.kts",
             "vendor/pushinbr/pam-native/crates/pam-native-engine/src/layout.rs",
             "vendor/pushinbr/pam-native/Cargo.lock",
+            "vendor/pushinbr/pam-native/engine/src/engine.c",
+            "vendor/pushinbr/pam-native/engine/CMakeLists.txt",
+            "vendor/pushinbr/pam-native/packages/native/cli/Application.php",
+            "vendor/pushinbr/pam-native/packages/native/cli/Support/Fs.php",
             "vendor/pushinbr/pam-native/RELATORIO.md",
             "vendor/pushinbr/pam-native/LICENSE",
             "vendor/pushinbr/pam-native/packages/web/src/Compiler.php",
@@ -109,6 +115,8 @@ mod tests {
         for path in [
             "vendor/pushinbr/pam-native/composer.json",
             "vendor/pushinbr/pam-native/packages/native/src/App.php",
+            "vendor/pushinbr/pam-native/packages/native/src/Engine/Layout.php",
+            "vendor/pushinbr/pam-native-lottie/engine/Lottie.php",
             "vendor/pushinbr/pam-native/packages/native/bin/pam-native",
             "vendor/pushinbr/pam-native/packages/native/src/Testing/functions.php",
             // Build-time audits run from the staged tree, then it is pruned.
