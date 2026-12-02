@@ -177,6 +177,11 @@ typedef struct pam_children {
     uint32_t root_first;     /* children of parent id 0 */
     uint32_t root_count;
     const pam_tree *tree;
+#if PAM_ENGINE_DESKTOP
+    /* Desktop layout pass: anonymous block boxes and the regrouped child
+     * lists (inline::regroup), consulted first; owned by the layout pass. */
+    const struct pam_children_overlay *overlay;
+#endif
 } pam_children;
 
 bool pam_children_build(pam_children *children, const pam_tree *tree);

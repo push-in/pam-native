@@ -609,8 +609,53 @@ layout_edges4 layout_safe_area_padding(const pam_node *node, pam_layout frame, p
 }
 
 bool layout_is_grid(const pam_node *node) {
-    return layout_integer_or(node, PAM_PROP_GRID_COLUMNS, 0) > 0 || pam_node_get(node, PAM_PROP_GRID_TEMPLATE) != NULL;
+    return layout_integer_or(node, PAM_PROP_GRID_COLUMNS, 0) > 0 || pam_node_get(node, PAM_PROP_GRID_TEMPLATE) != NULL
+#if PAM_ENGINE_DESKTOP
+           || pam_node_get(node, PAM_PROP_GRID_TRACKS) != NULL
+#endif
+        ;
 }
+
+#if PAM_ENGINE_DESKTOP
+/* resolved_grid_widths: the column widths of a grid; GridTracks (when the
+ * plan is not responsive) or equal columns. `widths` holds `columns`. */
+layout_status layout_resolved_grid_widths(const pam_node *node, size_t columns, float available, bool responsive,
+                                          float *widths) {
+    const pam_value *value = pam_node_get(node, PAM_PROP_GRID_TRACKS);
+    if (!responsive && value != NULL) {
+        if (value->tag != PAM_VALUE_STRING) {
+            return PAM_LAYOUT_INVALID_GRID_TEMPLATE;
+        }
+        layout_grid_tracks tracks;
+        if (!layout_grid_tracks_parse(value->u.bytes, value->length, &tracks)) {
+            return PAM_LAYOUT_INVALID_GRID_TEMPLATE;
+        }
+        if (tracks.count == columns) {
+            layout_grid_tracks_widths(&tracks, available, widths);
+            return 0;
+        }
+        /* GridMinColumnWidth may reduce the original count at a smaller
+         * viewport. */
+        if (number_or(node, PAM_PROP_GRID_MIN_COLUMN_WIDTH, 0.0f) <= 0.0f) {
+            return PAM_LAYOUT_INVALID_GRID_TEMPLATE;
+        }
+    }
+    float width = pam_maxf(available, 0.0f) / (float)columns;
+    for (size_t i = 0; i < columns; i++) {
+        widths[i] = width;
+    }
+    return 0;
+}
+
+/* track_widths[first..first + count].iter().sum::<f32>() */
+float layout_track_sum(const float *widths, size_t first, size_t count) {
+    float sum = -0.0f;
+    for (size_t i = 0; i < count; i++) {
+        sum += widths[first + i];
+    }
+    return sum;
+}
+#endif
 
 static int64_t clamp_i64(int64_t value, int64_t minimum, int64_t maximum) {
     return value < minimum ? minimum : value > maximum ? maximum : value;
@@ -642,6 +687,17 @@ layout_status layout_resolved_grid_plan(const pam_node *node, float width, float
     } else if (wire != NULL) {
         return PAM_LAYOUT_INVALID_GRID_TEMPLATE;
     } else {
+#if PAM_ENGINE_DESKTOP
+        const pam_value *tracks_value = pam_node_get(node, PAM_PROP_GRID_TRACKS);
+        if (tracks_value != NULL) {
+            layout_grid_tracks tracks;
+            if (tracks_value->tag != PAM_VALUE_STRING ||
+                !layout_grid_tracks_parse(tracks_value->u.bytes, tracks_value->length, &tracks)) {
+                return PAM_LAYOUT_INVALID_GRID_TEMPLATE;
+            }
+            maximum = tracks.count;
+        } else
+#endif
         maximum = (size_t)clamp_i64(layout_integer_or(node, PAM_PROP_GRID_COLUMNS, 12), 1, 64);
         LAYOUT_TRY(layout_finite_non_negative(number_or(node, PAM_PROP_GRID_COLUMN_GAP, fallback_gap), &gap));
         LAYOUT_TRY(layout_finite_non_negative(number_or(node, PAM_PROP_GRID_ROW_GAP, fallback_gap), &row_gap));
@@ -891,7 +947,13 @@ static layout_status unconstrained_natural_scroll_extent(const layout_measure *m
         goto done;
     }
     if (axis == AXIS_VERTICAL && node_axis == AXIS_HORIZONTAL) {
+#if PAM_ENGINE_DESKTOP
+        /* A row in a vertical scroller is as tall as its children at the
+         * widths the row gives them (CSS block layout). */
+        status = layout_intrinsic_extent(m, node, axis, available_cross, available_main, depth + 1, out);
+#else
         status = layout_intrinsic_extent(m, node, axis, own_cross, available_main, depth, out);
+#endif
         goto done;
     }
     float *extents = layout_alloc(m, count, sizeof(float));
@@ -903,7 +965,11 @@ static layout_status unconstrained_natural_scroll_extent(const layout_measure *m
     for (size_t i = 0; i < count; i++) {
         const pam_node *child = visible_children[i];
         float child_cross;
+#if PAM_ENGINE_DESKTOP
+        if (false) {
+#else
         if (axis == AXIS_VERTICAL) {
+#endif
             layout_pair margins = layout_margin_cross(child, AXIS_VERTICAL);
             layout_optf width = layout_dimension(child, PAM_PROP_WIDTH, PAM_PROP_WIDTH_PERCENT, inner_cross);
             float resolved = width.some ? width.value : pam_maxf(inner_cross - margins.first - margins.second, 0.0f);
@@ -971,6 +1037,53 @@ static float padding_extent_of(layout_axis axis, layout_edges4 padding) {
     return axis == AXIS_VERTICAL ? padding.top + padding.bottom : padding.left + padding.right;
 }
 
+#if PAM_ENGINE_DESKTOP
+/* The `max_height_scroller` branch of intrinsic_extent: a vertical scroller
+ * with a CSS max-height (or a content-sized list, capped by the window)
+ * follows its content. */
+static layout_status max_height_scroller_extent(const layout_measure *m, const pam_node *node,
+                                                const pam_node *const *node_children, size_t count,
+                                                bool window_capped_list, float inner_width, float padding_top,
+                                                float padding_bottom, size_t depth, float *out) {
+    bool list = node->kind == PAM_KIND_VIRTUAL_LIST;
+    int64_t columns_value = list ? layout_integer_or(node, PAM_PROP_LIST_NUM_COLUMNS, 1) : 1;
+    size_t columns = (size_t)(columns_value < 1 ? 1 : columns_value > 64 ? 64 : columns_value);
+    float estimate = number_or(node, PAM_PROP_LIST_ROW_HEIGHT, LAYOUT_DEFAULT_CONTROL_HEIGHT);
+    float row_gap = list ? pam_maxf(number_or(node, PAM_PROP_GRID_ROW_GAP, 0.0f), 0.0f) : 0.0f;
+    layout_pair gutter = layout_scrollbar_gutter(node);
+    float width = pam_maxf((inner_width - gutter.first - gutter.second) / (float)columns, 0.0f);
+    float window = layout_window_height();
+    float content = 0.0f;
+    size_t index = 0;
+    for (size_t start = 0; start < count; start += columns, index++) {
+        size_t end = start + columns < count ? start + columns : count;
+        float tallest = 0.0f;
+        for (size_t i = start; i < end; i++) {
+            const pam_node *child = node_children[i];
+            size_t cells;
+            float extent;
+            if (list && (layout_children_of(m->children, child->id, &cells) == NULL || cells == 0) &&
+                !layout_number(child, PAM_PROP_HEIGHT).some) {
+                extent = estimate;
+            } else {
+                LAYOUT_TRY(layout_constrained_intrinsic_extent(m, child, AXIS_VERTICAL, width, INFINITY, depth + 1,
+                                                               &extent));
+            }
+            tallest = pam_maxf(tallest, extent);
+        }
+        content += tallest + (index > 0 ? row_gap : 0.0f);
+        if (window_capped_list && content >= window) {
+            break; /* rows past the window cannot change the height */
+        }
+    }
+    float extent = content + padding_top + padding_bottom;
+    if (window_capped_list) {
+        extent = pam_minf(extent, window);
+    }
+    return layout_finite_non_negative(extent, out);
+}
+#endif
+
 layout_status layout_intrinsic_extent(const layout_measure *m, const pam_node *node, layout_axis requested_axis,
                                       float available_width, float available_height, size_t depth, float *out) {
     if (depth > LAYOUT_MAX_DEPTH) {
@@ -981,6 +1094,11 @@ layout_status layout_intrinsic_extent(const layout_measure *m, const pam_node *n
     if (explicit_size.some) {
         return layout_finite_non_negative(explicit_size.value, out);
     }
+#if PAM_ENGINE_DESKTOP
+    if (layout_table_role_of(node) == TABLE_ROLE_TABLE) {
+        return layout_table_intrinsic(m, node, requested_axis, available_width, depth, out);
+    }
+#endif
     layout_optf ratio = layout_aspect_ratio(node);
     if (ratio.some) {
         layout_optf derived = layout_none();
@@ -1005,6 +1123,20 @@ layout_status layout_intrinsic_extent(const layout_measure *m, const pam_node *n
             return layout_finite_non_negative(derived.value, out);
         }
     }
+#if PAM_ENGINE_DESKTOP
+    /* A single-line input is as wide as Chromium's text field: `size`
+     * characters of the font's average width, plus padding and border. */
+    float field;
+    if (node->kind == PAM_KIND_INPUT && requested_axis == AXIS_HORIZONTAL && !layout_boolean(node, PAM_PROP_MULTILINE) &&
+        layout_text_field_width(node, m->text_scale, &field)) {
+        float padding = number_or(node, PAM_PROP_PADDING, 0.0f);
+        float horizontal = number_or(node, PAM_PROP_PADDING_HORIZONTAL, padding);
+        float left = pam_maxf(number_or(node, PAM_PROP_PADDING_LEFT, horizontal), 0.0f);
+        float right = pam_maxf(number_or(node, PAM_PROP_PADDING_RIGHT, horizontal), 0.0f);
+        layout_edges4 border = layout_border_edges(node);
+        return layout_finite_non_negative(field + left + right + border.left + border.right, out);
+    }
+#endif
 
     if (node->kind == PAM_KIND_TEXT || (node->kind == PAM_KIND_INPUT && requested_axis == AXIS_VERTICAL)) {
         layout_edges4 padding;
@@ -1027,17 +1159,40 @@ layout_status layout_intrinsic_extent(const layout_measure *m, const pam_node *n
     if (node_children == NULL) {
         return PAM_LAYOUT_OUT_OF_MEMORY;
     }
+#if PAM_ENGINE_DESKTOP
+    if (layout_inline_establishes(m, node, node_children, count)) {
+        status = layout_inline_intrinsic(m, node, requested_axis, available_width, depth, out);
+        goto done;
+    }
+#endif
     bool horizontal_scroll_height = node->kind == PAM_KIND_SCROLL &&
                                     layout_boolean(node, PAM_PROP_SCROLL_HORIZONTAL) &&
                                     requested_axis == AXIS_VERTICAL;
+#if PAM_ENGINE_DESKTOP
+    /* CSS `max-height` on a vertical scroller (ScrollView,
+     * VirtualizedList): the box follows its content and only scrolls past
+     * the maximum. */
+    bool window_capped_list =
+        layout_content_sized_list(node, requested_axis) && !layout_number(node, PAM_PROP_MAX_HEIGHT).some;
+    bool vertical_scroll_height =
+        window_capped_list ||
+        (requested_axis == AXIS_VERTICAL && layout_number(node, PAM_PROP_MAX_HEIGHT).some &&
+         ((node->kind == PAM_KIND_SCROLL && !layout_boolean(node, PAM_PROP_SCROLL_HORIZONTAL)) ||
+          (node->kind == PAM_KIND_VIRTUAL_LIST && !layout_boolean(node, PAM_PROP_LIST_HORIZONTAL))));
+#else
     bool vertical_scroll_height = node->kind == PAM_KIND_SCROLL &&
                                   !layout_boolean(node, PAM_PROP_SCROLL_HORIZONTAL) &&
                                   requested_axis == AXIS_VERTICAL;
+#endif
     if (count == 0 && percent_sized_placeholder(node, requested_axis)) {
         *out = 0.0f;
         goto done;
     }
+#if PAM_ENGINE_DESKTOP
+    if (count == 0 && (empty_container_is_box(node) || layout_content_sized_list(node, requested_axis))) {
+#else
     if (count == 0 && empty_container_is_box(node)) {
+#endif
         float padding;
         if ((status = layout_finite_non_negative(number_or(node, PAM_PROP_PADDING, 0.0f), &padding)) != 0) {
             goto done;
@@ -1087,6 +1242,7 @@ layout_status layout_intrinsic_extent(const layout_measure *m, const pam_node *n
     padding.bottom = padding.bottom + automatic[3];
     float inner_width = pam_maxf(available_width - padding.left - padding.right, 0.0f);
     float inner_height = pam_maxf(available_height - padding.top - padding.bottom, 0.0f);
+#if !PAM_ENGINE_DESKTOP
     if (vertical_scroll_height) {
         float height = 0.0f;
         for (size_t i = 0; i < count; i++) {
@@ -1100,6 +1256,7 @@ layout_status layout_intrinsic_extent(const layout_measure *m, const pam_node *n
         status = layout_finite_non_negative(height + padding.top + padding.bottom, out);
         goto done;
     }
+#endif
     if (horizontal_scroll_height) {
         bool fill_viewport = !layout_boolean_false(node, PAM_PROP_SCROLL_FILL_VIEWPORT);
         float height = 0.0f;
@@ -1120,6 +1277,13 @@ layout_status layout_intrinsic_extent(const layout_measure *m, const pam_node *n
         status = layout_finite_non_negative(height + padding.top + padding.bottom, out);
         goto done;
     }
+#if PAM_ENGINE_DESKTOP
+    if (vertical_scroll_height) { /* max_height_scroller */
+        status = max_height_scroller_extent(m, node, node_children, count, window_capped_list, inner_width,
+                                            padding.top, padding.bottom, depth, out);
+        goto done;
+    }
+#endif
     if (layout_is_grid(node)) {
         float content;
         if (requested_axis == AXIS_HORIZONTAL) {
@@ -1256,6 +1420,9 @@ static layout_status wrapped_intrinsic_cross(const layout_measure *m, const pam_
             LAYOUT_TRY(flex_main_bounds(child, flow_axis, available_main, &minimum, &maximum));
             basis = layout_some(pam_maxf(pam_minf(points, maximum), minimum));
         }
+#if PAM_ENGINE_DESKTOP
+        layout_optf preset = basis;
+#else
         layout_optf percent_main = layout_none();
         if (flow_axis == AXIS_HORIZONTAL && !layout_number(child, PAM_PROP_WIDTH).some) {
             percent_main = layout_dimension(child, PAM_PROP_WIDTH, PAM_PROP_WIDTH_PERCENT, available_main);
@@ -1268,6 +1435,7 @@ static layout_status wrapped_intrinsic_cross(const layout_measure *m, const pam_
             percent_main = layout_some(pam_maxf(pam_minf(percent_main.value, maximum), minimum));
         }
         layout_optf preset = layout_or(basis, percent_main);
+#endif
         float main;
         if (preset.some) {
             main = preset.value;
@@ -1324,9 +1492,23 @@ static layout_status grid_intrinsic_height(const layout_measure *m, const pam_no
     layout_grid_plan plan;
     LAYOUT_TRY(layout_resolved_grid_plan(node, width, fallback_gap, &plan));
     size_t columns = plan.columns;
+#if PAM_ENGINE_DESKTOP
+    layout_mark mark = layout_mark_get(m);
+    layout_status status = 0;
+    float *track_widths = layout_alloc(m, columns, sizeof(float));
+    if (track_widths == NULL) {
+        status = PAM_LAYOUT_OUT_OF_MEMORY;
+        goto done;
+    }
+    if ((status = layout_resolved_grid_widths(node, columns, width - plan.column_gap * (float)(columns - 1),
+                                              plan.has_level, track_widths)) != 0) {
+        goto done;
+    }
+#else
     float unit = pam_maxf(width - plan.column_gap * (float)(columns - 1), 0.0f) / (float)columns;
     layout_mark mark = layout_mark_get(m);
     layout_status status = 0;
+#endif
     const pam_node **flow = layout_alloc(m, count, sizeof(*flow));
     float *row_heights = layout_alloc(m, count, sizeof(float));
     if (flow == NULL || row_heights == NULL) {
@@ -1359,7 +1541,11 @@ static layout_status grid_intrinsic_height(const layout_measure *m, const pam_no
         }
         size_t last = columns - span;
         size_t column = cursor + offset < last ? cursor + offset : last;
+#if PAM_ENGINE_DESKTOP
+        float cell_width = layout_track_sum(track_widths, column, span) + plan.column_gap * (float)(span - 1);
+#else
         float cell_width = unit * (float)span + plan.column_gap * (float)(span - 1);
+#endif
         layout_pair horizontal = layout_margin_cross(child, AXIS_VERTICAL);
         layout_pair vertical = layout_margin_main(child, AXIS_VERTICAL);
         float child_height;

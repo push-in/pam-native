@@ -300,8 +300,22 @@ void pam_children_free(pam_children *children) {
     memset(children, 0, sizeof(*children));
 }
 
+#if PAM_ENGINE_DESKTOP
+const pam_node *const *pam_children_overlay_of(const struct pam_children_overlay *overlay, uint64_t parent,
+                                               size_t *count, bool *found);
+#endif
+
 const pam_node *const *pam_children_of(const pam_children *children, uint64_t parent, size_t *count) {
     *count = 0;
+#if PAM_ENGINE_DESKTOP
+    if (children->overlay != NULL) {
+        bool found;
+        const pam_node *const *items = pam_children_overlay_of(children->overlay, parent, count, &found);
+        if (found) {
+            return items;
+        }
+    }
+#endif
     if (children->items == NULL) {
         return NULL;
     }

@@ -29,7 +29,7 @@ static bool ascii_equal_ignore_case(const uint8_t *text, size_t length, const ch
 /* Rust `str::parse::<f32>`: optional sign, then "inf"/"infinity"/"nan"
  * (ASCII case-insensitive) or digits [. digits] [e [sign] digits] with at
  * least one mantissa digit. */
-static bool parse_f32(const uint8_t *text, size_t length, float *out) {
+bool layout_parse_f32(const uint8_t *text, size_t length, float *out) {
     if (length == 0) {
         return false;
     }
@@ -154,7 +154,7 @@ static layout_grid_template_error parse_dimension(bool present, const uint8_t *t
         return PAM_GRID_TEMPLATE_INVALID_SHAPE;
     }
     float parsed;
-    if (!parse_f32(text, length, &parsed)) {
+    if (!layout_parse_f32(text, length, &parsed)) {
         return PAM_GRID_TEMPLATE_INVALID_NUMBER;
     }
     if (!pam_finitef(parsed) || parsed < 0.0f) {

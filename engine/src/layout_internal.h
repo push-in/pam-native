@@ -134,6 +134,8 @@ typedef struct pam_grid_template {
     size_t count;
 } pam_grid_template;
 
+/* Rust `str::parse::<f32>`. */
+bool layout_parse_f32(const uint8_t *text, size_t length, float *out);
 layout_grid_template_error pam_grid_template_parse(pam_grid_template *out, const uint8_t *wire, size_t length);
 layout_grid_template_error pam_grid_template_resolve(const pam_grid_template *tpl, float width, size_t *index,
                                                      pam_grid_breakpoint *plan);
@@ -408,6 +410,7 @@ void layout_wrapped_text_lines_with_metrics(const uint8_t *text, size_t length, 
 float layout_measured_text_width(const uint8_t *text, size_t length, float font_size, float letter_spacing,
                                  const pam_glyph_advances *glyph_advances);
 /* Appends the transformed text to `out` (UTF-8). False on allocation failure. */
+float layout_node_text_scale(const pam_node *node, float device_text_scale);
 bool layout_transformed_text_for_measurement(const uint8_t *text, size_t length, int64_t transform, pam_bytes *out);
 
 /* Bottom sheet snap points (sorted with total_cmp, deduplicated); returns

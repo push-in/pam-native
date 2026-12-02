@@ -1,5 +1,6 @@
 /* Text extent estimation of the layout (port of layout.rs: text_extent,
  * wrapped_text_lines_with_metrics, text widths and leaf_intrinsic). */
+#include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,8 +56,43 @@ const pam_glyph_advances *layout_glyph_advances(const layout_measure *m, uint64_
     return pam_text_metrics_get(m->text_metrics, id);
 }
 
+#if PAM_ENGINE_DESKTOP
+/* A Button with authored padding is a CSS box sized by its label; an
+ * unstyled one keeps the platform control minimum. */
+static float button_extent(const layout_measure *m, const pam_node *node, layout_axis axis,
+                           const pam_glyph_advances *glyph_advances) {
+    layout_edges4 border = layout_border_edges(node);
+    if (axis == AXIS_HORIZONTAL) {
+        float padding = layout_unwrap_or(
+            layout_or(layout_number(node, PAM_PROP_PADDING_HORIZONTAL), layout_number(node, PAM_PROP_PADDING)), 0.0f);
+        float left = pam_maxf(layout_unwrap_or(layout_number(node, PAM_PROP_PADDING_LEFT), padding), 0.0f);
+        float right = pam_maxf(layout_unwrap_or(layout_number(node, PAM_PROP_PADDING_RIGHT), padding), 0.0f);
+        float extent = layout_text_extent(m, node, axis, INFINITY, m->text_scale, glyph_advances) + left + right +
+                       border.left + border.right;
+        bool styled = layout_number(node, PAM_PROP_PADDING_HORIZONTAL).some || layout_number(node, PAM_PROP_PADDING).some ||
+                      layout_number(node, PAM_PROP_PADDING_LEFT).some || layout_number(node, PAM_PROP_PADDING_RIGHT).some;
+        return styled ? extent : pam_maxf(extent, 100.0f);
+    }
+    layout_optf padding =
+        layout_or(layout_number(node, PAM_PROP_PADDING_VERTICAL), layout_number(node, PAM_PROP_PADDING));
+    layout_optf top = layout_or(layout_number(node, PAM_PROP_PADDING_TOP), padding);
+    layout_optf bottom = layout_or(layout_number(node, PAM_PROP_PADDING_BOTTOM), padding);
+    if (!top.some && !bottom.some) {
+        return LAYOUT_DEFAULT_CONTROL_HEIGHT;
+    }
+    return layout_text_extent(m, node, axis, INFINITY, m->text_scale, glyph_advances) +
+           pam_maxf(layout_unwrap_or(top, 0.0f), 0.0f) + pam_maxf(layout_unwrap_or(bottom, 0.0f), 0.0f) + border.top +
+           border.bottom;
+}
+#endif
+
 float layout_leaf_intrinsic(const layout_measure *m, const pam_node *node, layout_axis axis,
                             const pam_glyph_advances *glyph_advances) {
+#if PAM_ENGINE_DESKTOP
+    if (node->kind == PAM_KIND_BUTTON) {
+        return button_extent(m, node, axis, glyph_advances);
+    }
+#endif
     if (axis == AXIS_HORIZONTAL) {
         switch (node->kind) {
         case PAM_KIND_TEXT: return layout_text_extent(m, node, axis, INFINITY, m->text_scale, glyph_advances);
@@ -325,23 +361,152 @@ bool layout_transformed_text_for_measurement(const uint8_t *text, size_t length,
     }
 }
 
-float layout_text_extent(const layout_measure *m, const pam_node *node, layout_axis axis, float available_width,
-                         float device_text_scale, const pam_glyph_advances *glyph_advances) {
+/* node_text_scale: the device scale, unless `allowFontScaling: false` or
+ * capped by `maxFontSizeMultiplier`. */
+float layout_node_text_scale(const pam_node *node, float device_text_scale) {
     bool allow_scaling = !layout_boolean_false(node, PAM_PROP_TEXT_ALLOW_FONT_SCALING);
     float maximum_scale = layout_unwrap_or(layout_number(node, PAM_PROP_TEXT_MAX_FONT_SIZE_MULTIPLIER), 0.0f);
-    float text_scale;
     if (!allow_scaling) {
-        text_scale = 1.0f;
-    } else if (maximum_scale > 0.0f) {
-        text_scale = pam_minf(device_text_scale, pam_maxf(maximum_scale, 1.0f));
-    } else {
-        text_scale = device_text_scale;
+        return 1.0f;
     }
+    if (maximum_scale > 0.0f) {
+        return pam_minf(device_text_scale, pam_maxf(maximum_scale, 1.0f));
+    }
+    return device_text_scale;
+}
+
+#if PAM_ENGINE_DESKTOP
+/* menu_list_width: a <select>'s widest option in its own font, rounded up;
+ * false without options or a host measurer. */
+static bool menu_list_width(const layout_measure *m, const pam_node *node, float text_scale, float *out) {
+    const pam_value *options = pam_node_get(node, PAM_PROP_MENU_LIST_OPTIONS);
+    if (options == NULL || options->tag != PAM_VALUE_STRING) {
+        return false;
+    }
+    int64_t transform = layout_integer_or(node, PAM_PROP_TEXT_TRANSFORM, 1);
+    const uint8_t *list = options->u.bytes;
+    size_t length = options->length;
+    bool any = false;
+    float widest = 0.0f;
+    size_t start = 0;
+    while (start <= length) {
+        size_t end = start;
+        while (end < length && list[end] != '\n') {
+            end++;
+        }
+        const uint8_t *text = list + start;
+        size_t text_length = end - start;
+        pam_bytes transformed = {NULL, 0, 0};
+        if (transform == 2 || transform == 3 || transform == 4) {
+            if (!layout_transformed_text_for_measurement(text, text_length, transform, &transformed)) {
+                m->shared->out_of_memory = true;
+            }
+            text = transformed.data != NULL ? transformed.data : (const uint8_t *)"";
+            text_length = transformed.length;
+        }
+        float width;
+        bool measured = pam_text_measure_string(node, text, text_length, text_scale, &width);
+        pam_bytes_free(&transformed);
+        if (!measured) {
+            return false;
+        }
+        widest = any ? pam_maxf(widest, width) : width;
+        any = true;
+        start = end + 1;
+    }
+    *out = ceilf(widest);
+    return true;
+}
+
+/* longest_word: the widest ' '/'\t'/'\n'-separated word of a plain text,
+ * measured on one line; false for rich text or without a host measurer. */
+static bool longest_word(const pam_node *node, float text_scale, float *out) {
+    if (pam_node_get(node, PAM_PROP_TEXT_SPANS) != NULL || pam_node_get(node, PAM_PROP_TEXT_SPAN_BOXES) != NULL) {
+        return false;
+    }
+    const pam_value *text = pam_node_get(node, PAM_PROP_TEXT);
+    if (text == NULL || text->tag != PAM_VALUE_STRING) {
+        return false;
+    }
+    pam_property properties[PAM_MAX_PROPERTIES_PER_NODE + 1];
+    uint16_t count = 0, text_index = 0;
+    bool placed = false;
+    for (uint16_t i = 0; i < node->property_count && count < PAM_MAX_PROPERTIES_PER_NODE; i++) {
+        if (!placed && node->properties[i].key >= PAM_PROP_TEXT) {
+            text_index = count++;
+            placed = true;
+            if (node->properties[i].key == PAM_PROP_TEXT) {
+                continue;
+            }
+        }
+        properties[count++] = node->properties[i];
+    }
+    if (!placed) {
+        text_index = count++;
+    }
+    pam_node probe = *node;
+    probe.owned_properties = 0;
+    probe.property_count = count;
+    probe.property_capacity = count;
+    probe.properties = properties;
+    properties[text_index].key = PAM_PROP_TEXT;
+    properties[text_index].value = *text;
+    const uint8_t *bytes = text->u.bytes;
+    size_t length = text->length;
+    float widest = 0.0f;
+    size_t start = 0;
+    while (start <= length) {
+        size_t end = start;
+        while (end < length && bytes[end] != ' ' && bytes[end] != '\t' && bytes[end] != '\n') {
+            end++;
+        }
+        if (end > start) {
+            properties[text_index].value.u.bytes = bytes + start;
+            properties[text_index].value.length = (uint32_t)(end - start);
+            PamTextMeasureResult measured;
+            if (!pam_text_measure(&probe, INFINITY, text_scale, &measured)) {
+                return false;
+            }
+            widest = pam_maxf(widest, measured.width);
+        }
+        start = end + 1;
+    }
+    *out = widest;
+    return true;
+}
+#endif
+
+float layout_text_extent(const layout_measure *m, const pam_node *node, layout_axis axis, float available_width,
+                         float device_text_scale, const pam_glyph_advances *glyph_advances) {
+#if PAM_ENGINE_DESKTOP
+    bool min_content = layout_in_min_content();
+    if (axis == AXIS_HORIZONTAL && node->kind == PAM_KIND_TEXT &&
+        layout_integer_or(node, PAM_PROP_NUMBER_OF_LINES, 0) == 1 && min_content) {
+        available_width = INFINITY;
+    }
+#endif
+    float text_scale = layout_node_text_scale(node, device_text_scale);
+#if PAM_ENGINE_DESKTOP
+    float special;
+    if (axis == AXIS_HORIZONTAL && menu_list_width(m, node, text_scale, &special)) {
+        return special;
+    }
+    if (axis == AXIS_HORIZONTAL && node->kind == PAM_KIND_TEXT && min_content && pam_finitef(available_width) &&
+        longest_word(node, text_scale, &special)) {
+        /* CSS min-content: the widest unbreakable run. */
+        return special;
+    }
+#endif
     PamTextMeasureResult measured;
     if (pam_text_measure(node, available_width, text_scale, &measured)) {
         if (axis == AXIS_VERTICAL) {
             return measured.height;
         }
+#if PAM_ENGINE_DESKTOP
+        if (min_content) {
+            return measured.width;
+        }
+#endif
         return pam_minf(measured.width, pam_maxf(available_width, 0.0f));
     }
     float base_font_size = pam_maxf(layout_unwrap_or(layout_number(node, PAM_PROP_FONT_SIZE), 14.0f), 1.0f);

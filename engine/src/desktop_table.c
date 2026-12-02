@@ -52,4 +52,16 @@ bool layout_table_cell_alignment(const pam_node *node, int64_t *out) {
     return true;
 }
 
+/* TEMPORARY stubs until the table port lands. */
+layout_status layout_table_used_width(const layout_measure *m, const pam_node *table, float width, size_t depth,
+                                      float *out) {
+    *out = width;
+    return 0;
+}
+layout_status layout_table_intrinsic(const layout_measure *m, const pam_node *table, layout_axis axis,
+                                     float available_width, size_t depth, float *out) {
+    *out = 0.0f;
+    return 0;
+}
+
 #endif

@@ -603,6 +603,10 @@ static bool affects_layout(uint16_t key) {
     case PAM_PROP_INCLUDE_FONT_PADDING: case PAM_PROP_BORDER_WIDTH: case PAM_PROP_BORDER_LEFT_WIDTH:
     case PAM_PROP_BORDER_TOP_WIDTH: case PAM_PROP_BORDER_RIGHT_WIDTH: case PAM_PROP_BORDER_BOTTOM_WIDTH:
     case PAM_PROP_TEXT_BREAK_STRATEGY: case PAM_PROP_TEXT_HYPHENATION_FREQUENCY:
+#if PAM_ENGINE_DESKTOP
+    case PAM_PROP_SCROLLBAR_GUTTER: case PAM_PROP_SCROLLBAR_WIDTH: case PAM_PROP_SCROLLBAR_THICKNESS:
+    case PAM_PROP_GRID_TRACKS: case PAM_PROP_TEXT_SPAN_BOXES:
+#endif
         return true;
     default:
         return false;
@@ -622,6 +626,9 @@ static bool affects_resolved_layout(const pam_node *node, uint16_t key) {
         case PAM_PROP_FONT_STYLE: case PAM_PROP_FONT_FAMILY: case PAM_PROP_TEXT_ALLOW_FONT_SCALING:
         case PAM_PROP_TEXT_MAX_FONT_SIZE_MULTIPLIER: case PAM_PROP_TEXT_ADJUSTS_FONT_SIZE_TO_FIT:
         case PAM_PROP_TEXT_MINIMUM_FONT_SCALE: case PAM_PROP_TEXT_SPANS: case PAM_PROP_INCLUDE_FONT_PADDING:
+#if PAM_ENGINE_DESKTOP
+        case PAM_PROP_TEXT_SPAN_BOXES:
+#endif
             return false;
         default: break;
         }
@@ -853,7 +860,83 @@ static bool commit_patch(engine *e, const uint8_t *frame, size_t length, pam_byt
     return true;
 }
 
+#if PAM_ENGINE_DESKTOP
+/* The nodes a structural patch touched (desktop lib.rs): `dirty` (and their
+ * ancestors) are laid out again, `touched` measured again; `full` when the
+ * engine has no layout yet or the root changed. */
+typedef struct structural_dirty {
+    uint64_t *dirty;
+    size_t dirty_count;
+    uint64_t *touched;
+    size_t touched_count;
+    bool full;
+} structural_dirty;
+#endif
+
+static bool commit_structural_patch_with(engine *e, const pam_patch *patch, pam_bytes *output, engine_error *error,
+                                         void *dirty_state);
+
 static bool commit_structural_patch(engine *e, const pam_patch *patch, pam_bytes *output, engine_error *error) {
+#if PAM_ENGINE_DESKTOP
+    structural_dirty d = {malloc(sizeof(uint64_t) * (3 * patch->count + 1)), 0,
+                          malloc(sizeof(uint64_t) * (patch->count + 1)), 0, e->layouts.count == 0};
+    if (d.dirty == NULL || d.touched == NULL) {
+        free(d.dirty);
+        free(d.touched);
+        return fail(error, ENGINE_OUT_OF_MEMORY, 0, 0);
+    }
+    bool ok = commit_structural_patch_with(e, patch, output, error, &d);
+    free(d.dirty);
+    free(d.touched);
+    return ok;
+#else
+    return commit_structural_patch_with(e, patch, output, error, NULL);
+#endif
+}
+
+#if PAM_ENGINE_DESKTOP
+/* dirty.retain(|id| next.nodes.contains_key(id)) as a sorted set. */
+static void retain_existing(structural_dirty *d, const pam_tree *next) {
+    size_t kept = 0;
+    for (size_t i = 0; i < d->dirty_count; i++) {
+        if (pam_tree_get(next, d->dirty[i]) != NULL) {
+            d->dirty[kept++] = d->dirty[i];
+        }
+    }
+    qsort(d->dirty, kept, sizeof(uint64_t), compare_u64_values);
+    size_t unique = 0;
+    for (size_t i = 0; i < kept; i++) {
+        if (unique == 0 || d->dirty[unique - 1] != d->dirty[i]) {
+            d->dirty[unique++] = d->dirty[i];
+        }
+    }
+    d->dirty_count = unique;
+}
+
+/* layouts.retain(|id, _| next.nodes.contains_key(id)) */
+static bool retain_layouts_of(pam_u64_map *layouts, const pam_tree *next) {
+    size_t count = 0;
+    uint64_t *keys = pam_u64_map_sorted_keys(layouts, &count);
+    if (keys == NULL && count > 0) {
+        return false;
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (pam_tree_get(next, keys[i]) == NULL) {
+            pam_u64_map_remove(layouts, keys[i]);
+        }
+    }
+    free(keys);
+    return true;
+}
+#endif
+
+static bool commit_structural_patch_with(engine *e, const pam_patch *patch, pam_bytes *output, engine_error *error,
+                                         void *dirty_state) {
+#if PAM_ENGINE_DESKTOP
+    structural_dirty *d = dirty_state;
+#else
+    (void)dirty_state;
+#endif
     if (!e->has_current) {
         return fail(error, ENGINE_PATCH_WITHOUT_TREE, 0, 0);
     }
@@ -865,6 +948,40 @@ static bool commit_structural_patch(engine *e, const pam_patch *patch, pam_bytes
     pam_protocol_error protocol;
     for (size_t i = 0; i < patch->count; i++) {
         const pam_patch_operation *op = &patch->operations[i];
+#if PAM_ENGINE_DESKTOP
+        switch (op->kind) {
+        case PAM_PATCH_CREATE:
+            d->dirty[d->dirty_count++] = op->node.id;
+            d->dirty[d->dirty_count++] = op->node.parent;
+            d->touched[d->touched_count++] = op->node.id;
+            break;
+        case PAM_PATCH_REMOVE: {
+            const pam_node *removed = pam_tree_get(&next, op->id);
+            if (removed != NULL) {
+                d->dirty[d->dirty_count++] = removed->parent;
+                d->touched[d->touched_count++] = op->id;
+            }
+            break;
+        }
+        case PAM_PATCH_UPDATE:
+            if (pam_tree_get(&next, op->id) != NULL) {
+                d->dirty[d->dirty_count++] = op->id;
+                d->touched[d->touched_count++] = op->id;
+            }
+            break;
+        case PAM_PATCH_MOVE: {
+            const pam_node *moved = pam_tree_get(&next, op->id);
+            if (moved != NULL) {
+                d->dirty[d->dirty_count++] = moved->parent;
+                d->dirty[d->dirty_count++] = op->id;
+                d->dirty[d->dirty_count++] = op->parent;
+            }
+            break;
+        }
+        case PAM_PATCH_SET_ROOT: d->full = true; break;
+        default: break;
+        }
+#endif
         switch (op->kind) {
         case PAM_PATCH_CREATE:
             if (op->node.id == 0 || !pam_tree_insert(&next, &op->node, &protocol)) {
@@ -922,17 +1039,39 @@ static bool commit_structural_patch(engine *e, const pam_patch *patch, pam_bytes
         pam_tree_free(&next);
         return fail_protocol(error, &protocol);
     }
+#if PAM_ENGINE_DESKTOP
+    retain_existing(d, &next);
+#endif
     performance_record(&e->performance, STAGE_RECONCILE, now_nanos() - started);
 
     started = now_nanos();
     layout_scopes scopes;
     scopes_enter(e, &scopes);
-    const pam_text_metrics *metrics = pam_font_metrics_measure_tree(e->font_metrics, &next);
     pam_u64_map next_layouts;
     pam_u64_map_init(&next_layouts);
     pam_layout_error layout_error;
-    bool laid_out = pam_layout_calculate(&next, e->viewport_width, e->viewport_height, e->text_scale, metrics,
-                                         &next_layouts, &layout_error);
+    bool laid_out;
+#if PAM_ENGINE_DESKTOP
+    if (!d->full) {
+        /* A structural patch (rows joining a list) lays out only what it
+         * touched. */
+        const pam_text_metrics *metrics =
+            pam_font_metrics_measure_nodes(e->font_metrics, &next, d->touched, d->touched_count);
+        size_t visited = 0;
+        laid_out = pam_layout_calculate_incremental(&next, e->viewport_width, e->viewport_height, e->text_scale,
+                                                    metrics, &e->layouts, d->dirty, d->dirty_count, &next_layouts,
+                                                    &visited, &layout_error);
+        if (laid_out && !retain_layouts_of(&next_layouts, &next)) {
+            laid_out = false;
+            layout_error.code = PAM_LAYOUT_OUT_OF_MEMORY;
+        }
+    } else
+#endif
+    {
+        const pam_text_metrics *metrics = pam_font_metrics_measure_tree(e->font_metrics, &next);
+        laid_out = pam_layout_calculate(&next, e->viewport_width, e->viewport_height, e->text_scale, metrics,
+                                        &next_layouts, &layout_error);
+    }
     scopes_exit(e, &scopes, laid_out);
     if (!laid_out) {
         pam_u64_map_free(&next_layouts);
@@ -1453,7 +1592,7 @@ PamStatus pam_native_engine_commit(PamNativeEngineHandle *handle, const uint8_t 
         } else if ((size_t)n >= sizeof(detail)) {
             n = (int)sizeof(detail) - 1;
         }
-        fprintf(stderr, "Pam Native rejected render frame: %.*s\n", n, detail);
+        fprintf(stderr, PAM_PRODUCT_NAME " rejected render frame: %.*s\n", n, detail);
         char *copy = malloc((size_t)n + 1);
         free(handle->last_error);
         handle->last_error = copy;

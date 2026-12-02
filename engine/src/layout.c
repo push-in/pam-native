@@ -218,12 +218,23 @@ static layout_status restore_previous_subtree(layout_context *context, uint64_t 
     while (count > 0) {
         uint64_t current = pending[--count];
         const pam_map_value *frame = pam_u64_map_get(context->previous, current);
+#if PAM_ENGINE_DESKTOP
+        /* An anonymous block box has no previous frame; its children do. */
+        if (frame != NULL) {
+            if ((status = output_insert(context, output, current, frame->layout)) != 0) {
+                break;
+            }
+        } else if (current < LAYOUT_ANONYMOUS_BASE) {
+            continue;
+        }
+#else
         if (frame == NULL) {
             continue;
         }
         if ((status = output_insert(context, output, current, frame->layout)) != 0) {
             break;
         }
+#endif
         size_t n;
         const pam_node *const *children = layout_children_of(context->m.children, current, &n);
         if (count + n > capacity) {
@@ -747,9 +758,23 @@ static layout_status layout_grid(layout_context *context, const pam_node *node, 
     layout_grid_plan plan;
     LAYOUT_TRY(layout_resolved_grid_plan(node, inner.width, fallback_gap, &plan));
     size_t columns = plan.columns;
+#if PAM_ENGINE_DESKTOP
+    layout_mark mark = layout_mark_get(m);
+    layout_status status = 0;
+    float *track_widths = layout_alloc(m, columns, sizeof(float));
+    if (track_widths == NULL) {
+        status = PAM_LAYOUT_OUT_OF_MEMORY;
+        goto done;
+    }
+    if ((status = layout_resolved_grid_widths(node, columns, inner.width - plan.column_gap * (float)(columns - 1),
+                                              plan.has_level, track_widths)) != 0) {
+        goto done;
+    }
+#else
     float unit = pam_maxf(inner.width - plan.column_gap * (float)(columns - 1), 0.0f) / (float)columns;
     layout_mark mark = layout_mark_get(m);
     layout_status status = 0;
+#endif
     const pam_node **children = layout_alloc(m, child_count, sizeof(*children));
     size_t *rows_of = layout_alloc(m, child_count, sizeof(size_t));
     size_t *columns_of = layout_alloc(m, child_count, sizeof(size_t));
@@ -788,7 +813,11 @@ static layout_status layout_grid(layout_context *context, const pam_node *node, 
         }
         size_t last = columns - span;
         size_t column = cursor + offset < last ? cursor + offset : last;
+#if PAM_ENGINE_DESKTOP
+        float width = layout_track_sum(track_widths, column, span) + plan.column_gap * (float)(span - 1);
+#else
         float width = unit * (float)span + plan.column_gap * (float)(span - 1);
+#endif
         layout_pair vertical = layout_margin_main(child, AXIS_VERTICAL);
         layout_pair horizontal = layout_margin_cross(child, AXIS_VERTICAL);
         float content_width = pam_maxf(width - horizontal.first - horizontal.second, 0.0f);
@@ -848,7 +877,12 @@ static layout_status layout_grid(layout_context *context, const pam_node *node, 
             offset = vertical.first;
         }
         offset = pam_maxf(offset, 0.0f);
+#if PAM_ENGINE_DESKTOP
+        float x = inner.x + layout_track_sum(track_widths, 0, columns_of[i]) + (float)columns_of[i] * plan.column_gap +
+                  horizontal.first;
+#else
         float x = inner.x + (float)columns_of[i] * (unit + plan.column_gap) + horizontal.first;
+#endif
         pam_layout frame = make_layout(x, inner.y + row_offsets[rows_of[i]] + offset,
                                        pam_maxf(widths[i] - horizontal.first - horizontal.second, 0.0f), height);
         if ((status = layout_node(context, child->id, frame, false, depth + 1, output)) != 0) {
@@ -883,10 +917,182 @@ done:
 
 /* ---- layout_node strategies ------------------------------------------------------------- */
 
+#if PAM_ENGINE_DESKTOP
+/* scroll_overflows: whether a ScrollView's content is longer than its
+ * viewport along `axis` (a classic `auto` scrollbar then takes room). */
+static layout_status scroll_overflows(layout_context *context, const pam_node *const *node_children, size_t count,
+                                      pam_layout inner, layout_axis axis, size_t depth, bool *out) {
+    float main = axis == AXIS_VERTICAL ? inner.height : inner.width;
+    float cross = axis == AXIS_VERTICAL ? inner.width : inner.height;
+    *out = false;
+    for (size_t i = 0; i < count; i++) {
+        if (!layout_visible(node_children[i])) {
+            continue;
+        }
+        float natural;
+        LAYOUT_TRY(layout_natural_scroll_extent(&context->m, node_children[i], axis, main, cross, depth + 1, &natural));
+        if (natural > main + 0.5f) {
+            *out = true;
+            return 0;
+        }
+    }
+    return 0;
+}
+
+/* list_overflows: whether a vertical list's cells, measured at the full
+ * width, are taller than the list (stops at the first row past the bottom). */
+static layout_status list_overflows(layout_context *context, const pam_node *node,
+                                    const pam_node *const *node_children, size_t count, pam_layout inner,
+                                    size_t depth, bool *out) {
+    int64_t columns_value = layout_integer_or(node, PAM_PROP_LIST_NUM_COLUMNS, 1);
+    size_t columns = (size_t)(columns_value < 1 ? 1 : columns_value > 64 ? 64 : columns_value);
+    float column_gap = columns < 2 ? 0.0f : pam_maxf(number_or(node, PAM_PROP_GRID_COLUMN_GAP, 0.0f), 0.0f);
+    float row_gap = pam_maxf(number_or(node, PAM_PROP_GRID_ROW_GAP, 0.0f), 0.0f);
+    float cell_width = pam_maxf((inner.width - column_gap * (float)(columns - 1)) / (float)columns, 0.0f);
+    layout_optf row_height = layout_number(node, PAM_PROP_LIST_ROW_HEIGHT);
+    float estimate = row_height.some ? pam_maxf(row_height.value, 1.0f) : LAYOUT_DEFAULT_CONTROL_HEIGHT;
+    *out = false;
+    float total = 0.0f, tallest = 0.0f;
+    size_t in_row = 0, row_index = 0;
+    for (size_t i = 0; i < count; i++) {
+        const pam_node *child = node_children[i];
+        if (!layout_visible(child)) {
+            continue;
+        }
+        if (in_row == 0) {
+            if (row_index > 0) {
+                total += row_gap;
+            }
+            tallest = 0.0f;
+        }
+        layout_edges4 margins = layout_cell_margins(child);
+        layout_optf explicit_height = layout_number(child, PAM_PROP_HEIGHT);
+        float height;
+        size_t grandchildren;
+        if (explicit_height.some) {
+            height = explicit_height.value;
+        } else if (layout_children_of(context->m.children, child->id, &grandchildren) != NULL && grandchildren > 0) {
+            LAYOUT_TRY(layout_constrained_intrinsic_extent(&context->m, child, AXIS_VERTICAL,
+                                                           pam_maxf(cell_width - margins.left - margins.right, 0.0f),
+                                                           inner.height, depth + 1, &height));
+        } else {
+            height = estimate;
+        }
+        tallest = pam_maxf(tallest, height + margins.top + margins.bottom);
+        if (++in_row == columns || i + 1 == count) {
+            in_row = 0;
+            row_index++;
+            total += tallest;
+            if (total > inner.height + 0.5f) {
+                *out = true;
+                return 0;
+            }
+        }
+    }
+    if (in_row > 0) {
+        total += tallest;
+        if (total > inner.height + 0.5f) {
+            *out = true;
+        }
+    }
+    return 0;
+}
+
+/* layout_scroll_both_axes: a ScrollView with `overflow: auto`: each child at
+ * its used width (at least the viewport's) and its natural height. A classic
+ * bar takes its thickness on each axis that overflows (CSS 2.1 §11.1.1). */
+static layout_status scroll_used_width(layout_context *context, const pam_node *child, float width, size_t depth,
+                                       float *out) {
+    float used;
+    layout_optf explicit_width;
+    if (layout_table_role_of(child) == TABLE_ROLE_TABLE) {
+        LAYOUT_TRY(layout_table_used_width(&context->m, child, width, depth + 1, &used));
+    } else if ((explicit_width = layout_dimension(child, PAM_PROP_WIDTH, PAM_PROP_WIDTH_PERCENT, width)).some) {
+        used = explicit_width.value;
+    } else {
+        /* A block fills the viewport; what cannot shrink below its
+         * min-content width (a table's columns) overflows it. */
+        bool previous = layout_min_content_enter();
+        layout_status status = layout_intrinsic_extent(&context->m, child, AXIS_HORIZONTAL, 1.0f, INFINITY, depth + 1,
+                                                       &used);
+        layout_min_content_exit(previous);
+        LAYOUT_TRY(status);
+    }
+    *out = pam_maxf(used, width);
+    return 0;
+}
+
+static layout_status layout_scroll_both_axes(layout_context *context, const pam_node *node,
+                                             const pam_node *const *node_children, size_t count, pam_layout inner,
+                                             size_t depth, pam_u64_map *output) {
+    bool reserved = layout_integer_or(node, PAM_PROP_SCROLLBAR_GUTTER, 1) >= 2;
+    float thickness =
+        reserved ? layout_scrollbar_gutter_when(node, true).second : layout_classic_bar_thickness(node);
+    bool vertical_bar = reserved, horizontal_bar = false;
+    for (int pass = 0; pass < 3; pass++) {
+        float width = pam_maxf(inner.width - (vertical_bar ? thickness : 0.0f), 0.0f);
+        float height = pam_maxf(inner.height - (horizontal_bar ? thickness : 0.0f), 0.0f);
+        float extent_width = 0.0f, extent_height = 0.0f;
+        for (size_t i = 0; i < count; i++) {
+            const pam_node *child = node_children[i];
+            if (!layout_visible(child)) {
+                continue;
+            }
+            float child_width, natural;
+            LAYOUT_TRY(scroll_used_width(context, child, width, depth, &child_width));
+            LAYOUT_TRY(layout_natural_scroll_extent(&context->m, child, AXIS_VERTICAL, inner.height, child_width,
+                                                    depth + 1, &natural));
+            extent_width = pam_maxf(extent_width, child_width);
+            extent_height = pam_maxf(extent_height, natural);
+        }
+        bool overflow_x = extent_width > width + 0.5f;
+        bool overflow_y = extent_height > height + 0.5f;
+        bool next_vertical = reserved || (thickness > 0.0f && overflow_y);
+        bool next_horizontal = thickness > 0.0f && overflow_x;
+        if (next_vertical == vertical_bar && next_horizontal == horizontal_bar) {
+            break;
+        }
+        vertical_bar = next_vertical;
+        horizontal_bar = next_horizontal;
+    }
+    float width = pam_maxf(inner.width - (vertical_bar ? thickness : 0.0f), 0.0f);
+    float height = pam_maxf(inner.height - (horizontal_bar ? thickness : 0.0f), 0.0f);
+    for (size_t i = 0; i < count; i++) {
+        const pam_node *child = node_children[i];
+        if (!layout_visible(child)) {
+            continue;
+        }
+        float child_width, natural;
+        LAYOUT_TRY(scroll_used_width(context, child, width, depth, &child_width));
+        LAYOUT_TRY(layout_natural_scroll_extent(&context->m, child, AXIS_VERTICAL, height, child_width, depth + 1,
+                                                &natural));
+        LAYOUT_TRY(layout_node(context, child->id, make_layout(inner.x, inner.y, child_width, pam_maxf(natural, height)),
+                               false, depth + 1, output));
+    }
+    return 0;
+}
+#endif
+
 static layout_status layout_scroll(layout_context *context, const pam_node *node,
                                    const pam_node *const *node_children, size_t count, pam_layout inner, size_t depth,
                                    pam_u64_map *output) {
     layout_axis axis = layout_boolean(node, PAM_PROP_SCROLL_HORIZONTAL) ? AXIS_HORIZONTAL : AXIS_VERTICAL;
+#if PAM_ENGINE_DESKTOP
+    if (layout_boolean(node, PAM_PROP_SCROLL_BOTH_AXES)) {
+        return layout_scroll_both_axes(context, node, node_children, count, inner, depth, output);
+    }
+    bool overflowing = false;
+    if (layout_classic_auto_gutter(node)) {
+        LAYOUT_TRY(scroll_overflows(context, node_children, count, inner, axis, depth, &overflowing));
+    }
+    layout_pair gutter = layout_scrollbar_gutter_when(node, overflowing);
+    inner.x = inner.x + gutter.first;
+    inner.width = pam_maxf(inner.width - gutter.first - gutter.second, 0.0f);
+    /* A horizontal classic bar takes its height below the content. */
+    if (axis == AXIS_HORIZONTAL && overflowing) {
+        inner.height = pam_maxf(inner.height - layout_classic_bar_thickness(node), 0.0f);
+    }
+#endif
     bool fill_viewport = !layout_boolean_false(node, PAM_PROP_SCROLL_FILL_VIEWPORT);
     for (size_t i = 0; i < count; i++) {
         const pam_node *child = node_children[i];
@@ -1002,6 +1208,13 @@ static layout_status layout_host_children(layout_context *context, const pam_nod
             break;
         }
     }
+#if PAM_ENGINE_DESKTOP
+    /* The host draws the tab bar inside the TabHost: scenes take the area
+     * the bar leaves free. */
+    if (node->kind == PAM_KIND_TAB_HOST) {
+        inner = layout_tab_scene_area(node, inner);
+    }
+#endif
     for (size_t i = 0; i < count; i++) {
         const pam_node *child = node_children[i];
         if (!layout_visible(child)) {
@@ -1072,6 +1285,15 @@ static layout_status layout_virtual_list(layout_context *context, const pam_node
                                          pam_layout frame, const pam_node *const *node_children, size_t child_count,
                                          pam_layout inner, size_t depth, pam_u64_map *output) {
     const layout_measure *m = &context->m;
+#if PAM_ENGINE_DESKTOP
+    bool overflowing = false;
+    if (layout_classic_auto_gutter(node)) {
+        LAYOUT_TRY(list_overflows(context, node, node_children, child_count, inner, depth, &overflowing));
+    }
+    layout_pair gutter = layout_scrollbar_gutter_when(node, overflowing);
+    inner.x = inner.x + gutter.first;
+    inner.width = pam_maxf(inner.width - gutter.first - gutter.second, 0.0f);
+#endif
     bool horizontal = layout_boolean(node, PAM_PROP_LIST_HORIZONTAL);
     size_t columns = horizontal ? 1 : (size_t)clamp_i64(layout_integer_or(node, PAM_PROP_LIST_NUM_COLUMNS, 1), 1, 64);
     layout_optf authored_row = layout_number(node, PAM_PROP_LIST_ROW_HEIGHT);
@@ -1079,7 +1301,18 @@ static layout_status layout_virtual_list(layout_context *context, const pam_node
         authored_row.value = pam_maxf(authored_row.value, 1.0f);
     }
     float row_height = layout_unwrap_or(authored_row, LAYOUT_DEFAULT_CONTROL_HEIGHT);
+#if PAM_ENGINE_DESKTOP
+    /* CSS column-gap/row-gap separate the cells of a vertical list, like a
+     * CSS grid of cards. Without them cells touch, as in a FlatList. */
+    float column_gap =
+        horizontal || columns < 2 ? 0.0f : pam_maxf(number_or(node, PAM_PROP_GRID_COLUMN_GAP, 0.0f), 0.0f);
+    float row_gap = horizontal ? 0.0f : pam_maxf(number_or(node, PAM_PROP_GRID_ROW_GAP, 0.0f), 0.0f);
+    float cell_width =
+        horizontal ? row_height
+                   : pam_maxf((inner.width - column_gap * (float)(columns - 1)) / (float)columns, 0.0f);
+#else
     float cell_width = horizontal ? row_height : inner.width / (float)columns;
+#endif
     layout_mark mark = layout_mark_get(m);
     layout_status status = 0;
     const pam_node **visible_children = layout_alloc(m, child_count, sizeof(*visible_children));
@@ -1176,6 +1409,11 @@ static layout_status layout_virtual_list(layout_context *context, const pam_node
     for (size_t r = 0; r < rows; r++) {
         const pam_node *const *row = visible_children + row_starts[r];
         size_t length = row_starts[r + 1] - row_starts[r];
+#if PAM_ENGINE_DESKTOP
+        if (r > 0) {
+            cursor += row_gap;
+        }
+#endif
         section_ref section;
         bool has_section = section_key(row[0], PAM_PROP_LIST_SECTION, &section);
         float start = section_flow_start(&sections, has_section ? &section : NULL, cursor, active);
@@ -1246,7 +1484,11 @@ static layout_status layout_virtual_list(layout_context *context, const pam_node
             const pam_node *child = row[column];
             layout_edges4 margins = layout_cell_margins(child);
             pam_layout item_frame =
+#if PAM_ENGINE_DESKTOP
+                make_layout(inner.x + (float)column * (row_cell_width + column_gap) + margins.left, start + margins.top,
+#else
                 make_layout(inner.x + (float)column * row_cell_width + margins.left, start + margins.top,
+#endif
                             pam_maxf(row_cell_width - margins.left - margins.right, 0.0f),
                             pam_maxf(item_height - margins.top - margins.bottom, 0.0f));
             if ((status = layout_node(context, child->id, item_frame, false, depth + 1, output)) != 0) {
@@ -1328,6 +1570,15 @@ static layout_status layout_flex(layout_context *context, const pam_node *node, 
         flow_count = 0;
         ordered_count = 0;
     }
+#if PAM_ENGINE_DESKTOP
+    if (layout_inline_establishes(m, node, flow_children, flow_count)) {
+        if ((status = layout_inline_layout(context, node, inner, depth, output)) != 0) {
+            goto done;
+        }
+        flow_count = 0;
+        ordered_count = 0;
+    }
+#endif
     if ((status = layout_resolved_child_main_sizes(m, node, flow_children, flow_count, axis, available_main,
                                                    available_cross, main_gap, depth + 1, resolved_main)) != 0) {
         goto done;
@@ -1536,6 +1787,11 @@ static layout_status layout_node(layout_context *context, uint64_t id, pam_layou
         return PAM_LAYOUT_DEPTH_EXCEEDED;
     }
     const pam_node *node = pam_tree_get(context->tree, id);
+#if PAM_ENGINE_DESKTOP
+    if (node == NULL) {
+        node = layout_anonymous_node(context->m.children, id);
+    }
+#endif
     if (node == NULL) {
         context->m.shared->missing_node = id;
         return PAM_LAYOUT_MISSING_NODE;
@@ -1915,10 +2171,43 @@ static bool finish(layout_status status, layout_shared *shared, pam_layout_error
     return status == 0;
 }
 
+#if PAM_ENGINE_DESKTOP
+layout_status layout_place(struct layout_context *context, uint64_t id, pam_layout frame, size_t depth,
+                           pam_u64_map *output) {
+    return layout_node(context, id, frame, false, depth, output);
+}
+
+const layout_measure *layout_context_measure(struct layout_context *context) {
+    return &context->m;
+}
+
+/* result.retain(|id, _| *id < inline::ANONYMOUS_BASE) */
+static layout_status drop_anonymous(const pam_children *children, pam_u64_map *output) {
+    if (children->overlay == NULL) {
+        return 0;
+    }
+    size_t count = 0;
+    uint64_t *keys = pam_u64_map_sorted_keys(output, &count);
+    if (keys == NULL && count > 0) {
+        return PAM_LAYOUT_OUT_OF_MEMORY;
+    }
+    for (size_t i = count; i > 0 && keys[i - 1] >= LAYOUT_ANONYMOUS_BASE; i--) {
+        pam_u64_map_remove(output, keys[i - 1]);
+    }
+    free(keys);
+    return 0;
+}
+#endif
+
 static layout_status run_passes(layout_context *context, float width, float height, pam_u64_map *output) {
     LAYOUT_TRY(layout_node(context, context->tree->root, make_layout(0.0f, 0.0f, width, height), true, 0, output));
     LAYOUT_TRY(layout_modal_surfaces(context, output));
+#if PAM_ENGINE_DESKTOP
+    LAYOUT_TRY(settle_auto_safe_area(context, output));
+    return drop_anonymous(context->m.children, output);
+#else
     return settle_auto_safe_area(context, output);
+#endif
 }
 
 static void context_init(layout_context *context, const pam_tree *tree, const pam_children *children,
@@ -1949,9 +2238,22 @@ bool pam_layout_calculate(const pam_tree *tree, float viewport_width, float view
         shared.out_of_memory = true;
         return finish(PAM_LAYOUT_OUT_OF_MEMORY, &shared, error);
     }
+#if PAM_ENGINE_DESKTOP
+    bool anonymous_failed;
+    struct pam_children_overlay *overlay = layout_anonymous_build(tree, &children, &anonymous_failed);
+    if (anonymous_failed) {
+        pam_children_free(&children);
+        shared.out_of_memory = true;
+        return finish(PAM_LAYOUT_OUT_OF_MEMORY, &shared, error);
+    }
+    children.overlay = overlay;
+#endif
     layout_context context;
     context_init(&context, tree, &children, text_scale, text_metrics, &shared, viewport_width, viewport_height);
     layout_status status = run_passes(&context, viewport_width, viewport_height, out);
+#if PAM_ENGINE_DESKTOP
+    layout_anonymous_free(overlay);
+#endif
     pam_children_free(&children);
     return finish(status, &shared, error);
 }
@@ -1974,6 +2276,16 @@ bool pam_layout_calculate_incremental(const pam_tree *tree, float viewport_width
         shared.out_of_memory = true;
         return finish(PAM_LAYOUT_OUT_OF_MEMORY, &shared, error);
     }
+#if PAM_ENGINE_DESKTOP
+    bool anonymous_failed;
+    struct pam_children_overlay *overlay = layout_anonymous_build(tree, &children, &anonymous_failed);
+    if (anonymous_failed) {
+        pam_children_free(&children);
+        shared.out_of_memory = true;
+        return finish(PAM_LAYOUT_OUT_OF_MEMORY, &shared, error);
+    }
+    children.overlay = overlay;
+#endif
     layout_status status = 0;
     pam_u64_map dirty_path;
     pam_u64_map_init(&dirty_path);
@@ -2056,6 +2368,9 @@ bool pam_layout_calculate_incremental(const pam_tree *tree, float viewport_width
 done:
     free(pending);
     pam_u64_map_free(&dirty_path);
+#if PAM_ENGINE_DESKTOP
+    layout_anonymous_free(overlay);
+#endif
     pam_children_free(&children);
     return finish(status, &shared, error);
 }

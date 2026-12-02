@@ -240,6 +240,85 @@ bool layout_content_sized_list(const pam_node *node, layout_axis axis) {
     return axis == AXIS_VERTICAL && node->kind == PAM_KIND_VIRTUAL_LIST && !layout_boolean(node, PAM_PROP_LIST_HORIZONTAL);
 }
 
+/* ---- text fields -------------------------------------------------------------- */
+
+/* kFontFamiliesWithInvalidCharWidth: a text field in them is sized by the
+ * width of a `0`. */
+static const char *const families_with_invalid_char_width[34] = {
+    "American Typewriter", "Arial Hebrew", "Chalkboard", "Cochin", "Corsiva Hebrew", "Courier",
+    "Euphemia UCAS", "Geneva", "Gill Sans", "Hei", "Helvetica", "Hoefler Text", "InaiMathi", "Kai",
+    "Lucida Grande", "Marker Felt", "Monaco", "Mshtakan", "New Peninim MT", "Osaka", "Raanana", "STHeiti",
+    "Symbol", "Times", "Apple Braille", "Apple LiGothic", "Apple LiSung", "Apple Symbols", "AppleGothic",
+    "AppleMyungjo", "#GungSeo", "#HeadLineA", "#PCMyungjo", "#PilGi"};
+
+/* entry.trim().trim_matches(['"', '\'']).trim() */
+static void trim_family_entry(const uint8_t *text, size_t *start, size_t *end) {
+    trim_range(text, start, end);
+    while (*start < *end && (text[*start] == '"' || text[*start] == '\'')) {
+        (*start)++;
+    }
+    while (*end > *start && (text[*end - 1] == '"' || text[*end - 1] == '\'')) {
+        (*end)--;
+    }
+    trim_range(text, start, end);
+}
+
+/* text_field_width: Blink's TextFieldIntrinsicInlineSize from the host's
+ * text-control metrics; false without them. */
+bool layout_text_field_width(const pam_node *node, float device_text_scale, float *out) {
+    float text_scale = layout_node_text_scale(node, device_text_scale);
+    float metrics[3];
+    if (!pam_text_control_metrics(node, text_scale, metrics)) {
+        return false;
+    }
+    float average = metrics[0], maximum = metrics[1], zero = metrics[2];
+    int64_t size;
+    float factor = layout_integer(node, PAM_PROP_INPUT_SIZE, &size) && size > 0 ? (float)size : 20.0f;
+    /* Blink checks the first family of the authored list, as written. */
+    const uint8_t *family = (const uint8_t *)"";
+    size_t family_length = 0;
+    const pam_value *list = pam_node_get(node, PAM_PROP_FONT_FAMILY);
+    if (list != NULL && list->tag == PAM_VALUE_STRING) {
+        size_t start = 0, length = list->length;
+        while (start <= length) {
+            size_t end = start;
+            while (end < length && list->u.bytes[end] != ',') {
+                end++;
+            }
+            size_t entry_start = start, entry_end = end;
+            trim_family_entry(list->u.bytes, &entry_start, &entry_end);
+            if (entry_end > entry_start) {
+                family = list->u.bytes + entry_start;
+                family_length = entry_end - entry_start;
+                break;
+            }
+            start = end + 1;
+        }
+    }
+    float letter_spacing = layout_unwrap_or(layout_number(node, PAM_PROP_LETTER_SPACING), 0.0f) * text_scale;
+    float zero_glyph = zero - letter_spacing;
+    bool listed = false;
+    for (size_t i = 0; i < 34 && !listed; i++) {
+        size_t n = strlen(families_with_invalid_char_width[i]);
+        listed = n == family_length && memcmp(family, families_with_invalid_char_width[i], n) == 0;
+    }
+    bool trusted = !(family_length > 0 && family[0] == '.') && !listed &&
+                   !(zero_glyph > 0.0f && average > zero_glyph * 1.7f);
+    float width;
+    if (trusted) {
+        /* GetAvgCharWidth: rounded only when that makes it wider. */
+        float character = pam_maxf(average, roundf(average));
+        width = character * factor;
+        if (maximum > character) {
+            width += maximum - character;
+        }
+    } else {
+        width = zero * factor;
+    }
+    *out = ceilf(width);
+    return true;
+}
+
 /* ---- min-content measurement ------------------------------------------------ */
 
 static _Thread_local bool min_content_flag;
