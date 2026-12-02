@@ -10009,7 +10009,7 @@ fn engine_ready_at(native_home: &Path, abi: AndroidAbi) -> bool {
 /// Marker next to a prebuilt engine: the SDK version and the wire protocol
 /// the archive was compiled from.
 const ENGINE_MARKER: &str = "target/pam-native-engine-version";
-const PROTOCOL_SOURCE: &str = "crates/pam-native-protocol/src/lib.rs";
+const PROTOCOL_SOURCE: &str = "engine/include/pam_native_keys.h";
 
 /// Fingerprint of a protocol definition (its source bytes). Two engines with
 /// the same SDK version but different property or event tables differ here.
@@ -10031,11 +10031,10 @@ fn engine_marker(version: &str, protocol: &str) -> String {
 /// Every source the engine archive is compiled from. The protocol fingerprint
 /// alone lets an engine fix without a protocol change slip through (a stale
 /// layout or text engine reused under the same marker).
-const ENGINE_SOURCES: [&str; 4] = [
-    "crates/pam-native-engine/Cargo.toml",
-    "crates/pam-native-engine/src",
-    "crates/pam-native-protocol/Cargo.toml",
-    "crates/pam-native-protocol/src",
+const ENGINE_SOURCES: [&str; 3] = [
+    "engine/include",
+    "engine/src",
+    "native/pam_native_engine.h",
 ];
 
 /// Fingerprint of the engine sources at `native_home`, the same value as
@@ -10043,7 +10042,7 @@ const ENGINE_SOURCES: [&str; 4] = [
 /// sha256sum | cut -c1-16` run from that directory. `None` when the engine
 /// sources are not shipped (prebuilt-only packages).
 fn engine_source_fingerprint(native_home: &Path) -> Option<String> {
-    if !native_home.join("crates/pam-native-engine/src").is_dir() {
+    if !native_home.join("engine/src").is_dir() {
         return None;
     }
     let mut files = Vec::new();
@@ -12719,14 +12718,11 @@ mod tests {
         let protocol = root.join(PROTOCOL_SOURCE);
         fs::create_dir_all(protocol.parent().expect("protocol parent")).expect("protocol dir");
         fs::write(&protocol, b"ListWindowed = 542,").expect("protocol");
-        let layout = root.join("crates/pam-native-engine/src/layout.rs");
+        let layout = root.join("engine/src/layout.c");
         fs::create_dir_all(layout.parent().expect("engine src")).expect("engine dir");
-        fs::write(&layout, b"fn cross_margin() -> f32 { 0.0 }").expect("engine source");
-        fs::write(
-            root.join("crates/pam-native-engine/Cargo.toml"),
-            b"[package]",
-        )
-        .expect("manifest");
+        fs::write(&layout, b"static float cross_margin(void) { return 0.0f; }").expect("engine source");
+        fs::create_dir_all(root.join("native")).expect("native dir");
+        fs::write(root.join("native/pam_native_engine.h"), b"/* abi */").expect("header");
         let version = env!("CARGO_PKG_VERSION");
         let fp = protocol_fingerprint(&root).expect("fp");
 
@@ -12744,7 +12740,7 @@ mod tests {
         assert!(ios_engine_matches(&ios_root, &root).is_ok());
 
         // Engine-only fix: same protocol, different layout source.
-        fs::write(&layout, b"fn cross_margin() -> f32 { -16.0 }").expect("engine fix");
+        fs::write(&layout, b"static float cross_margin(void) { return -16.0f; }").expect("engine fix");
         let error = ios_engine_matches(&ios_root, &root).expect_err("stale engine");
         assert!(
             error.contains(&engine_source_fingerprint(&root).expect("engine fp")),
@@ -12773,9 +12769,9 @@ mod tests {
                 .as_nanos()
         ));
         let files = [
-            ("crates/pam-native-engine/Cargo.toml", "a"),
-            ("crates/pam-native-engine/src/lib.rs", "b"),
-            ("crates/pam-native-protocol/src/lib.rs", "c"),
+            ("engine/include/pam_native_keys.h", "a"),
+            ("engine/src/engine.c", "b"),
+            ("native/pam_native_engine.h", "c"),
         ];
         for (path, text) in files {
             let file = root.join(path);

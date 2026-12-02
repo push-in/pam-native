@@ -11,7 +11,7 @@ if [[ ! ${runtime_tag} =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     exit 1
 fi
 
-for command in cargo curl python3 rustup sha256sum tar; do
+for command in curl python3 sha256sum tar; do
     if ! command -v "${command}" >/dev/null 2>&1; then
         echo "Missing required command: ${command}" >&2
         exit 1
@@ -100,28 +100,11 @@ for abi in arm64-v8a armeabi-v7a x86 x86_64; do
     cp -a "${runtime_root}/${abi}" "${repository_root}/runtime/android/${abi}"
 done
 
-# The engine builds for every ABI, whatever the runtime: release archives
-# carry all four.
-rust_targets=(aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android)
-rustup target add "${rust_targets[@]}"
-
-ndk_bin="${ndk_root}/toolchains/llvm/prebuilt/${ndk_host}/bin"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${ndk_bin}/aarch64-linux-android24-clang"
-export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="${ndk_bin}/armv7a-linux-androideabi24-clang"
-export CARGO_TARGET_I686_LINUX_ANDROID_LINKER="${ndk_bin}/i686-linux-android24-clang"
-export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="${ndk_bin}/x86_64-linux-android24-clang"
-
-for rust_target in "${rust_targets[@]}"; do
-    cargo build \
-        --locked \
-        --manifest-path "${repository_root}/Cargo.toml" \
-        --package pam-native-engine \
-        --release \
-        --target "${rust_target}"
-    test -f "${repository_root}/target/${rust_target}/release/libpam_native_engine.a"
-done
+# The engine is C (engine/src) and CMake compiles it with the app for every
+# ABI: nothing to prebuild here.
+test -d "${repository_root}/engine/src"
 
 test -f "${repository_root}/runtime/android/arm64-v8a/lib/libphp.a"
 test -f "${repository_root}/runtime/android/x86_64/lib/libphp.a"
 
-echo "Android runtime ${runtime_tag}/${runtime_id} and native engine are ready."
+echo "Android runtime ${runtime_tag}/${runtime_id} is ready."

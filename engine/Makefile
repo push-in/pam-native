@@ -8,7 +8,7 @@ AR ?= ar
 OPT ?= -O2
 SANITIZE ?=
 # -ffp-contract=off: no FMA contraction, every f32 operation rounds like Rust.
-CFLAGS_BASE = -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wno-unused-parameter \
+CFLAGS_BASE = -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wdouble-promotion -Wno-unused-parameter \
 	-ffp-contract=off -fno-fast-math -fPIC -Iinclude -I../native
 CFLAGS_ALL = $(CFLAGS_BASE) $(OPT) $(SANITIZE) $(CFLAGS)
 LDFLAGS_ALL = $(SANITIZE) $(LDFLAGS) -lm -lpthread
