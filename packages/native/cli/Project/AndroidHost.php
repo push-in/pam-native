@@ -57,7 +57,7 @@ final class AndroidHost
     }
 
     /** Removes what the template no longer has (directory order, like `fs::read_dir`). */
-    private static function pruneTree(string $source, string $destination, array $ignored): void
+    public static function pruneTree(string $source, string $destination, array $ignored): void
     {
         $names = Fs::readDir($destination, $error);
         if ($names === null) {

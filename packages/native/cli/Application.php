@@ -6,10 +6,12 @@ namespace Pam\Native\Cli;
 
 use Pam\Native\Cli\Commands\Android;
 use Pam\Native\Cli\Commands\AndroidBuild;
+use Pam\Native\Cli\Commands\Apple;
 use Pam\Native\Cli\Commands\Audit;
 use Pam\Native\Cli\Commands\Generators;
 use Pam\Native\Cli\Commands\Inspect;
 use Pam\Native\Cli\Commands\SafeAreaLint;
+use Pam\Native\Cli\Project\WebTv;
 use Pam\Native\Cli\Support\Rust;
 
 /**
@@ -28,6 +30,9 @@ final class Application
         'prepare', 'codegen', 'runtime:use', 'runtime:install', 'runtime:update',
         'build', 'package', 'run', 'logs', 'devices', 'screenshot', 'devtools', 'diagnostics',
         'android:diagnostics', 'benchmark', 'profile', 'update:bundle',
+        'ios:prepare', 'tvos:prepare', 'ios:build', 'tvos:build', 'ios:run', 'tvos:run', 'ios:package',
+        'ios:devices', 'ios:logs', 'ios:screenshot', 'ios:devtools', 'ios:diagnostics',
+        'tizen:build', 'webos:build', 'web:build', 'tizen:package', 'webos:package', 'tizen:run', 'webos:run',
     ];
 
     /** Whether the PHP CLI runs these arguments (`pam-native` argv without the program). */
@@ -110,6 +115,19 @@ final class Application
             'devices' => AndroidBuild::devices(self::projectOnly($arguments)),
             'screenshot' => AndroidBuild::screenshot(AndroidBuild::parseScreenshot($arguments, 'android.png')),
             'update:bundle' => AndroidBuild::updateBundle(AndroidBuild::parseUpdateBundle($arguments)),
+            'ios:prepare' => Apple::prepare(self::projectOnly($arguments), 'ios'),
+            'tvos:prepare' => Apple::prepare(self::projectOnly($arguments), 'tvos'),
+            'ios:build' => Apple::build(self::projectOnly($arguments), 'ios'),
+            'tvos:build' => Apple::build(self::projectOnly($arguments), 'tvos'),
+            'ios:run' => Apple::run(self::projectOnly($arguments), 'ios'),
+            'tvos:run' => Apple::run(self::projectOnly($arguments), 'tvos'),
+            'ios:package' => Apple::package(self::projectOnly($arguments)),
+            'ios:devices' => Apple::devices(self::projectOnly($arguments)),
+            'ios:logs' => Apple::logs(self::projectOnly($arguments)),
+            'ios:screenshot' => Apple::screenshot(AndroidBuild::parseScreenshot($arguments, 'ios.png')),
+            'ios:devtools' => Apple::devtools(self::projectOnly($arguments)),
+            'ios:diagnostics' => Apple::diagnostics(self::projectOnly($arguments)),
+            'tizen:build', 'webos:build', 'web:build', 'tizen:package', 'webos:package', 'tizen:run', 'webos:run' => WebTv::run($command, $arguments),
             default => throw new Failure('unknown mobile command ' . Rust::debug($command) . '; run `pam mobile --help`'),
         };
     }

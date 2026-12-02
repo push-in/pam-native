@@ -257,7 +257,7 @@ final class AndroidBuild
     }
 
     /** `android_artifact_stem`: lowercase ASCII letters and digits, `-` elsewhere, trimmed. */
-    private static function artifactStem(Project $project): string
+    public static function artifactStem(Project $project): string
     {
         $stem = '';
         foreach (preg_split('//u', strtolower($project->manifest['name']), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $character) {
@@ -268,7 +268,7 @@ final class AndroidBuild
     }
 
     /** `write_artifact_checksum`: `<file>.<ext>.sha256` with `<sha256>  <name>`. */
-    private static function writeChecksum(string $path): void
+    public static function writeChecksum(string $path): void
     {
         $bytes = Fs::read($path, $error);
         if ($bytes === null) {
@@ -937,7 +937,7 @@ final class AndroidBuild
             return self::androidDiagnostics(['project' => $root, 'device' => $options['device']]);
         }
 
-        return Apple::iosDiagnostics($root);
+        return Apple::diagnostics($root);
     }
 
     public static function androidDiagnostics(array $options): int

@@ -282,7 +282,7 @@ final class RuntimeInstall
     }
 
     /** `download_release_asset`: curl from PATH, bounded. */
-    private static function download(string $url, string $destination, int $maximumBytes): void
+    public static function download(string $url, string $destination, int $maximumBytes): void
     {
         if (str_starts_with($url, 'https://')) {
             $arguments = ['--proto', '=https', '--tlsv1.2', '--fail', '--silent', '--show-error', '--location'];
@@ -301,7 +301,7 @@ final class RuntimeInstall
     }
 
     /** `verify_release_checksum`: `<sha256>  <asset>` and a matching archive. */
-    private static function verifyChecksum(string $archive, string $checksum, string $asset): void
+    public static function verifyChecksum(string $archive, string $checksum, string $asset): void
     {
         clearstatcache();
         if (!file_exists($checksum) && !is_link($checksum)) {
