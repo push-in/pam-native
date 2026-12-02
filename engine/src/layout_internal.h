@@ -221,11 +221,21 @@ typedef enum layout_cross_alignment {
     ALIGN_BASELINE
 } layout_cross_alignment;
 
-/* Shared, mutable per-calculation state (allocation failure, missing node). */
+/* Per-calculation scratch: a stack allocator (every function releases what
+ * it allocated before returning), the allocation-failure flag and the id of
+ * a missing node. */
+typedef struct layout_block layout_block;
 typedef struct layout_shared {
     bool out_of_memory;
     uint64_t missing_node;
+    layout_block *head;
+    layout_block *current;
 } layout_shared;
+
+typedef struct layout_mark {
+    layout_block *block;
+    size_t used;
+} layout_mark;
 
 /* The measurement inputs every intrinsic helper receives in Rust
  * (`children`, `text_scale`, `text_metrics`). */
@@ -236,16 +246,27 @@ typedef struct layout_measure {
     layout_shared *shared;
 } layout_measure;
 
-/* malloc(count * size) (at least one byte); on failure records the
- * allocation failure and returns NULL. */
+/* Scratch memory valid until the matching layout_release; NULL (and the
+ * failure flag set) when out of memory. */
 void *layout_alloc(const layout_measure *m, size_t count, size_t size);
+layout_mark layout_mark_get(const layout_measure *m);
+void layout_release(const layout_measure *m, layout_mark mark);
+void layout_shared_free(layout_shared *shared);
 
-/* Stable sort of nodes by (key, secondary) ascending. */
+#define LAYOUT_TRY(expression)               \
+    do {                                     \
+        layout_status try_status_ = (expression); \
+        if (try_status_ != 0) {              \
+            return try_status_;              \
+        }                                    \
+    } while (0)
+
+/* Stable sort of nodes by (key, secondary) ascending (`secondary` may be
+ * NULL). */
 bool layout_stable_sort_nodes(const layout_measure *m, const pam_node **nodes, size_t count, const int64_t *keys,
                               const uint32_t *secondary);
 
 typedef struct layout_flex_item {
-    uint64_t id;
     float base;
     float hypothetical;
     float minimum;
@@ -267,8 +288,6 @@ typedef struct layout_edges4 {
     float bottom;
 } layout_edges4;
 
-typedef enum layout_flex_basis_kind { FLEX_BASIS_NONE = 0, FLEX_BASIS_POINTS, FLEX_BASIS_CONTENT } layout_flex_basis_kind;
-
 typedef enum layout_grid_value { GRID_SPAN = 0, GRID_OFFSET, GRID_ORDER } layout_grid_value;
 
 typedef struct layout_grid_plan {
@@ -279,10 +298,17 @@ typedef struct layout_grid_plan {
     size_t level;
 } layout_grid_plan;
 
+/* Filters `visible && kind != Modal && !out_of_flow` (or `out_of_flow` when
+ * `absolute`) children of `id` into scratch memory. */
+const pam_node **layout_flow_children(const layout_measure *m, uint64_t id, bool absolute, size_t *count);
+
 layout_optf layout_dimension(const pam_node *node, uint16_t points, uint16_t percent, float available);
 layout_status layout_constrained(float value, layout_optf minimum, layout_optf maximum, float *out);
 layout_status layout_finite_non_negative(float value, float *out);
 layout_status layout_finite(float value, float *out);
+/* The seven padding reads of layout_node/intrinsic_extent: left, top, right,
+ * bottom (before the border). */
+layout_status layout_paddings(const pam_node *node, layout_edges4 *out);
 layout_edges4 layout_border_edges(const pam_node *node);
 layout_pair layout_margin_main(const pam_node *node, layout_axis axis);
 layout_pair layout_margin_cross(const pam_node *node, layout_axis axis);
@@ -309,6 +335,9 @@ layout_status layout_resolved_grid_plan(const pam_node *node, float width, float
                                         layout_grid_plan *out);
 int64_t layout_responsive_grid_value(const pam_node *node, float width, layout_grid_value value, int64_t fallback,
                                      bool has_level, size_t level);
+/* Sorts grid flow children by (order, index), stable. */
+bool layout_sort_grid_children(const layout_measure *m, const pam_node **children, size_t count, float width,
+                               const layout_grid_plan *plan);
 
 layout_status layout_natural_scroll_extent(const layout_measure *m, const pam_node *node, layout_axis axis,
                                            float available_main, float available_cross, size_t depth, float *out);
