@@ -18,6 +18,7 @@ const PARITY_ABIS = [
 const PARITY_TOOLS = ['adb', 'java', 'cargo', 'rustc', 'rustup', 'xcodebuild', 'xcrun', 'gradle', 'security', 'sdkmanager', 'pam', 'php', 'cc', 'git', 'curl', 'tar'];
 
 require_once __DIR__ . '/parity_android_cases.php';
+require_once __DIR__ . '/parity_build_cases.php';
 
 /** @return list<array{name: string, stage: string, setup: Closure, commands: list<array>}> */
 function pam_native_parity_cases(string $repository): array
@@ -188,6 +189,9 @@ function pam_native_parity_cases(string $repository): array
 
     // 4.3: Android prepare, codegen and runtime commands.
     parity_android_cases($add, $layout, $repository);
+
+    // 4.4: Android builds and device commands (Gradle and adb stubbed).
+    parity_build_cases($add, $layout, $repository);
 
     return $cases;
 }

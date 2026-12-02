@@ -110,9 +110,11 @@ function run_case(array $case, ?string $cli, string $work, string $package, stri
             $env['PAM_NATIVE_CLI'] = $cli;
         }
         $env = array_filter($env, static fn ($value): bool => $value !== null);
+        assert_stubbed_tools($env, $work);
+        $arguments = array_map(static fn (string $argument): string => str_replace('{work}', $work, $argument), $command['args']);
         $pipes = [];
         $process = proc_open(
-            [PHP_BINARY, '-n', $package . '/bin/pam-native', ...$command['args']],
+            [PHP_BINARY, '-n', $package . '/bin/pam-native', ...$arguments],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', $work . '/.stdout', 'w'], 2 => ['file', $work . '/.stderr', 'w']],
             $pipes,
             $work . '/' . ($command['cwd'] ?? 'app'),
@@ -130,6 +132,43 @@ function run_case(array $case, ?string $cli, string $work, string $package, stri
     }
 
     return ['outputs' => $outputs, 'tree' => snapshot($work)];
+}
+
+/**
+ * Device and build tools must never be reachable for real: PATH may only
+ * hold the case's stub directory, and every adb, emulator, gradle or
+ * sdkmanager found on it or in the fake SDK must be a recording stub.
+ */
+function assert_stubbed_tools(array $env, string $work): void
+{
+    $directories = explode(':', (string) ($env['PATH'] ?? ''));
+    foreach ($directories as $directory) {
+        if ($directory === '' || !str_starts_with($directory . '/', $work . '/')) {
+            fwrite(STDERR, "parity: PATH entry {$directory} is outside the case directory; refusing to run\n");
+            exit(3);
+        }
+    }
+    $sdk = (string) ($env['ANDROID_HOME'] ?? $env['ANDROID_SDK_ROOT'] ?? '');
+    $candidates = [];
+    foreach ($directories as $directory) {
+        foreach (['adb', 'emulator', 'gradle', 'sdkmanager', 'avdmanager'] as $tool) {
+            $candidates[] = $directory . '/' . $tool;
+        }
+    }
+    if ($sdk !== '') {
+        array_push($candidates, $sdk . '/platform-tools/adb', $sdk . '/emulator/emulator');
+    }
+    foreach ($candidates as $candidate) {
+        if (!is_file($candidate)) {
+            continue;
+        }
+        $real = (string) realpath($candidate);
+        $contents = (string) file_get_contents($candidate, false, null, 0, 4096);
+        if (!str_starts_with($real, $work . '/') || !str_starts_with($contents, '#!/bin/sh')) {
+            fwrite(STDERR, "parity: {$candidate} is not a stub; refusing to run\n");
+            exit(3);
+        }
+    }
 }
 
 /** @return array<string, string|null> */
@@ -164,7 +203,9 @@ function base_environment(string $work, string $repository): array
  */
 function normalize_transient(string $text): string
 {
-    $text = (string) preg_replace('/\b(pam-android-runtime|pam-native-renderer)-\d+-\d+/', '$1-PID-NANOS', $text);
+    $text = (string) preg_replace('/\b(pam-android-runtime|pam-native-renderer|pam-native-update)-\d+-\d+/', '$1-PID-NANOS', $text);
+    // Diagnostics request ids hash the process id and the clock.
+    $text = (string) preg_replace('/\b(pam-diagnostics-|requestId )[0-9a-f]{32}\b/', '$1REQUEST', $text);
 
     return (string) preg_replace('/\.(pam-tmp|a\.tmp)-\d+\b/', '.$1-PID', $text);
 }
@@ -215,17 +256,18 @@ function snapshot(string $root): array
     );
     foreach ($iterator as $path => $info) {
         $relative = substr((string) $path, strlen($root) + 1);
+        $key = normalize_transient($relative);
         $mode = sprintf('%o', (is_link((string) $path) ? 0 : fileperms((string) $path)) & 07777);
         if (is_link((string) $path)) {
-            $entries[$relative] = 'link ' . readlink((string) $path);
+            $entries[$key] = 'link ' . readlink((string) $path);
         } elseif (is_dir((string) $path)) {
-            $entries[$relative] = 'dir ' . $mode;
+            $entries[$key] = 'dir ' . $mode;
         } elseif ($relative === 'stub.log') {
-            $entries[$relative] = 'file ' . $mode . ' ' . hash('sha256', normalize_transient((string) file_get_contents((string) $path)));
+            $entries[$key] = 'file ' . $mode . ' ' . hash('sha256', normalize_transient((string) file_get_contents((string) $path)));
         } elseif (str_ends_with($relative, '.pnb')) {
-            $entries[$relative] = 'pack ' . $mode . ' ' . describe_pack((string) $path);
+            $entries[$key] = 'pack ' . $mode . ' ' . describe_pack((string) $path);
         } else {
-            $entries[$relative] = 'file ' . $mode . ' ' . hash_file('sha256', (string) $path);
+            $entries[$key] = 'file ' . $mode . ' ' . hash_file('sha256', (string) $path);
         }
     }
     ksort($entries, SORT_STRING);
