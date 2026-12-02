@@ -11,6 +11,7 @@ use Pam\Native\Cli\Application;
 use Pam\Native\Cli\Commands\Audit;
 use Pam\Native\Cli\Commands\Generators;
 use Pam\Native\Cli\Commands\Inspect;
+use Pam\Native\Cli\Commands\SafeAreaLint;
 use Pam\Native\Cli\Failure;
 use Pam\Native\Cli\Json\Deserializer;
 use Pam\Native\Cli\Json\JsonError;
@@ -406,6 +407,48 @@ $assert(ValueDeserializer::deserialize(Schema::shareConfig(), $decode('{"multipl
 // Dispatcher: the PHP CLI handles only ported commands.
 $assert(Application::handles([]) && Application::handles(['mobile', 'help']) && Application::handles(['doctor', '.']) && !Application::handles(['doctor', '--fix']), 'doctor --fix stays native');
 $assert(!Application::handles(['build']) && !Application::handles(['nope']) && Application::handles(['make:feature', 'X']), 'unported commands use the binary');
+
+// safe-area-lint (crates/pam-native-cli/src/safe_area_lint.rs tests).
+$options = SafeAreaLint::parse(['frame.bin', '--viewport', '412x915', '--insets', '0,32,0,48', '--explicit-only']);
+$assert($options['frames'] === ['frame.bin'] && $options['width'] === 412.0 && $options['height'] === 915.0
+    && $options['insets'] === [[0.0, 32.0, 0.0, 48.0]] && $options['explicit_only'] && !$options['json'] && $options['policy'] === 2, 'lint options');
+$assert(SafeAreaLint::parse(['frame.bin'])['insets'] === [[0.0, 24.0, 0.0, 48.0], [0.0, 24.0, 0.0, 24.0]], 'default lint insets');
+foreach ([[], ['--viewport', '412'], ['f', '--insets', '0,1,2'], ['f', '--insets', '0,x,1,2'], ['f', '--policy', 'modal'], ['f', '--nope']] as $arguments) {
+    try {
+        SafeAreaLint::parse($arguments);
+        $assert(false, 'lint rejects ' . implode(' ', $arguments));
+    } catch (Failure) {
+        $assert(true, 'lint rejects');
+    }
+}
+$assert(SafeAreaLint::parseF32(' 1') === null && SafeAreaLint::parseF32('.') === null && SafeAreaLint::parseF32('+.5') === 0.5
+    && SafeAreaLint::parseF32('1e40') === INF && SafeAreaLint::parseF32('-Infinity') === -INF && is_nan((float) SafeAreaLint::parseF32('NaN'))
+    && SafeAreaLint::parseF32('0.1') === Rust::toF32(0.1) && SafeAreaLint::parseF32('1.') === 1.0, 'Rust f32 parsing');
+if (getenv('PAM_NATIVE_SKIP_LAYOUT') === false) {
+    require_once __DIR__ . '/parity_cases.php';
+    $scratch = sys_get_temp_dir() . '/pam-native-cli-unit-' . getmypid();
+    mkdir($scratch, 0700, true);
+    $cache = getenv('XDG_CACHE_HOME');
+    putenv('XDG_CACHE_HOME=' . $scratch . '/cache');
+    try {
+        file_put_contents($scratch . '/frame.bin', parity_lint_test_frame());
+        foreach ([[0.0, 24.0, 0.0, 48.0], [0.0, 24.0, 0.0, 24.0]] as $insets) {
+            $lint = static fn (bool $explicit): array => SafeAreaLint::lint(
+                \Pam\Native\Cli\Project\LayoutHelper::path(),
+                [$scratch . '/frame.bin'],
+                ['width' => 360.0, 'height' => 780.0, 'policy' => 2, 'explicit_only' => $explicit],
+                $insets,
+            );
+            $explicit = $lint(true);
+            $assert(count($explicit) === 1 && $explicit[0]['test_id'] === 'send' && $explicit[0]['edge'] === 3
+                && abs($explicit[0]['intrusion'] - $insets[3]) < 0.01 && $explicit[0]['node_kind'] === 'Button', 'explicit-only reports the button behind the bar');
+            $assert($lint(false) === [], 'the engine clears the button');
+        }
+    } finally {
+        putenv($cache === false ? 'XDG_CACHE_HOME' : 'XDG_CACHE_HOME=' . $cache);
+        exec('rm -rf ' . escapeshellarg($scratch));
+    }
+}
 
 echo $failures === 0 ? "CLI unit tests passed ({$checks} checks)\n" : "CLI unit tests: {$failures} of {$checks} checks failed\n";
 exit($failures === 0 ? 0 : 1);

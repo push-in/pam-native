@@ -69,6 +69,7 @@ foreach ($cases as $case) {
 }
 if (!isset($options['keep'])) {
     remove_tree($work);
+    remove_tree($work . '.cache');
 }
 foreach ($counts as $name => [$ok, $total]) {
     echo "stage {$name}: {$ok}/{$total}\n";

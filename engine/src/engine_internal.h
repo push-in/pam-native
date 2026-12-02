@@ -330,4 +330,26 @@ pam_safe_area_violation *pam_layout_safe_area_violations(const pam_tree *tree, c
                                                          float viewport_width, float viewport_height,
                                                          const float insets[4], uint32_t policy, size_t *count);
 
+/* Tooling (engine/tools/pam_native_layout.c): the safe-area lint of
+ * crates/pam-native-cli on a fresh engine. Not part of the host ABI. */
+enum {
+    PAM_SAFE_AREA_LINT_OK = 0,
+    PAM_SAFE_AREA_LINT_VIEWPORT = 1, /* set_viewport failed */
+    PAM_SAFE_AREA_LINT_INSETS = 2,   /* set_safe_area_insets failed */
+    PAM_SAFE_AREA_LINT_FRAME = 3,    /* a commit failed */
+    PAM_SAFE_AREA_LINT_FAILED = 4    /* out of memory */
+};
+
+typedef struct pam_safe_area_lint_result {
+    pam_safe_area_violation *violations; /* malloc'ed */
+    uint8_t *node_kinds;                 /* malloc'ed, NodeKind of each violation */
+    size_t count;
+    int stage;
+    char error[512]; /* Rust Debug text of the EngineError */
+} pam_safe_area_lint_result;
+
+bool pam_engine_lint_safe_area(const uint8_t *const *frames, const size_t *lengths, size_t frame_count, float width,
+                               float height, uint32_t policy, const float insets[4], bool automatic,
+                               pam_safe_area_lint_result *result);
+
 #endif

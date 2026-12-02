@@ -7,6 +7,7 @@ namespace Pam\Native\Cli;
 use Pam\Native\Cli\Commands\Audit;
 use Pam\Native\Cli\Commands\Generators;
 use Pam\Native\Cli\Commands\Inspect;
+use Pam\Native\Cli\Commands\SafeAreaLint;
 use Pam\Native\Cli\Support\Rust;
 
 /**
@@ -21,7 +22,7 @@ final class Application
     private const array COMMANDS = [
         '--help', '-h', 'help', 'doctor', 'audit', 'sign', 'ios:sign', 'ios:doctor',
         'plugin:list', 'plugin:doctor', 'runtime:list', 'runtime:info',
-        'make:screen', 'make:component', 'make:feature', 'make:native-view',
+        'make:screen', 'make:component', 'make:feature', 'make:native-view', 'safe-area-lint',
     ];
 
     /** Whether the PHP CLI runs these arguments (`pam-native` argv without the program). */
@@ -85,6 +86,7 @@ final class Application
             'make:component' => Generators::component(Generators::parse($arguments)),
             'make:feature' => Generators::feature(Generators::parse($arguments)),
             'make:native-view' => Generators::nativeView(Generators::parse($arguments)),
+            'safe-area-lint' => SafeAreaLint::run(SafeAreaLint::parse($arguments)),
             default => throw new Failure('unknown mobile command ' . Rust::debug($command) . '; run `pam mobile --help`'),
         };
     }

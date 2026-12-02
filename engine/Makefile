@@ -2,6 +2,7 @@
 #   make            static library build/libpam_native_engine.a
 #   make test       unit, protocol and golden tests
 #   make asan       the same tests under AddressSanitizer + UBSan (build-asan/)
+#   make tools      build/pam-native-layout (layout queries for the PHP CLI)
 BUILD ?= build
 CC ?= cc
 AR ?= ar
@@ -33,6 +34,11 @@ $(BUILD)/%_test: tests/%_test.c $(LIBRARY)
 $(BUILD)/obj:
 	mkdir -p $@
 
+$(BUILD)/pam-native-layout: tools/pam_native_layout.c $(LIBRARY)
+	$(CC) $(CFLAGS_ALL) -Isrc $< $(LIBRARY) -o $@ $(LDFLAGS_ALL)
+
+tools: $(BUILD)/pam-native-layout
+
 test: $(TESTS)
 	@set -e; for t in $(TESTS); do echo "== $$t"; ./$$t; done
 
@@ -43,4 +49,4 @@ asan:
 clean:
 	rm -rf build build-asan
 
-.PHONY: all test asan clean
+.PHONY: all test asan tools clean

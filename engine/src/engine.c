@@ -1522,3 +1522,74 @@ PamStatus pam_native_engine_stats(const PamNativeEngineHandle *handle, PamNative
     output->deadline_misses = e->performance.deadline_misses;
     return PAM_STATUS_SUCCESS;
 }
+
+/* ---- tooling: safe-area lint --------------------------------------------------------------- */
+
+/* crates/pam-native-cli safe_area_lint::lint on this engine (Engine::new,
+ * set_automatic_safe_area, set_viewport, set_surface_policy,
+ * set_safe_area_insets, commit each frame, safe_area_violations). Used by
+ * engine/tools/pam_native_layout.c, not part of the host ABI. */
+bool pam_engine_lint_safe_area(const uint8_t *const *frames, const size_t *lengths, size_t frame_count, float width,
+                               float height, uint32_t policy, const float insets[4], bool automatic,
+                               pam_safe_area_lint_result *result) {
+    memset(result, 0, sizeof(*result));
+    engine e;
+    if (!engine_init(&e)) {
+        result->stage = PAM_SAFE_AREA_LINT_FAILED;
+        snprintf(result->error, sizeof(result->error), "OutOfMemory");
+        return false;
+    }
+    e.automatic_safe_area = automatic;
+    engine_error error;
+    bool ok = engine_set_viewport(&e, width, height, &error);
+    if (!ok) {
+        result->stage = PAM_SAFE_AREA_LINT_VIEWPORT;
+    } else {
+        e.surface_policy = policy;
+        for (int i = 0; i < 4; i++) {
+            if (!pam_finitef(insets[i]) || insets[i] < 0.0f) {
+                ok = fail(&error, ENGINE_INVALID_VIEWPORT, 0, 0);
+                result->stage = PAM_SAFE_AREA_LINT_INSETS;
+                break;
+            }
+        }
+    }
+    if (ok) {
+        memcpy(e.safe_area, insets, sizeof(e.safe_area));
+        e.has_safe_area = true;
+        pam_bytes output = {0};
+        for (size_t i = 0; ok && i < frame_count; i++) {
+            ok = engine_commit(&e, frames[i], lengths[i], &output, &error);
+            if (!ok) {
+                result->stage = PAM_SAFE_AREA_LINT_FRAME;
+            }
+        }
+        pam_bytes_free(&output);
+    }
+    if (!ok) {
+        engine_error_debug(&error, result->error, sizeof(result->error));
+        engine_destroy(&e);
+        return false;
+    }
+    if (e.has_current) {
+        result->violations = pam_layout_safe_area_violations(&e.current, &e.layouts, e.viewport_width,
+                                                             e.viewport_height, e.safe_area, e.surface_policy,
+                                                             &result->count);
+        result->node_kinds = result->count > 0 ? calloc(result->count, 1) : NULL;
+        if (result->count > 0 && (result->violations == NULL || result->node_kinds == NULL)) {
+            free(result->violations);
+            free(result->node_kinds);
+            memset(result, 0, sizeof(*result));
+            result->stage = PAM_SAFE_AREA_LINT_FAILED;
+            snprintf(result->error, sizeof(result->error), "OutOfMemory");
+            engine_destroy(&e);
+            return false;
+        }
+        for (size_t i = 0; i < result->count; i++) {
+            const pam_node *node = pam_tree_get(&e.current, result->violations[i].node);
+            result->node_kinds[i] = node != NULL ? node->kind : 0;
+        }
+    }
+    engine_destroy(&e);
+    return true;
+}

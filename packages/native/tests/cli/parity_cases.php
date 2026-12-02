@@ -142,6 +142,48 @@ function pam_native_parity_cases(string $repository): array
     $add('4.2', 'make-native-view-plugin-key', $layout(['manifest' => parity_manifest(['plugins' => ['share' => ['accept' => ['text/plain']]]])]), $run('make:native-view', 'MapPreview'));
     $add('4.2', 'make-readonly-directory', $layout(['readonly' => 'app/src']), $run('make:screen', 'Home'), $run('make:component', 'Card'));
 
+    // 4.8: safe-area-lint on the C engine (frames of the golden corpus and of
+    // seeded random scripts, plus option parsing).
+    // pam-native-layout is compiled once (the CLI's own build path, with the
+    // real toolchain) into a cache the cases share outside the compared tree.
+    $lintLayout = static fn (array $frames = []): Closure => static function (string $work, array &$environment) use ($frames): void {
+        parity_lint_layout($work, $frames);
+        $environment['XDG_CACHE_HOME'] = parity_layout_cache($work . '.cache');
+    };
+    $add('4.8', 'lint-options', $lintLayout(parity_lint_frame()),
+        $runIn('frames', [], 'safe-area-lint'), $runIn('frames', [], 'safe-area-lint', '--json'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--viewport'), $runIn('frames', [], 'safe-area-lint', '0.bin', '--viewport', '412'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--viewport', 'ax915'), $runIn('frames', [], 'safe-area-lint', '0.bin', '--viewport', '412x'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--viewport', '412x915x2'), $runIn('frames', [], 'safe-area-lint', '0.bin', '--viewport', ' 412x915'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--insets', '0,24,0'), $runIn('frames', [], 'safe-area-lint', '0.bin', '--insets', '0,24,0,48,1'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--insets', '0, 24 ,0,x'), $runIn('frames', [], 'safe-area-lint', '0.bin', '--insets', ''),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--policy', 'modal'), $runIn('frames', [], 'safe-area-lint', '0.bin', '--policy'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--bogus'), $runIn('frames', [], 'safe-area-lint', '--json', 'missing.bin'),
+        $runIn('frames', [], 'safe-area-lint', '.'), $runIn('frames', [], 'safe-area-lint', "bad\xff.bin"),
+        $runIn('frames', [], 'safe-area-lint', 'empty.bin'), $runIn('frames', [], 'safe-area-lint', 'garbage.bin'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin'), $runIn('frames', [], 'safe-area-lint', '0.bin', '--explicit-only'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--explicit-only', '--json'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--explicit-only', '--viewport', '412x915', '--insets', '0,32,0,48', '--insets', '1.5, 0.25 ,1e1,+.5'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--explicit-only', '--insets', '0,24,0,48', '--insets', '0,-1,0,0'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--explicit-only', '--insets', 'inf,0,0,0', '--json'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--viewport', '0x915'), $runIn('frames', [], 'safe-area-lint', '0.bin', '--viewport', 'NaNx1'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--viewport', '1e40x915'), $runIn('frames', [], 'safe-area-lint', '0.bin', '--viewport', '360.x.5'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '--explicit-only', '--insets', '0,1e-7,0,123456789'),
+        $runIn('frames', [], 'safe-area-lint', '0.bin', '0.bin', '--explicit-only', '--policy', 'system'),
+        $runIn('frames', [], 'mobile', 'safe-area-lint', '0.bin', '--explicit-only', '--policy', 'in-window', '--json'));
+    foreach (parity_lint_corpus($repository) as $name => [$frames, $settings]) {
+        $commands = [
+            $runIn('frames', [], 'safe-area-lint', ...array_keys($frames)),
+            $runIn('frames', [], 'safe-area-lint', '--explicit-only', '--json', ...array_keys($frames)),
+        ];
+        $extra = ['--explicit-only', '--viewport', $settings['viewport'], '--policy', $settings['policy']];
+        foreach ($settings['insets'] as $insets) {
+            array_push($extra, '--insets', $insets);
+        }
+        $commands[] = $runIn('frames', [], 'safe-area-lint', ...$extra, ...array_keys($frames));
+        $add('4.8', 'lint-' . $name, $lintLayout($frames), ...$commands);
+    }
+
     return $cases;
 }
 
@@ -598,4 +640,150 @@ function parity_broken_catalogs(): array
         $c(['unknown' => 1]), $c(['releases' => ['8.5.12-r1' => ['phpVersion' => '8.5.12']]]), '{"schemaVersion": 1}',
         $c(['channels' => ['8.5' => '8.5.12-r1', '8.6' => 'gone']]),
     ];
+}
+
+/** A minimal layout for safe-area-lint: stubs and the frame files. */
+function parity_lint_layout(string $work, array $frames): void
+{
+    foreach (['bin', 'home', 'tmp', 'frames'] as $directory) {
+        mkdir($work . '/' . $directory, 0755, true);
+    }
+    foreach (PARITY_TOOLS as $tool) {
+        file_put_contents($work . '/bin/' . $tool, "#!/bin/sh\nprintf '%s\\n' \"\${0##*/} \$*\" >> \"\$PAM_STUB_LOG\"\nexit 1\n");
+        chmod($work . '/bin/' . $tool, 0755);
+    }
+    foreach ($frames as $name => $frame) {
+        file_put_contents($work . '/frames/' . $name, $frame);
+    }
+    file_put_contents($work . '/frames/empty.bin', '');
+    file_put_contents($work . '/frames/garbage.bin', "PAMT\x01garbage");
+}
+
+/** Column > [View flex 1, Button height 48 testId "send"], the Rust lint test frame. */
+function parity_lint_frame(): array
+{
+    return ['0.bin' => parity_lint_test_frame()];
+}
+
+/**
+ * Frames of every golden engine script and of 40 seeded random scripts, with
+ * the viewport, insets and surface policy each script first sets.
+ *
+ * @return array<string, array{0: array<string, string>, 1: array{viewport: string, insets: list<string>, policy: string}}>
+ */
+function parity_lint_corpus(string $repository): array
+{
+    static $corpus = null;
+    if ($corpus !== null) {
+        return $corpus;
+    }
+    $scripts = [];
+    foreach (glob($repository . '/engine/tests/golden/captured/*.script') ?: [] as $path) {
+        $scripts[basename($path, '.script')] = (string) file_get_contents($path);
+    }
+    for ($seed = 1; $seed <= 40; $seed++) {
+        $scripts['random-' . $seed] = (string) shell_exec('python3 ' . escapeshellarg($repository . '/engine/tests/golden/gen_random.py') . ' ' . $seed);
+    }
+    $scripts['lint-test'] = 'commit ' . bin2hex(parity_lint_test_frame()) . "\n";
+    $corpus = [];
+    $policies = ['in-window', 'system', 'edge-to-edge'];
+    foreach ($scripts as $name => $script) {
+        $frames = [];
+        $settings = ['viewport' => '360x780', 'insets' => [], 'policy' => 'edge-to-edge'];
+        $seen = [];
+        foreach (explode("\n", $script) as $line) {
+            $fields = explode(' ', trim($line));
+            switch ($fields[0]) {
+                case 'commit':
+                    $frames[count($frames) . '.bin'] = (string) hex2bin($fields[1] ?? '');
+                    break;
+                case 'viewport':
+                    if (!isset($seen['viewport']) && isset($fields[2])) {
+                        $settings['viewport'] = $fields[1] . 'x' . $fields[2];
+                        $seen['viewport'] = true;
+                    }
+                    break;
+                case 'insets':
+                    if (count($settings['insets']) < 2 && isset($fields[4])) {
+                        $settings['insets'][] = implode(',', array_slice($fields, 1, 4));
+                    }
+                    break;
+                case 'policy':
+                    if (!isset($seen['policy'])) {
+                        $settings['policy'] = $policies[(int) ($fields[1] ?? 2)] ?? 'edge-to-edge';
+                        $seen['policy'] = true;
+                    }
+                    break;
+            }
+        }
+        if ($frames !== []) {
+            if ($settings['insets'] === []) {
+                $settings['insets'] = ['0,24,0,48'];
+            }
+            $corpus[$name] = [$frames, $settings];
+        }
+    }
+
+    return $corpus;
+}
+
+/**
+ * The Rust safe_area_lint test tree encoded with the PAM wire format:
+ * Column(1, FlexGrow 1) > [View(2, FlexGrow 1), Button(3, Height 48, TestId "send")].
+ */
+function parity_lint_test_frame(): string
+{
+    $keys = (string) file_get_contents(dirname(__DIR__, 4) . '/engine/include/pam_native_keys.h');
+    $code = static function (string $kind, string $name) use ($keys): int {
+        preg_match('/PAM_' . $kind . '_' . $name . ' = (\d+),/', $keys, $match);
+        return (int) ($match[1] ?? 0);
+    };
+    return parity_encode_tree(1, [
+        [1, 0, 0, $code('KIND', 'COLUMN'), [[$code('PROP', 'FLEX_GROW'), 'float', 1.0]]],
+        [2, 1, 0, $code('KIND', 'VIEW'), [[$code('PROP', 'FLEX_GROW'), 'float', 1.0]]],
+        [3, 1, 1, $code('KIND', 'BUTTON'), [[$code('PROP', 'HEIGHT'), 'float', 48.0], [$code('PROP', 'TEST_ID'), 'string', 'send']]],
+    ]);
+}
+
+/**
+ * A PNT1 tree frame (protocol version 1, little endian).
+ *
+ * @param list<array{0: int, 1: int, 2: int, 3: int, 4: list<array{0: int, 1: string, 2: mixed}>}> $nodes
+ */
+function parity_encode_tree(int $root, array $nodes): string
+{
+    $frame = 'PNT1' . pack('vPV', 1, $root, count($nodes));
+    usort($nodes, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
+    foreach ($nodes as [$id, $parent, $index, $kind, $properties]) {
+        usort($properties, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
+        $frame .= pack('PPVCv', $id, $parent, $index, $kind, count($properties));
+        foreach ($properties as [$key, $type, $value]) {
+            $frame .= pack('v', $key) . match ($type) {
+                'string' => "\x01" . pack('V', strlen($value)) . $value,
+                'float' => "\x03" . pack('e', $value),
+                'bool' => "\x04" . ($value ? "\x01" : "\x00"),
+            };
+        }
+    }
+
+    return $frame;
+}
+
+/** Builds the PHP CLI's pam-native-layout into `$cache` once per run. */
+function parity_layout_cache(string $cache): string
+{
+    static $built = [];
+    if (!isset($built[$cache])) {
+        require_once dirname(__DIR__, 2) . '/cli/bootstrap.php';
+        $previous = getenv('XDG_CACHE_HOME');
+        putenv('XDG_CACHE_HOME=' . $cache);
+        try {
+            \Pam\Native\Cli\Project\LayoutHelper::path();
+        } finally {
+            putenv($previous === false ? 'XDG_CACHE_HOME' : 'XDG_CACHE_HOME=' . $previous);
+        }
+        $built[$cache] = true;
+    }
+
+    return $cache;
 }

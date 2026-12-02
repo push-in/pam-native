@@ -49,7 +49,8 @@ final class Rust
         return preg_match('/^[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}\p{Co}\p{Cn}\p{Mn}\p{Me}]$/u', $character) !== 1;
     }
 
-    private static function codePoint(string $character): int
+    /** Code point of one UTF-8 character. */
+    public static function codePoint(string $character): int
     {
         $bytes = array_values(unpack('C*', $character) ?: []);
 
