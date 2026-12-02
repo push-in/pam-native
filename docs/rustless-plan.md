@@ -257,7 +257,7 @@ same arguments, exit codes, stdout/stderr text and generated files.
 | 4.8 | `safe-area-lint` on the C engine: a small C helper `pam-native-layout` built from `engine/` (or PHP FFI when available) | ≈ 0.3k PHP + 0.2k C | medium | Lint output identical on the examples and the captured golden trees. |
 | 4.9 | Switch: drop the Rust binary download from `bin/pam-native`; packaged installs compile the engine from `engine/` (CMake on Android, `build-ios-engine.sh` or a release xcframework on iOS) instead of prebuilt `.a` files; `release.yml` packs `engine/` and fingerprints the C sources | small | medium | `pam init` / `pam dev` journeys of `release.yml` pass with the PHP CLI only. |
 
-### Step 4 status (stages 4.0, 4.1, 4.2, 4.3, 4.8)
+### Step 4 status (stages 4.0, 4.1, 4.2, 4.3, 4.4, 4.5, 4.8)
 
 - PHP CLI in `packages/native/cli` (≈ 8.9k lines after 4.3): serde-compatible JSON
   (`Json/`: field order, defaults, `deny_unknown_fields`, untagged enums,
@@ -269,8 +269,16 @@ same arguments, exit codes, stdout/stderr text and generated files.
 - Ported commands: `help`, `doctor` (not `--fix`), `audit`, `plugin:list`,
   `plugin:doctor`, `runtime:list`, `runtime:info`, `sign`, `ios:sign`,
   `ios:doctor`, `make:screen`, `make:component`, `make:feature`,
-  `make:native-view`, `safe-area-lint`, and since 4.3 `prepare`, `codegen`,
-  `runtime:use`, `runtime:install`, `runtime:update`. `bin/pam-native` runs them in PHP
+  `make:native-view`, `safe-area-lint`, since 4.3 `prepare`, `codegen`,
+  `runtime:use`, `runtime:install`, `runtime:update`, since 4.4 `build`,
+  `package`, `run`, `benchmark`, `profile`, `logs`, `devices`, `screenshot`,
+  `devtools`, `diagnostics`, `android:diagnostics`, `update:bundle`,
+  `doctor --fix`, and since 4.5 `ios:prepare`, `tvos:prepare`, `ios:build`,
+  `tvos:build`, `ios:run`, `tvos:run`, `ios:package`, `ios:devices`,
+  `ios:logs`, `ios:screenshot`, `ios:devtools`, `ios:diagnostics`,
+  `tizen:*`, `webos:*` and `web:build`. Still on the binary: `dev`,
+  `ios:dev`, `dev:serve` (4.6), `release`, `production:certify`/`certify`
+  (4.7). `bin/pam-native` runs them in PHP
   (`Application::handles`) unless `PAM_NATIVE_CLI` is set; everything else
   still goes to the binary.
 - `safe-area-lint` runs on the C engine through
@@ -293,8 +301,10 @@ same arguments, exit codes, stdout/stderr text and generated files.
   panics on the `debug_assert_eq!` in `crates/pam-native-engine/src/surface.rs:129`
   (a `TabHost` reaches `navigation_route_insets`) for random seeds 11 and 31,
   which the release CLI and the C engine ignore.
-- Unit tests: `php packages/native/tests/cli/unit.php` (206 checks after 4.3, ported
+- Unit tests: `php packages/native/tests/cli/unit.php` (252 checks after 4.5, ported
   from the Rust tests; CI runs it).
+- Parity after 4.5: 958/958 identical (4.0 13/13, 4.1 348/348, 4.2 10/10,
+  4.3 123/123, 4.4 101/101, 4.5 90/90, 4.8 273/273).
 - `codegen` and the resource writers of `appearance.rs` and `app_icon.rs`
   moved with 4.3 (below).
 
@@ -365,6 +375,161 @@ same arguments, exit codes, stdout/stderr text and generated files.
 6. The precompile step (host PHP running `PamPhpCompiler`) prints a
    `tempnam()` notice on PHP 8.4 (`packages/native/src/Internal/PamPhpCompiler.php:994`);
    unrelated to the CLI, but visible in `prepare`/`build` output.
+
+### Stage 4.4 result (Android `build`, `package`, `run`, device commands, `update:bundle`)
+
+- Ported in `Commands/AndroidBuild.php`: `build` (`--release`,
+  `--benchmark`, `--abi`), `package`, `run`, `benchmark`, `profile`,
+  `logs`, `devices`, `screenshot`, `devtools`, `diagnostics`,
+  `android:diagnostics`, `update:bundle` and `doctor --fix`
+  (`repair_android_environment`). `Process::relay` relays Gradle output line
+  by line like `BufRead::lines` (a stream stops at its first non-UTF-8
+  line) and keeps the tail that `transientRepositoryError` inspects; the
+  Gradle retry (20 s × attempt, 4 attempts), engine build (`cargo` with
+  the NDK linkers), SDK packages (`sdkmanager`), signing checks, dist
+  artifacts with `.sha256`, `android-release.json`, the adb install/launch
+  retries and the build cleanup follow mobile.rs line by line.
+- `update:bundle` writes PNA1 (stored, little endian), so the bundle is
+  byte-identical; there is no zip in the Rust CLI (Tizen `.wgt` files come
+  from the `tizen` tool).
+- Harness: the template's `gradlew` becomes a recording stub that writes
+  the APK/AAB its task names (`variant=none|unsigned` per case), `adb` is a
+  stub answering like a healthy arm64 device with per-case overrides, and
+  `cargo` records the linker variables. `assert_stubbed_tools` refuses to
+  run a case if `PATH` has any entry outside the case directory or if an
+  `adb`, `emulator`, `gradle(w)`, `sdkmanager` or `avdmanager` on it or in
+  the fake SDK is not a `#!/bin/sh` stub inside the case. Request ids,
+  update staging directories and `capture-<pid>.png` are masked.
+- Parity: 101 cases, all identical. Unit tests: 218 checks after 4.4.
+- Fix in both CLIs: `bundle_paths.rs` (and `BundlePaths.php`) now also
+  treats a top-level `cli/` of `vendor/pushinbr/pam-native` as host
+  material (a Composer path repository installs `packages/native` as the
+  package root, so the CLI was bundled). Note 3 of 4.4 is closed.
+- Same behaviour in both, worth fixing later in both: `update:bundle` does
+  not skip `artifacts/` (mobile.rs:10987, `ignored_project_path` at
+  mobile.rs:8685), so a second run packs the previous
+  `artifacts/pam-update.pna` and the bundle grows.
+- Not run: the optional final `assembleDebug` through the PHP `build` (the
+  generated project is the 4.3 one, which was built for real); no
+  emulator, device or real Gradle was used.
+
+### Stage 4.5 result (iOS/tvOS and web TV)
+
+- `Project/AppleHost.php`: `prepare_apple` (runtime slot, verified iOS
+  runtime download through `curl`/`tar`, prebuilt engine cache and download
+  through `curl`/`unzip`, template sync, SDK, bridge, frameworks, plugin
+  package, bundle), the Info.plist and entitlements merge (plugins, links,
+  open schemes, privacy strings, orientations, regions, names, Firebase,
+  appearance, launch screen colour set and logos, error overlay), the app
+  icon, `adapt_host_for_tvos`, the Xcode project writer for plugin app
+  extensions (`pbx_id` = first 12 bytes of sha256(label), uppercase hex),
+  project regions, placeholders, `ios_product_name` and the Share
+  Extension activation rule of `plugin_share.rs`. `Project/ApplePlist.php`
+  reads and writes property lists through `plutil` and implements
+  `merge_plist_value`/`Value` equality (`1` and `1.0` differ).
+  `Commands/Apple.php`: `ios:build`/`tvos:build`/`ios:run`/`tvos:run`/
+  `ios:package` (macOS check, xcodebuild, `dist/` copies, IPA checksum,
+  cleanup), `booted_simulator`, `ios:devices`, `ios:logs`,
+  `ios:screenshot`, `ios:devtools`, `ios:diagnostics`. `Project/WebTv.php`:
+  `tizen:build|package|run`, `webos:build|package|run`, `web:build`.
+- Harness: `parity_plutil.php` is the `plutil` on `PATH` (XML ⇄ JSON, the
+  two conversions the CLIs run); `xcrun` answers like booted iOS and tvOS
+  simulators (overrides per case; `openurl …/diagnostics/<id>` writes the
+  snapshot into a stub app container); `unzip` and `tar` pass through to
+  the system tools; `tizen` and `ares-*` record and write the packages they
+  name; the web compiler is a recording PHP stub. The fake native home has
+  the real `ios-host` template, a minimal `ios/` (Package.swift, include,
+  Firebase, bridge) and the tree encoder; runtime slots have iOS/tvOS
+  xcframeworks with slices and engine markers.
+- Parity: 90 cases, all identical, including the whole generated
+  `.pam-native/{ios,tvos}/App` trees byte for byte (project.pbxproj with
+  three plugin extensions, Info.plists, entitlements, asset catalogs) for
+  showcase, TV, the community plugin and fixture plugins; runtime and
+  engine download paths (pinned/unpinned, mirrors, checksum, unsafe
+  archive paths, wrong runtime id, stale markers, no HOME); conflicts;
+  icons; launch logos; every simulator command and its failures; and the
+  web TV commands. Unit tests: 252 checks (`unit.php`), including the
+  xcodebuild build, archive and export command lines.
+- Not identical by construction (Linux): `build_apple_intermediate`
+  (mobile.rs:5779), `simulator_archs` (mobile.rs:5827) and
+  `package_ios_intermediate` (mobile.rs:6246) stop at the macOS check on
+  Linux in both CLIs, so their xcodebuild runs are only covered by unit
+  tests and the Mac steps below. Likewise `diagnostics` only reaches
+  `capture_ios_diagnostics` on macOS (mobile.rs:9326); `ios:diagnostics`
+  itself is compared on Linux.
+- Approximation: `tizen:package` finds the new `.wgt` by comparing
+  `(path, mtime)` before and after (web_tv.rs:228, `wgt_files` at
+  web_tv.rs:253). Rust has nanosecond mtimes; PHP has seconds, so the PHP
+  CLI compares `(mtime, inode, size)`. Only a `.wgt` rewritten in place in
+  the same second with the same size and inode would be missed.
+
+### Mac verification of 4.5 (not run here: the macOS VM was not used)
+
+On the Mac (VM or host) with Xcode, PHP 8.5, Rust and the iOS Simulator:
+
+1. Check out `norust/engine` at the commit under test; `cd` to the repo.
+2. `nice -n 10 cargo build --release --offline -j6 -p pam-native-cli`
+   (reference at `target/release/pam-native`).
+3. Unit tests: `php packages/native/tests/cli/unit.php`.
+4. Darwin branch parity (the `xcodebuild` stub fails, so both CLIs run
+   `prepare_apple` and then report `xcodebuild exited with exit status: 1`;
+   `diagnostics` takes the iOS path):
+   `php packages/native/tests/cli/parity.php --reference=target/release/pam-native --filter=apple-build`
+   and the same with `--filter=ios-prepare-showcase`, `--filter=tvos-prepare`,
+   `--filter=ios-diagnostics`, `--filter=ios-screenshot`. The download cases
+   need GNU tar for the fixtures (`brew install gnu-tar` and use `gtar` in
+   `parity_tarball`), and the `curl` stub calls `/usr/bin/cp` (`/bin/cp` on
+   macOS); skip them or adjust those two lines.
+5. Generated project identity on a real app: `cd examples/showcase &&
+   composer install`, then `cp -R ../showcase /tmp/showcase-rust` and
+   `PAM_NATIVE_CLI=$PWD/../../target/release/pam-native php ../../packages/native/bin/pam-native ios:prepare /tmp/showcase-rust`;
+   `php ../../packages/native/bin/pam-native ios:prepare .`; then
+   `diff -r /tmp/showcase-rust/.pam-native/ios/App .pam-native/ios/App`
+   must print nothing (repeat with `tvos:prepare` and `.pam-native/tvos/App`).
+6. Real builds with the PHP CLI: `php ../../packages/native/bin/pam-native ios:build .`
+   and `tvos:build .` must print `Built …/DerivedData/Build/Products/Debug-iphonesimulator/Pam Native Showcase.app`
+   (`Debug-appletvsimulator` for tvOS) and `Preserved dist/…-ios-debug.app`;
+   with a booted iPhone simulator, `ios:run .`, `ios:logs .` (Ctrl+C),
+   `ios:screenshot .`, `ios:devtools .` and `ios:diagnostics .` must work;
+   with a booted Apple TV simulator, `tvos:run .`.
+7. Optional signing: with `PAM_IOS_DEVELOPMENT_TEAM` and
+   `PAM_IOS_EXPORT_OPTIONS_PLIST` set, `ios:package .` must write
+   `dist/pam-native-showcase-<version>-ios.ipa` and its `.sha256`, as the
+   Rust CLI does.
+8. Shut the simulators down and leave the VM in its headless profile.
+
+### Notes for 4.6 (dev loop: `dev`, `ios:dev`, `dev:serve`)
+
+1. Reuse `AndroidBuild::buildIntermediate`/`installAndLaunch` and
+   `Apple::bootedSimulator`, the Apple build path and the cleanup helpers
+   (`AndroidBuild::cleanupAfter`/`cleanPaths`; `Apple::withCleanup` and
+   `buildIntermediate` are private today, make them public). `dev` keeps
+   `--release` rejected through `Android::parseOptions($args, false)`.
+2. The hot-reload server binds `127.0.0.1:DEFAULT_PORT`
+   (mobile.rs:5942 onwards, `run_dev_sync`); in PHP use
+   `stream_socket_server` (core, available under `php -n`). Parity cases
+   must pick a free port per case or run serially, and must drive the
+   session with a scripted client that stops it (no Ctrl+C), so both CLIs
+   see the same frames; record frames, not timings.
+3. `dev_event.rs` emits JSON events with timestamps and process ids: mask
+   them in `normalize_transient` like the request ids.
+4. adb `reverse`/`forward` go through the adb stub only. Never remove a
+   reverse the case did not create, and never call `kill-server`,
+   `disconnect` or `reconnect`, even in stubs' expectations.
+5. File watching must be deterministic in the harness (explicit steps that
+   touch files between frames), not wall-clock polling.
+
+### Notes for 4.7 (`release`, `production:certify`)
+
+1. `plugin_share.rs` is already ported: Android share targets in
+   `AndroidHost::shareTypes`/`Plugin::shareTypes` (4.3) and the iOS
+   activation rule in `AppleHost::activationRule` (4.5). Only `release`
+   and `certify` (mobile.rs:9056, 9086) remain.
+2. They chain Android `package` (`AndroidBuild::packageIntermediate`,
+   `signingError`) and, on macOS, `ios:package`; on Linux the iOS part stops
+   at the macOS check, so cover it with unit tests and the Mac steps above.
+3. Signing tools (`apksigner`, `jarsigner`, `security`) must be recording
+   stubs; keystores in fixtures are dummies (`secrets/release.jks`).
 
 Step 5 (remove `crates/`, `Cargo.*`, the Rust CI jobs and the Rust
 toolchain from the workflows) starts after 4.9.
