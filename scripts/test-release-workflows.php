@@ -71,6 +71,11 @@ requireFragments($ci, 'ci.yml', [
     "php scripts/test-hot-reload-evidence.php\n",
     "python3 -m unittest benchmarks/package/test_reproducibility.py\n",
     "python3 -m json.tool benchmarks/package/reproducibility.schema.json >/dev/null\n",
+    // The C engine contract: unit tests, the golden corpus and the benchmark
+    // budgets (the former Rust example's scenarios) run without Rust.
+    "          scripts/engine-check.sh\n",
+    "          scripts/build-performance.sh release --check\n",
+    "          php packages/native/tests/cli/unit.php\n",
     "            runtime/catalog.json \\\n",
     "if [ \"\${{ matrix.api-level }}\" = \"36\" ]; then PAM_HOME=\"\$GITHUB_WORKSPACE\" PAM_NATIVE_HOME=\"\$GITHUB_WORKSPACE\" php packages/native/bin/pam-native prepare examples/showcase; fi\n",
     "if [ \"\${{ matrix.api-level }}\" = \"36\" ]; then ./examples/showcase/.pam-native/android/gradlew -p examples/showcase/.pam-native/android -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR :macrobenchmark:connectedBenchmarkAndroidTest; fi\n",
@@ -78,9 +83,10 @@ requireFragments($ci, 'ci.yml', [
 foreach (['ci.yml' => $ci, 'release.yml' => $release, 'ecosystem-android.yml' => $android, 'ecosystem-ios.yml' => $ios] as $name => $contents) {
     // The Native CLI is PHP and the engine C: no workflow builds the Rust
     // CLI or engine, downloads its binary or ships prebuilt engine archives.
-    // ci.yml keeps the Rust contracts while crates/ stays as the parity
-    // reference (step 5 of docs/rustless-plan.md removes both).
-    $forbiddenHere = $name === 'ci.yml' ? ['pam-native-cli', 'PAM_NATIVE_CLI', 'libpam_native_engine.a'] : ['pam-native-cli', '-p pam-native-engine', 'rust-cache', 'PAM_NATIVE_CLI', 'libpam_native_engine.a', 'crates/', ' Cargo.toml', 'Cargo.lock'];
+    // ci.yml keeps the Rust contracts while crates/ stays (the deletion
+    // commit, docs/rust-removal.patch, removes both). The CLI parity harness
+    // is frozen: it needs a Rust reference binary and never runs in CI.
+    $forbiddenHere = $name === 'ci.yml' ? ['pam-native-cli', 'PAM_NATIVE_CLI', 'libpam_native_engine.a', '-p pam-native-engine', 'tests/cli/parity'] : ['pam-native-cli', '-p pam-native-engine', 'rust-cache', 'PAM_NATIVE_CLI', 'libpam_native_engine.a', 'crates/', ' Cargo.toml', 'Cargo.lock'];
     foreach ($forbiddenHere as $forbidden) {
         if (str_contains($contents, $forbidden)) {
             fail("{$name} must not use {$forbidden}");

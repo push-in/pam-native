@@ -57,16 +57,18 @@ jobs:
           composer validate --strict --no-check-lock packages/native/composer.json
           composer validate --strict --no-check-lock examples/community-plugin/composer.json
           composer validate --strict --working-dir=examples/showcase
+      - name: C engine unit, golden and benchmark contracts
+        run: |
+          scripts/engine-check.sh
+          scripts/build-performance.sh release --check
       - name: Rust contracts
         run: |
-          bash -n scripts/build-performance.sh
           cargo fmt --all -- --check
           cargo test --locked --all-targets
           cargo clippy --locked --all-targets -- -D warnings
       - name: PHP and benchmark contracts
         run: |
           composer install --working-dir=examples/showcase --no-interaction
-          cargo run --locked --profile performance -p pam-native-engine --example benchmark -- --check
           php packages/native/tests/run.php
           php packages/native/tests/performance.php
           php packages/native/tests/visual_dom_performance.php
