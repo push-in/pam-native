@@ -15,7 +15,9 @@ const PARITY_ABIS = [
     'x86' => 'i686-linux-android',
     'x86_64' => 'x86_64-linux-android',
 ];
-const PARITY_TOOLS = ['adb', 'java', 'cargo', 'rustc', 'rustup', 'xcodebuild', 'xcrun', 'gradle', 'security', 'sdkmanager', 'pam', 'php', 'cc', 'git', 'curl'];
+const PARITY_TOOLS = ['adb', 'java', 'cargo', 'rustc', 'rustup', 'xcodebuild', 'xcrun', 'gradle', 'security', 'sdkmanager', 'pam', 'php', 'cc', 'git', 'curl', 'tar'];
+
+require_once __DIR__ . '/parity_android_cases.php';
 
 /** @return list<array{name: string, stage: string, setup: Closure, commands: list<array>}> */
 function pam_native_parity_cases(string $repository): array
@@ -184,6 +186,9 @@ function pam_native_parity_cases(string $repository): array
         $add('4.8', 'lint-' . $name, $lintLayout($frames), ...$commands);
     }
 
+    // 4.3: Android prepare, codegen and runtime commands.
+    parity_android_cases($add, $layout, $repository);
+
     return $cases;
 }
 
@@ -206,6 +211,12 @@ function parity_layout(string $work, string $repository, array $options): void
     }
     // Native SDK home.
     file_put_contents($work . '/native/android/settings.gradle.kts', "rootProject.name = \"pam-native\"\n");
+    if ($options['template'] ?? false) {
+        // The Android host template, as packaged (no build outputs).
+        parity_copy($repository . '/android', $work . '/native/android', ['.gradle', 'build', '.cxx', 'local.properties']);
+        mkdir($work . '/native/ios/Firebase', 0755, true);
+        file_put_contents($work . '/native/ios/Firebase/PamFirebaseMessaging.swift', "enum PamFirebaseMessaging {}\n");
+    }
     mkdir($work . '/native/engine/include', 0755, true);
     mkdir($work . '/native/engine/src/layout', 0755, true);
     file_put_contents($work . '/native/engine/include/pam_native_keys.h', "#define PAM_KEY 1\n");
@@ -278,7 +289,26 @@ function parity_layout(string $work, string $repository, array $options): void
         return;
     }
     @mkdir($work . '/app/vendor/composer', 0755, true);
-    file_put_contents($work . '/app/vendor/autoload.php', "<?php\n");
+    file_put_contents($work . '/app/vendor/autoload.php', $options['autoload'] ?? "<?php\n");
+    if ($options['sdkVendor'] ?? false) {
+        // The SDK package as Composer installs it: PHP runtime code plus host
+        // material the bundle leaves out.
+        foreach ([
+            'composer.json' => "{}\n", 'LICENSE' => "MIT\n", 'README.md' => "# SDK\n", 'Cargo.toml' => "[workspace]\n",
+            'packages/native/src/App.php' => "<?php\n", 'packages/native/src/Tooling/TvAudit.php' => "<?php\n",
+            'packages/native/cli/Application.php' => "<?php\n", 'packages/native/bin/pam-native' => "#!/usr/bin/env php\n",
+            'packages/native/tests/Unit.php' => "<?php\n", 'packages/web/src/Compiler.php' => "<?php\n",
+            'engine/src/engine.c' => "int engine;\n", 'engine/include/pam_native_keys.h' => "#define PAM_KEY 1\n",
+            'android/app/build.gradle.kts' => "plugins {}\n", 'crates/x/src/lib.rs' => "\n", 'runtime/build.sh' => "#!/bin/sh\n",
+        ] as $path => $contents) {
+            @mkdir(dirname($work . '/app/vendor/pushinbr/pam-native/' . $path), 0755, true);
+            file_put_contents($work . '/app/vendor/pushinbr/pam-native/' . $path, $contents);
+        }
+        foreach (['src/Lottie.php' => "<?php\n", 'android/Lottie.kt' => "class Lottie\n", 'composer.lock' => "{}\n", 'docs/a.md' => "# a\n", 'engine/Native.php' => "<?php\n"] as $path => $contents) {
+            @mkdir(dirname($work . '/app/vendor/pushinbr/pam-native-lottie/' . $path), 0755, true);
+            file_put_contents($work . '/app/vendor/pushinbr/pam-native-lottie/' . $path, $contents);
+        }
+    }
     parity_copy($repository . '/examples/community-plugin', $work . '/app/vendor/pam-community/example-plugin');
     if (array_key_exists('plugin', $options)) {
         file_put_contents($work . '/app/vendor/pam-community/example-plugin/pam-native.plugin.json', $options['plugin']);
@@ -299,6 +329,10 @@ function parity_layout(string $work, string $repository, array $options): void
         file_put_contents($work . '/app/google-services.json', "{}\n");
     }
     foreach ($options['files'] ?? [] as $path => $contents) {
+        if ($contents === null) {
+            @unlink($work . '/' . $path);
+            continue;
+        }
         @mkdir(dirname($work . '/' . $path), 0755, true);
         file_put_contents($work . '/' . $path, $contents);
     }
@@ -323,6 +357,9 @@ function parity_layout(string $work, string $repository, array $options): void
         @mkdir($work . '/' . $options['readonly'], 0755, true);
         chmod($work . '/' . $options['readonly'], 0555);
     }
+    if (isset($options['custom'])) {
+        $options['custom']($work);
+    }
 }
 
 /** @return array<string, string> stub tool => shell behaviour */
@@ -335,21 +372,23 @@ function parity_default_tools(): array
         'rustup' => "printf 'aarch64-linux-android\\nx86_64-linux-android\\naarch64-apple-ios\\n'",
         'xcodebuild' => "printf 'xcode-select: error: tool requires Xcode\\n' >&2; exit 1",
         'xcrun' => "printf 'xcrun: error: unable to find utility \"simctl\"\\n' >&2; exit 72",
+        'tar' => 'PATH=/usr/bin:/bin exec /usr/bin/tar "$@"',
     ];
 }
 
-function parity_copy(string $source, string $destination): void
+function parity_copy(string $source, string $destination, array $skip = ['vendor', 'dist', 'node_modules']): void
 {
     if (is_dir($source)) {
         @mkdir($destination, 0755, true);
         foreach (scandir($source) ?: [] as $entry) {
-            if ($entry !== '.' && $entry !== '..' && $entry !== 'vendor' && $entry !== 'dist' && $entry !== 'node_modules') {
-                parity_copy($source . '/' . $entry, $destination . '/' . $entry);
+            if ($entry !== '.' && $entry !== '..' && !in_array($entry, $skip, true)) {
+                parity_copy($source . '/' . $entry, $destination . '/' . $entry, $skip);
             }
         }
         return;
     }
     copy($source, $destination);
+    chmod($destination, fileperms($source) & 0777);
 }
 
 function parity_installed(string $pluginVersion, bool $plugin): string

@@ -18,14 +18,20 @@ use Pam\Native\Cli\Json\JsonError;
 use Pam\Native\Cli\Json\Type;
 use Pam\Native\Cli\Json\ValueDeserializer;
 use Pam\Native\Cli\Json\Writer;
+use Pam\Native\Cli\Project\AndroidHost;
+use Pam\Native\Cli\Project\Bundle;
+use Pam\Native\Cli\Project\BundlePaths;
 use Pam\Native\Cli\Project\Engine;
 use Pam\Native\Cli\Project\HostPhp;
 use Pam\Native\Cli\Project\Plugin;
+use Pam\Native\Cli\Project\PluginPlans;
 use Pam\Native\Cli\Project\Project;
 use Pam\Native\Cli\Project\Routes;
+use Pam\Native\Cli\Project\RuntimeInstall;
 use Pam\Native\Cli\Project\Schema;
 use Pam\Native\Cli\Project\Tools;
 use Pam\Native\Cli\Project\Validate;
+use Pam\Native\Cli\Support\Fs;
 use Pam\Native\Cli\Support\Rust;
 use Pam\Native\Protocol;
 
@@ -447,6 +453,130 @@ if (getenv('PAM_NATIVE_SKIP_LAYOUT') === false) {
     } finally {
         putenv($cache === false ? 'XDG_CACHE_HOME' : 'XDG_CACHE_HOME=' . $cache);
         exec('rm -rf ' . escapeshellarg($scratch));
+    }
+}
+
+// Stage 4.3: Android host, bundle, runtime install (ports of mobile.rs,
+// bundle_paths.rs, appearance.rs and app_icon.rs tests).
+{
+    $template = (string) file_get_contents(dirname(__DIR__, 4) . '/android/app/src/main/AndroidManifest.xml');
+    $scratch = $temporary('android43');
+    try {
+        // bundle_paths.rs: SDK host material never reaches the app bundle.
+        foreach ([
+            'vendor/pushinbr/pam-native/engine/src/engine.c',
+            'vendor/pushinbr/pam-native/engine/CMakeLists.txt',
+            'vendor/pushinbr/pam-native/packages/native/cli/Application.php',
+            'vendor/pushinbr/pam-native/packages/native/cli/Support/Fs.php',
+        ] as $path) {
+            $assert(BundlePaths::isSdkHostMaterial($path), "{$path} is SDK host material");
+        }
+        foreach (['vendor/pushinbr/pam-native/packages/native/src/Engine/Layout.php', 'vendor/pushinbr/pam-native-lottie/engine/Lottie.php'] as $path) {
+            $assert(!BundlePaths::isSdkHostMaterial($path), "{$path} stays in the bundle");
+        }
+
+        // android_bundle_ignores_hidden_paths_at_every_depth
+        foreach (['.env', '.pam-native/android', 'vendor/package/.build/cache.php', 'vendor/package/resources/.generated/value.php',
+            'node_modules/package/index.js', 'target/release/pam', 'vendor/package/android/build/intermediates/classes.jar',
+            'vendor/package/examples/demo/vendor/autoload.php', 'tools/__pycache__/audit.cpython-313.pyc', 'tools/audit.pyc', 'tools/audit.pyo'] as $path) {
+            $assert(Bundle::ignored($path), "{$path} is ignored");
+        }
+        foreach (['vendor/package/src/View.php', 'vendor/composer/autoload.php', 'resources/icons/pam-ui.svg'] as $path) {
+            $assert(!Bundle::ignored($path), "{$path} is bundled");
+        }
+
+        // excludes_reference_directories_with_spaces_and_exact_files / rejects_escape_paths
+        $rules = Bundle::parseExclusions("# references\nBASE LAYOUT/\nconfig/local.php\n");
+        $matches = static fn (string $path): bool => array_filter($rules, static fn (string $rule): bool => Fs::startsWith($path, $rule)) !== [];
+        $assert($matches('BASE LAYOUT/Fintech App/manifest.json') && $matches('config/local.php'), '.pamignore excludes directories and exact files');
+        $assert(!$matches('config/local.php.bak') && !$matches('src/Welcome.pam'), '.pamignore matches whole components');
+        foreach (['../secret', '/etc', '*', '!src', 'C:/files', './', 'foo/../bar'] as $input) {
+            $assert($fails(static fn () => Bundle::parseExclusions($input)) !== null, ".pamignore rejects {$input}");
+        }
+
+        // android_bundle_pack_moves_php_code_into_one_indexed_asset
+        $root = $scratch . '/assets/pam';
+        foreach (['src/Screens', 'pam-prebuilt/components', 'assets'] as $directory) {
+            mkdir($root . '/' . $directory, 0755, true);
+        }
+        file_put_contents($root . '/index.php', "<?php require 'src/App.php';");
+        file_put_contents($root . '/src/Screens/Inbox.pam', '<template />');
+        file_put_contents($root . '/pam-prebuilt/components/a.json', '{}');
+        file_put_contents($root . '/assets/logo.svg', '<svg/>');
+        file_put_contents($root . '/manifest.sha256', "abc\n");
+        Bundle::writePack($root, $scratch . '/assets/' . Bundle::ANDROID_PACK);
+        $pack = (string) file_get_contents($scratch . '/assets/' . Bundle::ANDROID_PACK);
+        $length = unpack('V', substr($pack, 4, 4))[1];
+        $lines = explode("\n", rtrim(substr($pack, 8, $length), "\n"));
+        $shape = array_map(static function (string $line): string {
+            $parts = explode(' ', $line, 4);
+            return $parts[0] === 'c' ? 'c' : $parts[2] . ' ' . $parts[3];
+        }, $lines);
+        $assert(str_starts_with($pack, 'PNB1') && $shape === ['a assets/logo.svg', 'a manifest.sha256', 'c', 'p index.php', 'p pam-prebuilt/components/a.json', 'p src/Screens/Inbox.pam'], 'pack index lists assets, one chunk and packed files');
+        $chunk = explode(' ', $lines[2]);
+        $data = substr($pack, 8 + $length);
+        $assert(strlen($data) === (int) $chunk[1] && gzinflate($data) === "<?php require 'src/App.php';{}<template />", 'pack chunk is raw deflate of the packed files');
+        $assert(str_starts_with($lines[0], hash('sha256', '<svg/>') . ' 6 a assets/logo.svg'), 'pack index records hashes and sizes');
+        $assert(is_file($root . '/assets/logo.svg') && is_file($root . '/manifest.sha256') && !file_exists($root . '/index.php')
+            && !file_exists($root . '/src') && !file_exists($root . '/pam-prebuilt'), 'packed files leave the asset tree');
+
+        // Manifest editors (tv markers, orientation, share targets, permissions).
+        $manifest = $scratch . '/AndroidManifest.xml';
+        file_put_contents($manifest, $template);
+        $start = '            <!-- pam-native:tv-launcher:start -->';
+        $end = '            <!-- pam-native:tv-launcher:end -->';
+        $filter = "            <intent-filter>\n                <category android:name=\"android.intent.category.LEANBACK_LAUNCHER\" />\n            </intent-filter>\n";
+        AndroidHost::replaceBetweenMarkers($manifest, $start, $end, $filter);
+        AndroidHost::replaceBetweenMarkers($manifest, $start, $end, $filter);
+        $assert(substr_count((string) file_get_contents($manifest), 'LEANBACK_LAUNCHER') === 1, 'tv launcher markers are idempotent');
+        AndroidHost::replaceBetweenMarkers($manifest, $start, $end, '');
+        $assert(file_get_contents($manifest) === $template, 'empty tv markers restore the template');
+
+        $assert(AndroidHost::screenOrientation([]) === null && AndroidHost::screenOrientation(['portrait']) === 'portrait'
+            && AndroidHost::screenOrientation(['portraitUpsideDown', 'portrait']) === 'sensorPortrait'
+            && AndroidHost::screenOrientation(['landscapeRight']) === 'landscape' && AndroidHost::screenOrientation(['landscapeLeft']) === 'reverseLandscape'
+            && AndroidHost::screenOrientation(['landscapeLeft', 'landscapeRight']) === 'sensorLandscape'
+            && AndroidHost::screenOrientation(['portrait', 'landscapeLeft']) === null, 'iOS orientations map to Android screen orientations');
+        AndroidHost::setScreenOrientation($manifest, 'portrait');
+        AndroidHost::setScreenOrientation($manifest, 'sensorPortrait');
+        $generated = (string) file_get_contents($manifest);
+        $assert(substr_count($generated, 'android:screenOrientation=') === 1
+            && substr_count($generated, 'android.hardware.screen.portrait" android:required="false"') === 1, 'orientation lock is idempotent');
+        AndroidHost::setActivityAttribute($manifest, 'supportsPictureInPicture', 'true');
+        $assert(str_contains((string) file_get_contents($manifest), "android:name=\".PamActivity\"\n            android:supportsPictureInPicture=\"true\"\n            android:screenOrientation=\"sensorPortrait\"\n"), 'PamActivity attributes go first');
+        AndroidHost::setScreenOrientation($manifest, null);
+        AndroidHost::setActivityAttribute($manifest, 'supportsPictureInPicture', null);
+        $assert(file_get_contents($manifest) === $template, 'clearing attributes restores the template');
+
+        $types = [['mime' => 'text/plain', 'multiple' => false], ['mime' => 'image/*', 'multiple' => true]];
+        AndroidHost::addShareTargets($manifest, $types);
+        AndroidHost::addShareTargets($manifest, $types);
+        $generated = (string) file_get_contents($manifest);
+        $assert(substr_count($generated, 'android.intent.action.SEND"') === 2 && substr_count($generated, 'SEND_MULTIPLE') === 1
+            && strpos($generated, 'SEND_MULTIPLE') > strpos($generated, 'text/plain'), 'share targets render SEND_MULTIPLE only where allowed');
+
+        file_put_contents($manifest, $template);
+        AndroidHost::syncPermissions($manifest, ['android.permission.CAMERA', 'android.permission.POST_NOTIFICATIONS', 'android.permission.WRITE_EXTERNAL_STORAGE']);
+        $generated = (string) file_get_contents($manifest);
+        $assert(str_contains($generated, 'android.permission.INTERNET') && str_contains($generated, 'android.permission.CAMERA')
+            && !str_contains($generated, 'android.permission.RECORD_AUDIO') && !str_contains($generated, 'android.permission.READ_CONTACTS'), 'only selected optional permissions remain');
+        $assert(str_contains($generated, "android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\"\n        android:maxSdkVersion=\"28\" />"), 'legacy storage permission is capped');
+
+        // Runtime and renderer archives stay inside their install roots.
+        $assert(RuntimeInstall::safeRuntimePath('runtime/catalog.json') && RuntimeInstall::safeRuntimePath('runtime/android/8.5.12-r1/x86_64/lib/libphp.a')
+            && RuntimeInstall::safeRuntimePath('native/target/x86_64-linux-android/release/libpam_native_engine.a'), 'runtime archive paths are accepted');
+        $assert(!RuntimeInstall::safeRuntimePath('../runtime/android/libphp.a') && !RuntimeInstall::safeRuntimePath('/runtime/android/libphp.a')
+            && !RuntimeInstall::safeRuntimePath('native/Cargo.toml'), 'runtime archive escapes are refused');
+        $root = 'pam-native-android-renderer-' . Protocol::SDK_VERSION;
+        $assert(RuntimeInstall::safeRendererPath($root . '/target/aarch64-linux-android/release/libpam_native_engine.a', $root)
+            && !RuntimeInstall::safeRendererPath($root . '/../outside', $root)
+            && !RuntimeInstall::safeRendererPath('pam-native-android-renderer-old/target/libpam_native_engine.a', $root), 'renderer archive is confined to its release root');
+
+        // Plugin naming helpers.
+        $assert(PluginPlans::swiftPackageIdentity('https://github.com/Owner/Some-Package.git') === 'some-package', 'swift package identity is the lowercased last URL component');
+        $assert(PluginPlans::propertyValue("a\\b:c=d\n") === PluginPlans::propertyValue("a\\b:c=d\n") && !str_contains(PluginPlans::propertyValue("x\ny"), "\n"), 'property values stay on one line');
+    } finally {
+        $remove($scratch);
     }
 }
 

@@ -99,6 +99,11 @@ function run_case(array $case, ?string $cli, string $work, string $package, stri
     $case['setup']($work, $environment);
     $outputs = [];
     foreach ($case['commands'] as $command) {
+        if (isset($command['step'])) {
+            // A change between two commands (same for both CLIs).
+            $command['step']($work);
+            continue;
+        }
         $env = array_merge($environment, $command['env'] ?? []);
         unset($env['PAM_NATIVE_CLI']);
         if ($cli !== null) {
@@ -117,8 +122,8 @@ function run_case(array $case, ?string $cli, string $work, string $package, stri
         $outputs[] = [
             'args' => implode(' ', $command['args']),
             'status' => $status,
-            'stdout' => (string) file_get_contents($work . '/.stdout'),
-            'stderr' => (string) file_get_contents($work . '/.stderr'),
+            'stdout' => normalize_transient((string) file_get_contents($work . '/.stdout')),
+            'stderr' => normalize_transient((string) file_get_contents($work . '/.stderr')),
         ];
         unlink($work . '/.stdout');
         unlink($work . '/.stderr');
@@ -141,7 +146,63 @@ function base_environment(string $work, string $repository): array
         'PAM_STUB_CONFIG' => $work . '/stub',
         'PAM_NATIVE_PHP' => PHP_BINARY,
         'TMPDIR' => $work . '/tmp',
+        // Nothing may reach the network: downloads go through the curl stub,
+        // and a proxy on a closed local port catches anything else.
+        'http_proxy' => 'http://127.0.0.1:9',
+        'https_proxy' => 'http://127.0.0.1:9',
+        'HTTP_PROXY' => 'http://127.0.0.1:9',
+        'HTTPS_PROXY' => 'http://127.0.0.1:9',
+        'ALL_PROXY' => 'http://127.0.0.1:9',
+        'no_proxy' => '',
     ];
+}
+
+/**
+ * Temporary download directories are named after the process id and the
+ * clock (`pam-android-runtime-<pid>-<nanos>`) and atomic writes after the
+ * process id (`.<name>.pam-tmp-<pid>`); both CLIs name them alike.
+ */
+function normalize_transient(string $text): string
+{
+    $text = (string) preg_replace('/\b(pam-android-runtime|pam-native-renderer)-\d+-\d+/', '$1-PID-NANOS', $text);
+
+    return (string) preg_replace('/\.(pam-tmp|a\.tmp)-\d+\b/', '.$1-PID', $text);
+}
+
+/**
+ * `pam-bundle.pnb` (PNB1): the index with the compressed chunk sizes masked
+ * and the inflated chunk data. The PHP CLI deflates with zlib and the Rust
+ * CLI with miniz_oxide: both are raw deflate streams of the same bytes, but
+ * the compressed bytes differ, so packs are compared by what they unpack to.
+ */
+function describe_pack(string $path): string
+{
+    $pack = (string) file_get_contents($path);
+    if (strlen($pack) < 8 || !str_starts_with($pack, 'PNB1')) {
+        return 'invalid ' . hash('sha256', $pack);
+    }
+    $length = unpack('V', substr($pack, 4, 4))[1];
+    $index = substr($pack, 8, $length);
+    $offset = 8 + $length;
+    $data = '';
+    $lines = [];
+    foreach (explode("\n", $index) as $line) {
+        if (preg_match('/^c (\d+) (\d+)$/', $line, $match) === 1) {
+            $chunk = @gzinflate(substr($pack, $offset, (int) $match[1]));
+            $offset += (int) $match[1];
+            if ($chunk === false || strlen($chunk) !== (int) $match[2]) {
+                return 'invalid chunk ' . hash('sha256', $pack);
+            }
+            $data .= $chunk;
+            $line = 'c ? ' . $match[2];
+        }
+        $lines[] = $line;
+    }
+    if ($offset !== strlen($pack)) {
+        return 'trailing data ' . hash('sha256', $pack);
+    }
+
+    return hash('sha256', implode("\n", $lines) . "\0" . $data);
 }
 
 /** Path => description of everything under `$root` (sorted). */
@@ -154,11 +215,15 @@ function snapshot(string $root): array
     );
     foreach ($iterator as $path => $info) {
         $relative = substr((string) $path, strlen($root) + 1);
-        $mode = sprintf('%o', fileperms((string) $path) & 07777);
+        $mode = sprintf('%o', (is_link((string) $path) ? 0 : fileperms((string) $path)) & 07777);
         if (is_link((string) $path)) {
             $entries[$relative] = 'link ' . readlink((string) $path);
         } elseif (is_dir((string) $path)) {
             $entries[$relative] = 'dir ' . $mode;
+        } elseif ($relative === 'stub.log') {
+            $entries[$relative] = 'file ' . $mode . ' ' . hash('sha256', normalize_transient((string) file_get_contents((string) $path)));
+        } elseif (str_ends_with($relative, '.pnb')) {
+            $entries[$relative] = 'pack ' . $mode . ' ' . describe_pack((string) $path);
         } else {
             $entries[$relative] = 'file ' . $mode . ' ' . hash_file('sha256', (string) $path);
         }
