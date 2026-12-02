@@ -246,30 +246,16 @@ $assert(Inspect::iosRuntimeSource($home, '8.5.12-r1') === ['https://example.test
 $assert(str_contains(Inspect::iosRuntimeSource($home, '8.4.27-r1')[0], 'runtime-ios-8.4.27-r1'), 'other runtimes use their release');
 $remove($home);
 
-// Engine markers: worktrees, versions, protocol and source fingerprints.
+// Engine sources and the marker of prebuilt iOS engines.
 $root = $temporary('engine');
-$target = 'aarch64-linux-android';
-$assert(!Engine::isSourceCheckout($root), 'no checkout marker');
-$write($root . '/.git', "gitdir: /elsewhere/.git/worktrees/home\n");
-$assert(Engine::isSourceCheckout($root), 'worktree .git file');
-$write(Engine::path($root, $target), 'engine');
-$assert(Engine::readyAt($root, $target), 'checkouts build their engine');
-unlink($root . '/.git');
-mkdir($root . '/.git');
-$assert(Engine::isSourceCheckout($root), '.git directory');
-rmdir($root . '/.git');
-$assert(!Engine::readyAt($root, $target), 'packaged engine needs a marker');
-$write($root . '/' . Engine::MARKER, "0.0.0\n");
-$assert(!Engine::readyAt($root, $target), 'wrong version marker');
-$write($root . '/' . Engine::MARKER, Protocol::SDK_VERSION . "\n");
-$assert(Engine::readyAt($root, $target), 'matching version marker');
-$write($root . '/engine/include/pam_native_keys.h', 'ListWindowed = 542,');
-$assert(!Engine::readyAt($root, $target), 'version-only marker is not proof of the protocol');
-$current = (string) Engine::protocolFingerprint($root);
-$write($root . '/' . Engine::MARKER, Protocol::SDK_VERSION . "\nprotocol={$current}\n");
-$assert(Engine::readyAt($root, $target), 'matching protocol');
+$failed = null;
+try {
+    AndroidBuild::requireEngineSources($root);
+} catch (Failure $error) {
+    $failed = $error->getMessage();
+}
+$assert(is_string($failed) && str_contains($failed, 'engine sources are missing under') && str_contains($failed, 'CMake compiles the engine'), 'Android builds need the C engine sources');
 $write($root . '/engine/include/pam_native_keys.h', "ListWindowed = 542,\nNext = 543,");
-$assert(!Engine::readyAt($root, $target), 'changed protocol');
 $write($root . '/engine/src/layout.c', 'static float cross_margin(void) { return 0.0f; }');
 $write($root . '/native/pam_native_engine.h', '/* abi */');
 $fingerprint = (string) Engine::protocolFingerprint($root);
@@ -278,6 +264,7 @@ $assert(Engine::markerMatches($recorded, $root, true), 'recorded engine fingerpr
 $assert(!Engine::markerMatches(Protocol::SDK_VERSION . "\nprotocol={$fingerprint}\n", $root, true), 'iOS requires the engine line');
 $write($root . '/engine/src/layout.c', 'static float cross_margin(void) { return -16.0f; }');
 $assert(!Engine::markerMatches($recorded, $root, false) && Engine::markerMatches(Protocol::SDK_VERSION . "\nprotocol={$fingerprint}\n", $root, false), 'engine-only fix invalidates a recorded marker');
+AndroidBuild::requireEngineSources($root);
 $remove($root);
 $root = $temporary('engine-shell');
 $listing = '';
@@ -422,10 +409,6 @@ $assert(is_string($shareTypes('{"configKey":"Share-Ext"}', '{}')), 'invalid conf
 $assert(Validate::configKey('shareExtension') && !Validate::configKey('Share') && !Validate::configKey('share-extension') && !Validate::configKey(''), 'config keys');
 $assert(ValueDeserializer::deserialize(Schema::shareConfig(), $decode('{"multiple":["a/b"]}', Type::value())) === ['accept' => null, 'multiple' => ['a/b']], 'share config from a value');
 
-// Dispatcher: the PHP CLI handles only ported commands.
-$assert(Application::handles([]) && Application::handles(['mobile', 'help']) && Application::handles(['doctor', '.']) && Application::handles(['doctor', '--fix']), 'doctor runs in PHP, with --fix too');
-$assert(Application::handles(['build']) && Application::handles(['mobile', 'update:bundle']) && Application::handles(['dev']) && Application::handles(['release']) && Application::handles(['certify'])
-    && Application::handles(['make:feature', 'X']), 'every command runs in PHP');
 
 // Android build helpers (stage 4.4).
 $assert(AndroidBuild::humanBytes(0) === '0 B' && AndroidBuild::humanBytes(1023) === '1023 B' && AndroidBuild::humanBytes(1024) === '1.0 KiB'
@@ -599,15 +582,11 @@ if (getenv('PAM_NATIVE_SKIP_LAYOUT') === false) {
             && !str_contains($generated, 'android.permission.RECORD_AUDIO') && !str_contains($generated, 'android.permission.READ_CONTACTS'), 'only selected optional permissions remain');
         $assert(str_contains($generated, "android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\"\n        android:maxSdkVersion=\"28\" />"), 'legacy storage permission is capped');
 
-        // Runtime and renderer archives stay inside their install roots.
+        // Runtime archives stay inside their install root.
         $assert(RuntimeInstall::safeRuntimePath('runtime/catalog.json') && RuntimeInstall::safeRuntimePath('runtime/android/8.5.12-r1/x86_64/lib/libphp.a')
             && RuntimeInstall::safeRuntimePath('native/target/x86_64-linux-android/release/libpam_native_engine.a'), 'runtime archive paths are accepted');
         $assert(!RuntimeInstall::safeRuntimePath('../runtime/android/libphp.a') && !RuntimeInstall::safeRuntimePath('/runtime/android/libphp.a')
             && !RuntimeInstall::safeRuntimePath('native/Cargo.toml'), 'runtime archive escapes are refused');
-        $root = 'pam-native-android-renderer-' . Protocol::SDK_VERSION;
-        $assert(RuntimeInstall::safeRendererPath($root . '/target/aarch64-linux-android/release/libpam_native_engine.a', $root)
-            && !RuntimeInstall::safeRendererPath($root . '/../outside', $root)
-            && !RuntimeInstall::safeRendererPath('pam-native-android-renderer-old/target/libpam_native_engine.a', $root), 'renderer archive is confined to its release root');
 
         // Plugin naming helpers.
         $assert(PluginPlans::swiftPackageIdentity('https://github.com/Owner/Some-Package.git') === 'some-package', 'swift package identity is the lowercased last URL component');

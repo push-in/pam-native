@@ -8,24 +8,22 @@ use Pam\Native\Cli\Failure;
 use Pam\Native\Cli\Support\Fs;
 use Pam\Native\Cli\Support\Process;
 use Pam\Native\Cli\Support\Rust;
-use Pam\Native\Protocol;
 
 /**
- * Verified release downloads of the Android PHP runtime and the prebuilt
- * engines (`repair_android`, `install_android_runtime_bundle`,
- * `install_android_renderer_bundle`). Downloads go through `curl` on PATH
- * and archives through `tar`, like the Rust CLI.
+ * Verified release downloads of the Android PHP runtime (`repair_android`,
+ * `install_android_runtime_bundle`). Downloads go through `curl` on PATH and
+ * archives through `tar`. The engine is not downloaded: CMake compiles it
+ * from `engine/src` with the app.
  */
 final class RuntimeInstall
 {
     private const int MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024;
     private const int MAX_CHECKSUM_BYTES = 4 * 1024;
     private const string RUNTIME_ASSET = 'pam-android-runtime.tar.gz';
-    private const string PROTOCOL_SOURCE = 'engine/include/pam_native_keys.h';
 
     /**
-     * Installs the verified PHP runtime and the prebuilt engines that `$abis`
-     * need and are missing, then locks the runtime.
+     * Installs the verified PHP runtime that `$abis` need when it is missing,
+     * then locks the runtime.
      *
      * @param list<array{0: string, 1: string}> $abis [android ABI, Rust target]
      */
@@ -33,7 +31,6 @@ final class RuntimeInstall
     {
         $project = Project::load($projectPath);
         $pamHome = Runtime::pamHome();
-        $nativeHome = Runtime::nativeHome();
         $runtime = Runtime::resolve($project->manifest, $pamHome);
         $missing = self::missingAbis($runtime->root, $abis);
         if ($missing !== []) {
@@ -41,12 +38,6 @@ final class RuntimeInstall
                 self::installRuntimeBundle($project, $pamHome, $abis);
             } catch (Failure $failure) {
                 throw new Failure($failure->getMessage() . '; ' . self::missingMessage($runtime->release['php_version'], $missing[0], ''));
-            }
-        }
-        foreach ($abis as [, $target]) {
-            if (!Engine::readyAt($nativeHome, $target)) {
-                self::installRendererBundle($nativeHome);
-                break;
             }
         }
         self::writeLock($project, $runtime);
@@ -154,131 +145,12 @@ final class RuntimeInstall
         }
     }
 
-    private static function installRendererBundle(string $nativeHome): void
-    {
-        $version = Protocol::SDK_VERSION;
-        $asset = 'pam-native-android-renderer-' . $version . '.tar.gz';
-        $base = 'https://github.com/push-in/pam-native/releases/download/v' . $version;
-        $temporary = self::temporary('pam-native-renderer');
-        try {
-            $archive = Fs::join($temporary, $asset);
-            $checksum = $archive . '.sha256';
-            self::download($base . '/' . $asset, $archive, self::MAX_ARCHIVE_BYTES);
-            self::download($base . '/' . $asset . '.sha256', $checksum, self::MAX_CHECKSUM_BYTES);
-            self::verifyChecksum($archive, $checksum, $asset);
-            $root = 'pam-native-android-renderer-' . $version;
-            $paths = array_map(static fn (array $abi): string => $root . '/target/' . $abi[1] . '/release/libpam_native_engine.a', Runtime::ABIS);
-            $paths[] = $root . '/' . self::PROTOCOL_SOURCE;
-            $archiveMarker = $root . '/' . Engine::MARKER;
-            $listing = Process::output('tar', ['-tzf', $archive]);
-            if (is_string($listing)) {
-                throw new Failure('cannot inspect Native renderer archive: ' . $listing);
-            }
-            if ($listing['status'] !== 0) {
-                throw new Failure('Native renderer archive inspection failed: ' . Rust::exitStatus($listing['status']));
-            }
-            foreach (Engine::lines(Rust::lossy($listing['stdout'])) as $line) {
-                if (!self::safeRendererPath($line, $root)) {
-                    throw new Failure('unsafe Native renderer archive path: ' . $line);
-                }
-                // Archives since 1.45.0 carry the engine marker they were built with.
-                if ($line === $archiveMarker) {
-                    $paths[] = $archiveMarker;
-                }
-            }
-            $extracted = Fs::join($temporary, 'extracted');
-            self::createDirectory($extracted);
-            $status = Process::status('tar', ['-xzf', $archive, '-C', $extracted, ...$paths]);
-            if (is_string($status)) {
-                throw new Failure('cannot extract Native renderer engines: ' . $status);
-            }
-            if ($status !== 0) {
-                throw new Failure('Native renderer engine extraction failed: ' . Rust::exitStatus($status));
-            }
-            $source = Fs::read(Fs::join(Fs::join($extracted, $root), self::PROTOCOL_SOURCE), $error);
-            if ($source === null) {
-                throw new Failure('Native renderer archive has no protocol source: ' . $error);
-            }
-            $archiveProtocol = substr(hash('sha256', $source), 0, 16);
-            $local = Engine::protocolFingerprint($nativeHome);
-            if ($local !== null && $local !== $archiveProtocol) {
-                // These sources are not the release the archive was built
-                // from: the engine is compiled from source instead.
-                fwrite(STDERR, "Pam Native {$version} release engine has protocol {$archiveProtocol}, these sources have {$local}; building the engine from source.\n");
-                self::cleanUpRenderer($temporary);
-                return;
-            }
-            $marker = Fs::readToString(Fs::join(Fs::join($extracted, $root), Engine::MARKER));
-            $archiveEngine = $marker === null ? null : self::recordedEngineFingerprint($marker);
-            $localEngine = Engine::sourceFingerprint($nativeHome);
-            if ($archiveEngine !== null && $localEngine !== null && $archiveEngine !== $localEngine) {
-                // Same protocol, different engine sources: compile these.
-                fwrite(STDERR, "Pam Native {$version} release engine was built from engine sources {$archiveEngine}, these sources are {$localEngine}; building the engine from source.\n");
-                self::cleanUpRenderer($temporary);
-                return;
-            }
-            foreach (Runtime::ABIS as [, $target]) {
-                $relative = 'target/' . $target . '/release/libpam_native_engine.a';
-                $file = Fs::join(Fs::join($extracted, $root), $relative);
-                clearstatcache();
-                if (!file_exists($file) && !is_link($file)) {
-                    throw new Failure('cannot inspect ' . Fs::display($file) . ': ' . Fs::errorText($file));
-                }
-                if (is_link($file) || !is_file($file) || filesize($file) === 0) {
-                    throw new Failure('Native renderer engine is not a regular file: ' . Fs::display($file));
-                }
-                $destination = Fs::join($nativeHome, $relative);
-                $error = Fs::makeDirAll(dirname($destination));
-                if ($error !== null) {
-                    throw new Failure('cannot create engine directory: ' . $error);
-                }
-                $staged = substr($destination, 0, -strlen('.a')) . '.a.tmp-' . getmypid();
-                $error = Fs::copy($file, $staged);
-                if ($error !== null) {
-                    throw new Failure('cannot stage ' . Fs::display($destination) . ': ' . $error);
-                }
-                error_clear_last();
-                if (!@rename($staged, $destination)) {
-                    throw new Failure('cannot activate ' . Fs::display($destination) . ': ' . Fs::lastError($destination));
-                }
-            }
-            $engineMarker = $version . "\nprotocol=" . $archiveProtocol . "\n" . ($archiveEngine === null ? '' : 'engine=' . $archiveEngine . "\n");
-            Fs::writeAtomic(Fs::join($nativeHome, Engine::MARKER), $engineMarker);
-        } catch (Failure $failure) {
-            Fs::removeDirAll($temporary);
-            throw $failure;
-        }
-        self::cleanUpRenderer($temporary);
-    }
-
-    private static function cleanUpRenderer(string $temporary): void
-    {
-        $error = Fs::removeDirAll($temporary);
-        if ($error !== null) {
-            throw new Failure('Native renderer installed, but temporary files remain: ' . $error);
-        }
-    }
-
     private static function createDirectory(string $path): void
     {
         error_clear_last();
         if (!@mkdir($path, 0777)) {
             throw new Failure('cannot create ' . Fs::display($path) . ': ' . Fs::lastError($path));
         }
-    }
-
-    /** The `engine=` fingerprint a marker records, when it has one. */
-    private static function recordedEngineFingerprint(string $marker): ?string
-    {
-        foreach (Engine::lines($marker) as $line) {
-            $line = Tools::trim($line);
-            if (str_starts_with($line, 'engine=')) {
-                $engine = substr($line, strlen('engine='));
-                return $engine === '' ? null : $engine;
-            }
-        }
-
-        return null;
     }
 
     /** `download_release_asset`: curl from PATH, bounded. */
@@ -346,12 +218,6 @@ final class RuntimeInstall
 
         return Fs::same($path, 'runtime') || Fs::same($path, 'runtime/catalog.json') || Fs::startsWith($path, 'runtime/android')
             || Fs::same($path, 'native') || Fs::same($path, 'native/target') || Fs::startsWith($path, 'native/target');
-    }
-
-    /** Renderer archive entries stay under its exact release root. */
-    public static function safeRendererPath(string $path, string $root): bool
-    {
-        return Fs::startsWith($path, $root) && self::normalOnly($path);
     }
 
     private static function normalOnly(string $path): bool

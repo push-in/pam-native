@@ -15,8 +15,6 @@ use Pam\Native\Cli\Project\Project;
 use Pam\Native\Cli\Project\Runtime;
 use Pam\Native\Cli\Project\Tools;
 use Pam\Native\Cli\Support\Fs;
-use Pam\Native\Cli\Support\Process;
-use Pam\Native\Cli\Support\Rust;
 use Pam\Native\Protocol;
 
 /**
@@ -25,7 +23,6 @@ use Pam\Native\Protocol;
  */
 final class Inspect
 {
-    private const array IOS_RUST_TARGETS = ['aarch64-apple-ios', 'aarch64-apple-ios-sim', 'x86_64-apple-ios'];
 
     public static function doctor(string $path): int
     {
@@ -43,17 +40,6 @@ final class Inspect
         $javaReady = Tools::commandExists('java') && $major !== null && $major >= 17;
         $healthy = $healthy && $javaReady;
         Tools::check('Java 17+', $javaReady, $javaVersion);
-        $enginesReady = true;
-        foreach (Runtime::ABIS as [, $target]) {
-            if (!Engine::readyAt($nativeHome, $target)) {
-                $enginesReady = false;
-                break;
-            }
-        }
-        if (!$enginesReady) {
-            $healthy = Tools::commandExists('cargo') && $healthy;
-            Tools::check('Rust', Tools::commandExists('cargo'), Tools::version('rustc', ['--version']));
-        }
         $sdk = self::androidSdk($sdkError);
         $healthy = $healthy && $sdk !== null;
         Tools::check('Android SDK', $sdk !== null, $sdk === null ? (string) $sdkError : Fs::display($sdk));
@@ -80,18 +66,8 @@ final class Inspect
                 Fs::display(Fs::join($runtime->root, $abi)),
             );
         }
-        foreach (Runtime::ABIS as [$abi, $target]) {
-            $engine = Engine::readyAt($nativeHome, $target);
-            $available = $engine || in_array($target, self::installedRustTargets(), true);
-            $healthy = $healthy && $available;
-            Tools::check(
-                'Native engine (' . $abi . ')',
-                $available,
-                $engine
-                    ? Fs::display(Engine::path($nativeHome, $target))
-                    : ($available ? 'Rust target ' . $target . ' installed' : 'run: rustup target add ' . $target),
-            );
-        }
+        $engine = self::engineCheck($nativeHome, 'compiled by CMake with the app');
+        $healthy = $healthy && $engine;
         if (!$healthy) {
             throw new Failure('Pam Native doctor found blocking Android requirements');
         }
@@ -129,15 +105,18 @@ final class Inspect
         return null;
     }
 
-    /** @return list<string> `rustup target list --installed`, or none */
-    private static function installedRustTargets(): array
+    /** The C engine sources the build compiles; their fingerprint, or what is missing. */
+    private static function engineCheck(string $nativeHome, string $how): bool
     {
-        $output = Process::output('rustup', ['target', 'list', '--installed']);
-        if (is_string($output) || $output['status'] !== 0) {
-            return [];
-        }
+        $fingerprint = Engine::sourceFingerprint($nativeHome);
+        $ready = $fingerprint !== null && Engine::protocolFingerprint($nativeHome) !== null;
+        Tools::check(
+            'Native engine sources',
+            $ready,
+            $ready ? 'engine ' . $fingerprint . ', ' . $how : 'missing under ' . Fs::display(Fs::join($nativeHome, 'engine')),
+        );
 
-        return Engine::lines(Rust::lossy($output['stdout']));
+        return $ready;
     }
 
     public static function iosDoctor(string $path): int
@@ -167,12 +146,8 @@ final class Inspect
             $detail = 'downloaded on the first ios:prepare (' . self::iosRuntimeSource(Runtime::pamHome(), $runtime->id)[0] . ')';
         }
         Tools::check('PHP ' . $runtime->release['php_version'] . ' iOS runtime', true, $detail);
-        $targets = self::installedRustTargets();
-        foreach (self::IOS_RUST_TARGETS as $target) {
-            $available = in_array($target, $targets, true);
-            $healthy = $healthy && $available;
-            Tools::check('Rust target (' . $target . ')', $available, $available ? 'installed' : 'run: rustup target add ' . $target);
-        }
+        $engine = self::engineCheck(Runtime::nativeHome(), 'prebuilt for this fingerprint or built with scripts/build-ios-engine.sh');
+        $healthy = $healthy && $engine;
         if (!$healthy) {
             throw new Failure('Pam Native doctor found blocking iOS requirements');
         }

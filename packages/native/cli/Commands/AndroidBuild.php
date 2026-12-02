@@ -17,7 +17,6 @@ use Pam\Native\Cli\Project\Validate;
 use Pam\Native\Cli\Support\Fs;
 use Pam\Native\Cli\Support\Process;
 use Pam\Native\Cli\Support\Rust;
-use Pam\Native\Protocol;
 
 /**
  * Android builds and device commands: `build`, `package`, `run`,
@@ -27,12 +26,6 @@ use Pam\Native\Protocol;
  */
 final class AndroidBuild
 {
-    private const array CLANG = [
-        'arm64-v8a' => 'aarch64-linux-android24-clang',
-        'x86_64' => 'x86_64-linux-android24-clang',
-        'armeabi-v7a' => 'armv7a-linux-androideabi24-clang',
-        'x86' => 'i686-linux-android24-clang',
-    ];
     private const int ADB_INSTALL_ATTEMPTS = 12;
     private const int ADB_INSTALL_SERVICE_POLLS = 60;
     private const int ADB_INSTALL_SERVICE_POLL_SECONDS = 2;
@@ -136,10 +129,8 @@ final class AndroidBuild
                 ));
             }
         }
+        self::requireEngineSources($nativeHome);
         $workspace = Android::prepareWorkspace($project, $nativeHome, $abis);
-        foreach ($abis as $abi) {
-            self::buildEngine($nativeHome, $abi);
-        }
         $variant = !$options['release'] ? 'debug' : ($installable ? 'benchmark' : 'release');
         $task = !$options['release'] ? 'assembleDebug' : ($installable ? 'assembleBenchmark' : 'assembleRelease');
         $status = self::gradle(Fs::join($workspace, 'gradlew'), [':app:' . $task, '--stacktrace'], $workspace, $project->root);
@@ -521,57 +512,15 @@ final class AndroidBuild
     }
 
     /**
-     * `build_engine`: a packaged SDK reuses its matching prebuilt archive; a
-     * source checkout lets Cargo check freshness.
-     *
-     * @param array{0: string, 1: string} $abi
+     * The C engine (`engine/src`) is compiled by the app's CMake build for
+     * every ABI: the SDK only has to carry its sources.
      */
-    private static function buildEngine(string $nativeHome, array $abi): void
+    public static function requireEngineSources(string $nativeHome): void
     {
-        [$android, $target] = $abi;
-        if (Engine::readyAt($nativeHome, $target) && !Engine::isSourceCheckout($nativeHome)) {
-            return;
+        if (Engine::sourceFingerprint($nativeHome) === null || Engine::protocolFingerprint($nativeHome) === null) {
+            throw new Failure('Pam Native engine sources are missing under ' . Fs::display(Fs::join($nativeHome, 'engine'))
+                . '; reinstall pushinbr/pam-native (CMake compiles the engine from engine/src with the app)');
         }
-        $mismatch = is_file(Engine::path($nativeHome, $target)) && !Engine::readyAt($nativeHome, $target);
-        $output = Process::output('rustup', ['target', 'list', '--installed']);
-        $error = is_string($output) ? 'cannot inspect Rust targets: ' . $output : ($output['status'] !== 0 ? '`rustup target list --installed` failed' : null);
-        if ($error !== null) {
-            throw new Failure($mismatch ? self::engineMismatchDetail($nativeHome) . '; building it from source needs Rust: ' . $error : $error);
-        }
-        if (!in_array($target, Engine::lines(Rust::lossy($output['stdout'])), true)) {
-            $reason = $mismatch ? self::engineMismatchDetail($nativeHome) . ', so it must be built from source, but ' : '';
-            throw new Failure($reason . 'Rust target ' . $target . ' is missing; run `rustup target add ' . $target . '`');
-        }
-        $sdk = Inspect::androidSdk($sdkError);
-        if ($sdk === null) {
-            throw new Failure((string) $sdkError);
-        }
-        $prebuilt = Fs::join($sdk, 'ndk/27.1.12297006/toolchains/llvm/prebuilt/' . (PHP_OS_FAMILY === 'Darwin' ? 'darwin-x86_64' : 'linux-x86_64'));
-        $linker = Fs::join(Fs::join($prebuilt, 'bin'), self::CLANG[$android]);
-        if (!is_file($linker)) {
-            throw new Failure('Android NDK linker is missing: ' . Fs::display($linker));
-        }
-        $key = 'CARGO_TARGET_' . strtoupper(str_replace('-', '_', $target)) . '_LINKER';
-        $status = Process::status('cargo', ['build', '--locked', '--release', '--manifest-path', 'Cargo.toml', '-p', 'pam-native-engine', '--target', $target], false, $nativeHome, [$key => $linker]);
-        if (is_string($status)) {
-            throw new Failure('cannot build Pam Native engine: ' . $status);
-        }
-        if ($status !== 0) {
-            throw new Failure('Pam Native engine build failed for ' . $android . ' with ' . Rust::exitStatus($status));
-        }
-        $protocol = Engine::protocolFingerprint($nativeHome);
-        if ($protocol !== null) {
-            Fs::writeAtomic(Fs::join($nativeHome, Engine::MARKER), Engine::markerFor($nativeHome, Protocol::SDK_VERSION, $protocol));
-        }
-    }
-
-    private static function engineMismatchDetail(string $nativeHome): string
-    {
-        $marker = Fs::readToString(Fs::join($nativeHome, Engine::MARKER));
-        $found = $marker === null ? 'no marker' : implode(' ', Engine::whitespaceSplit($marker));
-
-        return 'the prebuilt Pam Native engine (' . $found . ') does not match SDK ' . Protocol::SDK_VERSION
-            . ' with protocol ' . (Engine::protocolFingerprint($nativeHome) ?? 'unknown');
     }
 
     // Devices.
@@ -1059,7 +1008,7 @@ final class AndroidBuild
             throw new Failure('verified PHP ' . $runtime->release['php_version'] . ' Android runtime is missing for ' . $abi[0]
                 . '; expected ' . Fs::display(Fs::join($runtime->root, $abi[0])));
         }
-        self::buildEngine($nativeHome, $abi);
+        self::requireEngineSources($nativeHome);
         $status = Process::status(Fs::join($workspace, 'gradlew'), [
             ':macrobenchmark:connectedBenchmarkAndroidTest',
             '-Pandroid.testInstrumentationRunnerArguments.class=' . $testClass,

@@ -17,40 +17,11 @@ use Pam\Native\Cli\Project\WebTv;
 use Pam\Native\Cli\Support\Rust;
 
 /**
- * The PHP developer CLI. bin/pam-native sends the commands listed in
- * `handles()` here and the rest to the native CLI binary until every
- * command is ported.
+ * The PHP developer CLI: bin/pam-native runs every command here.
  */
 final class Application
 {
     private const string USAGE = "PAM Native commands:\n  doctor, audit, dev, dev:serve, build, run, package, release, production:certify, sign\n  devices, logs, screenshot, devtools, diagnostics\n  prepare, codegen, benchmark, profile, safe-area-lint <frame>... [--insets l,t,r,b] [--viewport WxH] [--json] [--explicit-only]\n  plugin:list, plugin:doctor\n  update:bundle [project] [output]\n  runtime:list, runtime:info, runtime:use, runtime:install, runtime:update\n  make:screen, make:component, make:feature, make:native-view\n  ios:prepare, ios:doctor, ios:dev, ios:build, ios:run, ios:package, ios:sign, ios:devices, ios:logs, ios:screenshot, ios:devtools, ios:diagnostics\n  tvos:prepare, tvos:build, tvos:run\n  tizen:build, tizen:package, tizen:run, webos:build, webos:package, webos:run, web:build";
-
-    private const array COMMANDS = [
-        '--help', '-h', 'help', 'doctor', 'audit', 'sign', 'ios:sign', 'ios:doctor',
-        'plugin:list', 'plugin:doctor', 'runtime:list', 'runtime:info',
-        'make:screen', 'make:component', 'make:feature', 'make:native-view', 'safe-area-lint',
-        'prepare', 'codegen', 'runtime:use', 'runtime:install', 'runtime:update',
-        'build', 'package', 'run', 'logs', 'devices', 'screenshot', 'devtools', 'diagnostics',
-        'android:diagnostics', 'benchmark', 'profile', 'update:bundle',
-        'ios:prepare', 'tvos:prepare', 'ios:build', 'tvos:build', 'ios:run', 'tvos:run', 'ios:package',
-        'ios:devices', 'ios:logs', 'ios:screenshot', 'ios:devtools', 'ios:diagnostics',
-        'tizen:build', 'webos:build', 'web:build', 'tizen:package', 'webos:package', 'tizen:run', 'webos:run',
-        'dev', 'ios:dev', 'dev:serve', 'release', 'production:certify', 'certify',
-    ];
-
-    /** Whether the PHP CLI runs these arguments (`pam-native` argv without the program). */
-    public static function handles(array $arguments): bool
-    {
-        if (($arguments[0] ?? null) === 'mobile') {
-            array_shift($arguments);
-        }
-        if ($arguments === []) {
-            return true;
-        }
-        $command = Rust::lossy((string) array_shift($arguments));
-
-        return in_array($command, self::COMMANDS, true);
-    }
 
     /** @param list<string> $arguments */
     public static function main(array $arguments): int

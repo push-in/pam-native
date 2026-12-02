@@ -410,7 +410,7 @@ final class AppleHost
             . ' was not built from these sources (expected SDK ' . Protocol::SDK_VERSION . ' with protocol ' . $protocol
             . ' and engine sources ' . (Engine::sourceFingerprint($nativeHome) ?? 'unknown') . ', found '
             . ($empty ? 'no marker' : implode(' ', Engine::whitespaceSplit($marker))) . '); rebuild PamNativeEngine.xcframework from '
-            . Fs::display($nativeHome) . ' (cargo build --release -p pam-native-engine for aarch64-apple-ios, aarch64-apple-ios-sim and x86_64-apple-ios) and record it with: printf \''
+            . Fs::display($nativeHome) . ' with scripts/build-ios-engine.sh (Xcode clang; it writes this marker) or record a matching build with: printf \''
             . str_replace("\n", '\\n', Engine::markerFor($nativeHome, Protocol::SDK_VERSION, $protocol)) . '\' > ' . Fs::display($markerPath);
     }
 
