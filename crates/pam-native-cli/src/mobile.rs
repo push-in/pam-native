@@ -14082,6 +14082,52 @@ mod bundle_exclusion_tests {
     }
 
     #[test]
+    fn ios_host_bundles_a_privacy_manifest_for_the_runtime_apis() {
+        // App Store Connect rejects uploads whose binaries call required-reason
+        // APIs without a privacy manifest. The runtime reads UserDefaults, file
+        // timestamps (Swift and libphp stat), elapsed time (systemUptime and
+        // CACurrentMediaTime) and free disk space (libphp statfs).
+        let manifest = include_str!("../../../ios-host/App/PrivacyInfo.xcprivacy");
+        for expected in [
+            "<key>NSPrivacyTracking</key>\n    <false/>",
+            "<key>NSPrivacyTrackingDomains</key>\n    <array/>",
+            "<key>NSPrivacyCollectedDataTypes</key>\n    <array/>",
+        ] {
+            assert!(manifest.contains(expected), "missing {expected}");
+        }
+        for (category, reason) in [
+            ("UserDefaults", "CA92.1"),
+            ("FileTimestamp", "C617.1"),
+            ("SystemBootTime", "35F9.1"),
+            ("DiskSpace", "E174.1"),
+        ] {
+            let entry = format!(
+                "<string>NSPrivacyAccessedAPICategory{category}</string>\n            \
+                 <key>NSPrivacyAccessedAPITypeReasons</key>\n            <array>\n                \
+                 <string>{reason}</string>"
+            );
+            assert!(manifest.contains(&entry), "missing {category} {reason}");
+        }
+
+        let pbx = include_str!("../../../ios-host/PamNativeApp.xcodeproj/project.pbxproj");
+        assert!(pbx.contains(
+            "200000000000000000000008 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; \
+             lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = \"<group>\"; };"
+        ));
+        assert!(pbx.contains(
+            "100000000000000000000009 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; \
+             fileRef = 200000000000000000000008 /* PrivacyInfo.xcprivacy */; };"
+        ));
+        assert!(pbx.contains(
+            "children = (200000000000000000000001, 200000000000000000000007, 200000000000000000000008); path = App;"
+        ));
+        assert!(pbx.contains(
+            "300000000000000000000002 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; \
+             files = (100000000000000000000003, 100000000000000000000008, 100000000000000000000009);"
+        ));
+    }
+
+    #[test]
     fn ios_development_region_and_localizations_reach_info_plist_and_project() {
         let ios: IosOptions = serde_json::from_value(serde_json::json!({
             "developmentRegion": "pt-BR",
