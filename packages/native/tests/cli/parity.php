@@ -1,0 +1,229 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * CLI parity harness for the Rust-to-PHP port of the developer CLI.
+ *
+ *   php tests/cli/parity.php --reference=<pam-native-cli binary> [--work=<dir>] [--stage=4.1] [--filter=text] [--self-test] [--keep]
+ *
+ * Every case builds a scratch project from the examples (or a broken copy),
+ * runs `php bin/pam-native <command>` once with PAM_NATIVE_CLI pointing at the
+ * Rust binary and once through the PHP CLI, in the same absolute directory,
+ * and compares exit code, stdout, stderr, the calls recorded by the tool stubs
+ * and the whole output tree (paths, types, modes, bytes, link targets).
+ * External tools (adb, java, rustup, xcrun, xcodebuild, gradle, security, ...)
+ * are recording stubs: PATH holds only the case's stub directory.
+ * `--self-test` runs the reference against itself (the harness must report
+ * no difference).
+ */
+
+$options = getopt('', ['reference:', 'work::', 'stage::', 'filter::', 'self-test', 'keep', 'verbose', 'show']);
+$reference = $options['reference'] ?? getenv('PAM_NATIVE_CLI_REFERENCE');
+if (!is_string($reference) || !is_file($reference)) {
+    fwrite(STDERR, "usage: php tests/cli/parity.php --reference=<pam-native-cli binary> [--work=dir] [--stage=4.1] [--filter=text] [--self-test]\n");
+    exit(2);
+}
+$reference = (string) realpath($reference);
+$package = dirname(__DIR__, 2);
+$repository = dirname($package, 2);
+$work = rtrim((string) ($options['work'] ?? sys_get_temp_dir() . '/pam-native-cli-parity'), '/');
+$stage = $options['stage'] ?? null;
+$filter = $options['filter'] ?? null;
+$selfTest = isset($options['self-test']);
+$verbose = isset($options['verbose']);
+
+require __DIR__ . '/parity_cases.php';
+
+/** @var list<array{name: string, stage: string, setup: Closure, commands: list<array>}> $cases */
+$cases = pam_native_parity_cases($repository);
+$passed = 0;
+$failed = [];
+$counts = [];
+foreach ($cases as $case) {
+    if (($stage !== null && $case['stage'] !== $stage) || ($filter !== null && !str_contains($case['name'], $filter))) {
+        continue;
+    }
+    $results = [];
+    foreach ([$reference, $selfTest ? $reference : null] as $index => $cli) {
+        $results[$index] = run_case($case, $cli, $work, $package, $repository);
+    }
+    $counts[$case['stage']] ??= [0, 0];
+    $counts[$case['stage']][1]++;
+    if (isset($options['show'])) {
+        foreach ($results[0]['outputs'] as $output) {
+            echo "--- {$case['name']}: {$output['args']} => {$output['status']}\n{$output['stdout']}{$output['stderr']}";
+        }
+    }
+    $difference = compare_results($results[0], $results[1]);
+    if ($difference === null) {
+        $passed++;
+        $counts[$case['stage']][0]++;
+        if ($verbose) {
+            echo "ok   {$case['name']}\n";
+        }
+    } else {
+        $failed[] = $case['name'];
+        echo "FAIL {$case['name']}\n{$difference}\n";
+    }
+}
+if (!isset($options['keep'])) {
+    remove_tree($work);
+}
+foreach ($counts as $name => [$ok, $total]) {
+    echo "stage {$name}: {$ok}/{$total}\n";
+}
+echo ($selfTest ? 'self-test ' : '') . "parity: {$passed}/" . ($passed + count($failed)) . " cases identical\n";
+exit($failed === [] ? 0 : 1);
+
+/**
+ * Builds the case in a fresh `$work` and runs its commands with one CLI
+ * (`$cli` = Rust binary, null = PHP).
+ */
+function run_case(array $case, ?string $cli, string $work, string $package, string $repository): array
+{
+    remove_tree($work);
+    mkdir($work, 0755, true);
+    $environment = base_environment($work, $repository);
+    // Commands the PHP CLI does not handle fall back to the cached binary;
+    // seeding the cache keeps the wrapper from downloading a release.
+    $version = (static function () use ($package): string {
+        require_once $package . '/src/Protocol.php';
+        return \Pam\Native\Protocol::SDK_VERSION;
+    })();
+    $cache = $work . '/pam/native/' . $version;
+    mkdir($cache, 0755, true);
+    symlink($reference = (string) ($GLOBALS['reference'] ?? ''), $cache . '/pam-native-cli-' . $version . '-linux-x86_64');
+    file_put_contents($cache . '/pam-native-cli-' . $version . '-linux-x86_64.sha256', hash_file('sha256', $reference) . "\n");
+    $case['setup']($work, $environment);
+    $outputs = [];
+    foreach ($case['commands'] as $command) {
+        $env = array_merge($environment, $command['env'] ?? []);
+        unset($env['PAM_NATIVE_CLI']);
+        if ($cli !== null) {
+            $env['PAM_NATIVE_CLI'] = $cli;
+        }
+        $env = array_filter($env, static fn ($value): bool => $value !== null);
+        $pipes = [];
+        $process = proc_open(
+            [PHP_BINARY, '-n', $package . '/bin/pam-native', ...$command['args']],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', $work . '/.stdout', 'w'], 2 => ['file', $work . '/.stderr', 'w']],
+            $pipes,
+            $work . '/' . ($command['cwd'] ?? 'app'),
+            $env,
+        );
+        $status = is_resource($process) ? proc_close($process) : -1;
+        $outputs[] = [
+            'args' => implode(' ', $command['args']),
+            'status' => $status,
+            'stdout' => (string) file_get_contents($work . '/.stdout'),
+            'stderr' => (string) file_get_contents($work . '/.stderr'),
+        ];
+        unlink($work . '/.stdout');
+        unlink($work . '/.stderr');
+    }
+
+    return ['outputs' => $outputs, 'tree' => snapshot($work)];
+}
+
+/** @return array<string, string|null> */
+function base_environment(string $work, string $repository): array
+{
+    return [
+        'PATH' => $work . '/bin',
+        'HOME' => $work . '/home',
+        'LC_ALL' => 'C',
+        'PAM_HOME' => $work . '/pam',
+        'PAM_NATIVE_HOME' => $work . '/native',
+        'ANDROID_HOME' => $work . '/sdk',
+        'PAM_STUB_LOG' => $work . '/stub.log',
+        'PAM_STUB_CONFIG' => $work . '/stub',
+        'PAM_NATIVE_PHP' => PHP_BINARY,
+        'TMPDIR' => $work . '/tmp',
+    ];
+}
+
+/** Path => description of everything under `$root` (sorted). */
+function snapshot(string $root): array
+{
+    $entries = [];
+    $iterator = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::SELF_FIRST,
+    );
+    foreach ($iterator as $path => $info) {
+        $relative = substr((string) $path, strlen($root) + 1);
+        $mode = sprintf('%o', fileperms((string) $path) & 07777);
+        if (is_link((string) $path)) {
+            $entries[$relative] = 'link ' . readlink((string) $path);
+        } elseif (is_dir((string) $path)) {
+            $entries[$relative] = 'dir ' . $mode;
+        } else {
+            $entries[$relative] = 'file ' . $mode . ' ' . hash_file('sha256', (string) $path);
+        }
+    }
+    ksort($entries, SORT_STRING);
+
+    return $entries;
+}
+
+function compare_results(array $expected, array $actual): ?string
+{
+    $report = [];
+    foreach ($expected['outputs'] as $index => $output) {
+        $other = $actual['outputs'][$index];
+        foreach (['status', 'stdout', 'stderr'] as $field) {
+            if ($output[$field] !== $other[$field]) {
+                $report[] = "  [{$output['args']}] {$field} differs\n" . diff_text((string) $output[$field], (string) $other[$field]);
+            }
+        }
+    }
+    $paths = array_unique([...array_keys($expected['tree']), ...array_keys($actual['tree'])]);
+    sort($paths, SORT_STRING);
+    foreach ($paths as $path) {
+        $left = $expected['tree'][$path] ?? '(absent)';
+        $right = $actual['tree'][$path] ?? '(absent)';
+        if ($left !== $right) {
+            $report[] = "  tree {$path}: rust={$left} php={$right}";
+        }
+    }
+
+    return $report === [] ? null : implode("\n", $report);
+}
+
+function diff_text(string $expected, string $actual): string
+{
+    $left = explode("\n", $expected);
+    $right = explode("\n", $actual);
+    $lines = [];
+    for ($index = 0; $index < max(count($left), count($right)); $index++) {
+        $a = $left[$index] ?? '(eof)';
+        $b = $right[$index] ?? '(eof)';
+        if ($a !== $b) {
+            $lines[] = "    rust: " . var_export($a, true) . "\n    php:  " . var_export($b, true);
+            if (count($lines) >= 4) {
+                break;
+            }
+        }
+    }
+
+    return implode("\n", $lines);
+}
+
+function remove_tree(string $path): void
+{
+    if (is_link($path) || is_file($path)) {
+        unlink($path);
+        return;
+    }
+    if (!is_dir($path)) {
+        return;
+    }
+    chmod($path, 0755);
+    foreach (scandir($path) ?: [] as $entry) {
+        if ($entry !== '.' && $entry !== '..') {
+            remove_tree($path . '/' . $entry);
+        }
+    }
+    rmdir($path);
+}

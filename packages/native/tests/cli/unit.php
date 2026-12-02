@@ -1,0 +1,411 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Unit tests of the PHP developer CLI (packages/native/cli), ported from the
+ * Rust CLI's tests. Run: php tests/cli/unit.php
+ */
+
+use Pam\Native\Cli\Application;
+use Pam\Native\Cli\Commands\Audit;
+use Pam\Native\Cli\Commands\Generators;
+use Pam\Native\Cli\Commands\Inspect;
+use Pam\Native\Cli\Failure;
+use Pam\Native\Cli\Json\Deserializer;
+use Pam\Native\Cli\Json\JsonError;
+use Pam\Native\Cli\Json\Type;
+use Pam\Native\Cli\Json\ValueDeserializer;
+use Pam\Native\Cli\Json\Writer;
+use Pam\Native\Cli\Project\Engine;
+use Pam\Native\Cli\Project\HostPhp;
+use Pam\Native\Cli\Project\Plugin;
+use Pam\Native\Cli\Project\Project;
+use Pam\Native\Cli\Project\Routes;
+use Pam\Native\Cli\Project\Schema;
+use Pam\Native\Cli\Project\Tools;
+use Pam\Native\Cli\Project\Validate;
+use Pam\Native\Cli\Support\Rust;
+use Pam\Native\Protocol;
+
+require dirname(__DIR__, 2) . '/cli/bootstrap.php';
+
+$failures = 0;
+$checks = 0;
+$assert = static function (bool $condition, string $message) use (&$failures, &$checks): void {
+    $checks++;
+    if (!$condition) {
+        $failures++;
+        fwrite(STDERR, "FAIL: {$message}\n");
+    }
+};
+$fails = static function (Closure $action): ?string {
+    try {
+        $action();
+    } catch (Failure | JsonError $error) {
+        return $error->getMessage();
+    }
+
+    return null;
+};
+$temporary = static function (string $name): string {
+    $root = sys_get_temp_dir() . '/pam-cli-' . $name . '-' . getmypid() . '-' . hrtime(true);
+    mkdir($root, 0755, true);
+
+    return $root;
+};
+$remove = static function (string $path) use (&$remove): void {
+    if (is_dir($path) && !is_link($path)) {
+        foreach (scandir($path) ?: [] as $entry) {
+            if ($entry !== '.' && $entry !== '..') {
+                $remove($path . '/' . $entry);
+            }
+        }
+        rmdir($path);
+    } elseif (file_exists($path) || is_link($path)) {
+        unlink($path);
+    }
+};
+$write = static function (string $path, string $contents): void {
+    @mkdir(dirname($path), 0755, true);
+    file_put_contents($path, $contents);
+};
+$quiet = static function (Closure $action): string {
+    ob_start();
+    try {
+        $action();
+    } finally {
+        $output = (string) ob_get_clean();
+    }
+
+    return $output;
+};
+
+// Rust text formatting.
+$assert(Rust::debug("a\"b\\c\n\t\r\0\u{7f}é\u{200b}") === '"a\\"b\\\\c\\n\\t\\r\\0\\u{7f}é\\u{200b}"', 'Debug escapes strings like Rust');
+$assert(Rust::lossy("a\xffb\xe2\x82") === "a\u{FFFD}b\u{FFFD}", 'lossy UTF-8 replaces invalid sequences');
+foreach ([[1.0, '1.0'], [0.1, '0.1'], [1e15, '1000000000000000.0'], [1e16, '1e+16'], [1.5e-5, '0.000015'], [1e-6, '1e-6'], [1e-5, '0.00001'], [-0.0, '-0.0'], [1.8446744073709552e19, '1.8446744073709552e+19']] as [$value, $text]) {
+    $assert(Rust::f64($value) === $text, "serde_json float {$text}");
+}
+$assert(Rust::f32(Rust::toF32(0.1)) === '0.1' && Rust::f32(24.0) === '24' && Rust::f32Debug(24.0) === '24.0', 'f32 Display and Debug');
+$assert(Rust::padRight('é', 3) === 'é  ', 'padding counts characters');
+
+// serde_json decoding.
+$decode = static fn (string $json, array $type): mixed => Deserializer::fromStr($json, $type);
+$assert($fails(static fn () => $decode('{"version":1.5}', Schema::manifest())) === 'invalid type: floating point `1.5`, expected u32 at line 1 column 14', 'float for u32');
+$assert($fails(static fn () => $decode("{\n \"x\": 1}", Schema::manifest())) === 'unknown field `x`, expected one of `$schema`, `version`, `applicationId`, `name`, `entry`, `runtime`, `versionCode`, `versionName`, `targets`, `android`, `ios`, `web`, `appearance`, `theme`, `devErrorOverlay`, `modules`, `views`, `plugins`, `links`, `routes`, `linking` at line 2 column 4', 'unknown field');
+$assert($fails(static fn () => $decode('{"version":1,"applicationId":"a.b"}', Schema::manifest())) === 'missing field `name` at line 1 column 35', 'missing field');
+$assert($fails(static fn () => $decode('[1', Type::value())) === 'EOF while parsing a list at line 1 column 2', 'EOF in a list');
+$value = $decode('{"b":1,"a":[true,null,-0,1.5e300,18446744073709551615]}', Type::value());
+$assert(Writer::compact($value) === '{"a":[true,null,-0.0,1.5e+300,18446744073709551615],"b":1}', 'Value keeps serde_json numbers and sorts keys');
+$assert(Writer::pretty($decode('{"a":[],"b":{}}', Type::value())) === "{\n  \"a\": [],\n  \"b\": {}\n}", 'pretty printing');
+$assert(Writer::string("\u{1f}\u{7f}é\"") === '"\\u001f' . "\u{7f}é" . '\\""', 'string escaping');
+
+// dev_error_overlay_accepts_flags_and_always
+$overlay = static fn (string $value): string => $decode('{"version":1,"applicationId":"dev.pam.errors","name":"Errors","entry":"index.php","devErrorOverlay":' . $value . '}', Schema::manifest())['dev_error_overlay'];
+$assert($overlay('true') === 'debug' && $overlay('false') === 'off' && $overlay('"always"') === 'always', 'devErrorOverlay flags');
+$assert($fails(static fn () => $overlay('"sometimes"')) !== null, 'devErrorOverlay rejects other text');
+$assert($decode('{"version":1,"applicationId":"dev.pam.errors","name":"Errors","entry":"index.php"}', Schema::manifest())['dev_error_overlay'] === 'debug', 'devErrorOverlay default');
+
+// plugins_default_to_the_android_min_sdk_floor
+$plugin = $decode('{"version":1,"protocol":1,"pamNative":{"minimum":"1.0.0","maximumExclusive":"2.0.0"},"android":{"namespace":"community.example.plugin"}}', Schema::plugin());
+$assert($plugin['android']['min_sdk'] === Project::ANDROID_MIN_SDK_FLOOR && Project::ANDROID_MIN_SDK_FLOOR === 24, 'plugin minSdk defaults to the floor');
+$assert($decode('{"version":1,"applicationId":"a.b","name":"n","entry":"i"}', Schema::manifest())['android']['min_sdk'] === 26, 'app minSdk default');
+
+// branch_installs_use_the_cli_release_for_plugin_checks
+$cli = Validate::releaseVersion(Protocol::SDK_VERSION);
+$assert(Plugin::installedReleaseVersion('dev-feat/ios-build') === $cli && Plugin::installedReleaseVersion('1.x-dev') === $cli, 'branch installs use the CLI release');
+$assert(Plugin::installedReleaseVersion('v1.43.2') === [1, 43, 2], 'v-prefixed release');
+$assert($fails(static fn () => Plugin::installedReleaseVersion('banana')) === '"banana" is not a semantic release version', 'invalid release');
+$assert(Validate::releaseVersion('1.2', $error) === null && $error === '"1.2" must contain major.minor.patch', 'release needs three numbers');
+
+// plugin_capabilities_are_ones_the_php_runtime_accepts
+$protocol = (string) file_get_contents(dirname(__DIR__, 2) . '/src/Protocol.php');
+foreach (Plugin::CAPABILITIES as $capability) {
+    $assert(str_contains($protocol, "'{$capability}'"), "{$capability} is in Protocol::CAPABILITIES");
+}
+
+// mobile_audit_classifies_sensitive_native_authority and stable integer contracts
+$assert([Audit::INFO, Audit::WARNING, Audit::HIGH, Audit::CRITICAL] === [1, 2, 3, 4], 'audit severities are stable integers');
+$assert(Audit::iosUsageSeverity('NSUserTrackingUsageDescription') === Audit::CRITICAL && Audit::iosUsageSeverity('NSFaceIDUsageDescription') === Audit::HIGH
+    && Audit::iosUsageSeverity('NFCReaderUsageDescription') === Audit::HIGH && Audit::iosUsageSeverity('NSMotionUsageDescription') === Audit::WARNING, 'iOS usage severities');
+
+// parses_mobile_audit_ci_policy
+$options = Audit::parse(['fixture', '--json', '--deny-high']);
+$assert($options === ['project' => 'fixture', 'json' => true, 'deny' => Audit::HIGH], 'audit options');
+$assert($fails(static fn () => Audit::parse(['--unknown'])) === 'usage: pam mobile audit [project] [--json] [--deny-high]', 'unknown audit option');
+$assert($fails(static fn () => Audit::parse(['a', 'b'])) !== null, 'audit takes one project');
+
+// detects_supported_java_major_versions
+$assert(Tools::javaMajorVersion('openjdk version "17.0.12"') === 17 && Tools::javaMajorVersion('java version "1.8.0_402"') === 8
+    && Tools::javaMajorVersion('openjdk version "21"') === 21 && Tools::javaMajorVersion('not java') === null, 'Java major versions');
+
+// generator_names_are_safe_and_human_readable
+$assert(Generators::validName('Checkout') && Generators::validName('HTTPClient2') && !Generators::validName('checkout') && !Generators::validName('../Checkout'), 'generator names');
+$assert(Generators::kebabCase('CheckoutForm') === 'checkout-form' && Generators::kebabCase('HTTPClient') === 'http-client' && Generators::kebabCase('MyHTTPClient2') === 'my-http-client2', 'kebab case');
+$assert(Validate::mimeType('image/*') && Validate::mimeType('application/vnd.example+json') && !Validate::mimeType('image') && !Validate::mimeType('image/<script>'), 'MIME types');
+
+// ios_plugin_metadata_rejects_unsafe_versions_and_class_names
+$assert(Validate::iosVersion('15.0') === [15, 0] && Validate::iosVersion('26.1') !== null && Validate::iosVersion('15') === null
+    && Validate::iosVersion('15.0.1') === null && Validate::iosVersion('v15.0') === null, 'iOS versions');
+$assert(Validate::swiftClassName('PamFirebase.FirebaseModule') && Validate::swiftClassName('FirebaseModule') && !Validate::swiftClassName('PamFirebase/FirebaseModule')
+    && !Validate::swiftClassName('PamFirebase..FirebaseModule') && !Validate::swiftClassName('1FirebaseModule'), 'Swift class names');
+
+// ios_links_validate_bounds_reserved_schemes_and_domain_syntax
+$iosDefaults = Type::defaults(Schema::manifest()[2][10][2]);
+foreach (['', 'https', 'file', 'pam-native-abcd', 'bad scheme', '1invalid', 'zechat://'] as $scheme) {
+    $assert($fails(static fn () => Project::validateIosLinks(['url_schemes' => [$scheme]] + $iosDefaults)) !== null, "rejects scheme {$scheme}");
+}
+foreach (['example.com', 'applinks:', 'applinks:bad/path', 'applinks:bad?mode=developer', 'applinks:bad..host', 'applinks:host.-bad', 'applinks:*'] as $domain) {
+    $assert($fails(static fn () => Project::validateIosLinks(['associated_domains' => [$domain]] + $iosDefaults)) !== null, "rejects domain {$domain}");
+}
+$assert($fails(static fn () => Project::validateIosLinks(['url_schemes' => ['zechat', 'ZECHAT']] + $iosDefaults)) !== null, 'duplicate schemes');
+$assert($fails(static fn () => Project::validateIosLinks(['url_schemes' => array_map(static fn (int $n): string => "app{$n}", range(0, 32))] + $iosDefaults)) !== null, 'at most 32 schemes');
+
+// routes: prefixes, links, merges and manifests.
+$routeManifest = $decode('{"version":1,"routes":[
+    {"name":"login","path":"/login","linkable":true,"kind":1},
+    {"name":"tabs","path":null,"linkable":false,"kind":4},
+    {"name":"chats","path":"/chats","linkable":true},
+    {"name":"chat","path":"/chat/{id}","linkable":true,"aliases":["/group/{id}"]},
+    {"name":"chat-topic","path":"/chat/{id}/topic/{topic}","linkable":true},
+    {"name":"home","path":"/","linkable":true},
+    {"name":"secret","path":"/secret","linkable":false}
+]}', Schema::routeManifest());
+$assert(Routes::pathPrefix('/chat/{id}') === '/chat/' && Routes::pathPrefix('/settings') === '/settings' && Routes::pathPrefix('/u/{name}/posts') === '/u/'
+    && Routes::pathPrefix('/') === null && Routes::pathPrefix('/{slug}') === null, 'route prefixes');
+$links = Routes::deriveLinks(['schemes' => ['example'], 'hosts' => ['app.example.com'], 'auto_verify' => true], $routeManifest);
+$custom = array_values(array_filter($links, static fn (array $link): bool => $link['scheme'] === 'example'));
+$assert(count($custom) === 1 && $custom[0]['host'] === null && !$custom[0]['auto_verify'], 'one custom-scheme link');
+$https = array_values(array_filter($links, static fn (array $link): bool => $link['scheme'] === 'https'));
+$assert(array_column($https, 'path_prefix') === ['/chat/', '/chats', '/group/', '/login'], 'one link per prefix');
+$assert(Routes::deriveLinks(['schemes' => [], 'hosts' => [], 'auto_verify' => true], $routeManifest) === [], 'no links without configuration');
+$assert(Routes::associatedDomains(['hosts' => ['a.example.com', 'b.example.com']]) === ['applinks:a.example.com', 'applinks:b.example.com'], 'associated domains');
+$assert(Routes::mergeUnique(['EXAMPLE'], ['example']) === ['EXAMPLE'] && Routes::mergeUnique(['EXAMPLE'], ['other']) === ['EXAMPLE', 'other'], 'merge skips duplicates');
+
+// route_paths_become_android_and_ios_links
+$manifest = $decode('{"version":1,"applicationId":"app.pam.routes","name":"Routes","entry":"index.php","android":{"deepLinks":[{"scheme":"routes"}]},"ios":{"urlSchemes":["ROUTES"]},"links":{"schemes":["routes"],"hosts":["app.example.com"]}}', Schema::manifest());
+$routes = $decode('{"version":1,"routes":[{"name":"chat","path":"/chat/{id}","linkable":true},{"name":"settings","path":"/settings","linkable":true},{"name":"tabs","path":null,"linkable":false}]}', Schema::routeManifest());
+$merged = Project::mergeRouteLinks($manifest, $routes);
+$assert(array_map(static fn (array $link): array => [$link['scheme'], $link['host'], $link['path_prefix'], $link['auto_verify']], $merged['android']['deep_links'])
+    === [['routes', null, null, false], ['https', 'app.example.com', '/chat/', true], ['https', 'app.example.com', '/settings', true]], 'route links merge');
+$assert($merged['ios']['url_schemes'] === ['ROUTES'] && $merged['ios']['associated_domains'] === ['applinks:app.example.com'], 'iOS link merge');
+$assert($fails(static fn () => Project::validateIosLinks($merged['ios'])) === null, 'merged iOS links are valid');
+$assert(count(Project::mergeRouteLinks($merged, $routes)['android']['deep_links']) === 3, 'merging twice adds nothing');
+
+// manifest_versions_are_checked and apps_without_routes_php_skip_compilation
+$directory = $temporary('routes');
+$write($directory . '/routes.manifest.json', '{"version":2,"routes":[]}');
+$assert(str_contains((string) $fails(static fn () => Routes::readManifest($directory . '/routes.manifest.json')), 'unsupported'), 'route manifest version');
+$write($directory . '/routes.manifest.json', '{"version":1,"routes":[{"name":"a","path":"/a","linkable":true}]}');
+$assert(count(Routes::readManifest($directory . '/routes.manifest.json')['routes']) === 1, 'route manifest');
+$routeOptions = Type::defaults(Schema::routesOptions());
+$assert(Routes::compile($directory, $routeOptions) === null, 'no routes.php');
+$write($directory . '/routes.php', "<?php\n");
+$assert(str_contains((string) $fails(static fn () => Routes::compile($directory, $routeOptions)), 'pam-native-routes is missing'), 'missing route compiler');
+$remove($directory);
+
+// host_php_gets_its_own_ini_scan_dir_back
+$scanDirectory = getenv('PHP_INI_SCAN_DIR');
+putenv('PHP_INI_SCAN_DIR=');
+$assert(HostPhp::environment() === ['PHP_INI_SCAN_DIR' => null], 'blank scan dir is removed');
+putenv('PHP_INI_SCAN_DIR=/etc/php/conf.d');
+$assert(HostPhp::environment() === null, 'configured scan dir is kept');
+putenv('PHP_INI_SCAN_DIR');
+$assert(HostPhp::environment() === null, 'unset scan dir');
+if (is_string($scanDirectory)) {
+    putenv('PHP_INI_SCAN_DIR=' . $scanDirectory);
+}
+
+// ios_runtime_comes_from_the_pinned_manifest_or_its_immutable_release
+$home = $temporary('ios-runtime');
+mkdir($home . '/runtime');
+[$url, $pinned] = Inspect::iosRuntimeSource($home, '8.5.12-r1');
+$assert(str_ends_with($url, '/runtime-ios-8.5.12-r1/pam-ios-runtime-8.5.12-r1.tar.gz') && $pinned === null, 'release asset without a manifest');
+$write($home . '/runtime/ios-runtimes.json', '{"schemaVersion":1,"runtimes":{"8.5.12-r1":{"url":"https://example.test/x.tar.gz","sha256":"' . str_repeat('A', 64) . '"}}}');
+$assert(Inspect::iosRuntimeSource($home, '8.5.12-r1') === ['https://example.test/x.tar.gz', str_repeat('a', 64)], 'pinned runtime');
+$assert(str_contains(Inspect::iosRuntimeSource($home, '8.4.27-r1')[0], 'runtime-ios-8.4.27-r1'), 'other runtimes use their release');
+$remove($home);
+
+// Engine markers: worktrees, versions, protocol and source fingerprints.
+$root = $temporary('engine');
+$target = 'aarch64-linux-android';
+$assert(!Engine::isSourceCheckout($root), 'no checkout marker');
+$write($root . '/.git', "gitdir: /elsewhere/.git/worktrees/home\n");
+$assert(Engine::isSourceCheckout($root), 'worktree .git file');
+$write(Engine::path($root, $target), 'engine');
+$assert(Engine::readyAt($root, $target), 'checkouts build their engine');
+unlink($root . '/.git');
+mkdir($root . '/.git');
+$assert(Engine::isSourceCheckout($root), '.git directory');
+rmdir($root . '/.git');
+$assert(!Engine::readyAt($root, $target), 'packaged engine needs a marker');
+$write($root . '/' . Engine::MARKER, "0.0.0\n");
+$assert(!Engine::readyAt($root, $target), 'wrong version marker');
+$write($root . '/' . Engine::MARKER, Protocol::SDK_VERSION . "\n");
+$assert(Engine::readyAt($root, $target), 'matching version marker');
+$write($root . '/engine/include/pam_native_keys.h', 'ListWindowed = 542,');
+$assert(!Engine::readyAt($root, $target), 'version-only marker is not proof of the protocol');
+$current = (string) Engine::protocolFingerprint($root);
+$write($root . '/' . Engine::MARKER, Protocol::SDK_VERSION . "\nprotocol={$current}\n");
+$assert(Engine::readyAt($root, $target), 'matching protocol');
+$write($root . '/engine/include/pam_native_keys.h', "ListWindowed = 542,\nNext = 543,");
+$assert(!Engine::readyAt($root, $target), 'changed protocol');
+$write($root . '/engine/src/layout.c', 'static float cross_margin(void) { return 0.0f; }');
+$write($root . '/native/pam_native_engine.h', '/* abi */');
+$fingerprint = (string) Engine::protocolFingerprint($root);
+$recorded = Protocol::SDK_VERSION . "\nprotocol={$fingerprint}\nengine=" . Engine::sourceFingerprint($root) . "\n";
+$assert(Engine::markerMatches($recorded, $root, true), 'recorded engine fingerprint');
+$assert(!Engine::markerMatches(Protocol::SDK_VERSION . "\nprotocol={$fingerprint}\n", $root, true), 'iOS requires the engine line');
+$write($root . '/engine/src/layout.c', 'static float cross_margin(void) { return -16.0f; }');
+$assert(!Engine::markerMatches($recorded, $root, false) && Engine::markerMatches(Protocol::SDK_VERSION . "\nprotocol={$fingerprint}\n", $root, false), 'engine-only fix invalidates a recorded marker');
+$remove($root);
+$root = $temporary('engine-shell');
+$listing = '';
+foreach (['engine/include/pam_native_keys.h' => 'a', 'engine/src/engine.c' => 'b', 'native/pam_native_engine.h' => 'c'] as $path => $text) {
+    $write($root . '/' . $path, $text);
+    $listing .= hash('sha256', $text) . '  ' . $path . "\n";
+}
+$assert(Engine::sourceFingerprint($root) === substr(hash('sha256', $listing), 0, 16), 'fingerprint matches the shell recipe');
+$remove($root);
+
+// Projects: generators, debug application ids, plugins and share config.
+$project = static function (string $name, string $manifest) use ($temporary, $write): string {
+    $root = $temporary($name);
+    $write($root . '/vendor/autoload.php', "<?php\n");
+    $write($root . '/index.php', "<?php\n");
+    $write($root . '/pam-native.json', $manifest);
+
+    return $root;
+};
+
+// generators_create_complete_files_and_refuse_overwrites
+$root = $project('generators', '{"$schema":"vendor/pam/native/resources/pam-native.schema.json","version":1,"applicationId":"app.pam.generated","name":"Generated","entry":"index.php","modules":[],"views":[]}');
+$generate = static fn (string $command, string ...$arguments): ?string => (static function () use ($command, $arguments, $quiet, $fails): ?string {
+    $error = null;
+    $quiet(static function () use ($command, $arguments, $fails, &$error): void {
+        $error = $fails(static fn () => Application::run([$command, ...$arguments]));
+    });
+    return $error;
+})();
+$assert($generate('make:screen', 'Orders', $root) === null && is_file($root . '/src/Screens/Orders.pam'), 'screen');
+$assert(str_starts_with((string) $generate('make:screen', 'Orders', $root), 'refusing to overwrite existing generated file'), 'screen overwrite refused');
+$assert($generate('make:component', 'MetricCard', $root) === null && is_file($root . '/src/Components/MetricCard.pam'), 'component');
+$assert($generate('make:feature', 'Checkout', $root) === null, 'feature');
+foreach (['CheckoutScreen.pam', 'CheckoutSummary.pam', 'CheckoutService.php', 'CheckoutRoutes.php'] as $file) {
+    $assert(is_file($root . '/src/Features/Checkout/' . $file), "feature {$file}");
+}
+$assert(is_file($root . '/tests/Features/CheckoutServiceTest.php'), 'feature test');
+$assert(str_contains((string) file_get_contents($root . '/src/Features/Checkout/CheckoutScreen.pam'), '<template language="2">'), 'feature screen template');
+$assert($generate('make:feature', 'Checkout', $root) !== null, 'feature overwrite refused');
+$assert($generate('make:native-view', 'CameraPreview', $root) === null, 'native view');
+$written = json_decode((string) file_get_contents($root . '/pam-native.json'), true);
+$assert(($written['views'][0]['class'] ?? null) === 'app.pam.generated.views.CameraPreviewFactory' && array_key_first($written) === '$schema', 'native view registered, keys sorted');
+$assert(is_file($root . '/android/src/main/kotlin/app/pam/generated/views/CameraPreviewFactory.kt'), 'native view factory');
+$loaded = Project::load($root);
+$assert($loaded->debugApplicationId() === 'app.pam.generated.debug', 'debug application id');
+$write($root . '/.pam/google-services.json', '{}');
+$assert($loaded->debugApplicationId() === 'app.pam.generated' && $loaded->isolatedDebugApplicationId() === null, 'Firebase debug builds share the production id');
+$written['android'] = ['debugApplicationIdSuffix' => '.qa'];
+$write($root . '/pam-native.json', json_encode($written));
+$loaded = Project::load($root);
+$assert($loaded->debugApplicationId() === 'app.pam.generated.qa' && $loaded->isolatedDebugApplicationId() === 'app.pam.generated.qa', 'debug suffix');
+$written['android'] = ['debugFirebase' => false];
+$write($root . '/pam-native.json', json_encode($written));
+$loaded = Project::load($root);
+$assert($loaded->manifest['android']['debug_firebase'] === false && $loaded->debugApplicationId() === 'app.pam.generated.debug', 'debugFirebase false');
+$written['android'] = ['debugApplicationIdSuffix' => '.bad-suffix'];
+$write($root . '/pam-native.json', json_encode($written));
+$assert($fails(static fn () => Project::load($root)) !== null, 'invalid debug suffix');
+foreach ([[24, true], [25, true], [23, false]] as [$minSdk, $valid]) {
+    $written['android'] = ['debugApplicationIdSuffix' => '.qa', 'minSdk' => $minSdk];
+    $write($root . '/pam-native.json', json_encode($written));
+    $assert(($fails(static fn () => Project::load($root)) === null) === $valid, "minSdk {$minSdk}");
+}
+$remove($root);
+
+// composer_plugins_are_discovered_locked_and_autolinked (discovery, lock and audit)
+$root = $project('plugins', '{"version":1,"applicationId":"app.pam.plugins","name":"Plugins","entry":"index.php","android":{"minSdk":26,"targetSdk":36},"ios":{"minimumVersion":"18.0"},"modules":[],"views":[]}');
+$package = $root . '/vendor/community/example';
+foreach (['android/src/main/kotlin', 'ios/Sources', 'ios/Resources', 'ios/ShareExtension'] as $directory) {
+    mkdir($package . '/' . $directory, 0755, true);
+}
+$write($package . '/ios/App.entitlements', '<?xml version="1.0"?><plist/>');
+$write($package . '/ios/ShareInfo.plist', '<?xml version="1.0"?><plist/>');
+$write($package . '/pam-native.idl.json', '{"version":1,"namespace":"Community.Example"}');
+$write($root . '/vendor/composer/installed.json', '{"packages":[{"name":"pushinbr/pam-native","version":"v0.6.0"},{"name":"community/example","version":"1.2.3","install-path":"../community/example","extra":{"pam-native":{"plugin":"pam-native.plugin.json"}}}]}');
+$write($root . '/composer.lock', '{"packages":[{"name":"community/example","version":"1.2.3"}],"packages-dev":[]}');
+$write($package . '/pam-native.plugin.json', '{"version":1,"protocol":1,"pamNative":{"minimum":"0.6.0","maximumExclusive":"0.9.0"},"php":{"provider":"Community\\\\Example\\\\PluginProvider"},
+    "android":{"namespace":"community.example.plugin","minSdk":26,"sourceDirs":["android/src/main/kotlin"],"permissions":["android.permission.CAMERA"],"dependencies":["androidx.core:core-ktx:1.17.0"]},
+    "ios":{"minimumVersion":"15.0","sourceDirs":["ios/Sources"],"resourceDirs":["ios/Resources"],"swiftPackages":[{"url":"https://github.com/apple/swift-collections.git","requirement":{"kind":1,"value":"1.1.0"},"products":["Collections"]}],
+        "frameworks":["AuthenticationServices"],"usageDescriptions":{"NSFaceIDUsageDescription":"Authenticate your account."},"entitlements":"ios/App.entitlements",
+        "extensions":[{"kind":1,"name":"CommunityShare","bundleSuffix":"share","sourceDirs":["ios/ShareExtension"],"infoPlist":"ios/ShareInfo.plist"}]},
+    "idl":"pam-native.idl.json","modules":[{"name":"community.echo","class":"community.example.EchoModule","iosClass":"CommunityExample.EchoModule"}],
+    "views":[{"name":"community.badge","class":"community.example.BadgeFactory","iosClass":"CommunityExample.BadgeFactory"}]}');
+$loaded = Project::load($root);
+$assert(count($loaded->plugins) === 1 && $loaded->plugins[0]->package === 'community/example', 'plugin discovered');
+$assert($loaded->plugins[0]->idlDigest === hash_file('sha256', $package . '/pam-native.idl.json'), 'IDL digest');
+$doctor = $quiet(static fn () => Inspect::pluginDoctor($root));
+$assert(str_contains($doctor, 'every plugin is pinned by name and exact version'), 'lock certified');
+$write($root . '/composer.lock', '{"packages":[{"name":"community/example","version":"1.2.4"}]}');
+$doctor = $quiet(static fn () => Inspect::pluginDoctor($root));
+$assert(str_contains($doctor, 'community/example installed 1.2.3 but lock pins 1.2.4'), 'lock mismatch');
+$findings = Audit::findings($loaded);
+$has = static fn (string $rule, string $resource, int $severity): bool => array_filter($findings, static fn (array $finding): bool => $finding['rule'] === $rule
+    && $finding['resource'] === $resource && $finding['severityCode'] === $severity) !== [];
+$assert($has('android.sensitive-permission', 'community/example:android.permission.CAMERA', Audit::HIGH), 'plugin permission audited');
+$assert($has('ios.protected-resource', 'community/example:NSFaceIDUsageDescription', Audit::HIGH), 'plugin usage description audited');
+$assert($has('ios.application-entitlements', 'community/example', Audit::HIGH), 'plugin entitlements audited');
+$write($root . '/pam-native.json', '{"version":1,"applicationId":"app.pam.plugins","name":"Plugins","entry":"index.php","android":{"minSdk":26,"targetSdk":36},"ios":{"minimumVersion":"18.0"},"modules":[{"name":"community.echo","class":"app.pam.plugins.EchoModule"}],"views":[]}');
+$assert(str_contains((string) $fails(static fn () => Project::load($root)), 'duplicate native module name'), 'duplicate plugin binding');
+$write($root . '/vendor/composer/installed.json', '{"packages":[{"name":"community/example","version":"1.2.3","install-path":"../community/example","extra":{"pam-native":{"plugin":"../../outside.json"}}}]}');
+$assert(str_contains((string) $fails(static fn () => Project::load($root)), 'unsafe project-relative path'), 'descriptor traversal');
+$remove($root);
+
+// plugin_capabilities_are_bounded_and_independent, share config resolution.
+$sharePlugin = static function (string $capabilities, string $share, string $config) use ($project, $write): string {
+    $root = $project('share', '{"version":1,"applicationId":"app.pam.share","name":"Share","entry":"index.php","plugins":' . $config . '}');
+    $write($root . '/vendor/composer/installed.json', '{"packages":[{"name":"vendor/share","version":"1.0.0","install-path":"../vendor/share","extra":{"pam-native":{"plugin":"plugin.json"}}}]}');
+    $write($root . '/vendor/vendor/share/plugin.json', '{"version":1,"protocol":1,"pamNative":{"minimum":"1.0.0","maximumExclusive":"9.0.0"},"capabilities":{"required":' . $capabilities . '}' . ($share === '' ? '' : ',"share":' . $share) . '}');
+
+    return $root;
+};
+$capabilityError = static function (string $capabilities) use ($sharePlugin, $fails, $remove): ?string {
+    $root = $sharePlugin($capabilities, '', '{}');
+    $error = $fails(static fn () => Project::load($root));
+    $remove($root);
+    return $error;
+};
+$assert($capabilityError('["runtime.modules.v1","wire.binary.v1"]') === null, 'known capabilities');
+$assert($capabilityError('["runtime.modules.v1","runtime.modules.v1"]') === 'plugin vendor/share has an invalid required capability list', 'repeated capability');
+$assert($capabilityError('["pushinbr/pam-native-image"]') === 'plugin vendor/share has an invalid required capability', 'package names are not capabilities');
+$shareTypes = static function (string $share, string $config) use ($sharePlugin, $remove): array|string {
+    $root = $sharePlugin('[]', $share, $config);
+    try {
+        $loaded = Project::load($root);
+        return $loaded->plugins[0]->shareTypes($loaded->manifest) ?? [];
+    } catch (Failure $failure) {
+        return $failure->getMessage();
+    } finally {
+        $remove($root);
+    }
+};
+$assert($shareTypes('{"configKey":"shareExtension"}', '{}') === [['mime' => '*/*', 'multiple' => true]], 'share defaults');
+$assert($shareTypes('{"configKey":"shareExtension"}', '{"shareExtension":{"accept":["text/plain","image/*","video/*"],"multiple":["image/*","video/*"]}}')
+    === [['mime' => 'text/plain', 'multiple' => false], ['mime' => 'image/*', 'multiple' => true], ['mime' => 'video/*', 'multiple' => true]], 'share config overrides');
+$assert($shareTypes('{"configKey":"shareExtension"}', '{"shareExtension":{"accept":["image/*"],"multiple":false}}') === [['mime' => 'image/*', 'multiple' => false]], 'single share');
+$assert($shareTypes('{"configKey":"shareExtension"}', '{"shareExtension":{"multiple":false}}') === [['mime' => '*/*', 'multiple' => false]], 'only multiple');
+foreach (['{"accept":[]}', '{"accept":["image"]}', '{"accept":["Image/*"]}', '{"accept":["image/*","image/*"]}', '{"accept":["image/*"],"multiple":["video/*"]}', '{"accept":["image/*"],"unknown":true}', '["image/*"]'] as $config) {
+    $assert(is_string($shareTypes('{"configKey":"shareExtension"}', '{"shareExtension":' . $config . '}')), "invalid share config {$config}");
+}
+$assert($shareTypes('{"configKey":"shareExtension"}', '{"share":{"accept":["image/*"]}}') === 'pam-native.json plugins.share is not used by any installed plugin', 'unknown plugin config key');
+$assert(is_string($shareTypes('{"configKey":"Share-Ext"}', '{}')), 'invalid config key');
+$assert(Validate::configKey('shareExtension') && !Validate::configKey('Share') && !Validate::configKey('share-extension') && !Validate::configKey(''), 'config keys');
+$assert(ValueDeserializer::deserialize(Schema::shareConfig(), $decode('{"multiple":["a/b"]}', Type::value())) === ['accept' => null, 'multiple' => ['a/b']], 'share config from a value');
+
+// Dispatcher: the PHP CLI handles only ported commands.
+$assert(Application::handles([]) && Application::handles(['mobile', 'help']) && Application::handles(['doctor', '.']) && !Application::handles(['doctor', '--fix']), 'doctor --fix stays native');
+$assert(!Application::handles(['build']) && !Application::handles(['nope']) && Application::handles(['make:feature', 'X']), 'unported commands use the binary');
+
+echo $failures === 0 ? "CLI unit tests passed ({$checks} checks)\n" : "CLI unit tests: {$failures} of {$checks} checks failed\n";
+exit($failures === 0 ? 0 : 1);

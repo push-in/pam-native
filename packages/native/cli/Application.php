@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pam\Native\Cli;
+
+use Pam\Native\Cli\Commands\Audit;
+use Pam\Native\Cli\Commands\Generators;
+use Pam\Native\Cli\Commands\Inspect;
+use Pam\Native\Cli\Support\Rust;
+
+/**
+ * The PHP developer CLI. bin/pam-native sends the commands listed in
+ * `handles()` here and the rest to the native CLI binary until every
+ * command is ported.
+ */
+final class Application
+{
+    private const string USAGE = "PAM Native commands:\n  doctor, audit, dev, dev:serve, build, run, package, release, production:certify, sign\n  devices, logs, screenshot, devtools, diagnostics\n  prepare, codegen, benchmark, profile, safe-area-lint <frame>... [--insets l,t,r,b] [--viewport WxH] [--json] [--explicit-only]\n  plugin:list, plugin:doctor\n  update:bundle [project] [output]\n  runtime:list, runtime:info, runtime:use, runtime:install, runtime:update\n  make:screen, make:component, make:feature, make:native-view\n  ios:prepare, ios:doctor, ios:dev, ios:build, ios:run, ios:package, ios:sign, ios:devices, ios:logs, ios:screenshot, ios:devtools, ios:diagnostics\n  tvos:prepare, tvos:build, tvos:run\n  tizen:build, tizen:package, tizen:run, webos:build, webos:package, webos:run, web:build";
+
+    private const array COMMANDS = [
+        '--help', '-h', 'help', 'doctor', 'audit', 'sign', 'ios:sign', 'ios:doctor',
+        'plugin:list', 'plugin:doctor', 'runtime:list', 'runtime:info',
+        'make:screen', 'make:component', 'make:feature', 'make:native-view',
+    ];
+
+    /** Whether the PHP CLI runs these arguments (`pam-native` argv without the program). */
+    public static function handles(array $arguments): bool
+    {
+        if (($arguments[0] ?? null) === 'mobile') {
+            array_shift($arguments);
+        }
+        if ($arguments === []) {
+            return true;
+        }
+        $command = Rust::lossy((string) array_shift($arguments));
+        if ($command === 'doctor') {
+            // `doctor --fix` installs SDK packages; the native CLI keeps it.
+            return !in_array('--fix', $arguments, true);
+        }
+
+        return in_array($command, self::COMMANDS, true);
+    }
+
+    /** @param list<string> $arguments */
+    public static function main(array $arguments): int
+    {
+        try {
+            return self::run($arguments);
+        } catch (Failure $failure) {
+            fwrite(STDERR, 'pam-native: ' . $failure->getMessage() . "\n");
+
+            return 1;
+        }
+    }
+
+    /** @param list<string> $arguments */
+    public static function run(array $arguments): int
+    {
+        if (($arguments[0] ?? null) === 'mobile') {
+            array_shift($arguments);
+        }
+        if ($arguments === []) {
+            fwrite(STDERR, self::USAGE . "\n");
+
+            return 0;
+        }
+        $command = Rust::lossy((string) array_shift($arguments));
+
+        return match ($command) {
+            '--help', '-h', 'help' => (static function (): int {
+                fwrite(STDERR, self::USAGE . "\n");
+                return 0;
+            })(),
+            'doctor' => Inspect::doctor(self::doctorProject($arguments)),
+            'audit' => Audit::run(Audit::parse($arguments)),
+            'ios:doctor' => Inspect::iosDoctor(self::projectOnly($arguments)),
+            'ios:sign' => Inspect::iosSign(self::projectOnly($arguments)),
+            'sign' => Inspect::sign(self::projectOnly($arguments)),
+            'plugin:list' => Inspect::pluginList(self::projectOnly($arguments)),
+            'plugin:doctor' => Inspect::pluginDoctor(self::projectOnly($arguments)),
+            'runtime:list' => Inspect::runtimeList(self::projectOnly($arguments)),
+            'runtime:info' => Inspect::runtimeInfo(self::projectOnly($arguments)),
+            'make:screen' => Generators::screen(Generators::parse($arguments)),
+            'make:component' => Generators::component(Generators::parse($arguments)),
+            'make:feature' => Generators::feature(Generators::parse($arguments)),
+            'make:native-view' => Generators::nativeView(Generators::parse($arguments)),
+            default => throw new Failure('unknown mobile command ' . Rust::debug($command) . '; run `pam mobile --help`'),
+        };
+    }
+
+    /** `[project]`, defaulting to the current directory. */
+    public static function projectOnly(array $arguments): string
+    {
+        if (isset($arguments[1])) {
+            throw new Failure('unexpected mobile argument ' . Rust::lossy($arguments[1]));
+        }
+
+        return $arguments[0] ?? '.';
+    }
+
+    /** `doctor [project] [--fix]` (the PHP CLI only sees it without --fix). */
+    private static function doctorProject(array $arguments): string
+    {
+        $project = null;
+        foreach ($arguments as $argument) {
+            if ($argument === '--fix') {
+                throw new Failure('doctor --fix runs in the native CLI');
+            }
+            if (str_starts_with(Rust::lossy($argument), '-')) {
+                throw new Failure('unknown doctor option ' . Rust::lossy($argument));
+            }
+            if ($project !== null) {
+                throw new Failure('doctor accepts at most one project path');
+            }
+            $project = $argument;
+        }
+
+        return $project ?? '.';
+    }
+}

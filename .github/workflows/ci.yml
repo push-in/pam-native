@@ -72,6 +72,7 @@ jobs:
           php packages/native/tests/visual_dom_performance.php
           php packages/native/tests/navigation_performance.php
           php packages/native/tests/fuzz.php
+          php packages/native/tests/cli/unit.php
           phpstan analyse --configuration=packages/native/phpstan-singularity.neon --no-progress
           php scripts/test-release-workflows.php
           php scripts/test-hot-reload-evidence.php

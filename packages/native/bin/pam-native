@@ -7,22 +7,6 @@ require_once dirname(__DIR__) . '/src/Protocol.php';
 
 use Pam\Native\Protocol;
 
-$platform = match (PHP_OS_FAMILY) {
-    'Linux' => php_uname('m') === 'x86_64' ? 'linux-x86_64' : null,
-    'Darwin' => match (php_uname('m')) {
-        'arm64', 'aarch64' => 'macos-aarch64',
-        'x86_64' => 'macos-x86_64',
-        default => null,
-    },
-    'Windows' => php_uname('m') === 'AMD64' ? 'windows-x86_64' : null,
-    default => null,
-};
-
-if ($platform === null) {
-    fwrite(STDERR, sprintf("pam-native: unsupported host %s/%s\n", PHP_OS_FAMILY, php_uname('m')));
-    exit(69);
-}
-
 // The Composer distribution includes the native SDK beside this wrapper.
 // A downloaded CLI has no reliable compile-time path back to that package.
 $nativeHome = dirname(__DIR__, 3);
@@ -49,10 +33,42 @@ if ((!is_string($configuredPamHome) || $configuredPamHome === '')
     }
 }
 
+// The Native CLI precompiles .pam components with this same PHP runtime.
+$configuredPhp = getenv('PAM_NATIVE_PHP');
+if ((!is_string($configuredPhp) || $configuredPhp === '') && PHP_BINARY !== '') {
+    putenv('PAM_NATIVE_PHP=' . PHP_BINARY);
+}
+
+// Ported commands run in PHP (packages/native/cli); the rest still use the
+// native CLI binary. PAM_NATIVE_CLI forces that binary for every command.
+$override = getenv('PAM_NATIVE_CLI');
+$arguments = array_slice($argv, 1);
+if (!is_string($override) || $override === '') {
+    require_once dirname(__DIR__) . '/cli/bootstrap.php';
+    if (\Pam\Native\Cli\Application::handles($arguments)) {
+        exit(\Pam\Native\Cli\Application::main($arguments));
+    }
+}
+
+$platform = match (PHP_OS_FAMILY) {
+    'Linux' => php_uname('m') === 'x86_64' ? 'linux-x86_64' : null,
+    'Darwin' => match (php_uname('m')) {
+        'arm64', 'aarch64' => 'macos-aarch64',
+        'x86_64' => 'macos-x86_64',
+        default => null,
+    },
+    'Windows' => php_uname('m') === 'AMD64' ? 'windows-x86_64' : null,
+    default => null,
+};
+
+if ($platform === null) {
+    fwrite(STDERR, sprintf("pam-native: unsupported host %s/%s\n", PHP_OS_FAMILY, php_uname('m')));
+    exit(69);
+}
+
 $extension = PHP_OS_FAMILY === 'Windows' ? '.exe' : '';
 $version = Protocol::SDK_VERSION;
 $artifact = "pam-native-cli-{$version}-{$platform}{$extension}";
-$override = getenv('PAM_NATIVE_CLI');
 
 if (is_string($override) && $override !== '') {
     $binary = $override;
@@ -103,14 +119,8 @@ if (is_string($override) && $override !== '') {
     }
 }
 
-// The Native CLI precompiles .pam components with this same PHP runtime.
-$configuredPhp = getenv('PAM_NATIVE_PHP');
-if ((!is_string($configuredPhp) || $configuredPhp === '') && PHP_BINARY !== '') {
-    putenv('PAM_NATIVE_PHP=' . PHP_BINARY);
-}
-
 $process = proc_open(
-    array_merge([$binary], array_slice($argv, 1)),
+    array_merge([$binary], $arguments),
     [0 => STDIN, 1 => STDOUT, 2 => STDERR],
     $pipes,
     getcwd(),
