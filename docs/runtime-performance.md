@@ -347,9 +347,9 @@ CI runs:
 
 Override local performance thresholds with `PAM_PERF_FIRST_FRAME_MS` and
 `PAM_PERF_STEADY_FRAME_MS`. The native engine gate can be reproduced with
-`cargo run --release -p pam-native-engine --example benchmark -- --check`;
-its ceilings are configurable through `PAM_PERF_ENGINE_FULL_TREE_NS` and
-`PAM_PERF_ENGINE_PATCH_NS`. CI defaults deliberately allow shared-runner
+`scripts/build-performance.sh release --check` (the C engine);
+its ceilings are configurable through `PAM_PERF_ENGINE_FULL_TREE_NS`,
+`PAM_PERF_ENGINE_PATCH_NS` and their `_P99_NS` variants. CI defaults deliberately allow shared-runner
 variance; physical-device macrobenchmark budgets remain the source of truth
 for startup, frame timing and memory.
 

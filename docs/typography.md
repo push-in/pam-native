@@ -6,11 +6,11 @@ and baselines to the pixel.
 
 ## Exact text measurement
 
-Flexbox runs in the Rust engine, but text boxes are measured by the platform
+Flexbox runs in the C engine, but text boxes are measured by the platform
 text stack that later draws them — the same split React Native makes with
 Yoga measure functions. On Android the engine calls the host for every text
 box (`pam_native_engine_set_text_measurer`, see
-`crates/pam-native-engine/src/text_measure.rs`), and `PamTextLayout` builds a
+`engine/src/text_measure.c`), and `PamTextLayout` builds a
 `StaticLayout` with exactly the parameters the `TextView` uses:
 
 - font pixel size `ceil(fontSize × fontScale × density)` (React Native's
