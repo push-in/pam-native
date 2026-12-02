@@ -15,6 +15,53 @@ class ProtocolParityTests(unittest.TestCase):
     def test_repository_protocols_match(self):
         subject.verify()
 
+    def test_repository_protocols_need_no_rust_sources(self):
+        repository = ROOT.parent
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("android", "engine", "ios", "packages"):
+                (Path(directory) / name).symlink_to(repository / name, target_is_directory=True)
+            subject.verify(Path(directory))
+
+    def test_c_headers_keep_the_native_profile(self):
+        header = "\n".join([
+            "#ifndef KEYS_H",
+            "#define KEYS_H",
+            "#ifndef PAM_ENGINE_DESKTOP",
+            "#define PAM_ENGINE_DESKTOP 0",
+            "#endif",
+            "#ifdef __cplusplus",
+            "#define PAM_MAX_NODES 1",
+            "#endif",
+            "enum pam_prop_key {",
+            "    PAM_PROP_TEXT = 1,",
+            "#if !PAM_ENGINE_DESKTOP",
+            "    PAM_PROP_NATIVE_ONLY = 1001,",
+            "#else",
+            "    PAM_PROP_DESKTOP_ONLY = 2001,",
+            "#endif",
+            "};",
+            "#if PAM_ENGINE_DESKTOP",
+            "#define PAM_MAX_NODES ((size_t)7)",
+            "#else",
+            "#define PAM_MAX_NODES ((size_t)100 * 1000)",
+            "#endif",
+            "#endif",
+        ])
+        native = subject.c_native_profile(header, "fixture")
+        self.assertEqual(
+            {1: subject.Entry("TEXT", 1), 1001: subject.Entry("NATIVE_ONLY", 1001)},
+            subject.c_enum(native, "pam_prop_key", "PAM_PROP_", "fixture"),
+        )
+        self.assertEqual(100_000, subject.c_define(native, "MAX_NODES", "fixture"))
+        with self.assertRaisesRegex(ValueError, "unsupported conditional"):
+            subject.c_native_profile("#if A && B\n#endif\n", "fixture")
+        with self.assertRaisesRegex(ValueError, "unterminated"):
+            subject.c_native_profile("#ifdef A\n", "fixture")
+        with self.assertRaisesRegex(ValueError, "exactly once"):
+            subject.c_define("#define PAM_LIMIT 1\n#define PAM_LIMIT 2\n", "LIMIT", "fixture")
+        with self.assertRaisesRegex(ValueError, "literal integer product"):
+            subject.c_define("#define PAM_LIMIT (1 << 4)\n", "LIMIT", "fixture")
+
     def test_kotlin_parser_accepts_final_semicolon(self):
         parsed = subject.kotlin_entries(
             "enum class PropKey(val value: Int) {\n FIRST(1),\n LAST(2);\n}",

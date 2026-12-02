@@ -1210,12 +1210,75 @@ $repositoryRoot = dirname(__DIR__, 3);
 $kotlinProtocol = file_get_contents(
     $repositoryRoot.'/android/app/src/main/java/dev/pam/nativeapp/protocol/PamProtocol.kt',
 );
-$rustProtocol = file_get_contents(
-    $repositoryRoot.'/crates/pam-native-protocol/src/lib.rs',
-);
-if ($kotlinProtocol === false || $rustProtocol === false) {
+// The C engine headers as the native build sees them: the conditionals they
+// use (#ifdef, #ifndef, #if NAME, #if !NAME, #else, #endif) are evaluated with
+// the macros the header defines, so the PAM_ENGINE_DESKTOP=0 branches remain.
+$nativeEngineHeader = static function (string $path): string {
+    $source = file_get_contents($path);
+    if ($source === false) {
+        throw new RuntimeException("Engine header {$path} must be readable.");
+    }
+    $defines = [];
+    $stack = [];
+    $active = true;
+    $kept = [];
+    foreach (explode("\n", $source) as $line) {
+        if (preg_match('/^\s*#\s*(\w+)\s*(.*?)\s*(?:\/\*.*)?$/', $line, $directive) !== 1) {
+            if ($active) {
+                $kept[] = $line;
+            }
+            continue;
+        }
+        [, $name, $argument] = $directive;
+        if (in_array($name, ['if', 'ifdef', 'ifndef'], true)) {
+            if ($name === 'ifdef') {
+                $condition = array_key_exists($argument, $defines);
+            } elseif ($name === 'ifndef') {
+                $condition = !array_key_exists($argument, $defines);
+            } elseif (preg_match('/^(!?)\s*([A-Za-z_]\w*)$/', $argument, $match) === 1
+                && ctype_digit(trim($defines[$match[2]] ?? '0'))) {
+                $condition = ((int) trim($defines[$match[2]] ?? '0') !== 0) !== ($match[1] === '!');
+            } else {
+                throw new RuntimeException("Unsupported conditional #if {$argument} in {$path}.");
+            }
+            $stack[] = [$active, $condition];
+            $active = $active && $condition;
+        } elseif ($name === 'else' && $stack !== []) {
+            [$enclosing, $taken] = $stack[array_key_last($stack)];
+            $stack[array_key_last($stack)] = [$enclosing, true];
+            $active = $enclosing && !$taken;
+        } elseif ($name === 'endif' && $stack !== []) {
+            $active = array_pop($stack)[0];
+        } elseif (in_array($name, ['else', 'endif', 'elif'], true)) {
+            throw new RuntimeException("Unsupported #{$name} in {$path}.");
+        } elseif ($active) {
+            if ($name === 'define' && preg_match('/^([A-Za-z_]\w*)(?:\s+(.*))?$/', $argument, $match) === 1) {
+                $defines[$match[1]] = $match[2] ?? '';
+            }
+            $kept[] = $line;
+        }
+    }
+    if ($stack !== []) {
+        throw new RuntimeException("Unterminated conditional in {$path}.");
+    }
+
+    return implode("\n", $kept);
+};
+$engineProtocol = $nativeEngineHeader($repositoryRoot.'/engine/include/pam_native_protocol.h');
+$engineKeys = $nativeEngineHeader($repositoryRoot.'/engine/include/pam_native_keys.h');
+$engineProtocolSource = file_get_contents($repositoryRoot.'/engine/src/protocol.c');
+if (
+    $kotlinProtocol === false
+    || $engineProtocolSource === false
+    || preg_match(
+        '/PAM_CAPABILITIES\[PAM_CAPABILITY_COUNT\] = \{(?<body>.*?)\};/s',
+        $engineProtocolSource,
+        $engineCapabilityBlock,
+    ) !== 1
+) {
     throw new RuntimeException('Cross-language protocol sources must be readable.');
 }
+preg_match_all('/"([^"]+)"/', $engineCapabilityBlock['body'], $engineCapabilities);
 $androidBridge = file_get_contents(
     $repositoryRoot.'/android/app/src/main/cpp/pam_android_bridge.cpp',
 );
@@ -1248,9 +1311,9 @@ if (
         $kotlinBlock,
     ) !== 1
     || preg_match(
-        '/pub enum PropKey \\{(?<body>.*?)\\n\\}/s',
-        $rustProtocol,
-        $rustBlock,
+        '/enum pam_prop_key \\{(?<body>.*?)\\n\\};/s',
+        $engineKeys,
+        $engineBlock,
     ) !== 1
     || preg_match(
         '/enum class EventKind\\(val value: Int\\) \\{(?<body>.*?)\\n\\}/s',
@@ -1266,9 +1329,9 @@ preg_match_all(
     $kotlinValues,
 );
 preg_match_all(
-    '/^\\s*([A-Za-z][A-Za-z0-9_]*)\\s*=\\s*(\\d+),/m',
-    $rustBlock['body'],
-    $rustValues,
+    '/^\\s*PAM_PROP_([A-Z][A-Z0-9_]*) = (\\d+),$/m',
+    $engineBlock['body'],
+    $engineValues,
 );
 preg_match_all(
     '/^\\s*([A-Z][A-Z0-9_]*)\\((\\d+)\\)[,;]/m',
@@ -1280,7 +1343,7 @@ $phpPropertyValues = array_map(
     PropKey::cases(),
 );
 $kotlinPropertyValues = array_map('intval', $kotlinValues[2]);
-$rustPropertyValues = array_map('intval', $rustValues[2]);
+$enginePropertyValues = array_map('intval', $engineValues[2]);
 $normalizeProtocolName = static function (string $name): string {
     $normalized = preg_replace(
         ['/([a-z0-9])([A-Z])/', '/([A-Z])([A-Z][a-z])/'],
@@ -1297,13 +1360,12 @@ $phpPropertyNames = array_map(
     static fn (PropKey $key): string => $normalizeProtocolName($key->name),
     PropKey::cases(),
 );
-$rustPropertyNames = array_map($normalizeProtocolName, $rustValues[1]);
 $assert(
     $kotlinPropertyValues === $phpPropertyValues
-        && $rustPropertyValues === $phpPropertyValues
+        && $enginePropertyValues === $phpPropertyValues
         && $kotlinValues[1] === $phpPropertyNames
-        && $rustPropertyNames === $phpPropertyNames,
-    'PHP, Kotlin, and Rust property protocol enums must remain byte-for-byte aligned.',
+        && $engineValues[1] === $phpPropertyNames,
+    'PHP, Kotlin, and C engine property protocol enums must remain byte-for-byte aligned.',
 );
 $phpEventValues = array_map(
     static fn (EventKind $kind): int => $kind->value,
@@ -1326,14 +1388,19 @@ $swiftHandshake = (string) file_get_contents(
 );
 foreach (\Pam\Native\Protocol::CAPABILITIES as $capability) {
     $assert(
-        str_contains($rustProtocol, '"'.$capability.'"')
+        in_array($capability, $engineCapabilities[1], true)
             && str_contains($kotlinHandshake, '"'.$capability.'"')
             && str_contains($swiftHandshake, '"'.$capability.'"'),
-        "Runtime capability {$capability} must remain aligned across PHP, Rust, Kotlin, and Swift.",
+        "Runtime capability {$capability} must remain aligned across PHP, the C engine, Kotlin, and Swift.",
     );
 }
 $assert(
-    str_contains($rustProtocol, 'pub const ABI_VERSION: u16 = 1;')
+    $engineCapabilities[1] === \Pam\Native\Protocol::CAPABILITIES
+        && preg_match('/^#define PAM_CAPABILITY_COUNT '.count(\Pam\Native\Protocol::CAPABILITIES).'$/m', $engineProtocol) === 1,
+    'The C engine must declare exactly the PHP runtime capabilities, in order.',
+);
+$assert(
+    preg_match('/^#define PAM_ABI_VERSION 1$/m', $engineProtocol) === 1
         && str_contains($kotlinHandshake, 'PAM_ABI_VERSION = 1')
         && str_contains($swiftHandshake, 'PAM_ABI_VERSION = 1'),
     'ABI version 1 must remain aligned across every runtime host.',
