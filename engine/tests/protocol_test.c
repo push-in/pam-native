@@ -138,6 +138,24 @@ static uint8_t *unhex(const char *s, size_t n, size_t *out_length) {
 static void run_case(char kind, const uint8_t *input, size_t length, text *out) {
     pam_protocol_error error;
     pam_bytes encoded = {0};
+#if PAM_ENGINE_DESKTOP
+    if (kind == 'U') {
+        /* Layout::layout_units of the four f32 of `input`. */
+        float f[4] = {0};
+        if (length == 16) {
+            memcpy(f, input, 16);
+        }
+        pam_layout layout = {f[0], f[1], f[2], f[3]};
+        pam_layout snapped = pam_layout_layout_units(layout);
+        uint32_t bits[4];
+        memcpy(&bits[0], &snapped.x, 4);
+        memcpy(&bits[1], &snapped.y, 4);
+        memcpy(&bits[2], &snapped.width, 4);
+        memcpy(&bits[3], &snapped.height, 4);
+        text_printf(out, "%08x,%08x,%08x,%08x", bits[0], bits[1], bits[2], bits[3]);
+        return;
+    }
+#endif
     if (kind == 'T') {
         pam_tree tree;
         if (!pam_tree_decode(&tree, input, length, &error)) {
@@ -343,6 +361,44 @@ static bool error_is(const pam_protocol_error *error, const char *debug) {
     return true;
 }
 
+#if PAM_ENGINE_DESKTOP
+/* pam-desktop-wire: kinds 1..=32, core 1..=543, extension 1001..=1011 and
+ * the desktop table 2001..=2052; product name in the error texts. */
+static void test_enums_are_sequential_and_append_only(void) {
+    for (uint32_t value = 1; value <= 32; value++) {
+        CHECK(pam_node_kind_is_known(value));
+    }
+    CHECK(!pam_node_kind_is_known(33));
+    for (uint32_t value = 1; value <= 543; value++) {
+        CHECK(pam_prop_key_is_known(value));
+    }
+    for (uint32_t value = PAM_CORE_PROPERTY_LIMIT + 1; value < PAM_EXTENSION_BASE; value++) {
+        CHECK(!pam_prop_key_is_known(value));
+    }
+    for (uint32_t value = PAM_EXTENSION_BASE; value <= 1011; value++) {
+        CHECK(pam_prop_key_is_known(value));
+    }
+    for (uint32_t value = 1012; value < PAM_DESKTOP_BASE; value++) {
+        CHECK(!pam_prop_key_is_known(value));
+    }
+    for (uint32_t value = PAM_DESKTOP_BASE; value <= PAM_DESKTOP_PROPERTY_CEILING; value++) {
+        CHECK(pam_prop_key_is_known(value));
+    }
+    CHECK(!pam_prop_key_is_known(2053));
+    CHECK(PAM_PROP_ON_KEY_DOWN == 2007);
+    CHECK(PAM_PROP_CAPTURE_KEYS == 2017);
+    CHECK(PAM_PROP_ON_TERMINAL_BELL == 2052);
+    CHECK(PAM_KIND_TERMINAL == 32);
+    char buffer[128];
+    pam_protocol_error error = {PAM_ERR_INVALID_MAGIC, 0, 0, NULL};
+    pam_protocol_error_display(&error, buffer, sizeof(buffer));
+    CHECK(strcmp(buffer, "invalid Pam Desktop frame magic") == 0);
+    error.code = PAM_ERR_UNSUPPORTED_VERSION;
+    error.a = 9;
+    pam_protocol_error_display(&error, buffer, sizeof(buffer));
+    CHECK(strcmp(buffer, "unsupported Pam Desktop protocol version 9") == 0);
+}
+#else
 static void test_enums_are_sequential_and_append_only(void) {
     for (uint32_t value = 1; value <= 31; value++) {
         CHECK(pam_node_kind_is_known(value));
@@ -363,6 +419,7 @@ static void test_enums_are_sequential_and_append_only(void) {
     CHECK(PAM_PROP_ON_MEDIA_TRACKS == 1041);
     CHECK(PAM_KIND_CANVAS == 31);
 }
+#endif
 
 static void test_extension_properties_use_the_ordinary_u16_field(void) {
     pam_value value = bool_value(true);
@@ -704,7 +761,11 @@ int main(int argc, char **argv) {
     test_patch_round_trip_is_lossless();
     test_rejects_cycles_and_trailing_data();
     test_node_put_and_tree_edits();
+#if PAM_ENGINE_DESKTOP
+    fixture_test(argc > 1 ? argv[1] : "tests/fixtures/desktop_wire_v1.tsv");
+#else
     fixture_test(argc > 1 ? argv[1] : "tests/fixtures/protocol_v1.tsv");
+#endif
     printf("protocol: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
