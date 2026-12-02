@@ -24,12 +24,41 @@ declare(strict_types=1);
  * by design and are skipped (counted in the summary) unless
  * `--switch-divergences` is given; their parity before the switch is
  * recorded in docs/rustless-plan.md.
+ *
+ * Frozen: the Rust CLI is gone from CI and, after docs/rust-removal.patch,
+ * from the repository. CI runs only tests/cli/unit.php and the engine
+ * goldens. The harness stays runnable on demand:
+ *
+ *   --reference=release   downloads the pinned last Rust release binary
+ *                         (PARITY_RELEASE_REFERENCE, sha256 pinned below) into
+ *                         $XDG_CACHE_HOME/pam-native/parity-reference once,
+ *                         through `curl`. It predates three Rust changes of
+ *                         the port (C engine fingerprints, engine/ and cli/
+ *                         kept out of bundles), so the cases those reach
+ *                         differ from it; see docs/rustless-plan.md §9.
+ *   --reference=<binary>  a Rust CLI built from the last commit that has
+ *                         crates/ (`cargo build --release -p pam-native-cli`),
+ *                         the reference every recorded result used.
  */
+
+const PARITY_RELEASE_REFERENCE = [
+    'version' => '1.54.16',
+    'url' => 'https://github.com/push-in/pam-native/releases/download/v%1$s/pam-native-cli-%1$s-%2$s',
+    'sha256' => [
+        'linux-x86_64' => '6d96de63ad7db128d0520d164977e0f249ad3d386c46aacb81962887b2642d74',
+        'macos-aarch64' => '5cbd9ee658d4d90ff9f301931dfb593f8c86938e70c3eb2094ac71dc71ac09b3',
+        'macos-x86_64' => '92079b87daef73ff0b635d57e5d4fd6c0fc8a030b223c41a0fcf0b858c196bbf',
+    ],
+];
 
 $options = getopt('', ['reference:', 'work::', 'stage::', 'filter::', 'self-test', 'keep', 'verbose', 'show', 'switch-divergences']);
 $reference = $options['reference'] ?? getenv('PAM_NATIVE_CLI_REFERENCE');
+$releaseReference = $reference === 'release';
+if ($releaseReference) {
+    $reference = parity_release_reference();
+}
 if (!is_string($reference) || !is_file($reference)) {
-    fwrite(STDERR, "usage: php tests/cli/parity.php --reference=<pam-native-cli binary> [--work=dir] [--stage=4.1] [--filter=text] [--self-test]\n");
+    fwrite(STDERR, "usage: php tests/cli/parity.php --reference=<pam-native-cli binary>|release [--work=dir] [--stage=4.1] [--filter=text] [--self-test]\n");
     exit(2);
 }
 $reference = (string) realpath($reference);
@@ -49,7 +78,7 @@ $cases = pam_native_parity_cases($repository);
 $passed = 0;
 $failed = [];
 $counts = [];
-$divergences = parity_switch_divergences();
+$divergences = parity_switch_divergences() + ($releaseReference ? parity_release_reference_divergences() : []);
 $skipped = [];
 foreach ($cases as $case) {
     if (($stage !== null && $case['stage'] !== $stage) || ($filter !== null && !str_contains($case['name'], $filter))) {
@@ -90,10 +119,89 @@ foreach ($counts as $name => [$ok, $total]) {
     echo "stage {$name}: {$ok}/{$total}\n";
 }
 foreach ($skipped as $reason => $count) {
-    echo "skipped {$count} (diverge by design since 4.9: {$reason})\n";
+    echo 'skipped ' . $count . ' (' . (str_starts_with($reason, 'the pinned') ? '' : 'diverge by design since 4.9: ') . "{$reason})\n";
 }
 echo ($selfTest ? 'self-test ' : '') . "parity: {$passed}/" . ($passed + count($failed)) . " cases identical\n";
 exit($failed === [] ? 0 : 1);
+
+/**
+ * Cases where the pinned release differs from the last Rust CLI of the port
+ * (and so from the PHP CLI): it predates 4481e845 and aa535bf2, which keep
+ * the SDK's engine/ and cli/ out of app bundles, and 1d91b322, which
+ * fingerprints the iOS engine from the C sources. Skipped only with
+ * --reference=release (and run with --switch-divergences).
+ *
+ * @return array<string, string> case name => reason
+ */
+function parity_release_reference_divergences(): array
+{
+    $bundles = 'the pinned 1.54.16 release bundles the SDK engine/ and cli/ (fixed after it, in both CLIs)';
+    $engine = 'the pinned 1.54.16 release fingerprints the Rust engine sources, not the C ones';
+    $cases = [];
+    foreach ([
+        'prepare-showcase', 'prepare-showcase-subdirectory', 'prepare-community-plugin-host', 'prepare-tv',
+        'prepare-tv-web', 'prepare-tv-web-fails', 'prepare-tv-web-configured', 'prepare-tv-audits',
+        'prepare-features', 'prepare-legacy-min-sdk', 'prepare-entry', 'prepare-entry-quote', 'prepare-runtime-84',
+        'prepare-no-sdk-vendor', 'bundle-pamignore', 'bundle-symlink-hidden', 'bundle-file-at-limit',
+        'bundle-prebuild', 'bundle-prebuild-lenient', 'bundle-prebuild-fails', 'bundle-prebuild-no-php',
+        'bundle-prebuild-skipped', 'workspace-stale', 'template-modes', 'template-no-queries-element',
+        'no-android-sdk', 'tv-banner', 'firebase', 'plugin-broken-10', 'plugin-broken-11', 'plugin-broken-12',
+        'plugin-broken-13',
+    ] as $name) {
+        $cases[$name] = $bundles;
+    }
+    foreach (['ios-prepare-engine-cache', 'ios-prepare-download', 'ios-prepare-download-pinned', 'ios-prepare-engine-mirror'] as $name) {
+        $cases[$name] = $engine;
+    }
+
+    return $cases;
+}
+
+/**
+ * The pinned Rust release CLI for this machine, downloaded and checked
+ * against its pinned SHA-256 on first use (never in CI).
+ */
+function parity_release_reference(): string
+{
+    $machine = php_uname('m');
+    $platform = match ([PHP_OS_FAMILY, $machine]) {
+        ['Linux', 'x86_64'] => 'linux-x86_64',
+        ['Darwin', 'arm64'], ['Darwin', 'aarch64'] => 'macos-aarch64',
+        ['Darwin', 'x86_64'] => 'macos-x86_64',
+        default => null,
+    };
+    if ($platform === null) {
+        fwrite(STDERR, 'parity: no pinned reference CLI for ' . PHP_OS_FAMILY . " {$machine}\n");
+        exit(2);
+    }
+    $version = PARITY_RELEASE_REFERENCE['version'];
+    $expected = PARITY_RELEASE_REFERENCE['sha256'][$platform];
+    $cacheRoot = getenv('XDG_CACHE_HOME') ?: ((getenv('HOME') ?: sys_get_temp_dir()) . '/.cache');
+    $directory = $cacheRoot . '/pam-native/parity-reference';
+    $binary = "{$directory}/pam-native-cli-{$version}-{$platform}";
+    if (is_file($binary) && hash_file('sha256', $binary) === $expected) {
+        return $binary;
+    }
+    if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+        fwrite(STDERR, "parity: cannot create {$directory}\n");
+        exit(2);
+    }
+    $url = sprintf(PARITY_RELEASE_REFERENCE['url'], $version, $platform);
+    $partial = $binary . '.part';
+    fwrite(STDERR, "parity: downloading {$url}\n");
+    $command = 'curl --proto =https --tlsv1.2 -fsSL --retry 3 --max-time 300 --max-filesize 67108864 -o '
+        . escapeshellarg($partial) . ' ' . escapeshellarg($url);
+    exec($command, $output, $status);
+    if ($status !== 0 || !is_file($partial) || hash_file('sha256', $partial) !== $expected) {
+        @unlink($partial);
+        fwrite(STDERR, "parity: {$url} failed to download or does not match sha256 {$expected}\n");
+        exit(2);
+    }
+    chmod($partial, 0755);
+    rename($partial, $binary);
+
+    return $binary;
+}
 
 /**
  * Builds the case in a fresh `$work` and runs its commands with one CLI

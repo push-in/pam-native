@@ -680,3 +680,80 @@ setups and Rust jobs) requires, in this order:
    `BundlePaths` (`Cargo.lock`, `Cargo.toml` exclusions can stay harmless).
 6. Delete `crates/`, `Cargo.toml`, `Cargo.lock`; run `ci.yml` and a
    release dry run.
+
+### Steps 2 to 4 result (prepared for the deletion)
+
+- Version source (2): `Protocol::SDK_VERSION` is the only version a release
+  tag is checked against (`scripts/composer-package.sh validate-tag`;
+  `Cargo.toml` is no longer read). `pam init` reads the version of a local
+  `PAM_NATIVE_PACKAGE_PATH` checkout from `Protocol::SDK_VERSION` (repository
+  root or `packages/native`) and falls back to `Cargo.toml` for older
+  pam-native releases: push-in/pam commit `a4aa6275` on `feat/rustless-cli`
+  (PHP tooling CLI `c/cli/src/Init/Scaffold.php` and the Rust
+  `src/commands.rs`, which `release.yml`'s `community-first-run` builds from
+  push-in/pam `main`).
+- Parity harness frozen (3): CI runs `packages/native/tests/cli/unit.php`
+  and `scripts/engine-check.sh` (engine unit tests and the 1734 goldens);
+  `scripts/test-release-workflows.php` keeps `tests/cli/parity` out of
+  `ci.yml`. `php packages/native/tests/cli/parity.php --reference=release`
+  downloads the pinned Rust CLI 1.54.16 for Linux x86_64 or macOS (SHA-256
+  pinned in `parity.php`) into `$XDG_CACHE_HOME/pam-native/parity-reference`
+  on first use; 36 cases where 1.54.16 predates three Rust changes of the
+  port (engine/ and cli/ kept out of bundles, C engine fingerprints) are
+  skipped with that reference. `--reference=<binary>` still takes a CLI
+  built from the last commit with `crates/` (`cargo build --release -p
+  pam-native-cli`), the reference of every recorded result. Results on
+  `norust/engine` after these changes: 928/928 against the Rust CLI built
+  from this tree, 892/892 against the pinned 1.54.16 release (36 more
+  skipped as above; `dev-serve-session` once timed out on the Rust side when
+  two harness runs shared the machine and passes alone).
+- Rust-reading tooling (4): `run.php` and `scripts/protocol-parity.py` read
+  the C headers (`engine/include/pam_native_protocol.h`,
+  `engine/include/pam_native_keys.h` with the native profile's conditionals
+  evaluated, the capabilities of `engine/src/protocol.c`); on this tree they
+  give exactly the Rust values (11 constants, 31 node kinds, 584 property
+  keys and names, 5 capabilities). `scripts/sbom.py` lists Pam Native, the C
+  engine (source SHA-256), ttf-parser 0.25.1 and the Rust std Unicode tables
+  it derives from, and the locked Composer runtime packages.
+  `benchmarks/engine/benchmark.c` replaces the Rust benchmark example: its
+  frames are byte-identical (`--frames`), both report `output_bytes=55982`
+  for each scenario, and the budgets and environment overrides are the
+  same. `scripts/build-performance.sh` builds it with the hosts' flags,
+  plain or with GCC/clang PGO.
+- Kept on purpose: `.rs` file and line references in `packages/native/cli`
+  and its parity cases (provenance of the port), in `engine/src` (the Rust
+  modules each C file follows) and the fixture generators under
+  `engine/tools` (they record from the crates and are not run again); prose
+  docs that call the engine "Rust" (README, components, css, navigation,
+  platform-runtime, roadmap evidence) are a separate docs pass.
+
+### Deletion checklist
+
+`scripts/remove-rust.sh` stages the deletion commit (it deletes `crates/`,
+`Cargo.toml`, `Cargo.lock` and the unused Rust staticlibs committed under
+`native/target`, applies `docs/rust-removal.patch` and deletes both files);
+`--commit` commits it. Everything below must be green first:
+
+1. The lead accepts the gates of step 1 above (CLI parity, engine goldens,
+   the Mac verifications of 4.5 and 4.6/4.7/4.9, a device hot-reload check).
+2. push-in/pam `main` reads `Protocol::SDK_VERSION` (cherry-pick
+   `a4aa6275` or release pam with it): `community-first-run` builds that pam
+   and points `PAM_NATIVE_PACKAGE_PATH` at a checkout without `Cargo.toml`.
+3. `ci.yml` green on the commit before the deletion, including the C engine
+   step (`scripts/engine-check.sh`, `scripts/build-performance.sh release
+   --check`) and the iOS job (the Swift font tests now read
+   `engine/tests/fixtures/fonts/Inter.ttf`; not run on a Mac here).
+4. `norust/engine-desktop` merged or rebased: its `engine/tools/gen_prop_keys.py`
+   and `desktop_wire_fixture_generator.rs` read the crates, so after the
+   deletion `engine/include/pam_native_keys.h` is maintained by hand
+   (append only) or generated from the PHP enums. The patch touches nothing
+   under `engine/`.
+5. A last parity run against the Rust CLI built from that commit, recorded
+   here (`--reference=target/release/pam-native`).
+6. `git apply --check docs/rust-removal.patch` is clean on that commit
+   (regenerate the patch if the files it edits moved).
+7. After the commit: `ci.yml` and a release dry run
+   (`scripts/composer-package.sh validate-tag vX.Y.Z`, `split`,
+   `verify-split`), then `release.yml` on the next tag (SBOM, PHP archive,
+   Android renderer archive, iOS engine asset, community first run).
+
