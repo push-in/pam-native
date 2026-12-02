@@ -257,5 +257,101 @@ same arguments, exit codes, stdout/stderr text and generated files.
 | 4.8 | `safe-area-lint` on the C engine: a small C helper `pam-native-layout` built from `engine/` (or PHP FFI when available) | ≈ 0.3k PHP + 0.2k C | medium | Lint output identical on the examples and the captured golden trees. |
 | 4.9 | Switch: drop the Rust binary download from `bin/pam-native`; packaged installs compile the engine from `engine/` (CMake on Android, `build-ios-engine.sh` or a release xcframework on iOS) instead of prebuilt `.a` files; `release.yml` packs `engine/` and fingerprints the C sources | small | medium | `pam init` / `pam dev` journeys of `release.yml` pass with the PHP CLI only. |
 
+### Step 4 status (stages 4.0, 4.1, 4.2 without `codegen`, 4.8)
+
+- PHP CLI in `packages/native/cli` (≈ 6.2k lines): serde-compatible JSON
+  (`Json/`: field order, defaults, `deny_unknown_fields`, untagged enums,
+  error texts with line/column, recursion limit, float formatting), Rust text
+  helpers (`Support/Rust.php`: Debug escaping, lossy UTF-8, f32/f64 Display
+  and Debug, `{:.N}`), io error texts and Path semantics (`Support/Fs.php`),
+  execvp-like process lookup, project/manifest/plugin/runtime loading and
+  validation, engine fingerprints and marker.
+- Ported commands: `help`, `doctor` (not `--fix`), `audit`, `plugin:list`,
+  `plugin:doctor`, `runtime:list`, `runtime:info`, `sign`, `ios:sign`,
+  `ios:doctor`, `make:screen`, `make:component`, `make:feature`,
+  `make:native-view`, `safe-area-lint`. `bin/pam-native` runs them in PHP
+  (`Application::handles`) unless `PAM_NATIVE_CLI` is set; everything else
+  still goes to the binary.
+- `safe-area-lint` runs on the C engine through
+  `engine/tools/pam_native_layout.c` (`make -C engine tools`), which calls
+  `pam_engine_lint_safe_area` (engine.c, tooling only, not in the host ABI).
+  The PHP CLI compiles it once from the engine sources with `cc` into
+  `$XDG_CACHE_HOME/pam-native/tools/pam-native-layout-<fingerprint>` (or
+  uses `PAM_NATIVE_LAYOUT`). f32 values cross as hexadecimal bits, so the
+  Rust f32 parsing of `--viewport`/`--insets` happens in PHP.
+- Parity harness: `php packages/native/tests/cli/parity.php
+  --reference=<release pam-native-cli> [--stage=4.1] [--filter=..]
+  [--self-test] [--show]`. Every case runs `php -n bin/pam-native` in the same
+  absolute directory with `PATH` = recording stubs only (adb, java, cargo,
+  rustc, rustup, xcodebuild, xcrun, gradle, security, sdkmanager, pam, php,
+  cc, git, curl), a fake native home, PAM home, Android SDK and a pre-seeded
+  binary cache (so the wrapper never downloads), and compares exit code,
+  stdout, stderr and the whole tree (path, mode, sha256, link target).
+  Result: 644/644 identical (4.0 13/13, 4.1 348/348, 4.2 10/10, 4.8
+  273/273); the self-test is clean. Use a release reference: a debug build
+  panics on the `debug_assert_eq!` in `crates/pam-native-engine/src/surface.rs:129`
+  (a `TabHost` reaches `navigation_route_insets`) for random seeds 11 and 31,
+  which the release CLI and the C engine ignore.
+- Unit tests: `php packages/native/tests/cli/unit.php` (159 checks, ported
+  from the Rust tests; CI runs it).
+- Not ported yet from 4.2: `codegen` and the resource writers of
+  `appearance.rs` (`write_android_resources`, :239) and `app_icon.rs`
+  (`sync_android_icon`, :85); the validation halves of both and `routes.rs`
+  are ported. `codegen` (mobile.rs:1351) is `generate_typed_contracts`
+  (:8140) + `sync_android_host` (:6813) + `configure_android` (:6917) +
+  `generate_modules` (:8164) + `generate_views` (:8197), i.e. `prepare`
+  without the runtime lock and staging, so it moves with 4.3.
+
+### Notes for 4.3 (Android `prepare`, `codegen`, `runtime:*`)
+
+1. Order: `codegen` first (it is a strict subset of `prepare`, mobile.rs:6802),
+   then `prepare` (adds `write_runtime_lock` :3412 and `stage_project` :8227
+   → `stage_project_at` :8530 → `copy_project_files` :8578 and
+   `bundle_paths.rs`), then `runtime:use` (:3471), `runtime:install` (:3573,
+   `install_android_runtime_bundle` :3584) and `runtime:update` (:3514).
+2. `sync_android_host`: `prune_tree` then `copy_tree` (:6838-:6916) walk
+   `fs::read_dir` order, which is not sorted: use `opendir`/`readdir` in PHP,
+   not `scandir`, or the first "refusing symlink" error can name another
+   entry. `fs::copy` truncates the target and copies the source permission
+   bits (PHP `copy()` does not: `chmod(fileperms())` after it); mtimes are not
+   preserved, and the harness compares modes.
+3. `configure_android` (:6917) reaches, in this order: `android_sdk()`
+   (:10158, the harness already has a fake SDK), the web TV fallback
+   (`web_tv.rs:170` `android_fallback` / `remove_android_fallback`, only for
+   TV targets without a 32-bit ABI), `write_plugin_lock` (:7674),
+   `write_ios_plugin_plan` (:7756) and `write_ios_plugin_package` (:7861) –
+   the iOS plugin package is written by the Android flow too –,
+   `generate_plugin_projects` (:7425), `sync_permissions` (:7195),
+   `add_open_scheme_queries` (:7067), `linking_resources` (:7055),
+   `safe_area_resources` (:518), `sync_splash_logos` (:527),
+   `sync_android_icon` (PNG resize: port the exact filter of `app_icon.rs`;
+   GD differs, so a pure PHP scaler is the safe route), the appearance
+   resources and `configure_android_tv` (:7100), plus `gradle.properties`
+   edits through `property_value`/`write_atomic`.
+4. Bundles: `bundle_paths.rs:35` `is_core_host_directory` does not exclude
+   `packages/native/cli` (the PHP CLI) nor the top-level `engine/` (C
+   sources), so both would be copied into app bundles. Add them to the Rust
+   reference and to the PHP port in the same commit, or the 4.3/4.4 bundle
+   parity diverges.
+5. Downloads: the Rust CLI downloads with `curl` from `PATH`
+   (`download_release_asset` :3834, also :4276 and :4415). Keep shelling out
+   to `curl` in PHP (not PHP streams) so the stubbed `curl` records the same
+   command line, and never let the harness reach the network: during the
+   first 4.1 run the wrapper's own PHP downloader fetched the CLI release once
+   because an unported command fell back to the binary; the harness now
+   seeds `$PAM_HOME/native/<version>/pam-native-cli-<version>-linux-x86_64`
+   (+ `.sha256`). For 4.3 also set `http_proxy`/`https_proxy` to a closed
+   local port in `base_environment` as a second guard.
+6. The prebuilt Android engine flow (`engine_marker*` :10027-:10120,
+   `engine_ready_at`, `cargo build` per ABI) still runs inside `prepare`;
+   port it as is against the stubbed `cargo`/`rustup` (the stub log is
+   compared) and delete it in 4.9, not before, so parity holds.
+7. Fixtures: the harness already builds `examples/showcase`, `examples/tv`
+   and `examples/community-plugin` with installed plugins; 4.3 needs a fake
+   `$PAM_NATIVE_HOME/android` template tree (copy `android/` of the repo, no
+   symlinks) and a runtime catalog entry with a local bundle. Never run
+   Gradle from the harness; the `gradlew assembleDebug` check is a separate
+   manual step (`nice -n 10`, `--max-workers=6`, then `./gradlew --stop`).
+
 Step 5 (remove `crates/`, `Cargo.*`, the Rust CI jobs and the Rust
 toolchain from the workflows) starts after 4.9.
