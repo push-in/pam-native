@@ -13,15 +13,15 @@ hosts coalesce pending batches at the next frame boundary.
 ## Reproduce the budgets
 
 ```bash
-cargo run --locked --profile performance \
-  -p pam-native-engine --example benchmark -- --check
+scripts/build-performance.sh release --check
 ```
 
-The command measures throughput, p50, p95, p99, and peak commit latency for a
-full tree and a dependency-scoped patch. Versioned defaults fail the process at
-2 ms p99 for full commits or 1 ms p99 for patches. Override them only while
-investigating with `PAM_NATIVE_FULL_P99_BUDGET_NS` and
-`PAM_NATIVE_PATCH_P99_BUDGET_NS`.
+The command measures the mean, p50, p95 and p99 commit latency of 2,000
+commits of a 250-node tree and of a one-property patch. Versioned defaults fail
+the process above 1 ms mean or 2 ms p99 for full commits and 0.5 ms mean or
+1 ms p99 for patches. Override them only while investigating with
+`PAM_PERF_ENGINE_FULL_TREE_NS`, `PAM_PERF_ENGINE_FULL_TREE_P99_NS`,
+`PAM_PERF_ENGINE_PATCH_NS` and `PAM_PERF_ENGINE_PATCH_P99_NS`.
 
 For production-equivalent compilation:
 
@@ -30,9 +30,11 @@ scripts/build-performance.sh release
 scripts/build-performance.sh pgo
 ```
 
-`release` uses fat LTO and one codegen unit. `pgo` instruments the engine,
-trains it with the canonical workload, merges the profile with
-`llvm-profdata`, and rebuilds using that profile. CI runs the same benchmark
+Both build `benchmarks/engine/benchmark.c` against the C engine sources with
+the flags the Android and Apple hosts ship (`-std=c11 -O3 -ffp-contract=off
+-fno-fast-math`) and run it through the exported ABI. `pgo` instruments the
+engine, trains it with the canonical workload, and rebuilds using that
+profile (GCC `-fprofile-use`, or clang with `llvm-profdata`). CI runs the same benchmark
 contract on every pull request, while Android Macrobenchmark and iOS evidence
 suites retain frame-time, startup, memory, and long-run budgets.
 
