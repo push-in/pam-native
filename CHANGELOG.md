@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.54.17 - 2026-12-02
+
+- Styles: add the `justify-start`, `justify-center`, `justify-end`,
+  `justify-between`, `justify-around` and `justify-evenly` utilities. The
+  `make:component` template uses `justify-between`, so the generated component
+  failed to mount with "Unknown Pam Native class justify-between".
+- CLI: a test runs `make:screen`, `make:component` and `make:feature`, checks
+  every class against the `pamLab` theme and utilities, and mounts each
+  generated component.
+- iOS: the generated host bundles `PrivacyInfo.xcprivacy`, which App Store
+  Connect requires. It declares no tracking and no collected data, plus the
+  required-reason APIs the runtime uses: UserDefaults (CA92.1), file
+  timestamps (C617.1), system boot time (35F9.1) and disk space (E174.1).
+
+Migration: no API or protocol changes. Run `ios:prepare` again so the iOS
+host picks up the privacy manifest; apps that collect data or call other
+required-reason APIs must still declare them for App Store review.
+
 ## 1.54.16 - 2026-11-25
 
 - Android: forward Firebase token creation and rotation to a package-restricted
