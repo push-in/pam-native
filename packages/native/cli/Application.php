@@ -8,6 +8,7 @@ use Pam\Native\Cli\Commands\Android;
 use Pam\Native\Cli\Commands\AndroidBuild;
 use Pam\Native\Cli\Commands\Apple;
 use Pam\Native\Cli\Commands\Audit;
+use Pam\Native\Cli\Commands\Dev;
 use Pam\Native\Cli\Commands\Generators;
 use Pam\Native\Cli\Commands\Inspect;
 use Pam\Native\Cli\Commands\SafeAreaLint;
@@ -33,6 +34,7 @@ final class Application
         'ios:prepare', 'tvos:prepare', 'ios:build', 'tvos:build', 'ios:run', 'tvos:run', 'ios:package',
         'ios:devices', 'ios:logs', 'ios:screenshot', 'ios:devtools', 'ios:diagnostics',
         'tizen:build', 'webos:build', 'web:build', 'tizen:package', 'webos:package', 'tizen:run', 'webos:run',
+        'dev', 'ios:dev', 'dev:serve',
     ];
 
     /** Whether the PHP CLI runs these arguments (`pam-native` argv without the program). */
@@ -128,6 +130,9 @@ final class Application
             'ios:devtools' => Apple::devtools(self::projectOnly($arguments)),
             'ios:diagnostics' => Apple::diagnostics(self::projectOnly($arguments)),
             'tizen:build', 'webos:build', 'web:build', 'tizen:package', 'webos:package', 'tizen:run', 'webos:run' => WebTv::run($command, $arguments),
+            'dev' => Dev::android($arguments),
+            'ios:dev' => Dev::ios(self::projectOnly($arguments)),
+            'dev:serve' => Dev::serve(self::projectOnly($arguments)),
             default => throw new Failure('unknown mobile command ' . Rust::debug($command) . '; run `pam mobile --help`'),
         };
     }
