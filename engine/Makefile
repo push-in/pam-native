@@ -3,20 +3,32 @@
 #   make test       unit, protocol and golden tests
 #   make asan       the same tests under AddressSanitizer + UBSan (build-asan/)
 #   make tools      build/pam-native-layout (layout queries for the PHP CLI)
+#   make driver     the golden driver (tests/golden/driver.c) on this engine
+#   make PROFILE=desktop ...   the PAM Desktop profile (-DPAM_ENGINE_DESKTOP=1)
+#                   into build-desktop/: libpam_desktop_engine.a and its driver
+PROFILE ?= native
+ifeq ($(PROFILE),desktop)
+BUILD ?= build-desktop
+PROFILE_FLAGS = -DPAM_ENGINE_DESKTOP=1
+LIBRARY_NAME = libpam_desktop_engine.a
+else
 BUILD ?= build
+PROFILE_FLAGS =
+LIBRARY_NAME = libpam_native_engine.a
+endif
 CC ?= cc
 AR ?= ar
 OPT ?= -O2
 SANITIZE ?=
 # -ffp-contract=off: no FMA contraction, every f32 operation rounds like Rust.
 CFLAGS_BASE = -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Wdouble-promotion -Wno-unused-parameter \
-	-ffp-contract=off -fno-fast-math -fPIC -Iinclude -I../native
+	-ffp-contract=off -fno-fast-math -fPIC $(PROFILE_FLAGS) -Iinclude -I../native
 CFLAGS_ALL = $(CFLAGS_BASE) $(OPT) $(SANITIZE) $(CFLAGS)
 LDFLAGS_ALL = $(SANITIZE) $(LDFLAGS) -lm -lpthread
 
 SOURCES = $(sort $(wildcard src/*.c))
 OBJECTS = $(SOURCES:src/%.c=$(BUILD)/obj/%.o)
-LIBRARY = $(BUILD)/libpam_native_engine.a
+LIBRARY = $(BUILD)/$(LIBRARY_NAME)
 TESTS = $(patsubst tests/%.c,$(BUILD)/%,$(wildcard tests/*_test.c))
 
 all: $(LIBRARY)
@@ -39,14 +51,19 @@ $(BUILD)/pam-native-layout: tools/pam_native_layout.c $(LIBRARY)
 
 tools: $(BUILD)/pam-native-layout
 
+$(BUILD)/golden-driver: tests/golden/driver.c $(LIBRARY)
+	$(CC) $(CFLAGS_ALL) $< $(LIBRARY) -o $@ $(LDFLAGS_ALL)
+
+driver: $(BUILD)/golden-driver
+
 test: $(TESTS)
 	@set -e; for t in $(TESTS); do echo "== $$t"; ./$$t; done
 
 asan:
-	$(MAKE) BUILD=build-asan OPT="-O1 -g" \
+	$(MAKE) BUILD=build-asan$(if $(filter desktop,$(PROFILE)),-desktop) OPT="-O1 -g" \
 		SANITIZE="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined" test
 
 clean:
-	rm -rf build build-asan
+	rm -rf build build-asan build-desktop build-asan-desktop
 
-.PHONY: all test asan tools clean
+.PHONY: all test asan tools driver clean

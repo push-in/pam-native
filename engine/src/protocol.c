@@ -1,6 +1,7 @@
 /* Pam Native wire protocol: decoding, validation and encoding. */
 #include "pam_native_protocol.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,12 +50,12 @@ size_t pam_protocol_error_display(const pam_protocol_error *e, char *b, size_t n
     int written = 0;
     switch (e->code) {
     case PAM_PROTOCOL_OK: written = snprintf(b, n, "ok"); break;
-    case PAM_ERR_INVALID_MAGIC: written = snprintf(b, n, "invalid Pam Native frame magic"); break;
+    case PAM_ERR_INVALID_MAGIC: written = snprintf(b, n, "invalid " PAM_PRODUCT_NAME " frame magic"); break;
     case PAM_ERR_UNSUPPORTED_VERSION:
-        written = snprintf(b, n, "unsupported Pam Native protocol version %llu", a);
+        written = snprintf(b, n, "unsupported " PAM_PRODUCT_NAME " protocol version %llu", a);
         break;
-    case PAM_ERR_UNEXPECTED_END: written = snprintf(b, n, "truncated Pam Native frame"); break;
-    case PAM_ERR_TRAILING_BYTES: written = snprintf(b, n, "trailing bytes in Pam Native frame"); break;
+    case PAM_ERR_UNEXPECTED_END: written = snprintf(b, n, "truncated " PAM_PRODUCT_NAME " frame"); break;
+    case PAM_ERR_TRAILING_BYTES: written = snprintf(b, n, "trailing bytes in " PAM_PRODUCT_NAME " frame"); break;
     case PAM_ERR_INVALID_UTF8: written = snprintf(b, n, "string property is not valid UTF-8"); break;
     case PAM_ERR_INVALID_BOOLEAN: written = snprintf(b, n, "boolean property is neither 0 nor 1"); break;
     case PAM_ERR_INVALID_FLOAT: written = snprintf(b, n, "floating property must be finite"); break;
@@ -455,6 +456,11 @@ bool pam_node_kind_is_known(uint32_t kind) {
 }
 
 bool pam_prop_key_is_known(uint32_t key) {
+#if PAM_ENGINE_DESKTOP
+    if (key >= PAM_DESKTOP_BASE && key <= PAM_DESKTOP_PROPERTY_CEILING) {
+        return true;
+    }
+#endif
     return (key >= 1 && key <= PAM_CORE_PROPERTY_LIMIT) || (key >= PAM_EXTENSION_BASE && key <= PAM_EXTENSION_LIMIT);
 }
 
@@ -1545,6 +1551,28 @@ pam_layout pam_layout_sanitized(pam_layout layout) {
 bool pam_layout_equal(pam_layout left, pam_layout right) {
     return left.x == right.x && left.y == right.y && left.width == right.width && left.height == right.height;
 }
+
+#if PAM_ENGINE_DESKTOP
+static float layout_unit_grid(float value) {
+    return roundf(value * 64.0f) / 64.0f;
+}
+
+/* f32::max(value, 0.0): NaN gives 0.0, and so does -0.0. */
+static float non_negative(float value) {
+    return value > 0.0f ? value : 0.0f;
+}
+
+pam_layout pam_layout_layout_units(pam_layout layout) {
+    float left = layout_unit_grid(layout.x);
+    float top = layout_unit_grid(layout.y);
+    pam_layout result;
+    result.x = left;
+    result.y = top;
+    result.width = non_negative(layout_unit_grid(layout.x + layout.width) - left);
+    result.height = non_negative(layout_unit_grid(layout.y + layout.height) - top);
+    return result;
+}
+#endif
 
 bool pam_batch_encode_into(pam_bytes *output, const pam_mutation *mutations, size_t count, pam_protocol_error *error) {
     output->length = 0;

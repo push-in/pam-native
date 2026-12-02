@@ -24,7 +24,12 @@
  *   invalidate              invalidate_text_measurements
  *   stats                   the deterministic stats fields
  *   new                     free the engine and start a new one
- * Lines starting with # are ignored. */
+ *   surface_size ID W H     set_surface_size (desktop profile only)
+ * Lines starting with # are ignored.
+ *
+ * Built with -DPAM_ENGINE_DESKTOP=1 the driver uses the desktop ABI
+ * (include/pam_desktop_engine.h, `pam_desktop_` prefix) and its measurer
+ * (span boxes, text-control metrics); the native build is unchanged. */
 #define _POSIX_C_SOURCE 200809L
 #include <inttypes.h>
 #include <stdbool.h>
@@ -32,7 +37,33 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef PAM_ENGINE_DESKTOP
+#define PAM_ENGINE_DESKTOP 0
+#endif
+
+#if PAM_ENGINE_DESKTOP
+#include "pam_desktop_engine.h"
+#define ENGINE(name) pam_desktop_engine_##name
+#define BUFFER_FREE pam_desktop_buffer_free
+typedef PamDesktopEngineHandle EngineHandle;
+typedef PamDesktopBuffer EngineBuffer;
+typedef PamDesktopStats EngineStats;
+typedef PamDesktopStatus EngineStatus;
+typedef PamDesktopTextMeasureRequest MeasureRequest;
+typedef PamDesktopTextMeasureResult MeasureResult;
+#define STATUS_SUCCESS PAM_DESKTOP_STATUS_SUCCESS
+#else
 #include "pam_native_engine.h"
+#define ENGINE(name) pam_native_engine_##name
+#define BUFFER_FREE pam_native_buffer_free
+typedef PamNativeEngineHandle EngineHandle;
+typedef PamNativeBuffer EngineBuffer;
+typedef PamNativeStats EngineStats;
+typedef PamStatus EngineStatus;
+typedef PamTextMeasureRequest MeasureRequest;
+typedef PamTextMeasureResult MeasureResult;
+#define STATUS_SUCCESS PAM_STATUS_SUCCESS
+#endif
 
 static void print_hex(const uint8_t *data, size_t length) {
     static const char digits[] = "0123456789abcdef";
@@ -60,10 +91,22 @@ static int measure_calls = 0;
 
 /* A deterministic stand-in for the platform measurer: every request field
  * changes the result, and every call is printed. */
-static int32_t fake_measure(void *context, const PamTextMeasureRequest *r, PamTextMeasureResult *result) {
+static int32_t fake_measure(void *context, const MeasureRequest *r, MeasureResult *result) {
     (void)context;
     measure_calls++;
     uint64_t text_hash = fnv(r->text, r->text_length);
+#if PAM_ENGINE_DESKTOP
+    printf("  measure node=%" PRIu64 " text=%016" PRIx64 "/%zu spans=%016" PRIx64 "/%zu boxes=%016" PRIx64
+           "/%zu family=%016" PRIx64 "/%zu features=%016" PRIx64 "/%zu size=%08x scale=%08x spacing=%08x"
+           " line=%08x avail=%08x weight=%u italic=%u pad=%u transform=%u break=%u hyph=%u flags=%u lines=%u\n",
+           r->node_id, text_hash, r->text_length, fnv(r->spans, r->spans_length), r->spans_length,
+           fnv(r->span_boxes, r->span_boxes_length), r->span_boxes_length,
+           fnv(r->font_family, r->font_family_length), r->font_family_length,
+           fnv(r->font_features, r->font_features_length), r->font_features_length, f32_bits(r->font_size),
+           f32_bits(r->font_scale), f32_bits(r->letter_spacing), f32_bits(r->line_height),
+           f32_bits(r->available_width), r->font_weight, r->italic, r->include_font_padding, r->text_transform,
+           r->break_strategy, r->hyphenation, r->flags, r->max_lines);
+#else
     printf("  measure node=%" PRIu64 " text=%016" PRIx64 "/%zu spans=%016" PRIx64 "/%zu family=%016" PRIx64
            "/%zu features=%016" PRIx64 "/%zu size=%08x scale=%08x spacing=%08x line=%08x avail=%08x weight=%u"
            " italic=%u pad=%u transform=%u break=%u hyph=%u res=%u lines=%u\n",
@@ -73,6 +116,7 @@ static int32_t fake_measure(void *context, const PamTextMeasureRequest *r, PamTe
            f32_bits(r->font_scale), f32_bits(r->letter_spacing), f32_bits(r->line_height),
            f32_bits(r->available_width), r->font_weight, r->italic, r->include_font_padding, r->text_transform,
            r->break_strategy, r->hyphenation, r->reserved, r->max_lines);
+#endif
     /* Code points, not bytes. */
     size_t characters = 0;
     for (size_t i = 0; i < r->text_length; i++) {
@@ -100,10 +144,19 @@ static int32_t fake_measure(void *context, const PamTextMeasureRequest *r, PamTe
     if (text_hash % 29 == 0) {
         result->width = -1.0f; /* invalid result: ignored by the engine */
     }
+#if PAM_ENGINE_DESKTOP
+    /* Text-control metrics (Blink AvgCharWidth/MaxCharWidth) when asked;
+     * some families decline them (average 0). */
+    if ((r->flags & PAM_DESKTOP_MEASURE_TEXT_CONTROL) != 0 &&
+        fnv(r->font_family, r->font_family_length) % 7 != 3) {
+        result->avg_char_width = r->font_size * r->font_scale * 0.5075f;
+        result->max_char_width = (float)(int32_t)(r->font_size * r->font_scale * 2.814f + 0.5f);
+    }
+#endif
     return 1;
 }
 
-static void print_buffer(const char *op, PamStatus status, PamNativeBuffer buffer) {
+static void print_buffer(const char *op, EngineStatus status, EngineBuffer buffer) {
     printf("%s %d ", op, (int)status);
     if (buffer.length > 0) {
         print_hex(buffer.data, buffer.length);
@@ -111,7 +164,7 @@ static void print_buffer(const char *op, PamStatus status, PamNativeBuffer buffe
         putchar('-');
     }
     putchar('\n');
-    pam_native_buffer_free(buffer);
+    BUFFER_FREE(buffer);
 }
 
 static uint8_t *unhex(const char *s, size_t *length) {
@@ -137,7 +190,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "cannot open %s\n", argv[1]);
         return 2;
     }
-    PamNativeEngineHandle *engine = pam_native_engine_new();
+    EngineHandle *engine = ENGINE(new)();
     char *line = NULL;
     size_t capacity = 0;
     ssize_t read;
@@ -154,95 +207,103 @@ int main(int argc, char **argv) {
             continue;
         }
         const char *args = line + consumed;
-        PamNativeBuffer buffer = {0};
-        PamStatus status;
+        EngineBuffer buffer = {0};
+        EngineStatus status;
         uint8_t changed = 7;
         if (strcmp(op, "viewport") == 0) {
             float w = 0, h = 0;
             sscanf(args, "%f %f", &w, &h);
-            printf("viewport %d\n", (int)pam_native_engine_set_viewport(engine, w, h));
+            printf("viewport %d\n", (int)ENGINE(set_viewport)(engine, w, h));
         } else if (strcmp(op, "insets") == 0) {
             float l = 0, t = 0, r = 0, b = 0;
             sscanf(args, "%f %f %f %f", &l, &t, &r, &b);
-            printf("insets %d\n", (int)pam_native_engine_set_safe_area_insets(engine, l, t, r, b));
+            printf("insets %d\n", (int)ENGINE(set_safe_area_insets)(engine, l, t, r, b));
         } else if (strcmp(op, "policy") == 0) {
             unsigned policy = 0;
             sscanf(args, "%u", &policy);
-            status = pam_native_engine_set_surface_policy(engine, policy, &changed);
+            status = ENGINE(set_surface_policy)(engine, policy, &changed);
             printf("policy %d %u\n", (int)status, changed);
         } else if (strcmp(op, "keyboard") == 0) {
             float b = 0;
             sscanf(args, "%f", &b);
-            status = pam_native_engine_set_keyboard_inset(engine, b, &changed);
+            status = ENGINE(set_keyboard_inset)(engine, b, &changed);
             printf("keyboard %d %u\n", (int)status, changed);
         } else if (strcmp(op, "surface_keyboard") == 0) {
             unsigned long long id = 0;
             float b = 0;
             sscanf(args, "%llu %f", &id, &b);
-            status = pam_native_engine_set_surface_keyboard_inset(engine, (uint64_t)id, b, &changed);
+            status = ENGINE(set_surface_keyboard_inset)(engine, (uint64_t)id, b, &changed);
             printf("surface_keyboard %d %u\n", (int)status, changed);
         } else if (strcmp(op, "refresh") == 0) {
             double hz = 0;
             sscanf(args, "%lf", &hz);
-            printf("refresh %d\n", (int)pam_native_engine_set_refresh_rate(engine, hz));
+            printf("refresh %d\n", (int)ENGINE(set_refresh_rate)(engine, hz));
         } else if (strcmp(op, "switch") == 0) {
             float w = 0, h = 0;
             sscanf(args, "%f %f", &w, &h);
-            printf("switch %d\n", (int)pam_native_engine_set_switch_size(w, h));
+            printf("switch %d\n", (int)ENGINE(set_switch_size)(w, h));
         } else if (strcmp(op, "text_scale") == 0) {
             float s = 0;
             sscanf(args, "%f", &s);
-            printf("text_scale %d\n", (int)pam_native_engine_set_text_scale(engine, s));
+            printf("text_scale %d\n", (int)ENGINE(set_text_scale)(engine, s));
         } else if (strcmp(op, "measurer") == 0) {
             bool on = strncmp(args, "on", 2) == 0;
-            printf("measurer %d\n", (int)pam_native_engine_set_text_measurer(engine, on ? fake_measure : NULL, NULL));
+            printf("measurer %d\n", (int)ENGINE(set_text_measurer)(engine, on ? fake_measure : NULL, NULL));
         } else if (strcmp(op, "asset_root") == 0) {
             printf("asset_root %d\n",
-                   (int)pam_native_engine_set_asset_root(engine, (const uint8_t *)args, strlen(args)));
+                   (int)ENGINE(set_asset_root)(engine, (const uint8_t *)args, strlen(args)));
         } else if (strcmp(op, "commit") == 0) {
             size_t length;
             uint8_t *frame = unhex(args, &length);
-            status = pam_native_engine_commit(engine, frame, length, &buffer);
+            status = ENGINE(commit)(engine, frame, length, &buffer);
             free(frame);
             print_buffer("commit", status, buffer);
-            if (status != PAM_STATUS_SUCCESS) {
-                PamNativeBuffer error = {0};
-                pam_native_engine_last_error(engine, &error);
+            if (status != STATUS_SUCCESS) {
+                EngineBuffer error = {0};
+                ENGINE(last_error)(engine, &error);
                 printf("error %.*s\n", (int)error.length, error.length ? (const char *)error.data : "");
-                pam_native_buffer_free(error);
+                BUFFER_FREE(error);
             }
         } else if (strcmp(op, "relayout") == 0) {
             float w = 0, h = 0;
             sscanf(args, "%f %f", &w, &h);
-            print_buffer("relayout", pam_native_engine_relayout(engine, w, h, &buffer), buffer);
+            print_buffer("relayout", ENGINE(relayout)(engine, w, h, &buffer), buffer);
         } else if (strcmp(op, "relayout_metrics") == 0) {
             float w = 0, h = 0, s = 0;
             sscanf(args, "%f %f %f", &w, &h, &s);
-            print_buffer("relayout_metrics", pam_native_engine_relayout_with_metrics(engine, w, h, s, &buffer), buffer);
+            print_buffer("relayout_metrics", ENGINE(relayout_with_metrics)(engine, w, h, s, &buffer), buffer);
         } else if (strcmp(op, "remount") == 0) {
-            print_buffer("remount", pam_native_engine_remount(engine, &buffer), buffer);
+            print_buffer("remount", ENGINE(remount)(engine, &buffer), buffer);
         } else if (strcmp(op, "child") == 0) {
             unsigned long long owner = 0, child = 0;
             unsigned visible = 0;
             sscanf(args, "%llu %llu %u", &owner, &child, &visible);
-            status = pam_native_engine_set_native_child_visibility(engine, (uint64_t)owner, (uint64_t)child,
+            status = ENGINE(set_native_child_visibility)(engine, (uint64_t)owner, (uint64_t)child,
                                                                     (uint8_t)visible, &buffer);
             print_buffer("child", status, buffer);
         } else if (strcmp(op, "invalidate") == 0) {
-            printf("invalidate %d\n", (int)pam_native_engine_invalidate_text_measurements(engine));
+            printf("invalidate %d\n", (int)ENGINE(invalidate_text_measurements)(engine));
         } else if (strcmp(op, "stats") == 0) {
-            PamNativeStats s;
+            EngineStats s;
             memset(&s, 0, sizeof(s));
-            status = pam_native_engine_stats(engine, &s);
+            status = ENGINE(stats)(engine, &s);
             printf("stats %d commits=%" PRIu64 " nodes=%" PRIu64 " created=%" PRIu64 " removed=%" PRIu64
                    " updated=%" PRIu64 " retained=%" PRIu64 " full=%" PRIu64 " patch=%" PRIu64 " in=%" PRIu64
                    " out=%" PRIu64 " coalesced=%" PRIu64 " frames=%" PRIu64 " reuses=%" PRIu64 "\n",
                    (int)status, s.commits, s.nodes, s.created, s.removed, s.updated, s.retained_bytes,
                    s.full_commits, s.patch_commits, s.input_bytes, s.output_bytes, s.coalesced_commands,
                    s.measured_frames, s.buffer_reuses);
+#if PAM_ENGINE_DESKTOP
+        } else if (strcmp(op, "surface_size") == 0) {
+            unsigned long long id = 0;
+            float w = 0, h = 0;
+            sscanf(args, "%llu %f %f", &id, &w, &h);
+            status = ENGINE(set_surface_size)((uint64_t)id, w, h, &changed);
+            printf("surface_size %d %u\n", (int)status, changed);
+#endif
         } else if (strcmp(op, "new") == 0) {
-            pam_native_engine_free(engine);
-            engine = pam_native_engine_new();
+            ENGINE(free)(engine);
+            engine = ENGINE(new)();
             printf("new\n");
         } else {
             printf("unknown %s\n", op);
@@ -250,7 +311,7 @@ int main(int argc, char **argv) {
     }
     printf("measure_calls %d\n", measure_calls);
     free(line);
-    pam_native_engine_free(engine);
+    ENGINE(free)(engine);
     if (input != stdin) {
         fclose(input);
     }

@@ -2,8 +2,8 @@
 """Golden parity check for the engine ABI.
 
 usage:
-  golden.py record DRIVER            write goldens.tsv from DRIVER's output
-  golden.py verify DRIVER [--reference REF_DRIVER] [--only NAME]
+  golden.py record DRIVER [--profile desktop] [--jobs N]
+  golden.py verify DRIVER [--profile desktop] [--reference REF_DRIVER] [--only NAME] [--jobs N]
 
 Scripts: tests/golden/captured/*.script (trees and engine call sequences
 captured from the reference engine's own unit tests) and the seeded random
@@ -11,9 +11,15 @@ scripts of gen_random.py (seeds 1..RANDOM_SEEDS). goldens.tsv stores the
 SHA-256 of each script's driver output, recorded from the reference engine.
 With --reference, a mismatch prints the first differing output line.
 Run from the engine/ directory (scripts use relative font paths).
+
+--profile desktop uses tests/golden/desktop/ (captured/*.script: the desktop
+engine's unit tests and the pam-desktop example frames; gen_random.py with
+the desktop table; goldens.tsv recorded from the Rust pam-desktop-engine) and
+a driver built with -DPAM_ENGINE_DESKTOP=1.
 """
 import hashlib
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 import sys
 from pathlib import Path
 
@@ -23,11 +29,18 @@ RANDOM_SEEDS = 1500
 GOLDENS = HERE / "goldens.tsv"
 
 
-def scripts():
-    for path in sorted((HERE / "captured").glob("*.script")):
+PROFILES = {
+    "native": (HERE, RANDOM_SEEDS),
+    "desktop": (HERE / "desktop", 1500),
+}
+
+
+def scripts(profile="native"):
+    directory, seeds = PROFILES[profile]
+    for path in sorted((directory / "captured").glob("*.script")):
         yield path.stem, path.read_bytes()
-    for seed in range(1, RANDOM_SEEDS + 1):
-        script = subprocess.run([sys.executable, str(HERE / "gen_random.py"), str(seed)], check=True,
+    for seed in range(1, seeds + 1):
+        script = subprocess.run([sys.executable, str(directory / "gen_random.py"), str(seed)], check=True,
                                 capture_output=True).stdout
         yield f"random-{seed}", script
 
@@ -46,9 +59,17 @@ def main():
     mode, driver = sys.argv[1], sys.argv[2]
     reference = None
     only = None
+    profile = "native"
+    jobs = 1
     args = sys.argv[3:]
     while args:
-        if args[0] == "--reference":
+        if args[0] == "--profile" and len(args) > 1 and args[1] in PROFILES:
+            profile = args[1]
+            args = args[2:]
+        elif args[0] == "--jobs":
+            jobs = max(1, int(args[1]))
+            args = args[2:]
+        elif args[0] == "--reference":
             reference = args[1]
             args = args[2:]
         elif args[0] == "--only":
@@ -57,27 +78,29 @@ def main():
         else:
             print(f"unknown argument {args[0]}")
             return 2
+    goldens = PROFILES[profile][0] / "goldens.tsv"
+    selected = [(name, script) for name, script in scripts(profile) if not only or name == only]
+    with ThreadPoolExecutor(jobs) as pool:
+        digests = pool.map(lambda item: hashlib.sha256(run(driver, item[1])).hexdigest(), selected)
+        results = [(name, script, digest) for (name, script), digest in zip(selected, digests)]
     if mode == "record":
-        with GOLDENS.open("w") as out:
-            for name, script in scripts():
-                out.write(f"{name}\t{hashlib.sha256(run(driver, script)).hexdigest()}\n")
-        print(f"recorded {GOLDENS}")
+        with goldens.open("w") as out:
+            for name, _script, digest in results:
+                out.write(f"{name}\t{digest}\n")
+        print(f"recorded {goldens}")
         return 0
-    expected = dict(line.split("\t") for line in GOLDENS.read_text().splitlines())
+    expected = dict(line.split("\t") for line in goldens.read_text().splitlines())
     total = failed = 0
-    for name, script in scripts():
-        if only and name != only:
-            continue
+    for name, script, digest in results:
         total += 1
-        output = run(driver, script)
-        if hashlib.sha256(output).hexdigest() == expected.get(name):
+        if digest == expected.get(name):
             continue
         failed += 1
+        print(f"MISMATCH {name}")
         if failed <= 10:
-            print(f"MISMATCH {name}")
             if reference:
                 want = run(reference, script).splitlines()
-                got = output.splitlines()
+                got = run(driver, script).splitlines()
                 for index in range(max(len(want), len(got))):
                     a = want[index] if index < len(want) else b"<missing>"
                     b = got[index] if index < len(got) else b"<missing>"

@@ -32,8 +32,20 @@ extern "C" {
 #define PAM_CORE_PROPERTY_LIMIT 543
 #define PAM_CORE_EVENT_LIMIT 80
 #define PAM_EXTENSION_BASE 1001
+#if PAM_ENGINE_DESKTOP
+/* Desktop profile (pam-desktop-wire): the extension keys stop at 1011 and
+ * the desktop table runs from DESKTOP_BASE; node kind 32 is `Terminal`. */
+#define PAM_EXTENSION_LIMIT 1011
+#define PAM_DESKTOP_BASE 2001
+#define PAM_DESKTOP_PROPERTY_CEILING 2052
+#define PAM_DESKTOP_EVENT_CEILING 2011
+#define PAM_NODE_KIND_LIMIT 32
+#define PAM_PRODUCT_NAME "Pam Desktop"
+#else
 #define PAM_EXTENSION_LIMIT 1041
 #define PAM_NODE_KIND_LIMIT 31
+#define PAM_PRODUCT_NAME "Pam Native"
+#endif
 
 extern const uint8_t PAM_TREE_MAGIC[4];
 extern const uint8_t PAM_PATCH_MAGIC[4];
@@ -235,6 +247,10 @@ typedef struct pam_layout {
 bool pam_layout_is_valid(pam_layout layout);
 pam_layout pam_layout_sanitized(pam_layout layout);
 bool pam_layout_equal(pam_layout left, pam_layout right); /* f32 == per field */
+#if PAM_ENGINE_DESKTOP
+/* Layout::layout_units: the frame on Blink's LayoutUnit grid (1/64 px). */
+pam_layout pam_layout_layout_units(pam_layout layout);
+#endif
 
 typedef enum pam_mutation_kind {
     PAM_MUTATION_CREATE = 1,

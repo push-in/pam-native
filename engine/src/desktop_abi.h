@@ -1,0 +1,44 @@
+/* Desktop profile (-DPAM_ENGINE_DESKTOP=1): the engine sources are written
+ * against the names of native/pam_native_engine.h; this header maps them to
+ * the desktop ABI of include/pam_desktop_engine.h, so the same code exports
+ * `pam_desktop_engine_*` with the desktop measurer structs. */
+#ifndef PAM_DESKTOP_ABI_H
+#define PAM_DESKTOP_ABI_H
+
+#include "pam_desktop_engine.h"
+
+#define PamNativeEngineHandle PamDesktopEngineHandle
+#define PamNativeBuffer PamDesktopBuffer
+#define PamNativeStats PamDesktopStats
+#define PamStatus PamDesktopStatus
+#define PAM_STATUS_SUCCESS PAM_DESKTOP_STATUS_SUCCESS
+#define PAM_STATUS_INVALID_ARGUMENT PAM_DESKTOP_STATUS_INVALID_ARGUMENT
+#define PAM_STATUS_INVALID_FRAME PAM_DESKTOP_STATUS_INVALID_FRAME
+#define PAM_STATUS_PANIC PAM_DESKTOP_STATUS_PANIC
+#define PamTextMeasureRequest PamDesktopTextMeasureRequest
+#define PamTextMeasureResult PamDesktopTextMeasureResult
+#define PamTextMeasureCallback PamDesktopTextMeasureCallback
+
+#define pam_native_buffer_free pam_desktop_buffer_free
+#define pam_native_engine_new pam_desktop_engine_new
+#define pam_native_engine_free pam_desktop_engine_free
+#define pam_native_engine_set_text_measurer pam_desktop_engine_set_text_measurer
+#define pam_native_engine_set_asset_root pam_desktop_engine_set_asset_root
+#define pam_native_engine_set_viewport pam_desktop_engine_set_viewport
+#define pam_native_engine_set_safe_area_insets pam_desktop_engine_set_safe_area_insets
+#define pam_native_engine_set_surface_policy pam_desktop_engine_set_surface_policy
+#define pam_native_engine_set_keyboard_inset pam_desktop_engine_set_keyboard_inset
+#define pam_native_engine_set_surface_keyboard_inset pam_desktop_engine_set_surface_keyboard_inset
+#define pam_native_engine_set_refresh_rate pam_desktop_engine_set_refresh_rate
+#define pam_native_engine_set_switch_size pam_desktop_engine_set_switch_size
+#define pam_native_engine_set_text_scale pam_desktop_engine_set_text_scale
+#define pam_native_engine_relayout pam_desktop_engine_relayout
+#define pam_native_engine_relayout_with_metrics pam_desktop_engine_relayout_with_metrics
+#define pam_native_engine_invalidate_text_measurements pam_desktop_engine_invalidate_text_measurements
+#define pam_native_engine_remount pam_desktop_engine_remount
+#define pam_native_engine_commit pam_desktop_engine_commit
+#define pam_native_engine_set_native_child_visibility pam_desktop_engine_set_native_child_visibility
+#define pam_native_engine_last_error pam_desktop_engine_last_error
+#define pam_native_engine_stats pam_desktop_engine_stats
+
+#endif

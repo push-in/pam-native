@@ -194,6 +194,9 @@ static uint64_t cache_key(const PamTextMeasureRequest *request) {
     uint64_t hash = 1469598103934665603ULL;
     hash = hash_str(hash, request->text, request->text_length);
     hash = hash_str(hash, request->spans, request->spans_length);
+#if PAM_ENGINE_DESKTOP
+    hash = hash_str(hash, request->span_boxes, request->span_boxes_length);
+#endif
     hash = hash_str(hash, request->font_family, request->font_family_length);
     hash = hash_str(hash, request->font_features, request->font_features_length);
     const float values[5] = {request->font_size, request->font_scale, request->letter_spacing, request->line_height,
@@ -204,10 +207,36 @@ static uint64_t cache_key(const PamTextMeasureRequest *request) {
         request->include_font_padding,           request->text_transform,             request->break_strategy};
     hash = hash_bytes(hash, small, sizeof(small));
     hash = hash_bytes(hash, &request->hyphenation, 1);
+#if PAM_ENGINE_DESKTOP
+    hash = hash_bytes(hash, &request->flags, 1);
+#endif
     hash = hash_bytes(hash, &request->max_lines, sizeof(request->max_lines));
     return hash;
 }
 
+#if PAM_ENGINE_DESKTOP
+/* measure_with(node, text_override, available_width, font_scale, flags):
+ * `text_override` NULL is None (the node's text, spans and span boxes). */
+static bool measure_with(const pam_node *node, const uint8_t *text_override, size_t override_length,
+                         float available_width, float font_scale, uint8_t flags, PamTextMeasureResult *out) {
+    const pam_host_text_measurer *measurer = active_measurer;
+    if (measurer == NULL) {
+        return false;
+    }
+    PamTextMeasureRequest request;
+    memset(&request, 0, sizeof(request));
+    request.node_id = node->id;
+    if (text_override != NULL) {
+        request.text = text_override;
+        request.text_length = override_length;
+        request.spans = empty_string;
+        request.span_boxes = empty_string;
+    } else {
+        request.text = string_of(node, PAM_PROP_TEXT, &request.text_length);
+        request.spans = string_of(node, PAM_PROP_TEXT_SPANS, &request.spans_length);
+        request.span_boxes = string_of(node, PAM_PROP_TEXT_SPAN_BOXES, &request.span_boxes_length);
+    }
+#else
 bool pam_text_measure(const pam_node *node, float available_width, float font_scale, PamTextMeasureResult *out) {
     const pam_host_text_measurer *measurer = active_measurer;
     if (measurer == NULL) {
@@ -218,6 +247,7 @@ bool pam_text_measure(const pam_node *node, float available_width, float font_sc
     request.node_id = node->id;
     request.text = string_of(node, PAM_PROP_TEXT, &request.text_length);
     request.spans = string_of(node, PAM_PROP_TEXT_SPANS, &request.spans_length);
+#endif
     request.font_family = string_of(node, PAM_PROP_FONT_FAMILY, &request.font_family_length);
     request.font_features = string_of(node, PAM_PROP_FONT_FEATURE_SETTINGS, &request.font_features_length);
     if (!(pam_finitef(available_width) && available_width > 0.0f)) {
@@ -241,7 +271,11 @@ bool pam_text_measure(const pam_node *node, float available_width, float font_sc
         (uint8_t)clamp_i64(integer_of(node, PAM_PROP_TEXT_BREAK_STRATEGY, &integer) ? integer : 0, 0, 255);
     request.hyphenation =
         (uint8_t)clamp_i64(integer_of(node, PAM_PROP_TEXT_HYPHENATION_FREQUENCY, &integer) ? integer : 0, 0, 255);
+#if PAM_ENGINE_DESKTOP
+    request.flags = flags;
+#else
     request.reserved = 0;
+#endif
     const pam_value *multiline = pam_node_get(node, PAM_PROP_MULTILINE);
     if (node->kind == PAM_KIND_INPUT &&
         !(multiline != NULL && multiline->tag == PAM_VALUE_BOOLEAN && multiline->boolean)) {
@@ -279,3 +313,33 @@ bool pam_text_measure(const pam_node *node, float available_width, float font_sc
     *out = result;
     return true;
 }
+
+#if PAM_ENGINE_DESKTOP
+bool pam_text_measure(const pam_node *node, float available_width, float font_scale, PamTextMeasureResult *out) {
+    return measure_with(node, NULL, 0, available_width, font_scale, 0, out);
+}
+
+bool pam_text_control_metrics(const pam_node *node, float font_scale, float out[3]) {
+    static const uint8_t zero[1] = {'0'};
+    PamTextMeasureResult result;
+    if (!measure_with(node, zero, 1, INFINITY, font_scale, PAM_DESKTOP_MEASURE_TEXT_CONTROL, &result)) {
+        return false;
+    }
+    if (!(pam_finitef(result.avg_char_width) && pam_finitef(result.max_char_width) && result.avg_char_width > 0.0f)) {
+        return false;
+    }
+    out[0] = result.avg_char_width;
+    out[1] = pam_maxf(result.max_char_width, 0.0f);
+    out[2] = result.width;
+    return true;
+}
+
+bool pam_text_measure_string(const pam_node *node, const uint8_t *text, size_t length, float font_scale, float *out) {
+    PamTextMeasureResult result;
+    if (!measure_with(node, length > 0 ? text : empty_string, length, INFINITY, font_scale, 0, &result)) {
+        return false;
+    }
+    *out = result.width;
+    return true;
+}
+#endif

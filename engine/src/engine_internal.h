@@ -9,7 +9,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef PAM_ENGINE_DESKTOP
+#define PAM_ENGINE_DESKTOP 0
+#endif
+
+#if PAM_ENGINE_DESKTOP
+#include "desktop_abi.h"
+#else
 #include "pam_native_engine.h"
+#endif
 #include "pam_native_protocol.h"
 
 /* ---- Float rules ------------------------------------------------------------
@@ -131,6 +139,9 @@ typedef union pam_map_value {
     float f;
     uint64_t u;
     void *pointer;
+#if PAM_ENGINE_DESKTOP
+    float f6[6]; /* the desktop PamTextMeasureResult */
+#endif
 } pam_map_value;
 
 typedef struct pam_u64_map {
@@ -278,6 +289,14 @@ void pam_surface_insets_scope_exit(const pam_surface_insets_scope *saved);
 
 /* text_measure::measure(node, available_width, font_scale): false when None. */
 bool pam_text_measure(const pam_node *node, float available_width, float font_scale, PamTextMeasureResult *out);
+#if PAM_ENGINE_DESKTOP
+/* text_measure::text_control_metrics: (avg_char_width, max_char_width, width
+ * of "0") in out[0..3]; false when None. */
+bool pam_text_control_metrics(const pam_node *node, float font_scale, float out[3]);
+/* text_measure::measure_string: width of `text` on one line in the node's
+ * style; false when None. */
+bool pam_text_measure_string(const pam_node *node, const uint8_t *text, size_t length, float font_scale, float *out);
+#endif
 
 /* ---- automatic safe area scope (auto_safe_area.rs Scope) ------------------
  * The engine keeps the sticky padding map (id -> f4) between layouts and
