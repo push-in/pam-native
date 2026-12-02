@@ -1863,6 +1863,11 @@ static layout_status layout_node(layout_context *context, uint64_t id, pam_layou
     if (child_count == 0) {
         return 0;
     }
+#if PAM_ENGINE_DESKTOP
+    if (layout_table_role_of(node) == TABLE_ROLE_TABLE) {
+        return layout_table_layout(context, node, frame, depth, output);
+    }
+#endif
 
     layout_edges4 padding;
     LAYOUT_TRY(layout_paddings(node, &padding));
@@ -2179,6 +2184,11 @@ layout_status layout_place(struct layout_context *context, uint64_t id, pam_layo
 
 const layout_measure *layout_context_measure(struct layout_context *context) {
     return &context->m;
+}
+
+layout_status layout_output_insert(struct layout_context *context, pam_u64_map *output, uint64_t id,
+                                   pam_layout frame) {
+    return output_insert(context, output, id, frame);
 }
 
 /* result.retain(|id, _| *id < inline::ANONYMOUS_BASE) */

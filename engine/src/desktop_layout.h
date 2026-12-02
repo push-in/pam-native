@@ -58,6 +58,8 @@ struct layout_context;
 layout_status layout_place(struct layout_context *context, uint64_t id, pam_layout frame, size_t depth,
                            pam_u64_map *output);
 const layout_measure *layout_context_measure(struct layout_context *context);
+layout_status layout_output_insert(struct layout_context *context, pam_u64_map *output, uint64_t id,
+                                   pam_layout frame);
 
 /* ---- inline.rs ---------------------------------------------------------------- */
 
@@ -99,6 +101,10 @@ layout_status layout_table_used_width(const layout_measure *m, const pam_node *t
                                       float *out);
 layout_status layout_table_intrinsic(const layout_measure *m, const pam_node *table, layout_axis axis,
                                      float available_width, size_t depth, float *out);
+struct layout_context;
+/* table::layout: the rows and cells of `table` inside its `frame`. */
+layout_status layout_table_layout(struct layout_context *context, const pam_node *table, pam_layout frame,
+                                  size_t depth, pam_u64_map *output);
 /* The authored border widths. */
 layout_edges4 layout_border_edges_raw(const pam_node *node);
 
