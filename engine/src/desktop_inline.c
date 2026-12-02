@@ -785,6 +785,7 @@ struct pam_children_overlay *layout_anonymous_build(const pam_tree *tree, const 
         }
         siblings->items = &overlay->items[used];
         used += count;
+        size_t block_index = overlay->node_count;
         /* Members of the open run, in sibling order, are appended to the
          * block's own list after the sibling list is complete. */
         bool open = false;
@@ -827,12 +828,6 @@ struct pam_children_overlay *layout_anonymous_build(const pam_tree *tree, const 
             }
         }
         /* The blocks' member lists: a second walk in sibling order. */
-        size_t block_index = overlay->node_count;
-        for (size_t i = 0; i < siblings->count; i++) {
-            if (siblings->items[i]->id >= LAYOUT_ANONYMOUS_BASE) {
-                block_index--;
-            }
-        }
         open = false;
         overlay_entry *members = NULL;
         for (size_t i = 0; i < count; i++) {

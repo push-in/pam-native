@@ -2191,18 +2191,28 @@ layout_status layout_output_insert(struct layout_context *context, pam_u64_map *
     return output_insert(context, output, id, frame);
 }
 
-/* result.retain(|id, _| *id < inline::ANONYMOUS_BASE) */
-static layout_status drop_anonymous(const pam_children *children, pam_u64_map *output) {
-    if (children->overlay == NULL) {
+/* result.retain(|id, _| *id < inline::ANONYMOUS_BASE): every id from the
+ * base up, a node's own included, as the Rust engine does. */
+static layout_status drop_anonymous(pam_u64_map *output) {
+    size_t count = 0;
+    for (uint32_t slot = 0; slot < output->capacity; slot++) {
+        count += output->used[slot] && output->keys[slot] >= LAYOUT_ANONYMOUS_BASE;
+    }
+    if (count == 0) {
         return 0;
     }
-    size_t count = 0;
-    uint64_t *keys = pam_u64_map_sorted_keys(output, &count);
-    if (keys == NULL && count > 0) {
+    uint64_t *keys = malloc(count * sizeof(uint64_t));
+    if (keys == NULL) {
         return PAM_LAYOUT_OUT_OF_MEMORY;
     }
-    for (size_t i = count; i > 0 && keys[i - 1] >= LAYOUT_ANONYMOUS_BASE; i--) {
-        pam_u64_map_remove(output, keys[i - 1]);
+    size_t n = 0;
+    for (uint32_t slot = 0; slot < output->capacity; slot++) {
+        if (output->used[slot] && output->keys[slot] >= LAYOUT_ANONYMOUS_BASE) {
+            keys[n++] = output->keys[slot];
+        }
+    }
+    for (size_t i = 0; i < n; i++) {
+        pam_u64_map_remove(output, keys[i]);
     }
     free(keys);
     return 0;
@@ -2214,7 +2224,7 @@ static layout_status run_passes(layout_context *context, float width, float heig
     LAYOUT_TRY(layout_modal_surfaces(context, output));
 #if PAM_ENGINE_DESKTOP
     LAYOUT_TRY(settle_auto_safe_area(context, output));
-    return drop_anonymous(context->m.children, output);
+    return drop_anonymous(output);
 #else
     return settle_auto_safe_area(context, output);
 #endif
