@@ -56,7 +56,11 @@ Gradle, Cargo and Xcode outputs. See [Mandatory build hygiene](build-hygiene.md)
    gate treats PHP as the identifier authority, requires exact Kotlin
    NodeKind/EventKind/PropKey coverage, exact Swift NodeKind/EventKind coverage,
    and rejects unknown or renamed numeric Swift property constants.
-10. Update changelog, versions and migration notes together.
+10. Update changelog, versions and migration notes together. The release
+    version is `Protocol::SDK_VERSION` in `packages/native/src/Protocol.php`:
+    `scripts/composer-package.sh validate-tag vX.Y.Z` refuses a tag that
+    differs from it, and `pam init` reads it from a local
+    `PAM_NATIVE_PACKAGE_PATH` checkout.
 
 ## Compatibility contract
 
