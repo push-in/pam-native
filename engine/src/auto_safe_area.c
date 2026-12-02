@@ -315,12 +315,12 @@ static bool push_rect(pam_content_rects *rects, uint64_t id, int kind, pam_layou
 }
 
 static layout_optf end_padding_of(const pam_node *node) {
-    layout_optf value = layout_number(node, PAM_PROP_PADDING_BOTTOM);
+    layout_optf value = layout_plain_number(node, PAM_PROP_PADDING_BOTTOM);
     if (!value.some) {
-        value = layout_number(node, PAM_PROP_PADDING_VERTICAL);
+        value = layout_plain_number(node, PAM_PROP_PADDING_VERTICAL);
     }
     if (!value.some) {
-        value = layout_number(node, PAM_PROP_PADDING);
+        value = layout_plain_number(node, PAM_PROP_PADDING);
     }
     return value;
 }

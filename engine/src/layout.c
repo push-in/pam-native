@@ -2,6 +2,7 @@
  * layout_node and its container strategies (scroll, modal, hosts, drawer,
  * virtual list, grid, flex and wrapped flex, absolute children), presentation
  * surfaces, automatic safe area and keyboard avoidance. */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -572,9 +573,14 @@ static layout_status layout_wrapped_children(layout_context *context, const pam_
     line_starts[lines++] = count - line_length;
     line_starts[lines] = count;
 
+#if PAM_ENGINE_DESKTOP
+    layout_cross_alignment parent_alignment = layout_cross_alignment_of(layout_align_items(node, axis));
+    int64_t justify = layout_justify_content(node, axis);
+#else
     layout_cross_alignment parent_alignment =
         layout_cross_alignment_of(layout_integer_or(node, PAM_PROP_ALIGN_ITEMS, 4));
     int64_t justify = layout_integer_or(node, PAM_PROP_JUSTIFY_CONTENT, 1);
+#endif
 
     /* Pass 1: every line's main sizes and cross extent. */
     for (size_t line = 0; line < lines; line++) {
@@ -642,9 +648,15 @@ static layout_status layout_wrapped_children(layout_context *context, const pam_
             pam_minf(line_cross_of[line] + stretch_extra, pam_maxf(available_cross - cross_cursor, 0.0f));
         float line_start =
             reverse_lines ? pam_maxf(available_cross - cross_cursor - line_cross, 0.0f) : cross_cursor;
+#if PAM_ENGINE_DESKTOP
+        float free_space = available_main - line_consumed[line];
+        size_t auto_count = auto_margin_count_of(line_children, n, axis);
+        float auto_margin = auto_count > 0 ? pam_maxf(free_space, 0.0f) / (float)auto_count : 0.0f;
+#else
         float free_space = pam_maxf(available_main - line_consumed[line], 0.0f);
         size_t auto_count = auto_margin_count_of(line_children, n, axis);
         float auto_margin = auto_count > 0 ? free_space / (float)auto_count : 0.0f;
+#endif
         layout_pair offsets = layout_justify_offsets(justify, auto_count > 0 ? 0.0f : free_space, n, main_gap);
         float main_cursor = offsets.first;
         float distributed_gap = offsets.second;
@@ -684,7 +696,12 @@ static layout_status layout_wrapped_children(layout_context *context, const pam_
             float cross_offset;
             switch (alignment) {
             case ALIGN_CENTER:
+#if PAM_ENGINE_DESKTOP
+                cross_offset =
+                    pam_maxf(layout_half(line_cross - cross + cross_margins.first - cross_margins.second), 0.0f);
+#else
                 cross_offset = pam_maxf((line_cross - cross + cross_margins.first - cross_margins.second) / 2.0f, 0.0f);
+#endif
                 break;
             case ALIGN_END: cross_offset = pam_maxf(line_cross - cross - cross_margins.second, 0.0f); break;
             case ALIGN_BASELINE:
@@ -1322,15 +1339,26 @@ static layout_status layout_flex(layout_context *context, const pam_node *node, 
         sum += resolved_main[i] + margins.first + margins.second;
     }
     float consumed = total_gap + sum;
-    float free_space = pam_maxf(available_main - consumed, 0.0f);
     size_t auto_count = auto_margin_count_of(flow_children, flow_count, axis);
+#if PAM_ENGINE_DESKTOP
+    /* Negative when the children overflow (justify-content keeps centring). */
+    float free_space = available_main - consumed;
+    float auto_margin = auto_count > 0 ? pam_maxf(free_space, 0.0f) / (float)auto_count : 0.0f;
+    int64_t justify = layout_justify_content(node, axis);
+#else
+    float free_space = pam_maxf(available_main - consumed, 0.0f);
     float auto_margin = auto_count > 0 ? free_space / (float)auto_count : 0.0f;
     int64_t justify = layout_integer_or(node, PAM_PROP_JUSTIFY_CONTENT, 1);
+#endif
     layout_pair offsets = layout_justify_offsets(justify, auto_count > 0 ? 0.0f : free_space, flow_count, main_gap);
     float cursor = offsets.first;
     float distributed_gap = offsets.second;
+#if PAM_ENGINE_DESKTOP
+    layout_cross_alignment parent_alignment = layout_cross_alignment_of(layout_align_items(node, axis));
+#else
     layout_cross_alignment parent_alignment =
         layout_cross_alignment_of(layout_integer_or(node, PAM_PROP_ALIGN_ITEMS, 4));
+#endif
     bool has_baseline_alignment =
         parent_alignment == ALIGN_BASELINE || has_baseline_child(flow_children, flow_count);
     float baseline_target = 0.0f;
@@ -1389,8 +1417,13 @@ static layout_status layout_flex(layout_context *context, const pam_node *node, 
         float cross_offset;
         switch (alignment) {
         case ALIGN_CENTER:
+#if PAM_ENGINE_DESKTOP
+            cross_offset =
+                pam_maxf(layout_half(available_cross - cross + cross_margins.first - cross_margins.second), 0.0f);
+#else
             cross_offset =
                 pam_maxf((available_cross - cross + cross_margins.first - cross_margins.second) / 2.0f, 0.0f);
+#endif
             break;
         case ALIGN_END: cross_offset = pam_maxf(available_cross - cross - cross_margins.second, 0.0f); break;
         case ALIGN_BASELINE:
@@ -1541,6 +1574,16 @@ static layout_status layout_node(layout_context *context, uint64_t id, pam_layou
             max_height, &frame.height));
     }
     frame = pam_layout_sanitized(frame);
+#if PAM_ENGINE_DESKTOP
+    frame = pam_layout_layout_units(frame);
+    /* A compositing layer (`will-change: transform`) sits on whole pixels:
+     * Chromium snaps the layer origin and paints its content at the exact
+     * offsets inside it. */
+    if (layout_boolean(node, PAM_PROP_COMPOSITED_LAYER)) {
+        frame.x = roundf(frame.x);
+        frame.y = roundf(frame.y);
+    }
+#endif
     keyboard_avoidance keyboard = surface_keyboard_avoidance(node, frame);
     if (keyboard.kind == KEYBOARD_NONE) {
         keyboard = root_keyboard_avoidance(context, node, frame);
@@ -1897,6 +1940,10 @@ bool pam_layout_calculate(const pam_tree *tree, float viewport_width, float view
     if (!valid_viewport(viewport_width, viewport_height, text_scale)) {
         return finish(PAM_LAYOUT_INVALID_DIMENSION, &shared, error);
     }
+#if PAM_ENGINE_DESKTOP
+    layout_set_window_height(viewport_height);
+    layout_table_reset();
+#endif
     pam_children children;
     if (!pam_children_build(&children, tree)) {
         shared.out_of_memory = true;
@@ -1918,6 +1965,10 @@ bool pam_layout_calculate_incremental(const pam_tree *tree, float viewport_width
     if (!valid_viewport(viewport_width, viewport_height, text_scale)) {
         return finish(PAM_LAYOUT_INVALID_DIMENSION, &shared, error);
     }
+#if PAM_ENGINE_DESKTOP
+    layout_set_window_height(viewport_height);
+    layout_table_reset();
+#endif
     pam_children children;
     if (!pam_children_build(&children, tree)) {
         shared.out_of_memory = true;

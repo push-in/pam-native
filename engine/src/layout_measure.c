@@ -2,6 +2,7 @@
  * extents, flex items and resolution, baselines. Functions keep the Rust
  * names and evaluate every expression in the Rust order (text measurement
  * calls the host, so the order of measurements is observable). */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -222,7 +223,21 @@ static float border_side(const pam_node *node, uint16_t key, float all) {
     return all;
 }
 
+#if PAM_ENGINE_DESKTOP
+/* In a collapsing table, cells hold half of each grid line and rows none
+ * (CSS 2.1 §17.6.2). */
 layout_edges4 layout_border_edges(const pam_node *node) {
+    layout_edges4 edges;
+    if (layout_table_collapsed_edges(node, &edges)) {
+        return edges;
+    }
+    return layout_border_edges_raw(node);
+}
+
+layout_edges4 layout_border_edges_raw(const pam_node *node) {
+#else
+layout_edges4 layout_border_edges(const pam_node *node) {
+#endif
     layout_optf width = layout_number(node, PAM_PROP_BORDER_WIDTH);
     float all = width.some && valid_border(width.value) ? width.value : 0.0f;
     layout_edges4 edges = {border_side(node, PAM_PROP_BORDER_LEFT_WIDTH, all),
@@ -314,8 +329,19 @@ static layout_cross_alignment child_alignment(const pam_node *child, layout_axis
 
 layout_pair layout_justify_offsets(int64_t value, float free_space, size_t count, float gap) {
     layout_pair pair = {0.0f, gap};
+#if PAM_ENGINE_DESKTOP
+    /* CSS: overflowing content (negative free space) stays centred or
+     * end-aligned (`center`, `flex-end` are unsafe); the distributed
+     * alignments fall back to the start. */
+    if (value != 2 && value != 3) {
+        free_space = pam_maxf(free_space, 0.0f);
+    }
+    if (value == 2) {
+        pair.first = layout_half(free_space);
+#else
     if (value == 2) {
         pair.first = free_space / 2.0f;
+#endif
     } else if (value == 3) {
         pair.first = free_space;
     } else if (value == 4 && count > 1) {
@@ -358,7 +384,13 @@ float layout_flex_grow(const pam_node *node) {
 
 float layout_flex_shrink(const pam_node *node) {
     layout_optf shrink = layout_number(node, PAM_PROP_FLEX_SHRINK);
+#if PAM_ENGINE_DESKTOP
+    /* A VirtualizedList shrinks by default (React Native ScrollView and
+     * FlatList, CSS scroll containers). */
+    float fallback = node->kind == PAM_KIND_VIRTUAL_LIST ? 1.0f : 0.0f;
+#else
     float fallback = node->kind == PAM_KIND_SCROLL ? 1.0f : 0.0f;
+#endif
     return pam_maxf(shrink.some && pam_finitef(shrink.value) ? shrink.value : fallback, 0.0f);
 }
 
@@ -530,7 +562,11 @@ float layout_absolute_static_offset(const pam_node *child, const pam_node *paren
             ? layout_cross_alignment_of(value)
             : layout_cross_alignment_of(layout_integer_or(parent, PAM_PROP_ALIGN_ITEMS, 4));
     switch (alignment) {
+#if PAM_ENGINE_DESKTOP
+    case ALIGN_CENTER: return layout_half(free_space);
+#else
     case ALIGN_CENTER: return free_space / 2.0f;
+#endif
     case ALIGN_END: return free_space;
     default: return 0.0f;
     }
@@ -1429,6 +1465,22 @@ layout_status layout_flex_item_of(const layout_measure *m, const pam_node *paren
                                   bool growing_starts_at_zero, size_t depth, layout_flex_item *out) {
     float minimum, maximum;
     LAYOUT_TRY(flex_main_bounds(child, axis, available_main, &minimum, &maximum));
+#if PAM_ENGINE_DESKTOP
+    if (axis == AXIS_HORIZONTAL && layout_boolean(child, PAM_PROP_MIN_WIDTH_AUTO)) {
+        /* CSS automatic minimum size of a flex item: its min-content width,
+         * capped by its specified width and its maximum. */
+        bool previous = layout_min_content_enter();
+        float content;
+        layout_status status =
+            layout_intrinsic_extent(m, child, AXIS_HORIZONTAL, 1.0f, INFINITY, depth + 1, &content);
+        layout_min_content_exit(previous);
+        LAYOUT_TRY(status);
+        float specified = layout_unwrap_or(
+            layout_dimension(child, PAM_PROP_WIDTH, PAM_PROP_WIDTH_PERCENT, available_main), INFINITY);
+        minimum = pam_maxf(minimum, pam_minf(pam_minf(content, specified), maximum));
+    }
+    maximum = pam_maxf(maximum, minimum);
+#endif
     float grow = layout_flex_grow(child);
     float points = 0.0f;
     flex_basis_kind basis = explicit_flex_basis(child, available_main, &points);
@@ -1453,6 +1505,9 @@ layout_status layout_flex_item_of(const layout_measure *m, const pam_node *paren
     out->grow = grow;
     out->shrink = layout_flex_shrink(child);
     out->margins = margins.first + margins.second;
+#if PAM_ENGINE_DESKTOP
+    out->inner_base = pam_maxf(base - layout_padding_border_main(child, axis), 0.0f);
+#endif
     return 0;
 }
 
@@ -1515,7 +1570,11 @@ bool layout_resolve_flexible_lengths(const layout_measure *m, const layout_flex_
         float scaled_shrink = -0.0f;
         for (size_t i = 0; i < count; i++) {
             if (!frozen[i]) {
+#if PAM_ENGINE_DESKTOP
+                scaled_shrink += items[i].shrink * items[i].inner_base;
+#else
                 scaled_shrink += items[i].shrink * items[i].base;
+#endif
             }
         }
         float violation = 0.0f;
@@ -1529,7 +1588,13 @@ bool layout_resolve_flexible_lengths(const layout_measure *m, const layout_flex_
             if (growing) {
                 candidate = factors > 0.0f ? item->base + free_space * item->grow / factors : item->base;
             } else if (scaled_shrink > 0.0f) {
+#if PAM_ENGINE_DESKTOP
+                /* CSS §9.7: the scaled flex shrink factor uses the inner
+                 * (content-box) base size. */
+                candidate = item->base + free_space * (item->shrink * item->inner_base) / scaled_shrink;
+#else
                 candidate = item->base + free_space * (item->shrink * item->base) / scaled_shrink;
+#endif
             } else {
                 candidate = item->base;
             }

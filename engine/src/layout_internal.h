@@ -39,13 +39,24 @@ static inline layout_optf layout_or(layout_optf value, layout_optf other) {
 
 /* ---- property helpers (identical in layout.rs and auto_safe_area.rs) ------ */
 
-static inline layout_optf layout_number(const pam_node *node, uint16_t key) {
+/* The `number` of auto_safe_area.rs, surface.rs and (native) layout.rs. */
+static inline layout_optf layout_plain_number(const pam_node *node, uint16_t key) {
     float value;
     if (pam_value_as_number(pam_node_get(node, key), &value)) {
         return layout_some(value);
     }
     return layout_none();
 }
+
+#if PAM_ENGINE_DESKTOP
+/* The desktop layout.rs `number`: `LengthUnits` (`ch`) and LayoutUnit
+ * truncation of fixed lengths (desktop_layout.c). auto_safe_area.c uses
+ * layout_plain_number. */
+layout_optf pam_desktop_layout_number(const pam_node *node, uint16_t key);
+#define layout_number pam_desktop_layout_number
+#else
+#define layout_number layout_plain_number
+#endif
 
 static inline bool layout_integer(const pam_node *node, uint16_t key, int64_t *out) {
     const pam_value *value = pam_node_get(node, key);
@@ -274,6 +285,9 @@ typedef struct layout_flex_item {
     float grow;
     float shrink;
     float margins;
+#if PAM_ENGINE_DESKTOP
+    float inner_base; /* content-box base size: CSS weighs shrinking by it */
+#endif
 } layout_flex_item;
 
 typedef struct layout_pair {
@@ -338,6 +352,9 @@ int64_t layout_responsive_grid_value(const pam_node *node, float width, layout_g
 /* Sorts grid flow children by (order, index), stable. */
 bool layout_sort_grid_children(const layout_measure *m, const pam_node **children, size_t count, float width,
                                const layout_grid_plan *plan);
+#if PAM_ENGINE_DESKTOP
+#include "desktop_layout.h"
+#endif
 
 layout_status layout_natural_scroll_extent(const layout_measure *m, const pam_node *node, layout_axis axis,
                                            float available_main, float available_cross, size_t depth, float *out);
