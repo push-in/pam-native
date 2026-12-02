@@ -263,6 +263,160 @@ final class Fs
         }
     }
 
+    /**
+     * `fs::read_dir`: entry names in directory order (not sorted, without
+     * `.` and `..`), or null with the io error text.
+     *
+     * @return list<string>|null
+     */
+    public static function readDir(string $path, ?string &$error = null): ?array
+    {
+        clearstatcache();
+        if (!is_dir($path)) {
+            $error = file_exists($path) ? self::osError(20) : self::errorText($path);
+            return null;
+        }
+        error_clear_last();
+        $handle = @opendir($path);
+        if ($handle === false) {
+            $error = self::lastError($path);
+            return null;
+        }
+        $names = [];
+        while (($name = readdir($handle)) !== false) {
+            if ($name !== '.' && $name !== '..') {
+                $names[] = $name;
+            }
+        }
+        closedir($handle);
+
+        return $names;
+    }
+
+    /** `DirEntry::file_type()` (lstat): `link`, `dir`, `file` or `other`. */
+    public static function entryType(string $path): string
+    {
+        if (is_link($path)) {
+            return 'link';
+        }
+        if (is_dir($path)) {
+            return 'dir';
+        }
+
+        return is_file($path) ? 'file' : 'other';
+    }
+
+    /**
+     * `fs::copy`: truncates the target and gives it the source permission
+     * bits (mtimes are not kept). Returns the io error text on failure.
+     */
+    public static function copy(string $source, string $target): ?string
+    {
+        clearstatcache();
+        if (!is_file($source)) {
+            return is_dir($source) ? 'the source path is neither a regular file nor a symlink to a regular file' : self::errorText($source);
+        }
+        if (is_dir($target)) {
+            return self::osError(21);
+        }
+        error_clear_last();
+        if (!@copy($source, $target)) {
+            return self::lastError($target);
+        }
+        $mode = fileperms($source);
+        if ($mode !== false) {
+            @chmod($target, $mode & 07777);
+        }
+
+        return null;
+    }
+
+    /** `fs::remove_dir_all` (symlinks are removed, not followed); the io error text on failure. */
+    public static function removeDirAll(string $path): ?string
+    {
+        clearstatcache();
+        if (is_link($path)) {
+            error_clear_last();
+            return @unlink($path) ? null : self::lastError($path);
+        }
+        if (!is_dir($path)) {
+            return file_exists($path) ? self::osError(20) : self::errorText($path);
+        }
+
+        return self::removeTree($path);
+    }
+
+    private static function removeTree(string $path): ?string
+    {
+        $names = self::readDir($path, $error);
+        if ($names === null) {
+            return $error;
+        }
+        foreach ($names as $name) {
+            $child = $path . '/' . $name;
+            if (!is_link($child) && is_dir($child)) {
+                $failure = self::removeTree($child);
+                if ($failure !== null) {
+                    return $failure;
+                }
+            } else {
+                error_clear_last();
+                if (!@unlink($child)) {
+                    return self::lastError($child);
+                }
+            }
+        }
+        error_clear_last();
+        if (!@rmdir($path)) {
+            return self::lastError($path);
+        }
+
+        return null;
+    }
+
+    /** `fs::remove_file`; the io error text on failure. */
+    public static function removeFile(string $path): ?string
+    {
+        clearstatcache();
+        if (!is_link($path) && is_dir($path)) {
+            return self::osError(21);
+        }
+        error_clear_last();
+
+        return @unlink($path) ? null : self::lastError($path);
+    }
+
+    /** `fs::create_dir_all`; the io error text on failure. */
+    public static function makeDirAll(string $path): ?string
+    {
+        clearstatcache();
+        if (is_dir($path)) {
+            return null;
+        }
+        error_clear_last();
+        if (!@mkdir($path, 0777, true) && !is_dir($path)) {
+            return file_exists($path) ? self::osError(17) : self::lastError($path);
+        }
+
+        return null;
+    }
+
+    /** Rust `Path::cmp` of two relative paths (component by component). */
+    public static function compare(string $left, string $right): int
+    {
+        $a = array_values(array_map(static fn (array $part): string => $part[1], self::components($left)));
+        $b = array_values(array_map(static fn (array $part): string => $part[1], self::components($right)));
+        $count = min(count($a), count($b));
+        for ($index = 0; $index < $count; $index++) {
+            $order = strcmp($a[$index], $b[$index]);
+            if ($order !== 0) {
+                return $order < 0 ? -1 : 1;
+            }
+        }
+
+        return count($a) <=> count($b);
+    }
+
     public static function createDirAll(string $path): void
     {
         if (is_dir($path)) {

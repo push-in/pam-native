@@ -227,4 +227,10 @@ final class Rust
 
         return $sign . $mantissa . 'e' . ($exponent >= 0 ? '+' : '-') . abs($exponent);
     }
+
+    /** `ExitStatus` Display on Unix. */
+    public static function exitStatus(int $code): string
+    {
+        return 'exit status: ' . $code;
+    }
 }

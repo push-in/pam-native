@@ -102,9 +102,11 @@ final class Process
         if ($executable === null) {
             return (string) $error;
         }
-        $descriptors = $quiet
-            ? [0 => STDIN, 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']]
-            : [0 => STDIN, 1 => STDOUT, 2 => STDERR];
+        // Inherited descriptors are left to the child as they are: passing the
+        // STDOUT/STDERR streams would make proc_open seek the shared file
+        // offset back to PHP's own stream position, so output written by an
+        // earlier child into a redirected file would be overwritten.
+        $descriptors = $quiet ? [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']] : [];
         $pipes = [];
         $process = proc_open([$executable, ...$arguments], $descriptors, $pipes, $directory, self::environment($environment));
         if (!is_resource($process)) {
