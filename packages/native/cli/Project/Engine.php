@@ -108,6 +108,23 @@ final class Engine
         return $files;
     }
 
+    /** `engine_marker_for`: version, protocol and, with the sources, their fingerprint. */
+    public static function markerFor(string $nativeHome, string $version, string $protocol): string
+    {
+        $marker = $version . "\nprotocol=" . $protocol . "\n";
+        $engine = self::sourceFingerprint($nativeHome);
+
+        return $engine === null ? $marker : $marker . 'engine=' . $engine . "\n";
+    }
+
+    /** Rust `str::split_whitespace`. @return list<string> */
+    public static function whitespaceSplit(string $text): array
+    {
+        $space = '[\x{9}-\x{d}\x{20}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]+';
+
+        return preg_split('/' . $space . '/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    }
+
     public static function markerMatches(string $marker, string $nativeHome, bool $requireSource): bool
     {
         $lines = array_map(Tools::trim(...), self::lines($marker));

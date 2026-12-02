@@ -30,30 +30,33 @@ final class Android
     ];
 
     /**
-     * `parse_options` without `--release` (prepare and dev).
+     * `parse_options`: `--release` only where `$allowRelease` (build, run,
+     * package), else rejected like `prepare` and `dev` do.
      *
-     * @return array{project: string, abis: list<array{0: string, 1: string}>}
+     * @return array{project: string, abis: list<array{0: string, 1: string}>, release: bool}
      */
-    public static function parseOptions(array $arguments): array
+    public static function parseOptions(array $arguments, bool $allowRelease = false): array
     {
         $project = '.';
         $positional = false;
+        $release = false;
         $abis = [];
         $arguments = array_values($arguments);
         for ($index = 0; $index < count($arguments); $index++) {
             $argument = $arguments[$index];
             $text = Rust::lossy($argument);
             if ($text === '--release') {
-                throw new Failure('`pam mobile dev` only supports debug builds');
-            }
-            if ($text === '--abi') {
+                if (!$allowRelease) {
+                    throw new Failure('`pam mobile dev` only supports debug builds');
+                }
+                $release = true;
+            } elseif ($text === '--abi') {
                 if (!isset($arguments[$index + 1])) {
                     throw new Failure('--abi requires arm64-v8a, armeabi-v7a, x86 or x86_64');
                 }
-                $value = Rust::lossy($arguments[++$index]);
-                $abi = self::ABI_NAMES[$value] ?? throw new Failure('unsupported Android ABI ' . Rust::debug($value) . '; expected arm64-v8a, armeabi-v7a, x86 or x86_64');
-                if (!in_array(Runtime::ABIS[$abi], $abis, true)) {
-                    $abis[] = Runtime::ABIS[$abi];
+                $abi = self::parseAbi(Rust::lossy($arguments[++$index]));
+                if (!in_array($abi, $abis, true)) {
+                    $abis[] = $abi;
                 }
             } elseif (str_starts_with($text, '-')) {
                 throw new Failure('unknown mobile option ' . $text);
@@ -65,11 +68,19 @@ final class Android
             }
         }
 
-        return ['project' => $project, 'abis' => $abis === [] ? Runtime::ABIS : $abis];
+        return ['project' => $project, 'abis' => $abis === [] ? Runtime::ABIS : $abis, 'release' => $release];
+    }
+
+    /** `AndroidAbi::parse`: [Android ABI, Rust target]. @return array{0: string, 1: string} */
+    public static function parseAbi(string $value): array
+    {
+        $abi = self::ABI_NAMES[$value] ?? throw new Failure('unsupported Android ABI ' . Rust::debug($value) . '; expected arm64-v8a, armeabi-v7a, x86 or x86_64');
+
+        return Runtime::ABIS[$abi];
     }
 
     /** @param list<array{0: string, 1: string}> $abis */
-    private static function names(array $abis): array
+    public static function names(array $abis): array
     {
         return array_map(static fn (array $abi): string => $abi[0], $abis);
     }
@@ -77,16 +88,28 @@ final class Android
     public static function prepare(array $options): int
     {
         $project = Project::load($options['project']);
-        $nativeHome = Runtime::nativeHome();
-        $runtime = Runtime::resolve($project->manifest, Runtime::pamHome());
-        RuntimeInstall::writeLock($project, $runtime);
-        $workspace = AndroidHost::sync($project, $nativeHome);
-        AndroidHost::configure($project, $nativeHome, $runtime, $workspace, self::names($options['abis']));
-        AndroidHost::generateBindings($project, $workspace);
-        Bundle::stageAndroid($project, $workspace, true);
+        self::prepareWorkspace($project, Runtime::nativeHome(), $options['abis']);
         echo 'Prepared ' . $project->manifest['name'] . ' for Android (' . implode(',', self::names($options['abis'])) . ")\n";
 
         return 0;
+    }
+
+    /**
+     * `prepare` (mobile.rs): runtime lock, host sync and configuration,
+     * bindings and the staged bundle. Returns the Android workspace.
+     *
+     * @param list<array{0: string, 1: string}> $abis
+     */
+    public static function prepareWorkspace(Project $project, string $nativeHome, array $abis): string
+    {
+        $runtime = Runtime::resolve($project->manifest, Runtime::pamHome());
+        RuntimeInstall::writeLock($project, $runtime);
+        $workspace = AndroidHost::sync($project, $nativeHome);
+        AndroidHost::configure($project, $nativeHome, $runtime, $workspace, self::names($abis));
+        AndroidHost::generateBindings($project, $workspace);
+        Bundle::stageAndroid($project, $workspace, true);
+
+        return $workspace;
     }
 
     /** `prepare` without the runtime lock and the bundle, after the typed contracts. */

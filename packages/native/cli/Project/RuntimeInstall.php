@@ -79,7 +79,7 @@ final class RuntimeInstall
     }
 
     /** @param array{0: string, 1: string} $abi */
-    private static function missingMessage(string $phpVersion, array $abi, string $detail): string
+    public static function missingMessage(string $phpVersion, array $abi, string $detail): string
     {
         $hint = in_array($abi[0], ['armeabi-v7a', 'x86'], true)
             ? '; 32-bit runtimes ship with PAM releases after v2.2.20 (run `pam self-update`), or build with --abi arm64-v8a --abi x86_64'

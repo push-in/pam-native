@@ -363,14 +363,20 @@ final class Project
     /** The debug application id (`debug_application_id_for`). */
     public function debugApplicationId(): string
     {
-        $suffix = $this->manifest['android']['debug_application_id_suffix'];
-        if ($suffix !== null) {
-            return $this->manifest['application_id'] . $suffix;
-        }
-        $firebase = $this->manifest['android']['debug_firebase']
-            && (is_file(Fs::join($this->root, '.pam/google-services.json')) || is_file(Fs::join($this->root, 'google-services.json')));
+        return self::debugApplicationIdFor($this->root, $this->manifest);
+    }
 
-        return $firebase ? $this->manifest['application_id'] : $this->manifest['application_id'] . '.debug';
+    /** `debug_application_id_for` (an unvalidated manifest from {@see loadManifest}). */
+    public static function debugApplicationIdFor(string $root, array $manifest): string
+    {
+        $suffix = $manifest['android']['debug_application_id_suffix'];
+        if ($suffix !== null) {
+            return $manifest['application_id'] . $suffix;
+        }
+        $firebase = $manifest['android']['debug_firebase']
+            && (is_file(Fs::join($root, '.pam/google-services.json')) || is_file(Fs::join($root, 'google-services.json')));
+
+        return $firebase ? $manifest['application_id'] : $manifest['application_id'] . '.debug';
     }
 
     /** `ensure_isolated_debug_application_id`: the id, or the error. */

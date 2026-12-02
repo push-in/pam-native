@@ -8,6 +8,7 @@ declare(strict_types=1);
  */
 
 use Pam\Native\Cli\Application;
+use Pam\Native\Cli\Commands\AndroidBuild;
 use Pam\Native\Cli\Commands\Audit;
 use Pam\Native\Cli\Commands\Generators;
 use Pam\Native\Cli\Commands\Inspect;
@@ -411,8 +412,30 @@ $assert(Validate::configKey('shareExtension') && !Validate::configKey('Share') &
 $assert(ValueDeserializer::deserialize(Schema::shareConfig(), $decode('{"multiple":["a/b"]}', Type::value())) === ['accept' => null, 'multiple' => ['a/b']], 'share config from a value');
 
 // Dispatcher: the PHP CLI handles only ported commands.
-$assert(Application::handles([]) && Application::handles(['mobile', 'help']) && Application::handles(['doctor', '.']) && !Application::handles(['doctor', '--fix']), 'doctor --fix stays native');
-$assert(!Application::handles(['build']) && !Application::handles(['nope']) && Application::handles(['make:feature', 'X']), 'unported commands use the binary');
+$assert(Application::handles([]) && Application::handles(['mobile', 'help']) && Application::handles(['doctor', '.']) && Application::handles(['doctor', '--fix']), 'doctor runs in PHP, with --fix too');
+$assert(Application::handles(['build']) && Application::handles(['mobile', 'update:bundle']) && !Application::handles(['dev']) && !Application::handles(['release'])
+    && Application::handles(['make:feature', 'X']), 'unported commands use the binary');
+
+// Android build helpers (stage 4.4).
+$assert(AndroidBuild::humanBytes(0) === '0 B' && AndroidBuild::humanBytes(1023) === '1023 B' && AndroidBuild::humanBytes(1024) === '1.0 KiB'
+    && AndroidBuild::humanBytes(1536) === '1.5 KiB' && AndroidBuild::humanBytes(5 * 1024 * 1024) === '5.0 MiB', 'human byte sizes');
+$assert(AndroidBuild::transientRepositoryError('Received status code 429 from server: Too Many Requests')
+    && AndroidBuild::transientRepositoryError('status code 502 from server') && AndroidBuild::transientRepositoryError('Read timed out')
+    && !AndroidBuild::transientRepositoryError('status code 404 from server') && !AndroidBuild::transientRepositoryError('compilation failed'), 'transient repository errors');
+$assert(AndroidBuild::transientInstallFailure("adb: failed\nBROKEN PIPE") && AndroidBuild::transientInstallFailure('InstallLocationUtils StorageManager.getVolumes() on a null object reference')
+    && !AndroidBuild::transientInstallFailure('Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]'), 'transient adb install failures');
+$assert(AndroidBuild::transientLaunchFailure('Error type 3: Activity class {x} does not exist.') && AndroidBuild::transientLaunchFailure('Too early to start activity')
+    && !AndroidBuild::transientLaunchFailure('Error: Activity not started, unknown error code -91'), 'transient activity launch failures');
+$assert(AndroidBuild::bundlePath('src/Home.php') === 'src/Home.php' && AndroidBuild::bundlePath('a//b_c-1.txt') === 'a/b_c-1.txt', 'update bundle paths');
+foreach (['src/with space.php', '../x.php', '/abs.php', '', './a.php', "caf\u{e9}.php"] as $unsafe) {
+    try {
+        AndroidBuild::bundlePath($unsafe);
+        $assert(false, 'unsafe update bundle path ' . $unsafe);
+    } catch (Failure) {
+        $assert(true, 'unsafe update bundle path');
+    }
+}
+$assert(AndroidBuild::asU64(1) === 1 && AndroidBuild::asU64(-1) === null && AndroidBuild::asU64(1.0) === null, 'Value::as_u64');
 
 // safe-area-lint (crates/pam-native-cli/src/safe_area_lint.rs tests).
 $options = SafeAreaLint::parse(['frame.bin', '--viewport', '412x915', '--insets', '0,32,0,48', '--explicit-only']);

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Pam\Native\Cli;
 
 use Pam\Native\Cli\Commands\Android;
+use Pam\Native\Cli\Commands\AndroidBuild;
 use Pam\Native\Cli\Commands\Audit;
 use Pam\Native\Cli\Commands\Generators;
 use Pam\Native\Cli\Commands\Inspect;
@@ -25,6 +26,8 @@ final class Application
         'plugin:list', 'plugin:doctor', 'runtime:list', 'runtime:info',
         'make:screen', 'make:component', 'make:feature', 'make:native-view', 'safe-area-lint',
         'prepare', 'codegen', 'runtime:use', 'runtime:install', 'runtime:update',
+        'build', 'package', 'run', 'logs', 'devices', 'screenshot', 'devtools', 'diagnostics',
+        'android:diagnostics', 'benchmark', 'profile', 'update:bundle',
     ];
 
     /** Whether the PHP CLI runs these arguments (`pam-native` argv without the program). */
@@ -37,10 +40,6 @@ final class Application
             return true;
         }
         $command = Rust::lossy((string) array_shift($arguments));
-        if ($command === 'doctor') {
-            // `doctor --fix` installs SDK packages; the native CLI keeps it.
-            return !in_array('--fix', $arguments, true);
-        }
 
         return in_array($command, self::COMMANDS, true);
     }
@@ -75,7 +74,12 @@ final class Application
                 fwrite(STDERR, self::USAGE . "\n");
                 return 0;
             })(),
-            'doctor' => Inspect::doctor(self::doctorProject($arguments)),
+            'doctor' => (static function (array $options): int {
+                if ($options[1]) {
+                    AndroidBuild::repairEnvironment($options[0]);
+                }
+                return Inspect::doctor($options[0]);
+            })(self::doctorOptions($arguments)),
             'audit' => Audit::run(Audit::parse($arguments)),
             'ios:doctor' => Inspect::iosDoctor(self::projectOnly($arguments)),
             'ios:sign' => Inspect::iosSign(self::projectOnly($arguments)),
@@ -94,6 +98,18 @@ final class Application
             'runtime:use' => Android::runtimeUse(Android::parseRuntimeUse($arguments)),
             'runtime:install' => Android::runtimeInstall(self::projectOnly($arguments)),
             'runtime:update' => Android::runtimeUpdate(self::projectOnly($arguments)),
+            'build' => AndroidBuild::build($arguments),
+            'package' => AndroidBuild::package($arguments),
+            'run' => AndroidBuild::run($arguments),
+            'benchmark' => AndroidBuild::benchmark(self::projectOnly($arguments)),
+            'profile' => AndroidBuild::profile(self::projectOnly($arguments)),
+            'devtools' => AndroidBuild::devtools(self::projectOnly($arguments)),
+            'diagnostics' => AndroidBuild::diagnostics(AndroidBuild::parseDiagnostics($arguments)),
+            'android:diagnostics' => AndroidBuild::androidDiagnostics(AndroidBuild::parseDiagnostics($arguments)),
+            'logs' => AndroidBuild::logs(self::projectOnly($arguments)),
+            'devices' => AndroidBuild::devices(self::projectOnly($arguments)),
+            'screenshot' => AndroidBuild::screenshot(AndroidBuild::parseScreenshot($arguments, 'android.png')),
+            'update:bundle' => AndroidBuild::updateBundle(AndroidBuild::parseUpdateBundle($arguments)),
             default => throw new Failure('unknown mobile command ' . Rust::debug($command) . '; run `pam mobile --help`'),
         };
     }
@@ -108,13 +124,15 @@ final class Application
         return $arguments[0] ?? '.';
     }
 
-    /** `doctor [project] [--fix]` (the PHP CLI only sees it without --fix). */
-    private static function doctorProject(array $arguments): string
+    /** `doctor [project] [--fix]`. @return array{0: string, 1: bool} */
+    private static function doctorOptions(array $arguments): array
     {
         $project = null;
+        $fix = false;
         foreach ($arguments as $argument) {
             if ($argument === '--fix') {
-                throw new Failure('doctor --fix runs in the native CLI');
+                $fix = true;
+                continue;
             }
             if (str_starts_with(Rust::lossy($argument), '-')) {
                 throw new Failure('unknown doctor option ' . Rust::lossy($argument));
@@ -125,6 +143,6 @@ final class Application
             $project = $argument;
         }
 
-        return $project ?? '.';
+        return [$project ?? '.', $fix];
     }
 }
