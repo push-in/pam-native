@@ -62,7 +62,7 @@ final class AndroidBuild
             // debug-signed, installable without the release keystore.
             $options['release'] = true;
         }
-        self::withCleanup($options['project'], static fn (): array => self::persist(self::buildIntermediate($options, $benchmark)));
+        self::buildWith($options, $benchmark);
 
         return 0;
     }
@@ -72,7 +72,19 @@ final class AndroidBuild
         $options = Android::parseOptions($arguments, true);
         $options['release'] = true;
 
+        return self::packageWith($options);
+    }
+
+    /** `package_android`: the signed App Bundle and APK in `dist/`. */
+    public static function packageWith(array $options): int
+    {
         return self::withCleanup($options['project'], static fn (): int => self::packageIntermediate($options));
+    }
+
+    /** `build`: the APK, preserved in `dist/` with its checksum. */
+    public static function buildWith(array $options, bool $installable): void
+    {
+        self::withCleanup($options['project'], static fn (): array => self::persist(self::buildIntermediate($options, $installable)));
     }
 
     public static function run(array $arguments): int
@@ -102,7 +114,7 @@ final class AndroidBuild
      * @param array{project: string, abis: list<array{0: string, 1: string}>, release: bool} $options
      * @return array{project: Project, path: string, release: bool, installable: bool}
      */
-    private static function buildIntermediate(array $options, bool $installable): array
+    public static function buildIntermediate(array $options, bool $installable): array
     {
         $project = Project::load($options['project']);
         Bundle::$releaseStaging = $options['release'];
@@ -337,7 +349,7 @@ final class AndroidBuild
     }
 
     /** `clean_android_dev_artifacts`. */
-    private static function cleanDevArtifacts(string $projectPath): void
+    public static function cleanDevArtifacts(string $projectPath): void
     {
         $project = Project::load($projectPath);
         $generated = Fs::join($project->root, '.pam-native/android');
@@ -356,7 +368,7 @@ final class AndroidBuild
      * `with_android_build_cleanup`: the build artifacts go away whether the
      * operation worked or not; the operation's error wins.
      */
-    private static function withCleanup(string $projectPath, \Closure $operation): mixed
+    public static function withCleanup(string $projectPath, \Closure $operation): mixed
     {
         return self::cleanupAfter($operation, static fn () => self::cleanDevArtifacts($projectPath), 'Android');
     }
@@ -583,7 +595,7 @@ final class AndroidBuild
     }
 
     /** `connected_abi`: the ABI of the device adb reaches. @return array{0: string, 1: string} */
-    private static function connectedAbi(): array
+    public static function connectedAbi(): array
     {
         $output = self::adb(['shell', 'getprop', 'ro.product.cpu.abi']);
         if (is_string($output)) {
@@ -596,7 +608,7 @@ final class AndroidBuild
         return Android::parseAbi(Tools::trim(Rust::lossy($output['stdout'])));
     }
 
-    private static function installAndLaunch(Project $project, string $apk, bool $release): void
+    public static function installAndLaunch(Project $project, string $apk, bool $release): void
     {
         self::installApk($apk);
         $applicationId = $release

@@ -90,13 +90,13 @@ final class Process
 
     /**
      * `Command::status()`: inherited stdio, or `/dev/null` for stdout and
-     * stderr when `$quiet`.
+     * stderr when `$quiet` (and for stdin when `$nullStdin`).
      *
      * @param list<string> $arguments
      * @param array<string, string|null>|null $environment
      * @return int|string the exit status or the io error text
      */
-    public static function status(string $program, array $arguments, bool $quiet = false, ?string $directory = null, ?array $environment = null): int|string
+    public static function status(string $program, array $arguments, bool $quiet = false, ?string $directory = null, ?array $environment = null, bool $nullStdin = false): int|string
     {
         $executable = self::resolve($program, $error);
         if ($executable === null) {
@@ -107,6 +107,9 @@ final class Process
         // offset back to PHP's own stream position, so output written by an
         // earlier child into a redirected file would be overwritten.
         $descriptors = $quiet ? [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']] : [];
+        if ($nullStdin) {
+            $descriptors[0] = ['file', '/dev/null', 'r'];
+        }
         $pipes = [];
         $process = proc_open([$executable, ...$arguments], $descriptors, $pipes, $directory, self::environment($environment));
         if (!is_resource($process)) {

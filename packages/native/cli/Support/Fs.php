@@ -18,6 +18,8 @@ final class Fs
         21 => 'Is a directory',
         36 => 'File name too long',
         40 => 'Too many levels of symbolic links',
+        98 => 'Address already in use',
+        99 => 'Cannot assign requested address',
     ];
 
     public static function osError(int $code): string

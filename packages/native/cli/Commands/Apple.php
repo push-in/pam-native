@@ -65,7 +65,7 @@ final class Apple
     }
 
     /** `build_apple_intermediate`: xcodebuild for the generic simulator. */
-    private static function buildIntermediate(string $projectPath, bool $release, string $os): string
+    public static function buildIntermediate(string $projectPath, bool $release, string $os): string
     {
         Bundle::$releaseStaging = $release;
         if (PHP_OS_FAMILY !== 'Darwin') {
@@ -194,7 +194,7 @@ final class Apple
         throw new Failure('no booted ' . $name . ' simulator; open Simulator or run `xcrun simctl boot <udid>`');
     }
 
-    private static function installAndLaunch(Project $project, string $simulator, string $app): void
+    public static function installAndLaunch(Project $project, string $simulator, string $app): void
     {
         $applicationId = AppleHost::applicationId($project->manifest);
         AndroidBuild::commandStatus('xcrun', ['simctl', 'install', $simulator, Rust::lossy($app)]);
@@ -203,15 +203,21 @@ final class Apple
     }
 
     /** `with_ios_build_cleanup`. */
-    private static function withCleanup(string $root, \Closure $operation): mixed
+    public static function withCleanup(string $root, \Closure $operation): mixed
     {
-        return AndroidBuild::cleanupAfter($operation, static fn () => AndroidBuild::cleanPaths($root, [
+        return AndroidBuild::cleanupAfter($operation, static fn () => self::cleanDevArtifacts($root), 'iOS');
+    }
+
+    /** `clean_ios_dev_artifacts`. */
+    public static function cleanDevArtifacts(string $root): void
+    {
+        AndroidBuild::cleanPaths($root, [
             Fs::join($root, '.pam-native/ios/App/DerivedData'),
             Fs::join($root, '.pam-native/ios/App/build'),
             Fs::join($root, '.pam-native/tvos/App/DerivedData'),
             Fs::join($root, '.pam-native/tvos/App/build'),
             Fs::join($root, '.pam-native/ios/HotReloadBundle'),
-        ]), 'iOS');
+        ]);
     }
 
     public static function devices(string $path): int
