@@ -609,7 +609,8 @@ and placing each line, including `flex-wrap` rows, so auto-sized controls keep
 the same logical minimum on every device density.
 `align-items: baseline` and `align-self: baseline` are supported in templates
 and scoped CSS, along with typed `Align::Baseline` and the `items-baseline`
-utility. Horizontal flex rows align text and input baselines; wrapped rows
+utility. The `justify-start`, `justify-center`, `justify-end`, `justify-between`,
+`justify-around`, and `justify-evenly` utilities set `justify-content`. Horizontal flex rows align text and input baselines; wrapped rows
 resolve the baseline independently per line. On a vertical flex axis,
 `baseline` follows the cross-axis start edge as defined by the native fallback.
 They are also supported for absolute `left`, `top`, `right`, and `bottom`

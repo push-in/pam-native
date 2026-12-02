@@ -12083,6 +12083,59 @@ mod tests {
     }
 
     #[test]
+    fn generators_emit_templates_that_mount_with_the_default_theme() {
+        let root = std::env::temp_dir().join(format!(
+            "pam-mobile-generator-theme-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("vendor")).expect("vendor");
+        fs::write(root.join("vendor/autoload.php"), "<?php\n").expect("autoload");
+        fs::write(root.join("index.php"), "<?php\n").expect("entry");
+        fs::write(
+            root.join(MANIFEST_NAME),
+            r#"{"version": 1, "applicationId": "app.pam.generated", "name": "Generated",
+                "entry": "index.php", "modules": [], "views": []}"#,
+        )
+        .expect("manifest");
+        for (generator, name) in [
+            (
+                generate_screen as fn(GeneratorOptions) -> Result<u8, String>,
+                "Orders",
+            ),
+            (generate_component, "MetricCard"),
+            (generate_feature, "Checkout"),
+        ] {
+            generator(GeneratorOptions {
+                name: name.to_owned(),
+                project: root.clone(),
+            })
+            .expect("generator");
+        }
+
+        // Every class in the generated templates must exist in the default
+        // pamLab theme (or be a utility), and every generated component must
+        // mount under it; an unknown class only fails at mount time.
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/native/tests/generated_templates.php");
+        let output = host_php_command()
+            .arg(&script)
+            .arg(&root)
+            .output()
+            .expect("run the host PHP (PAM_NATIVE_PHP, PAM_PHP, pam or php)");
+        fs::remove_dir_all(&root).expect("cleanup");
+        assert!(
+            output.status.success(),
+            "generated templates must mount with the pamLab theme:\n{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
     fn generators_create_complete_files_and_refuse_overwrites() {
         let root = std::env::temp_dir().join(format!(
             "pam-mobile-generators-{}-{}",
