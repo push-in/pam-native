@@ -29,7 +29,10 @@ LDFLAGS_ALL = $(SANITIZE) $(LDFLAGS) -lm -lpthread
 SOURCES = $(sort $(wildcard src/*.c))
 OBJECTS = $(SOURCES:src/%.c=$(BUILD)/obj/%.o)
 LIBRARY = $(BUILD)/$(LIBRARY_NAME)
-TESTS = $(patsubst tests/%.c,$(BUILD)/%,$(wildcard tests/*_test.c))
+# tests/desktop_*_test.c test the desktop profile only.
+TEST_SOURCES = $(if $(filter desktop,$(PROFILE)),$(wildcard tests/*_test.c),\
+	$(filter-out tests/desktop_%,$(wildcard tests/*_test.c)))
+TESTS = $(patsubst tests/%.c,$(BUILD)/%,$(TEST_SOURCES))
 
 all: $(LIBRARY)
 

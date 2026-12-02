@@ -1,4 +1,7 @@
 /* Glyph advances of bundled `asset://` fonts (C port of font_metrics.rs). */
+#if defined(PAM_ENGINE_DESKTOP) && PAM_ENGINE_DESKTOP && !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L /* realpath */
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -164,10 +167,62 @@ bool pam_font_metrics_set_asset_root(pam_font_metrics_cache *cache, const char *
     return true;
 }
 
+#if PAM_ENGINE_DESKTOP
+/* Path::canonicalize: the absolute path with every symlink resolved, as a
+ * malloc'ed UTF-8 string (NULL when it does not exist). */
+static char *canonicalize(const char *path) {
+#if defined(_WIN32)
+    return pam_desktop_canonical_path(path);
+#else
+    return realpath(path, NULL);
+#endif
+}
+
+/* Lexical checks alone would follow a symlink inside the application
+ * (`assets/font.ttf -> /home/user/secret`): resolve the root and the font and
+ * require the font to be a file inside the root. Consumes `joined`. */
+static char *resolve_inside(const char *root_path, char *joined) {
+    char *root = canonicalize(root_path);
+    char *resolved = root == NULL ? NULL : canonicalize(joined);
+    free(joined);
+    bool inside = false;
+    if (resolved != NULL) {
+        /* Path::starts_with compares whole components. */
+        size_t n = strlen(root);
+        while (n > 1 && (root[n - 1] == '/' || root[n - 1] == '\\')) {
+            n--;
+        }
+        inside = strncmp(resolved, root, n) == 0 &&
+                 (resolved[n] == '\0' || resolved[n] == '/' || resolved[n] == '\\' || root[n - 1] == '/' ||
+                  root[n - 1] == '\\');
+        inside = inside && pam_desktop_is_regular_file(resolved);
+    }
+    free(root);
+    if (!inside) {
+        free(resolved);
+        return NULL;
+    }
+    return resolved;
+}
+#endif
+
 /* resolve_asset_font: NULL when the family is not a safe relative asset
  * path. The result is malloc'ed; *failed is set on allocation failure. */
 static char *resolve_asset_font(const pam_font_metrics_cache *cache, const uint8_t *family, size_t length) {
     static const char prefix[] = "asset://";
+#if PAM_ENGINE_DESKTOP
+    /* A list measures with its first family when that is packaged. */
+    {
+        size_t cursor = 0;
+        PamDesktopFontFamily first;
+        if (!pam_desktop_font_family_next(family, length, &cursor, &first) ||
+            first.kind != PAM_DESKTOP_FONT_FAMILY_ASSET) {
+            return NULL;
+        }
+        family = first.name;
+        length = first.name_length;
+    }
+#endif
     size_t prefix_length = sizeof(prefix) - 1;
     if (length < prefix_length || memcmp(family, prefix, prefix_length) != 0) {
         return NULL;
@@ -177,11 +232,21 @@ static char *resolve_asset_font(const pam_font_metrics_cache *cache, const uint8
     if (relative_length > 0 && relative[0] == '/') {
         return NULL; /* absolute */
     }
+#if PAM_ENGINE_DESKTOP && defined(_WIN32)
+    /* Windows paths: a root (`\x`, `\\server`) or a drive prefix (`C:`) is
+     * not a Normal component either. */
+    if ((relative_length > 0 && relative[0] == '\\') || (relative_length > 1 && relative[1] == ':')) {
+        return NULL;
+    }
+#define PAM_PATH_SEPARATOR(c) ((c) == '/' || (c) == '\\')
+#else
+#define PAM_PATH_SEPARATOR(c) ((c) == '/')
+#endif
     /* Path::components: only Normal and CurDir components are allowed (no
      * `..`). */
     size_t start = 0;
     for (size_t i = 0; i <= relative_length; i++) {
-        if (i == relative_length || relative[i] == '/') {
+        if (i == relative_length || PAM_PATH_SEPARATOR(relative[i])) {
             if (i - start == 2 && relative[start] == '.' && relative[start + 1] == '.') {
                 return NULL;
             }
@@ -211,8 +276,31 @@ static char *resolve_asset_font(const pam_font_metrics_cache *cache, const uint8
             break;
         }
     }
+#if PAM_ENGINE_DESKTOP
+    if (path[0] == '\0') {
+        free(path);
+        return NULL;
+    }
+    char *root = malloc(root_length + 1);
+    if (root == NULL) {
+        free(path);
+        return NULL;
+    }
+    memcpy(root, cache->asset_root, root_length);
+    root[root_length] = '\0';
+    char *resolved = memchr(root, '\0', root_length) == NULL ? resolve_inside(root, path) : (free(path), NULL);
+    free(root);
+    return resolved;
+#else
     return path;
+#endif
 }
+
+#if PAM_ENGINE_DESKTOP
+char *pam_desktop_resolve_asset_font(const pam_font_metrics_cache *cache, const uint8_t *family, size_t length) {
+    return resolve_asset_font(cache, family, length);
+}
+#endif
 
 /* fs::read(path).unwrap_or_default() */
 static void read_file(const char *path, uint8_t **bytes, size_t *length) {

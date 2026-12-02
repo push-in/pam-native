@@ -1,12 +1,57 @@
 /* Presentation surfaces and their safe areas (port of surface.rs). */
+#include <string.h>
+
 #include "layout_internal.h"
 
 #define PRESENTATION_SHEET 3
 #define NAVIGATION_MODAL 2
 #define NAVIGATION_FORM_SHEET 7
 
+#if PAM_ENGINE_DESKTOP
+/* Sizes of the surfaces (Modal node ids) the host presents in windows of
+ * their own (Rust thread_local SURFACE_SIZES): id -> (width, height). */
+static _Thread_local pam_u64_map surface_sizes;
+
+/* surface::set_surface_size: an invalid size is None. */
+static bool set_surface_size(uint64_t surface, float width, float height) {
+    if (pam_finitef(width) && pam_finitef(height) && width > 0.0f && height > 0.0f) {
+        pam_map_value *previous = pam_u64_map_get(&surface_sizes, surface);
+        bool changed = previous == NULL || previous->f4[0] != width || previous->f4[1] != height;
+        pam_map_value value;
+        memset(&value, 0, sizeof(value));
+        value.f4[0] = width;
+        value.f4[1] = height;
+        (void)pam_u64_map_put(&surface_sizes, surface, value); /* out of memory: the size is not kept */
+        return changed;
+    }
+    return pam_u64_map_remove(&surface_sizes, surface);
+}
+
+PamStatus pam_desktop_engine_set_surface_size(uint64_t surface, float width, float height, uint8_t *changed) {
+    bool value = set_surface_size(surface, width, height);
+    if (changed != NULL) {
+        *changed = (uint8_t)value;
+    }
+    return PAM_STATUS_SUCCESS;
+}
+#endif
+
 pam_surface pam_modal_surface(const pam_node *modal, pam_layout window, const float *window_insets, uint32_t policy) {
     pam_surface surface;
+#if PAM_ENGINE_DESKTOP
+    /* A surface in its own window is laid out against that window, which has
+     * no system bars over its content. */
+    const pam_map_value *size = pam_u64_map_get(&surface_sizes, modal->id);
+    if (size != NULL) {
+        surface.viewport.x = 0.0f;
+        surface.viewport.y = 0.0f;
+        surface.viewport.width = size->f4[0];
+        surface.viewport.height = size->f4[1];
+        surface.has_insets = window_insets != NULL;
+        surface.insets[0] = surface.insets[1] = surface.insets[2] = surface.insets[3] = 0.0f;
+        return surface;
+    }
+#endif
     if (window_insets == NULL) {
         surface.viewport = window;
         surface.has_insets = false;

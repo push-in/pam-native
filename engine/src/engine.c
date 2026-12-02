@@ -2,14 +2,13 @@
  * performance observer (performance.rs) and the exported C ABI (ffi.rs). */
 #define _POSIX_C_SOURCE 200809L
 #include <float.h>
-#include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include "engine_internal.h"
+#include "platform.h"
 
 /* ---- performance (performance.rs) ------------------------------------------ */
 
@@ -38,9 +37,7 @@ static uint64_t saturating_add(uint64_t a, uint64_t b) {
 }
 
 static uint64_t now_nanos(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+    return pam_monotonic_nanos();
 }
 
 static void performance_record(performance_observer *p, int stage, uint64_t nanos) {
@@ -1112,7 +1109,7 @@ static bool engine_set_native_child_visibility(engine *e, uint64_t owner, uint64
 #define MAX_POOLED_BUFFERS 8
 #define MAX_POOLED_CAPACITY ((size_t)4 * 1024 * 1024)
 
-static pthread_mutex_t pool_lock = PTHREAD_MUTEX_INITIALIZER;
+static pam_lock pool_lock = PAM_LOCK_INIT;
 static pam_bytes pool[MAX_POOLED_BUFFERS];
 static size_t pool_count = 0;
 static _Atomic uint64_t buffer_reuses = 0;
@@ -1124,11 +1121,11 @@ typedef struct lease {
 
 static pam_bytes acquire_buffer(void) {
     pam_bytes buffer = {0};
-    pthread_mutex_lock(&pool_lock);
+    pam_lock_acquire(&pool_lock);
     if (pool_count > 0) {
         buffer = pool[--pool_count];
     }
-    pthread_mutex_unlock(&pool_lock);
+    pam_lock_release(&pool_lock);
     if (buffer.capacity > 0) {
         atomic_fetch_add_explicit(&buffer_reuses, 1, memory_order_relaxed);
         atomic_fetch_add_explicit(&reused_buffer_bytes, buffer.capacity, memory_order_relaxed);
@@ -1143,12 +1140,12 @@ static void recycle_buffer(pam_bytes buffer) {
         return;
     }
     buffer.length = 0;
-    pthread_mutex_lock(&pool_lock);
+    pam_lock_acquire(&pool_lock);
     if (pool_count < MAX_POOLED_BUFFERS) {
         pool[pool_count++] = buffer;
         buffer.data = NULL;
     }
-    pthread_mutex_unlock(&pool_lock);
+    pam_lock_release(&pool_lock);
     pam_bytes_free(&buffer);
 }
 

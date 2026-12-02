@@ -296,6 +296,14 @@ bool pam_text_control_metrics(const pam_node *node, float font_scale, float out[
 /* text_measure::measure_string: width of `text` on one line in the node's
  * style; false when None. */
 bool pam_text_measure_string(const pam_node *node, const uint8_t *text, size_t length, float font_scale, float *out);
+/* FontMetricsCache::resolve_asset_font (tests): malloc'ed path or NULL. */
+char *pam_desktop_resolve_asset_font(const pam_font_metrics_cache *cache, const uint8_t *family, size_t length);
+/* Path::is_file (symlinks followed). */
+bool pam_desktop_is_regular_file(const char *path);
+#if defined(_WIN32)
+/* fs::canonicalize: malloc'ed UTF-8, NULL when the path does not resolve. */
+char *pam_desktop_canonical_path(const char *path);
+#endif
 #endif
 
 /* ---- automatic safe area scope (auto_safe_area.rs Scope) ------------------
