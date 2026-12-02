@@ -818,7 +818,7 @@ static bool commit_patch(engine *e, const uint8_t *frame, size_t length, pam_byt
         bool laid_out = pam_layout_calculate_incremental(&e->current, e->viewport_width, e->viewport_height,
                                                          e->text_scale, metrics, &e->layouts, dirty, dirty_count,
                                                          &calculated, &visited, &layout_error);
-        scopes_exit(e, &scopes, laid_out);
+        scopes_exit(e, &scopes, true); /* finish() runs before the result is checked */
         if (!laid_out) {
             rollback_property_updates(rollback, rollback_count);
             release_rollback(rollback, rollback_count);
