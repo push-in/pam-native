@@ -164,6 +164,14 @@ $assert(
         && ($language2Styles['styleIr']['utilities']['source'] ?? null) === 'tailwind-compatible',
     'Optional Tailwind-compatible utilities must compile through the shared Style IR manifest.',
 );
+$justify = StyleUtilityCompiler::compile('justify-between');
+$assert(
+    ($justify['attribute'] ?? null) === 'justifyContent'
+        && ($justify['value'] ?? null) === \Pam\Native\Justify::SpaceBetween->value
+        && StyleUtilityCompiler::compile('justify-evenly') !== null
+        && StyleUtilityCompiler::compile('justify-stretch') === null,
+    'The justify-* utilities must set justifyContent like their items-* siblings set alignItems.',
+);
 $moduleStyles = ScopedStyleCompiler::compile(
     '.card { padding: 12px; }',
     'ModuleStyles.pam',
