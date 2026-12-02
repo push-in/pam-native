@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 use Pam\Native\Cli\Application;
 use Pam\Native\Cli\Commands\AndroidBuild;
+use Pam\Native\Cli\Commands\Apple;
 use Pam\Native\Cli\Commands\Audit;
 use Pam\Native\Cli\Commands\Generators;
 use Pam\Native\Cli\Commands\Inspect;
@@ -16,10 +17,13 @@ use Pam\Native\Cli\Commands\SafeAreaLint;
 use Pam\Native\Cli\Failure;
 use Pam\Native\Cli\Json\Deserializer;
 use Pam\Native\Cli\Json\JsonError;
+use Pam\Native\Cli\Json\JsonObject;
 use Pam\Native\Cli\Json\Type;
 use Pam\Native\Cli\Json\ValueDeserializer;
 use Pam\Native\Cli\Json\Writer;
 use Pam\Native\Cli\Project\AndroidHost;
+use Pam\Native\Cli\Project\AppleHost;
+use Pam\Native\Cli\Project\ApplePlist;
 use Pam\Native\Cli\Project\Bundle;
 use Pam\Native\Cli\Project\BundlePaths;
 use Pam\Native\Cli\Project\Engine;
@@ -604,6 +608,72 @@ if (getenv('PAM_NATIVE_SKIP_LAYOUT') === false) {
     } finally {
         $remove($scratch);
     }
+}
+
+// Stage 4.5: iOS/tvOS host generation (ports of mobile.rs, plugin_share.rs
+// and app_icon.rs tests) and the macOS-only xcodebuild command lines.
+foreach (['PAM Native', 'My App 2', "Buck's Shop!", 'a_b-c'] as $name) {
+    $assert(AppleHost::productName($name, 'com.example.app') === $name, "ASCII product name {$name} is kept");
+}
+$assert(AppleHost::productName('Zé Chat', 'app.pam.zechat') === 'Ze Chat' && AppleHost::productName("Ze\u{301} Chat", 'app.pam.zechat') === 'Ze Chat', 'accented product names (NFC and NFD)');
+$assert(AppleHost::productName('Ação Çedilha ãõ', 'com.example.app') === 'Acao Cedilha ao', 'Latin-1 transliteration');
+$assert(AppleHost::productName('Straße Œuvre Łódź Ærø', 'com.example.app') === 'Strasse OEuvre Lodz AEro', 'two-letter spellings and Latin Extended-A');
+$assert(AppleHost::productName('Café ☕ & Co', 'com.example.app') === 'Cafe Co', 'symbols are dropped');
+$assert(AppleHost::productName('日本語', 'com.example.my-shop') === 'my-shop' && AppleHost::productName('☕', '☕') === 'PamNativeApp', 'product name fallbacks');
+$scheme = AppleHost::diagnosticsScheme('app.pam.first');
+$assert($scheme === AppleHost::diagnosticsScheme('app.pam.first') && $scheme !== AppleHost::diagnosticsScheme('app.pam.second')
+    && strlen($scheme) === 23 && preg_match('/^pam-native-[0-9a-f]{12}$/', $scheme) === 1, 'iOS diagnostics schemes are stable and application scoped');
+$assert(AppleHost::pbxId('extension:PamShare:target') === strtoupper(substr(hash('sha256', 'extension:PamShare:target'), 0, 24)) && strlen(AppleHost::pbxId('x')) === 24, 'pbx ids are derived from their labels');
+$assert(AppleHost::splashScale('', 96) === 3 && AppleHost::splashScale(parity_unit_png(288), 96) === 3 && AppleHost::splashScale(parity_unit_png(150), 96) === 2
+    && AppleHost::splashScale(parity_unit_png(10), 96) === 1 && AppleHost::splashScale(parity_unit_png(1000), 96) === 3 && AppleHost::splashScale(parity_unit_png(144), 96) === 2, 'launch logo scales');
+$assert(str_contains(AppleHost::colorSet(0x123456, 0xABCDEF), "\"blue\" : \"0x56\",\n          \"green\" : \"0x34\",\n          \"red\" : \"0x12\"")
+    && substr_count(AppleHost::colorSet(0, 0), '"luminosity"') === 1, 'colour sets have a dark variant');
+$ios = ['development_region' => null, 'localizations' => []];
+$template = "developmentRegion = en;\nknownRegions = (en, Base);\n";
+$assert(AppleHost::applyProjectRegions($template, $ios) === $template, 'no regions keep the template');
+$assert(AppleHost::applyProjectRegions($template, ['development_region' => null, 'localizations' => ['pt-BR', 'EN']]) === "developmentRegion = en;\nknownRegions = (\"en\", \"pt-BR\", \"Base\");\n", 'localizations join en');
+$assert(AppleHost::applyProjectRegions($template, ['development_region' => 'pt-BR', 'localizations' => ['en', 'PT-br', 'es']]) === "developmentRegion = \"pt-BR\";\nknownRegions = (\"pt-BR\", \"en\", \"es\", \"Base\");\n", 'development region leads the known regions');
+$assert(AppleHost::effectiveLocalizations(['development_region' => 'pt-BR', 'localizations' => ['PT-BR', 'en']]) === ['pt-BR', 'en'], 'localizations are deduplicated ignoring ASCII case');
+$entitlements = new JsonObject();
+$assert(!AppleHost::applyPushEntitlement($entitlements, false) && $entitlements->pairs === [], 'no push entitlement without Firebase');
+$entitlements = JsonObject::sorted([['aps-environment', 'development']]);
+$assert(AppleHost::applyPushEntitlement($entitlements, false) && $entitlements->get('aps-environment') === '$(PAM_APS_ENVIRONMENT)', 'a plugin aps-environment follows the build configuration');
+$rule = AppleHost::activationRule([['mime' => 'text/plain', 'multiple' => false], ['mime' => 'image/*', 'multiple' => true]]);
+$assert($rule instanceof JsonObject && $rule->keys() === ['NSExtensionActivationSupportsImageWithMaxCount', 'NSExtensionActivationSupportsText', 'NSExtensionActivationSupportsWebURLWithMaxCount']
+    && $rule->get('NSExtensionActivationSupportsImageWithMaxCount') === 32 && $rule->get('NSExtensionActivationSupportsWebURLWithMaxCount') === 1, 'share activation dictionary');
+$predicate = AppleHost::activationRule([['mime' => 'application/pdf', 'multiple' => true], ['mime' => 'text/*', 'multiple' => false]]);
+$assert(is_string($predicate) && str_contains($predicate, '@count <= 32 AND') && str_contains($predicate, 'UTI-CONFORMS-TO "com.adobe.pdf" OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.text"'), 'specific share types use a SUBQUERY predicate');
+$assert(AppleHost::activationRule([['mime' => '*/*', 'multiple' => false], ['mime' => 'application/x-unknown', 'multiple' => true]]) instanceof JsonObject, '*/* accepts types iOS cannot name');
+try {
+    AppleHost::activationRule([['mime' => 'application/x-unknown', 'multiple' => true]]);
+    $assert(false, 'unknown share types are refused');
+} catch (Failure $error) {
+    $assert(str_contains($error->getMessage(), 'has no known iOS type identifier'), 'unknown share types are refused');
+}
+$info = JsonObject::sorted([['UIBackgroundModes', ['audio']], ['Nested', JsonObject::sorted([['Value', 1]])]]);
+ApplePlist::merge($info, JsonObject::sorted([['UIBackgroundModes', ['audio', 'fetch']], ['Extra', true]]), 'plugin');
+$assert($info->keys() === ['Extra', 'Nested', 'UIBackgroundModes'] && $info->get('UIBackgroundModes') === ['audio', 'fetch'], 'property lists merge without losing values');
+try {
+    ApplePlist::merge($info, JsonObject::sorted([['Nested', JsonObject::sorted([['Value', 1.0]])]]), 'plugin x');
+    $assert(false, 'integer and real values conflict');
+} catch (Failure $error) {
+    $assert($error->getMessage() === 'conflicting Apple property-list values from plugin x at Value at Nested', 'conflicts name their key path');
+}
+$assert(ApplePlist::replaceApplicationId(['group.$(PAM_NATIVE_APPLICATION_ID)', JsonObject::sorted([['k', '$(PAM_NATIVE_APPLICATION_ID).x']])], 'dev.pam')[1]->get('k') === 'dev.pam.x', 'application ids are substituted everywhere');
+$assert(Apple::xcodebuildArguments('ios', 'Debug', '/w/DerivedData', 'ARCHS=arm64 x86_64') === ['-project', 'PamNativeApp.xcodeproj', '-scheme', 'PamNativeApp', '-configuration', 'Debug',
+    '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', '/w/DerivedData', 'ARCHS=arm64 x86_64', 'CODE_SIGNING_ALLOWED=NO', 'build'], 'iOS simulator build command line');
+$assert(Apple::xcodebuildArguments('tvos', 'Release', '/w/DerivedData', null) === ['-project', 'PamNativeApp.xcodeproj', '-scheme', 'PamNativeApp', '-configuration', 'Release',
+    '-destination', 'generic/platform=tvOS Simulator', '-derivedDataPath', '/w/DerivedData', 'CODE_SIGNING_ALLOWED=NO', 'build'], 'tvOS simulator build command line');
+$assert(Apple::packageArguments('/w/build/PamNativeApp.xcarchive', '/w/build/export', 'ABCDE12345', '/s/ExportOptions.plist') === [
+    ['-project', 'PamNativeApp.xcodeproj', '-scheme', 'PamNativeApp', '-configuration', 'Release', '-destination', 'generic/platform=iOS', '-archivePath', '/w/build/PamNativeApp.xcarchive',
+        'DEVELOPMENT_TEAM=ABCDE12345', '-allowProvisioningUpdates', 'archive'],
+    ['-exportArchive', '-archivePath', '/w/build/PamNativeApp.xcarchive', '-exportPath', '/w/build/export', '-exportOptionsPlist', '/s/ExportOptions.plist', '-allowProvisioningUpdates'],
+], 'iOS archive and export command lines');
+
+/** A PNG signature and IHDR of the given width. */
+function parity_unit_png(int $width): string
+{
+    return "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" . pack('NN', $width, $width);
 }
 
 echo $failures === 0 ? "CLI unit tests passed ({$checks} checks)\n" : "CLI unit tests: {$failures} of {$checks} checks failed\n";
