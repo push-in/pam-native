@@ -301,6 +301,8 @@ function parity_layout(string $work, string $repository, array $options): void
             'composer.json' => "{}\n", 'LICENSE' => "MIT\n", 'README.md' => "# SDK\n", 'Cargo.toml' => "[workspace]\n",
             'packages/native/src/App.php' => "<?php\n", 'packages/native/src/Tooling/TvAudit.php' => "<?php\n",
             'packages/native/cli/Application.php' => "<?php\n", 'packages/native/bin/pam-native' => "#!/usr/bin/env php\n",
+            // A path-repository install (packages/native as the package root).
+            'cli/Project/Bundle.php' => "<?php\n", 'tests/cli/parity.php' => "<?php\n", 'src/Root.php' => "<?php\n",
             'packages/native/tests/Unit.php' => "<?php\n", 'packages/web/src/Compiler.php' => "<?php\n",
             'engine/src/engine.c' => "int engine;\n", 'engine/include/pam_native_keys.h' => "#define PAM_KEY 1\n",
             'android/app/build.gradle.kts' => "plugins {}\n", 'crates/x/src/lib.rs' => "\n", 'runtime/build.sh' => "#!/bin/sh\n",

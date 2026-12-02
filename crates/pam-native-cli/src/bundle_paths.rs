@@ -37,6 +37,10 @@ fn is_core_host_directory(directories: &[&str], name: &str) -> bool {
     matches!(
         first,
         "certification" | "crates" | "editors" | "engine" | "ios-host" | "native" | "runtime"
+        // A Composer path repository installs packages/native itself as the
+        // package root: the developer CLI is then `cli/` (its tests and
+        // benchmarks are covered by the plugin rule below).
+        | "cli"
     ) || match directories {
         // The web/TV compiler is not autoloaded on Android or iOS.
         ["packages", "web", ..] => true,
@@ -90,6 +94,8 @@ mod tests {
             "vendor/pushinbr/pam-native/engine/CMakeLists.txt",
             "vendor/pushinbr/pam-native/packages/native/cli/Application.php",
             "vendor/pushinbr/pam-native/packages/native/cli/Support/Fs.php",
+            "vendor/pushinbr/pam-native/cli/Project/Bundle.php",
+            "vendor/pushinbr/pam-native/tests/cli/parity.php",
             "vendor/pushinbr/pam-native/RELATORIO.md",
             "vendor/pushinbr/pam-native/LICENSE",
             "vendor/pushinbr/pam-native/packages/web/src/Compiler.php",
@@ -118,6 +124,9 @@ mod tests {
             "vendor/pushinbr/pam-native/packages/native/src/Engine/Layout.php",
             "vendor/pushinbr/pam-native-lottie/engine/Lottie.php",
             "vendor/pushinbr/pam-native/packages/native/bin/pam-native",
+            "vendor/pushinbr/pam-native/src/App.php",
+            "vendor/pushinbr/pam-native/bin/pam-native",
+            "vendor/pushinbr/pam-native-lottie/cli/Command.php",
             "vendor/pushinbr/pam-native/packages/native/src/Testing/functions.php",
             // Build-time audits run from the staged tree, then it is pruned.
             "vendor/pushinbr/pam-native/packages/native/src/Tooling/TvAudit.php",

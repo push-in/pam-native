@@ -14,7 +14,11 @@ use Pam\Native\Cli\Support\Fs;
  */
 final class BundlePaths
 {
-    private const array CORE_HOST_DIRECTORIES = ['certification', 'crates', 'editors', 'engine', 'ios-host', 'native', 'runtime'];
+    /**
+     * `cli` is the developer CLI when a Composer path repository installs
+     * packages/native itself as the package root.
+     */
+    private const array CORE_HOST_DIRECTORIES = ['certification', 'crates', 'editors', 'engine', 'ios-host', 'native', 'runtime', 'cli'];
     private const array PLUGIN_HOST_DIRECTORIES = ['android', 'ios', 'tests', 'docs', 'benchmarks', 'scripts', 'examples'];
     private const array HOST_ONLY_EXTENSIONS = ['md', 'kt', 'kts', 'swift', 'py', 'sh', 'patch', 'neon', 'gradle', 'entitlements', 'stub'];
 

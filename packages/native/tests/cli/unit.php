@@ -491,10 +491,13 @@ if (getenv('PAM_NATIVE_SKIP_LAYOUT') === false) {
             'vendor/pushinbr/pam-native/engine/CMakeLists.txt',
             'vendor/pushinbr/pam-native/packages/native/cli/Application.php',
             'vendor/pushinbr/pam-native/packages/native/cli/Support/Fs.php',
+            'vendor/pushinbr/pam-native/cli/Project/Bundle.php',
+            'vendor/pushinbr/pam-native/tests/cli/parity.php',
         ] as $path) {
             $assert(BundlePaths::isSdkHostMaterial($path), "{$path} is SDK host material");
         }
-        foreach (['vendor/pushinbr/pam-native/packages/native/src/Engine/Layout.php', 'vendor/pushinbr/pam-native-lottie/engine/Lottie.php'] as $path) {
+        foreach (['vendor/pushinbr/pam-native/packages/native/src/Engine/Layout.php', 'vendor/pushinbr/pam-native-lottie/engine/Lottie.php',
+            'vendor/pushinbr/pam-native/src/App.php', 'vendor/pushinbr/pam-native/bin/pam-native', 'vendor/pushinbr/pam-native-lottie/cli/Command.php'] as $path) {
             $assert(!BundlePaths::isSdkHostMaterial($path), "{$path} stays in the bundle");
         }
 
