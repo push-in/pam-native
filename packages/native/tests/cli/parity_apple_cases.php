@@ -265,13 +265,13 @@ function parity_engine_marker(string $work): string
 {
     $protocol = substr(hash('sha256', (string) file_get_contents($work . '/native/engine/include/pam_native_keys.h')), 0, 16);
 
-    return "1.54.16\nprotocol={$protocol}\nengine=" . parity_engine_fingerprint($work . '/native') . "\n";
+    return \Pam\Native\Protocol::SDK_VERSION . "\nprotocol={$protocol}\nengine=" . parity_engine_fingerprint($work . '/native') . "\n";
 }
 
 /** `<version>-<protocol>-<engine>`: the iOS engine cache key. */
 function parity_apple_engine_key(string $work): string
 {
-    return '1.54.16-' . substr(hash('sha256', (string) file_get_contents($work . '/native/engine/include/pam_native_keys.h')), 0, 16) . '-' . parity_engine_fingerprint($work . '/native');
+    return \Pam\Native\Protocol::SDK_VERSION . '-' . substr(hash('sha256', (string) file_get_contents($work . '/native/engine/include/pam_native_keys.h')), 0, 16) . '-' . parity_engine_fingerprint($work . '/native');
 }
 
 /** An xcframework with the slices of `$os` (and a marker for the engine). */

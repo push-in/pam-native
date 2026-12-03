@@ -328,8 +328,8 @@ function parity_layout(string $work, string $repository, array $options): void
         $fingerprint = substr(hash('sha256', $listing), 0, 16);
         $marker = match ($engine) {
             'stale' => "1.0.0\nprotocol={$protocol}\n",
-            'version-only' => "1.54.16\n",
-            default => "1.54.16\r\nprotocol={$protocol}\n  engine={$fingerprint}  \n",
+            'version-only' => \Pam\Native\Protocol::SDK_VERSION . "\n",
+            default => \Pam\Native\Protocol::SDK_VERSION . "\r\nprotocol={$protocol}\n  engine={$fingerprint}  \n",
         };
         file_put_contents($work . '/native/target/pam-native-engine-version', $marker);
         if ($engine === 'checkout') {
