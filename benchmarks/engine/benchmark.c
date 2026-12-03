@@ -11,7 +11,7 @@
  * (PAM_PERF_ENGINE_{FULL_TREE,PATCH}{,_P99}_NS, defaults 1/0.5/2/1 ms).
  * `--frames` prints the four input frames as hex and exits (the frames are
  * byte-identical to the Rust example's). Build: scripts/build-performance.sh. */
-#define _POSIX_C_SOURCE 199309L
+#define _POSIX_C_SOURCE 200112L
 
 #include <inttypes.h>
 #include <stdbool.h>
