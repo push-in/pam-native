@@ -58,6 +58,16 @@ static uint64_t fnv(const uint8_t *data, size_t length) {
 
 static int measure_calls = 0;
 
+/* The x86-64 result of `(uint32_t)value` (truncate to int64, keep the low 32
+ * bits; NaN and out-of-range give 0) without the undefined float-to-integer
+ * cast, so every compiler and arm64 print what the recorded goldens hold. */
+static uint32_t line_count(float value) {
+    if (!(value > -9223372036854775808.0f && value < 9223372036854775808.0f)) {
+        return 0;
+    }
+    return (uint32_t)(int64_t)value;
+}
+
 /* A deterministic stand-in for the platform measurer: every request field
  * changes the result, and every call is printed. */
 static int32_t fake_measure(void *context, const PamTextMeasureRequest *r, PamTextMeasureResult *result) {
@@ -86,7 +96,7 @@ static int32_t fake_measure(void *context, const PamTextMeasureRequest *r, PamTe
     float natural = (float)characters * advance;
     float width = natural < r->available_width ? natural : r->available_width;
     float line = r->line_height > 0.0f ? r->line_height : r->font_size * r->font_scale * 1.25f;
-    float lines = width > 0.0f ? (float)(uint32_t)((natural + width - 0.001f) / width) : 1.0f;
+    float lines = width > 0.0f ? (float)line_count((natural + width - 0.001f) / width) : 1.0f;
     if (lines < 1.0f) {
         lines = 1.0f;
     }
