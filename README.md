@@ -14,7 +14,7 @@ A Rust reconciler, retained native renderer, signals, navigation, UI-thread moti
 [![CI](https://img.shields.io/github/actions/workflow/status/push-in/pam-native/ci.yml?branch=main&label=ci)](https://github.com/push-in/pam-native/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/push-in/pam-native?color=1f6feb)](LICENSE)
 
-[Install](#install) · [Quick example](#quick-example) · [Zé Chat](#built-with-pam-native-ze-chat) · [Platforms](#platform-support) · [Docs](#docs) · [Issues](https://github.com/push-in/pam-native/issues)
+[Documentation](https://pamphp.com/native/overview/) · [Install](#install) · [Quick example](#quick-example) · [Zé Chat](#built-with-pam-native-ze-chat) · [Platforms](#platform-support) · [Docs](#docs) · [Issues](https://github.com/push-in/pam-native/issues)
 
 </div>
 
@@ -45,7 +45,7 @@ pam doctor --fix
 pam dev
 ```
 
-`pam init --template native` already adds `pushinbr/pam-native` (`^1.0`) to the project's `composer.json`; add capabilities with `pam composer require pushinbr/pam-native-<capability>`. The [PAM Native overview](https://push-in.github.io/pam-docs/native/overview/) covers prerequisites, production setup and the complete workflow. PAM projects keep normal manifests and lockfiles; product features stay in the package that owns them.
+`pam init --template native` already adds `pushinbr/pam-native` (`^1.0`) to the project's `composer.json`; add capabilities with `pam composer require pushinbr/pam-native-<capability>`. The [PAM Native overview](https://pamphp.com/native/overview/) covers prerequisites, production setup and the complete workflow. PAM projects keep normal manifests and lockfiles; product features stay in the package that owns them.
 
 With the official component library, `pam init my-app --template native-ui` gives the same flow with [PAM Native UI](https://github.com/push-in/pam-native-ui). On a Mac, `pam mobile ios:run` needs only Xcode: the CLI downloads, verifies (SHA-256) and caches the prebuilt iOS PHP runtime and engine of your exact versions ([iOS engine and runtime](docs/ios-engine.md)). `pam dev` gives each Android app its own device port and keeps the running app when the installed bundle is already current, so pending native prompts and callbacks survive the first sync.
 
@@ -214,14 +214,14 @@ Install `pushinbr/pam-native-drawer` for Drawer and `pushinbr/pam-native-toast` 
 <a id="community"></a>
 ## <picture><img src=".github/assets/icons/heart.svg" width="22" height="22" alt=""></picture> Community
 
-Bug reports, focused feature proposals, documentation fixes, components and plugins are welcome. Start with the [contribution guide](https://push-in.github.io/pam-docs/community/contributing/) or open a discussion describing the application you want to build.
+Bug reports, focused feature proposals, documentation fixes, components and plugins are welcome. Start with the [contribution guide](https://pamphp.com/community/contributing/) or open a discussion describing the application you want to build.
 
 PAM Native is open source under Apache-2.0. You may build and sell proprietary or open applications with it without a revenue limit or runtime royalty. See [LICENSING.md](LICENSING.md) for the plain-language grant and the full [LICENSE](LICENSE) for controlling terms.
 
 <a id="docs"></a>
 ## <picture><img src=".github/assets/icons/book.svg" width="22" height="22" alt=""></picture> Docs
 
-- [Create your first app](https://push-in.github.io/pam-docs/native/overview/)
+- [Create your first app](https://pamphp.com/native/overview/)
 - [Build components](docs/components.md)
 - [v2 app architecture](docs/architecture-v2.md)
 - [Declare named routes](docs/navigation.md)
@@ -250,6 +250,6 @@ PAM runs PHP natively on servers, desktops and phones. This repository is one pi
 | --- | --- | --- |
 | the runtime and CLI | native desktop apps in PHP | every official package and plugin |
 
-<sub>Docs: [push-in.github.io/pam-docs](https://push-in.github.io/pam-docs/introduction/) · [Issues](https://github.com/push-in/pam-native/issues)</sub>
+<sub>Docs: [pamphp.com](https://pamphp.com/introduction/) · [Issues](https://github.com/push-in/pam-native/issues)</sub>
 
 <p align="center"><sub><a href="LICENSE">Apache License 2.0</a> · <a href="LICENSING.md">licensing guide</a> · Made in Brazil by Pushin</sub></p>

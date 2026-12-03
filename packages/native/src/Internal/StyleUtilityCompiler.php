@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Pam\Native\Internal;
 
 use Pam\Native\Align;
+use Pam\Native\Justify;
 
 /** Tailwind-like utilities compiled to the same native style attributes as CSS. */
 final class StyleUtilityCompiler
@@ -29,6 +30,12 @@ final class StyleUtilityCompiler
             'items-end' => ['alignItems', Align::End->value],
             'items-stretch' => ['alignItems', Align::Stretch->value],
             'items-baseline' => ['alignItems', Align::Baseline->value],
+            'justify-start' => ['justifyContent', Justify::Start->value],
+            'justify-center' => ['justifyContent', Justify::Center->value],
+            'justify-end' => ['justifyContent', Justify::End->value],
+            'justify-between' => ['justifyContent', Justify::SpaceBetween->value],
+            'justify-around' => ['justifyContent', Justify::SpaceAround->value],
+            'justify-evenly' => ['justifyContent', Justify::SpaceEvenly->value],
         ];
         if (isset($fixed[$class])) {
             return ['attribute' => $fixed[$class][0], 'value' => $fixed[$class][1]];

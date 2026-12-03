@@ -12082,6 +12082,59 @@ mod tests {
     }
 
     #[test]
+    fn generators_emit_templates_that_mount_with_the_default_theme() {
+        let root = std::env::temp_dir().join(format!(
+            "pam-mobile-generator-theme-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("vendor")).expect("vendor");
+        fs::write(root.join("vendor/autoload.php"), "<?php\n").expect("autoload");
+        fs::write(root.join("index.php"), "<?php\n").expect("entry");
+        fs::write(
+            root.join(MANIFEST_NAME),
+            r#"{"version": 1, "applicationId": "app.pam.generated", "name": "Generated",
+                "entry": "index.php", "modules": [], "views": []}"#,
+        )
+        .expect("manifest");
+        for (generator, name) in [
+            (
+                generate_screen as fn(GeneratorOptions) -> Result<u8, String>,
+                "Orders",
+            ),
+            (generate_component, "MetricCard"),
+            (generate_feature, "Checkout"),
+        ] {
+            generator(GeneratorOptions {
+                name: name.to_owned(),
+                project: root.clone(),
+            })
+            .expect("generator");
+        }
+
+        // Every class in the generated templates must exist in the default
+        // pamLab theme (or be a utility), and every generated component must
+        // mount under it; an unknown class only fails at mount time.
+        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/native/tests/generated_templates.php");
+        let output = host_php_command()
+            .arg(&script)
+            .arg(&root)
+            .output()
+            .expect("run the host PHP (PAM_NATIVE_PHP, PAM_PHP, pam or php)");
+        fs::remove_dir_all(&root).expect("cleanup");
+        assert!(
+            output.status.success(),
+            "generated templates must mount with the pamLab theme:\n{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
     fn generators_create_complete_files_and_refuse_overwrites() {
         let root = std::env::temp_dir().join(format!(
             "pam-mobile-generators-{}-{}",
@@ -14075,6 +14128,52 @@ mod bundle_exclusion_tests {
             2,
             "the app target's PRODUCT_NAME is the substituted ASCII product name"
         );
+    }
+
+    #[test]
+    fn ios_host_bundles_a_privacy_manifest_for_the_runtime_apis() {
+        // App Store Connect rejects uploads whose binaries call required-reason
+        // APIs without a privacy manifest. The runtime reads UserDefaults, file
+        // timestamps (Swift and libphp stat), elapsed time (systemUptime and
+        // CACurrentMediaTime) and free disk space (libphp statfs).
+        let manifest = include_str!("../../../ios-host/App/PrivacyInfo.xcprivacy");
+        for expected in [
+            "<key>NSPrivacyTracking</key>\n    <false/>",
+            "<key>NSPrivacyTrackingDomains</key>\n    <array/>",
+            "<key>NSPrivacyCollectedDataTypes</key>\n    <array/>",
+        ] {
+            assert!(manifest.contains(expected), "missing {expected}");
+        }
+        for (category, reason) in [
+            ("UserDefaults", "CA92.1"),
+            ("FileTimestamp", "C617.1"),
+            ("SystemBootTime", "35F9.1"),
+            ("DiskSpace", "E174.1"),
+        ] {
+            let entry = format!(
+                "<string>NSPrivacyAccessedAPICategory{category}</string>\n            \
+                 <key>NSPrivacyAccessedAPITypeReasons</key>\n            <array>\n                \
+                 <string>{reason}</string>"
+            );
+            assert!(manifest.contains(&entry), "missing {category} {reason}");
+        }
+
+        let pbx = include_str!("../../../ios-host/PamNativeApp.xcodeproj/project.pbxproj");
+        assert!(pbx.contains(
+            "200000000000000000000008 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; \
+             lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = \"<group>\"; };"
+        ));
+        assert!(pbx.contains(
+            "100000000000000000000009 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; \
+             fileRef = 200000000000000000000008 /* PrivacyInfo.xcprivacy */; };"
+        ));
+        assert!(pbx.contains(
+            "children = (200000000000000000000001, 200000000000000000000007, 200000000000000000000008); path = App;"
+        ));
+        assert!(pbx.contains(
+            "300000000000000000000002 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; \
+             files = (100000000000000000000003, 100000000000000000000008, 100000000000000000000009);"
+        ));
     }
 
     #[test]

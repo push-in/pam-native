@@ -10,8 +10,9 @@
         "pam",
         "php"
     ],
-    "homepage": "https://github.com/push-in/pam-native",
+    "homepage": "https://pamphp.com/native/overview/",
     "support": {
+        "docs": "https://pamphp.com/native/overview/",
         "issues": "https://github.com/push-in/pam-native/issues",
         "source": "https://github.com/push-in/pam-native"
     },
