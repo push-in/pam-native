@@ -36,6 +36,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../portable_getline.h"
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #ifndef PAM_ENGINE_DESKTOP
 #define PAM_ENGINE_DESKTOP 0
@@ -185,6 +190,10 @@ static uint8_t *unhex(const char *s, size_t *length) {
 }
 
 int main(int argc, char **argv) {
+#if defined(_WIN32)
+    /* Byte-identical output: no CRLF translation of stdout. */
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
     FILE *input = argc > 1 ? fopen(argv[1], "rb") : stdin;
     if (input == NULL) {
         fprintf(stderr, "cannot open %s\n", argv[1]);

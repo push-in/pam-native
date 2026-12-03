@@ -5,7 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#if defined(_WIN32)
+#include <direct.h>
+#include <io.h>
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 
 #include "engine_internal.h"
 
@@ -95,6 +101,7 @@ static void write_file(const char *path, const char *text) {
     }
 }
 
+#if !defined(_WIN32)
 static void test_rejects_asset_paths_that_escape_the_application_root(void) {
     char base[256], root[300], path[400];
     snprintf(base, sizeof(base), "%s/pam-font-root-%ld", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (long)getpid());
@@ -165,6 +172,53 @@ static void test_rejects_asset_paths_that_escape_the_application_root(void) {
         rmdir(path);
     }
 }
+
+#else
+/* Windows: no symlinks without privileges; the lexical checks (`\` as a
+ * separator, drive prefixes, `..`) and a file inside the root. */
+static void test_rejects_asset_paths_that_escape_the_application_root(void) {
+    char base[256], root[300], path[400];
+    const char *temp = getenv("TEMP") ? getenv("TEMP") : ".";
+    snprintf(base, sizeof(base), "%s\\pam-font-root-%d", temp, _getpid());
+    snprintf(root, sizeof(root), "%s\\app", base);
+    _mkdir(base);
+    _mkdir(root);
+    snprintf(path, sizeof(path), "%s\\assets", root);
+    _mkdir(path);
+    snprintf(path, sizeof(path), "%s\\assets\\font.ttf", root);
+    write_file(path, "font");
+    snprintf(path, sizeof(path), "%s\\private.ttf", base);
+    write_file(path, "secret");
+
+    pam_font_metrics_cache *cache = pam_font_metrics_new();
+    CHECK(resolve(cache, "asset://assets/font.ttf") == NULL); /* no root yet */
+    CHECK(pam_font_metrics_set_asset_root(cache, root, strlen(root)));
+    char *resolved = resolve(cache, "asset://assets/font.ttf");
+    CHECK(resolved != NULL);
+    free(resolved);
+    resolved = resolve(cache, "asset://assets\\font.ttf");
+    CHECK(resolved != NULL);
+    free(resolved);
+    CHECK(resolve(cache, "asset://../private.ttf") == NULL);
+    CHECK(resolve(cache, "asset://..\\private.ttf") == NULL);
+    CHECK(resolve(cache, "asset://assets\\..\\..\\private.ttf") == NULL);
+    CHECK(resolve(cache, "asset://\\private.ttf") == NULL);
+    CHECK(resolve(cache, "asset://C:/Windows/win.ini") == NULL);
+    CHECK(resolve(cache, "asset://C:private.ttf") == NULL);
+    CHECK(resolve(cache, "asset://assets/missing.ttf") == NULL);
+    CHECK(resolve(cache, "asset://assets") == NULL); /* a directory */
+    pam_font_metrics_free(cache);
+
+    snprintf(path, sizeof(path), "%s\\assets\\font.ttf", root);
+    _unlink(path);
+    snprintf(path, sizeof(path), "%s\\private.ttf", base);
+    _unlink(path);
+    snprintf(path, sizeof(path), "%s\\assets", root);
+    _rmdir(path);
+    _rmdir(root);
+    _rmdir(base);
+}
+#endif
 
 static void test_surface_sizes_report_changes(void) {
     uint8_t changed = 9;

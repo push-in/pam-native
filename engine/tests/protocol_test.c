@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "portable_getline.h"
 
 static int failures = 0;
 static int checks = 0;

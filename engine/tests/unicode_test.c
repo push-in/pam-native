@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "portable_getline.h"
 
 static void to_hex(const pam_bytes *bytes, char *out) {
     for (size_t i = 0; i < bytes->length; i++) {
