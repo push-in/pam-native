@@ -36,6 +36,20 @@ final class DevScanner
     private array $contents = [];
     /** @var array<string, true> */
     private array $contentsUsed = [];
+    /**
+     * `Bundle::ignored` and `AndroidBuild::bundlePath` per relative path, from
+     * the previous scan: both depend only on the path, and recomputing them
+     * for every file was most of the time of a rescan after one edit.
+     *
+     * @var array<string, bool>
+     */
+    private array $ignored = [];
+    /** @var array<string, string> */
+    private array $bundlePaths = [];
+    /** @var array<string, bool> */
+    private array $nextIgnored = [];
+    /** @var array<string, string> */
+    private array $nextBundlePaths = [];
 
     public function manifest(Project $project): Manifest
     {
@@ -49,8 +63,13 @@ final class DevScanner
         $entries = [];
         $budget = ['files' => 0, 'bytes' => 0];
         $seen = [];
+        $this->nextIgnored = [];
+        $this->nextBundlePaths = [];
         $this->visit($root, $root, $exclusions, $budget, $entries, $seen);
         $this->hashes = array_intersect_key($this->hashes, $seen);
+        $this->ignored = $this->nextIgnored;
+        $this->bundlePaths = $this->nextBundlePaths;
+        $this->nextIgnored = $this->nextBundlePaths = [];
         if (!Fs::same($entry, 'index.php')) {
             $entry = str_replace('\\', '/', Rust::lossy($entry));
             if (str_contains($entry, "'")) {
@@ -101,7 +120,7 @@ final class DevScanner
         foreach ($names as $name) {
             $path = Fs::join($directory, $name);
             $relative = Fs::startsWith($path, $projectRoot) ? ltrim(substr($path, strlen(rtrim($projectRoot, '/'))), '/') : $path;
-            if (Bundle::ignored($relative) || Fs::extension($path) === 'log') {
+            if (($this->ignored[$relative] ?? Bundle::ignored($relative)) || Fs::extension($path) === 'log') {
                 continue;
             }
             foreach (Fs::components($relative) as [, $component]) {
@@ -192,7 +211,8 @@ final class DevScanner
         foreach ($names as $name) {
             $path = Fs::join($current, $name);
             $relative = substr($path, strlen(rtrim($root, '/')) + 1);
-            if (Bundle::ignored($relative)) {
+            $ignored = $this->nextIgnored[$relative] = $this->ignored[$relative] ?? Bundle::ignored($relative);
+            if ($ignored) {
                 continue;
             }
             foreach ($exclusions as $excluded) {
@@ -224,7 +244,7 @@ final class DevScanner
             if ($budget['files'] > self::MAX_PROJECT_FILES || $budget['bytes'] > self::MAX_PROJECT_BYTES) {
                 throw new Failure('mobile application exceeds the safe bundle file or size limits');
             }
-            $bundlePath = AndroidBuild::bundlePath($relative);
+            $bundlePath = $this->nextBundlePaths[$relative] = $this->bundlePaths[$relative] ?? AndroidBuild::bundlePath($relative);
             $mtime = $metadata['mtime'];
             $cached = $this->hashes[$relative] ?? null;
             if ($cached !== null && $cached[0] === $size && $cached[1] === $mtime && $mtime < $cached[3]) {
