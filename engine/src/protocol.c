@@ -474,21 +474,6 @@ bool pam_value_equal(const pam_value *left, const pam_value *right) {
     }
 }
 
-bool pam_value_as_number(const pam_value *value, float *out) {
-    if (value == NULL) {
-        return false;
-    }
-    if (value->tag == PAM_VALUE_INTEGER) {
-        *out = (float)value->u.integer;
-        return true;
-    }
-    if (value->tag == PAM_VALUE_FLOAT) {
-        *out = (float)value->u.number;
-        return true;
-    }
-    return false;
-}
-
 static bool value_has_payload(const pam_value *value) {
     return value->tag == PAM_VALUE_STRING || value->tag == PAM_VALUE_BYTES;
 }
@@ -548,12 +533,6 @@ static size_t property_position(const pam_node *node, uint16_t key, bool *found)
     }
     *found = false;
     return low;
-}
-
-const pam_value *pam_node_get(const pam_node *node, uint16_t key) {
-    bool found;
-    size_t position = property_position(node, key, &found);
-    return found ? &node->properties[position].value : NULL;
 }
 
 bool pam_node_put(pam_node *node, uint16_t key, const pam_value *value, pam_value *previous, bool *had_previous) {
