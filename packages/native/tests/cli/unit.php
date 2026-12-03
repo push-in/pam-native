@@ -248,6 +248,7 @@ $compiles = static function () use ($compilerLog): int {
 };
 $previousPhp = getenv('PAM_NATIVE_PHP');
 putenv('PAM_NATIVE_PHP=' . PHP_BINARY);
+putenv('PAM_NATIVE_OPCACHE=0');
 $past();
 Routes::compile($directory, $routeOptions);
 $assert($compiles() === 1 && is_file($directory . '/.pam-native/routes.stamp.json') && !is_file($directory . '/.pam-native/routes.deps.json'), 'first compilation records its stamp');
@@ -282,8 +283,29 @@ Routes::compile($directory, $routeOptions);
 Routes::compile($directory, $routeOptions);
 $assert($compiles() === 10 && !is_file($directory . '/.pam-native/routes.stamp.json'), 'a compiler without --deps is never skipped');
 putenv('OLD_COMPILER');
+putenv('PAM_NATIVE_OPCACHE');
 putenv($previousPhp === false ? 'PAM_NATIVE_PHP' : 'PAM_NATIVE_PHP=' . $previousPhp);
 $remove($directory);
+
+// build_time_php_gets_the_opcache_file_cache
+$cacheHome = $temporary('opcache-home');
+$previousCache = getenv('XDG_CACHE_HOME');
+$previousScan = getenv('PHP_INI_SCAN_DIR');
+putenv('XDG_CACHE_HOME=' . $cacheHome);
+putenv('PHP_INI_SCAN_DIR=/etc/php/conf.d');
+$environment = HostPhp::compilerEnvironment();
+$ini = (string) @file_get_contents($cacheHome . '/pam-native/php.d/90-pam-native-opcache.ini');
+$assert(($environment['PHP_INI_SCAN_DIR'] ?? null) === '/etc/php/conf.d' . PATH_SEPARATOR . $cacheHome . '/pam-native/php.d'
+    && str_contains($ini, 'opcache.file_cache="' . $cacheHome . '/pam-native/opcache"') && str_contains($ini, 'opcache.validate_timestamps=1')
+    && is_dir($cacheHome . '/pam-native/opcache'), 'opcache ini directory is added to the scan path');
+putenv('PHP_INI_SCAN_DIR');
+$assert((HostPhp::compilerEnvironment()['PHP_INI_SCAN_DIR'] ?? null) === PATH_SEPARATOR . $cacheHome . '/pam-native/php.d', 'an empty entry keeps the default scan directory');
+putenv('PAM_NATIVE_OPCACHE=0');
+$assert(HostPhp::compilerEnvironment() === HostPhp::environment(), 'PAM_NATIVE_OPCACHE=0 turns it off');
+putenv('PAM_NATIVE_OPCACHE');
+putenv($previousCache === false ? 'XDG_CACHE_HOME' : 'XDG_CACHE_HOME=' . $previousCache);
+putenv($previousScan === false ? 'PHP_INI_SCAN_DIR' : 'PHP_INI_SCAN_DIR=' . $previousScan);
+$remove($cacheHome);
 
 // host_php_gets_its_own_ini_scan_dir_back
 $scanDirectory = getenv('PHP_INI_SCAN_DIR');

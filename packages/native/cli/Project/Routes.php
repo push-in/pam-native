@@ -152,7 +152,7 @@ final class Routes
         if ($stamp->current()) {
             return self::readManifest($manifestPath);
         }
-        $output = Process::output($program, [...$arguments, '--deps=' . $stamp->depsPath], $root, HostPhp::environment());
+        $output = Process::output($program, [...$arguments, '--deps=' . $stamp->depsPath], $root, HostPhp::compilerEnvironment());
         if (is_string($output)) {
             throw new Failure('cannot start the route compiler: ' . $output);
         }

@@ -410,6 +410,10 @@ function snapshot(string $root): array
     );
     foreach ($iterator as $path => $info) {
         $relative = substr((string) $path, strlen($root) + 1);
+        // The PHP CLI's per-user OPcache settings for its build-time PHP runs.
+        if ($relative === 'home/.cache' || str_starts_with($relative, 'home/.cache/pam-native')) {
+            continue;
+        }
         $key = normalize_transient($relative);
         $mode = sprintf('%o', (is_link((string) $path) ? 0 : fileperms((string) $path)) & 07777);
         if (is_link((string) $path)) {
