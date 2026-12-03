@@ -871,6 +871,17 @@ clearstatcache();
 $assert((new DevScanner())->manifestAt($scannerRoot, 'index.php')->version !== $cachedFirst->version, 'a rewrite that restores size and mtime is hashed again');
 file_put_contents($cacheFiles[0], 'not a cache');
 $assert((new DevScanner())->manifestAt($scannerRoot, 'index.php')->entries !== [], 'a damaged saved index is ignored');
+// Digests seeded by a build's bundle staging are trusted under the same
+// rule (a marker digest shows which one the scan used).
+$seedFile = $scannerRoot . '/src/A.php';
+clearstatcache();
+$seedStat = [(int) filesize($seedFile), (int) filemtime($seedFile), (int) filectime($seedFile)];
+$seedMarker = str_repeat("\x01", 32);
+DevScanner::seed($scannerRoot, ['src/A.php' => [$seedStat[0], $seedStat[1], $seedMarker, max($seedStat[1], $seedStat[2]) + 1, $seedStat[2]]]);
+$seeded = (new DevScanner())->manifestAt($scannerRoot, 'index.php');
+$assert(in_array($seedMarker, array_column($seeded->entries, 'sha256'), true), 'a digest seeded by a build is reused by the next session');
+DevScanner::seed($scannerRoot, ['src/A.php' => [$seedStat[0], $seedStat[1], $seedMarker, max($seedStat[1], $seedStat[2]), $seedStat[2]]]);
+$assert(!in_array($seedMarker, array_column((new DevScanner())->manifestAt($scannerRoot, 'index.php')->entries, 'sha256'), true), 'a seeded digest from the second the file changed is hashed again');
 putenv('PAM_NATIVE_DEV_INDEX_CACHE=0');
 $disabled = new DevScanner();
 $disabled->manifestAt($scannerRoot, 'index.php');

@@ -56,6 +56,41 @@ final class BundlePaths
     }
 
     /** @param list<string> $directories */
+    /**
+     * The directory half of isSdkHostMaterialParts() for a directory walk:
+     * true when every child of the directory `$parts` is SDK host material,
+     * whatever its name.
+     *
+     * @param list<string> $parts
+     */
+    public static function isHostDirectory(array $parts): bool
+    {
+        if (count($parts) < 4 || $parts[0] !== 'vendor' || $parts[1] !== 'pushinbr') {
+            return false;
+        }
+        $directories = array_slice($parts, 3);
+
+        return ($parts[2] === 'pam-native' && self::isCoreHostDirectory($directories, ''))
+            || in_array($directories[0], self::PLUGIN_HOST_DIRECTORIES, true);
+    }
+
+    /**
+     * The name half: whether `$name` is host material inside the directory
+     * `$parts` (vendor/pushinbr/<package>/...) that isHostDirectory()
+     * rejected.
+     *
+     * @param list<string> $parts
+     */
+    public static function isHostChild(array $parts, string $name): bool
+    {
+        if ($parts[2] === 'pam-native' && ($name === 'Cargo.lock' || $name === 'Cargo.toml'
+            || (count($parts) === 3 && in_array($name, self::CORE_HOST_DIRECTORIES, true)))) {
+            return true;
+        }
+
+        return self::isHostOnlyFile($name);
+    }
+
     private static function isCoreHostDirectory(array $directories, string $name): bool
     {
         $first = $directories[0] ?? $name;
@@ -84,7 +119,15 @@ final class BundlePaths
             || str_starts_with($upper, 'LICENCE')
             || $name === 'composer.lock'
             || str_starts_with($name, 'phpstan')
-            || in_array(Fs::extension($name), self::HOST_ONLY_EXTENSIONS, true);
+            || in_array(self::nameExtension($name), self::HOST_ONLY_EXTENSIONS, true);
+    }
+
+    /** Fs::extension() of one path component (no separator, not `.` or `..`). */
+    public static function nameExtension(string $name): ?string
+    {
+        $dot = strrpos($name, '.');
+
+        return $dot === false || $dot === 0 ? null : substr($name, $dot + 1);
     }
 
     /**

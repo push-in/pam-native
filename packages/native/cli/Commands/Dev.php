@@ -41,6 +41,7 @@ final class Dev
             $options['abis'] = [AndroidBuild::connectedAbi()];
         }
         AndroidBuild::cleanDevArtifacts($options['project']);
+        DevScanner::collectSeeds();
 
         return AndroidBuild::withCleanup($options['project'], static fn (): int => self::androidIntermediate($options));
     }
@@ -107,6 +108,7 @@ final class Dev
         return Apple::withCleanup($project->root, static function () use ($project): int {
             DevEvent::emit(DevEvent::SESSION_STARTING, DevEvent::SURFACE_IOS, $project->root, []);
             Apple::cleanDevArtifacts($project->root);
+            DevScanner::collectSeeds();
             $simulator = Apple::bootedSimulator('ios');
             $app = Apple::buildIntermediate($project->root, false, 'ios');
             Apple::installAndLaunch($project, $simulator, $app);

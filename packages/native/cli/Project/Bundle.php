@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Pam\Native\Cli\Project;
 
+use Pam\Native\Cli\Dev\DevScanner;
 use Pam\Native\Cli\Failure;
 use Pam\Native\Cli\Support\Fs;
 use Pam\Native\Cli\Support\Process;
@@ -73,7 +74,11 @@ final class Bundle
         }
         $budget = ['files' => 0, 'bytes' => 0];
         $exclusions = self::readExclusions($project->root);
-        self::copyProjectFiles($project->root, $project->root, $destination, $budget, $exclusions);
+        $seeds = DevScanner::collecting() ? [] : null;
+        self::copyProjectFiles($project->root, $project->root, $destination, $budget, $exclusions, $seeds);
+        if ($seeds !== null) {
+            DevScanner::seed($project->root, $seeds);
+        }
         $entry = $project->manifest['entry'];
         if (!Fs::same($entry, 'index.php')) {
             $entry = str_replace('\\', '/', Rust::lossy($entry));
@@ -93,8 +98,11 @@ final class Bundle
         Fs::writeAtomic(Fs::join($destination, 'manifest.sha256'), self::directoryDigest($destination) . "\n");
     }
 
-    /** @param array{files: int, bytes: int} $budget @param list<string> $exclusions */
-    private static function copyProjectFiles(string $root, string $current, string $destination, array &$budget, array $exclusions): void
+    /**
+     * @param array{files: int, bytes: int} $budget @param list<string> $exclusions
+     * @param ?array<array-key, array{int, int, string, int, int}> $seeds dev index entries of the copied files (null: not collected)
+     */
+    private static function copyProjectFiles(string $root, string $current, string $destination, array &$budget, array $exclusions, ?array &$seeds): void
     {
         $names = Fs::readDir($current, $error);
         if ($names === null) {
@@ -122,7 +130,7 @@ final class Bundle
                 if ($error !== null) {
                     throw new Failure('cannot create ' . Fs::display($target) . ': ' . $error);
                 }
-                self::copyProjectFiles($root, $path, $destination, $budget, $exclusions);
+                self::copyProjectFiles($root, $path, $destination, $budget, $exclusions, $seeds);
             } elseif ($type === 'file') {
                 $bytes = (int) filesize($path);
                 $budget['files']++;
@@ -134,9 +142,22 @@ final class Bundle
                 if ($error !== null) {
                     throw new Failure('cannot create parent for ' . Fs::display($target) . ': ' . $error);
                 }
+                if ($seeds !== null) {
+                    // The source's stat (cached by filesize) and the second
+                    // before the copy read it: the dev index's trust rule.
+                    $mtime = @filemtime($path);
+                    $ctime = @filectime($path);
+                    $copiedAt = time();
+                }
                 $error = Fs::copy($path, $target);
                 if ($error !== null) {
                     throw new Failure('cannot copy ' . Fs::display($relative) . ': ' . $error);
+                }
+                if ($seeds !== null) {
+                    $copied = @file_get_contents($target);
+                    if ($copied !== false && strlen($copied) === $bytes && $mtime !== false && $ctime !== false) {
+                        $seeds[$relative] = [$bytes, $mtime, hash('sha256', $copied, true), $copiedAt, $ctime];
+                    }
                 }
             }
         }
@@ -224,6 +245,11 @@ final class Bundle
         return $extension === 'pyc' || $extension === 'pyo';
     }
 
+    /** How Bundle::ignoredChildByRule() checks the children of a directory. */
+    public const int CHILDREN_CHECKED = 0;
+    public const int CHILDREN_IGNORED = 1;
+    public const int CHILDREN_SDK = 2;
+
     /**
      * `ignored("$parent/$name")` for a directory walk: `$parent` is a clean
      * relative path (no empty, `.` or `..` component; '' for the root) that
@@ -235,25 +261,47 @@ final class Bundle
      */
     public static function ignoredChild(array $parentParts, int $validParents, string $name): bool
     {
-        $valid = preg_match('//u', $name) === 1;
-        if (!$valid && $validParents === 0) {
-            return false;
+        return self::ignoredChildByRule(self::childRule($parentParts), $parentParts, $validParents, $name);
+    }
+
+    /**
+     * The directory half of ignoredChild(), computed once per directory:
+     * a CHILDREN_* constant.
+     *
+     * @param list<string> $parentParts
+     */
+    public static function childRule(array $parentParts): int
+    {
+        if (count($parentParts) < 3 || $parentParts[0] !== 'vendor' || $parentParts[1] !== 'pushinbr') {
+            return self::CHILDREN_CHECKED;
         }
-        if ($valid && self::ignoredComponent($name, $validParents)) {
+
+        return BundlePaths::isHostDirectory($parentParts) ? self::CHILDREN_IGNORED : self::CHILDREN_SDK;
+    }
+
+    /**
+     * ignoredChild() with the directory's childRule().
+     *
+     * @param list<string> $parentParts
+     */
+    public static function ignoredChildByRule(int $rule, array $parentParts, int $validParents, string $name): bool
+    {
+        if ($rule === self::CHILDREN_IGNORED) {
             return true;
         }
-        if (($parentParts[0] ?? null) === 'vendor' && ($parentParts[1] ?? null) === 'pushinbr') {
-            $parentParts[] = $valid ? $name : '';
-            if (BundlePaths::isSdkHostMaterialParts($parentParts)) {
+        if (preg_match('//u', $name) === 1) {
+            if (self::ignoredComponent($name, $validParents)
+                || ($rule === self::CHILDREN_SDK && BundlePaths::isHostChild($parentParts, $name))) {
                 return true;
             }
+        } elseif ($validParents === 0) {
+            return false;
         }
-        $extension = Fs::extension($name);
+        $extension = BundlePaths::nameExtension($name);
 
         return $extension === 'pyc' || $extension === 'pyo';
     }
 
-    /** Hidden, cache and build-output components, and a nested vendor/. */
     private static function ignoredComponent(string $component, int $index): bool
     {
         return str_starts_with($component, '.') || $component === '__pycache__'
