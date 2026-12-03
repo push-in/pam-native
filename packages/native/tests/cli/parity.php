@@ -147,6 +147,9 @@ function parity_release_reference_divergences(): array
         'bundle-prebuild-skipped', 'workspace-stale', 'template-modes', 'template-no-queries-element',
         'no-android-sdk', 'tv-banner', 'firebase', 'plugin-broken-10', 'plugin-broken-11', 'plugin-broken-12',
         'plugin-broken-13',
+        // The second prepare stops at the symlink; on a file system that lists
+        // `linked` before `src` (APFS) the first prepare's bundle is left over.
+        'workspace-symlink',
     ] as $name) {
         $cases[$name] = $bundles;
     }
