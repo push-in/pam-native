@@ -862,6 +862,17 @@ Rust vs C, same machine and load, interleaved runs, medians:
 | Engine static library, Android per ABI | 21.2-26.1 MB | 0.38-0.44 MB | C |
 | Engine static library, Linux x86_64 | 26.6 MB | 0.37 MB | C |
 | Android renderer release archive | 31.6 MB | 0.8 MB | C |
+| CLI `help` (Zé Chat project, 7 runs; Rust = PHP launcher + Rust binary, as shipped) | 26.5 ms | 28.1 ms | **PHP 6% slower** |
+| CLI `plugin:list` | 195.4 ms | 197.8 ms | **PHP 1% slower** |
+| CLI `make:component` | 296.7 ms | 304.1 ms | **PHP 2% slower** |
+| CLI `codegen` | 242.6 ms | 267.0 ms | **PHP 10% slower** |
+| CLI with opcache file cache on both: `help` / `plugin:list` / `codegen` | 24.7 / 183.4 / 208.9 ms | 24.3 / 191.0 / 229.9 ms | PHP faster on `help` only |
+
+The CLI rows are the ones where the Rust-free release is not better: the
+commands spend most of their time in the PHP subprocesses both CLIs start
+(route and component collection), and the PHP CLI adds 2 to 25 ms of its own
+work and compilation on top of the Rust binary's. The bare Rust binary (no
+PHP launcher, which no installation uses) runs `help` in 1.1 ms.
 
 iOS (Mac agent): build the xcframework with `scripts/build-ios-engine.sh
 1.54.17 dist` and compare slice sizes with the 1.54.17 asset (Rust
