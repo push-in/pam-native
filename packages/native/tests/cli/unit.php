@@ -304,6 +304,12 @@ foreach (['CheckoutScreen.pam', 'CheckoutSummary.pam', 'CheckoutService.php', 'C
 $assert(is_file($root . '/tests/Features/CheckoutServiceTest.php'), 'feature test');
 $assert(str_contains((string) file_get_contents($root . '/src/Features/Checkout/CheckoutScreen.pam'), '<template language="2">'), 'feature screen template');
 $assert($generate('make:feature', 'Checkout', $root) !== null, 'feature overwrite refused');
+// generators_emit_templates_that_mount_with_the_default_theme: every class in
+// the generated templates is a pamLab theme class or a utility, and every
+// generated component mounts under it (an unknown class only fails at mount).
+$templates = [];
+exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/generated_templates.php') . ' ' . escapeshellarg($root) . ' 2>&1', $templates, $templatesStatus);
+$assert($templatesStatus === 0, "generated templates mount with the pamLab theme:\n" . implode("\n", $templates));
 $assert($generate('make:native-view', 'CameraPreview', $root) === null, 'native view');
 $written = json_decode((string) file_get_contents($root . '/pam-native.json'), true);
 $assert(($written['views'][0]['class'] ?? null) === 'app.pam.generated.views.CameraPreviewFactory' && array_key_first($written) === '$schema', 'native view registered, keys sorted');
@@ -839,6 +845,27 @@ rmdir($scannerRoot);
 $assert(Release::parse([]) === ['project' => '.', 'platform' => PHP_OS_FAMILY === 'Darwin' ? 'all' : 'android'] && Release::parse(['app', '--platform', 'ios'])['platform'] === 'ios', 'release options');
 $assert($fails(static fn () => Release::parse(['--platform'])) === '--platform requires android, ios, or all' && $fails(static fn () => Release::parse(['-x'])) === 'unknown release option -x'
     && $fails(static fn () => Release::parse(['a', 'b'])) === 'release accepts at most one project directory', 'release option errors');
+
+// ios_host_bundles_a_privacy_manifest_for_the_runtime_apis: App Store Connect
+// rejects binaries that call required-reason APIs without a privacy manifest
+// (UserDefaults, file timestamps, elapsed time, free disk space).
+$iosHost = dirname(__DIR__, 4) . '/ios-host';
+$privacy = (string) file_get_contents($iosHost . '/App/PrivacyInfo.xcprivacy');
+foreach (["<key>NSPrivacyTracking</key>\n    <false/>", "<key>NSPrivacyTrackingDomains</key>\n    <array/>", "<key>NSPrivacyCollectedDataTypes</key>\n    <array/>"] as $expected) {
+    $assert(str_contains($privacy, $expected), "privacy manifest: {$expected}");
+}
+foreach (['UserDefaults' => 'CA92.1', 'FileTimestamp' => 'C617.1', 'SystemBootTime' => '35F9.1', 'DiskSpace' => 'E174.1'] as $category => $reason) {
+    $assert(str_contains($privacy, "<string>NSPrivacyAccessedAPICategory{$category}</string>\n            <key>NSPrivacyAccessedAPITypeReasons</key>\n            <array>\n                <string>{$reason}</string>"), "privacy manifest: {$category} {$reason}");
+}
+$pbx = (string) file_get_contents($iosHost . '/PamNativeApp.xcodeproj/project.pbxproj');
+foreach ([
+    '200000000000000000000008 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };',
+    '100000000000000000000009 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* PrivacyInfo.xcprivacy */; };',
+    'children = (200000000000000000000001, 200000000000000000000007, 200000000000000000000008); path = App;',
+    '300000000000000000000002 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000003, 100000000000000000000008, 100000000000000000000009);',
+] as $expected) {
+    $assert(str_contains($pbx, $expected), "privacy manifest in the Xcode project: {$expected}");
+}
 
 /** A PNG signature and IHDR of the given width. */
 function parity_unit_png(int $width): string
