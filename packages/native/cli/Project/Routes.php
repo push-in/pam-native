@@ -150,7 +150,7 @@ final class Routes
         ];
         $stamp = RouteStamp::forCompile($root, $program, $arguments, Fs::join($root, $options['output']), $manifestPath);
         if ($stamp->current()) {
-            return self::readManifest($manifestPath);
+            return $stamp->manifestData ?? self::readManifest($manifestPath);
         }
         $output = Process::output($program, [...$arguments, '--deps=' . $stamp->depsPath], $root, HostPhp::compilerEnvironment());
         if (is_string($output)) {
@@ -162,7 +162,7 @@ final class Routes
                 . \Pam\Native\Cli\Support\Rust::lossy($output['stderr']));
         }
         $manifest = self::readManifest($manifestPath);
-        $stamp->record();
+        $stamp->record($manifest);
 
         return $manifest;
     }

@@ -252,7 +252,7 @@ putenv('PAM_NATIVE_OPCACHE=0');
 $past();
 Routes::compile($directory, $routeOptions);
 $assert($compiles() === 1 && is_file($directory . '/.pam-native/routes.stamp.json') && !is_file($directory . '/.pam-native/routes.deps.json'), 'first compilation records its stamp');
-$assert(count(Routes::compile($directory, $routeOptions)['routes']) === 1 && $compiles() === 1, 'unchanged inputs reuse the manifest');
+$assert(Routes::compile($directory, $routeOptions) === Routes::readManifest($directory . '/.pam-native/routes.manifest.json') && $compiles() === 1, 'unchanged inputs reuse the manifest');
 $write($directory . '/src/Screens/Home.php', "<?php // edited\n");
 $past();
 Routes::compile($directory, $routeOptions);

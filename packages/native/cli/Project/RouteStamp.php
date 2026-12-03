@@ -19,12 +19,14 @@ namespace Pam\Native\Cli\Project;
  */
 final class RouteStamp
 {
-    private const int VERSION = 1;
+    private const int VERSION = 2;
     private const string PATH = '.pam-native/routes.stamp.json';
 
     public readonly string $depsPath;
     private readonly string $path;
     private readonly int $started;
+    /** The validated route manifest of the current stamp. */
+    public ?array $manifestData = null;
 
     private function __construct(
         private readonly string $root,
@@ -66,11 +68,19 @@ final class RouteStamp
             }
         }
 
-        return $this->tree() === $stamp['tree'] && self::trusted($stamp['tree'], $started, $this->generated());
+        if ($this->tree() !== $stamp['tree'] || !self::trusted($stamp['tree'], $started, $this->generated())) {
+            return false;
+        }
+        $this->manifestData = is_array($stamp['manifest'] ?? null) ? $stamp['manifest'] : null;
+
+        return true;
     }
 
-    /** Stores the stamp of the compilation that just succeeded. */
-    public function record(): void
+    /**
+     * Stores the stamp of the compilation that just succeeded, with the
+     * manifest it produced (already validated by Routes::readManifest).
+     */
+    public function record(array $manifest): void
     {
         clearstatcache();
         $deps = @file_get_contents($this->depsPath);
@@ -95,9 +105,15 @@ final class RouteStamp
             }
             $inputs[$file] = $stat;
         }
-        $stamp = ['key' => $this->key, 'started' => $this->started, 'inputs' => $inputs, 'tree' => $this->tree()];
+        $stamp = ['key' => $this->key, 'started' => $this->started, 'inputs' => $inputs, 'tree' => $this->tree(), 'manifest' => $manifest];
+        try {
+            $json = json_encode($stamp, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            $this->forget();
+            return;
+        }
         $temporary = $this->path . '.tmp-' . getmypid();
-        if (@file_put_contents($temporary, json_encode($stamp, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)) === false
+        if (@file_put_contents($temporary, $json) === false
             || !@rename($temporary, $this->path)) {
             @unlink($temporary);
         }
