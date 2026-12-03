@@ -81,12 +81,12 @@ requireFragments($ci, 'ci.yml', [
     "if [ \"\${{ matrix.api-level }}\" = \"36\" ]; then ./examples/showcase/.pam-native/android/gradlew -p examples/showcase/.pam-native/android -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR :macrobenchmark:connectedBenchmarkAndroidTest; fi\n",
 ]);
 foreach (['ci.yml' => $ci, 'release.yml' => $release, 'ecosystem-android.yml' => $android, 'ecosystem-ios.yml' => $ios] as $name => $contents) {
-    // The Native CLI is PHP and the engine C: no workflow builds the Rust
-    // CLI or engine, downloads its binary or ships prebuilt engine archives.
-    // ci.yml keeps the Rust contracts while crates/ stays (the deletion
-    // commit, docs/rust-removal.patch, removes both). The CLI parity harness
-    // is frozen: it needs a Rust reference binary and never runs in CI.
-    $forbiddenHere = $name === 'ci.yml' ? ['pam-native-cli', 'PAM_NATIVE_CLI', 'libpam_native_engine.a', '-p pam-native-engine', 'tests/cli/parity'] : ['pam-native-cli', '-p pam-native-engine', 'rust-cache', 'PAM_NATIVE_CLI', 'libpam_native_engine.a', 'crates/', ' Cargo.toml', 'Cargo.lock'];
+    // The Native CLI is PHP and the engine C: no workflow installs Rust,
+    // builds with cargo, downloads the Rust CLI or ships prebuilt engine
+    // archives (release.yml's community first run uses the released pam).
+    // The CLI parity harness is frozen: it needs a Rust reference binary and
+    // never runs in CI.
+    $forbiddenHere = ['pam-native-cli', '-p pam-native-engine', 'rust-cache', 'rust-toolchain', 'rustup', 'cargo ', 'PAM_NATIVE_CLI', 'libpam_native_engine.a', 'crates/', ' Cargo.toml', 'Cargo.lock', 'tests/cli/parity'];
     foreach ($forbiddenHere as $forbidden) {
         if (str_contains($contents, $forbidden)) {
             fail("{$name} must not use {$forbidden}");

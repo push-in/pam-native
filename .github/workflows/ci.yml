@@ -30,7 +30,7 @@ defaults:
 
 jobs:
   contracts:
-    name: Rust, PHP ${{ matrix.php }}, and protocol contracts
+    name: C engine, PHP ${{ matrix.php }}, and protocol contracts
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -42,17 +42,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
-      - uses: dtolnay/rust-toolchain@1.88.0
-        with:
-          components: clippy,rustfmt
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2, phpstan:2.2.9
-      - uses: Swatinem/rust-cache@v2
       - name: Validate manifests
         run: |
-          cargo metadata --locked --no-deps
           composer validate --strict --no-check-lock composer.json
           composer validate --strict --no-check-lock packages/native/composer.json
           composer validate --strict --no-check-lock examples/community-plugin/composer.json
@@ -61,11 +56,6 @@ jobs:
         run: |
           scripts/engine-check.sh
           scripts/build-performance.sh release --check
-      - name: Rust contracts
-        run: |
-          cargo fmt --all -- --check
-          cargo test --locked --all-targets
-          cargo clippy --locked --all-targets -- -D warnings
       - name: PHP and benchmark contracts
         run: |
           composer install --working-dir=examples/showcase --no-interaction

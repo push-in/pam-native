@@ -11,7 +11,7 @@ precisa. Referência completa: `PAM_CORE_SLIMMING.md`, na pasta Pushin.
 
 ## 1. O que pode ficar no core
 
-- Runtime, bridge, protocolo e wire, renderer, layout engine (Rust), templates e compilador de CSS.
+- Runtime, bridge, protocolo e wire, renderer, layout engine (C), templates e compilador de CSS.
 - Primitivos: View, Text, Image, Input, listas (Flat/Section/Virtualized/VirtualGrid), Pressable,
   Modal, BottomSheet, ActivityIndicator, Switch, StatusBar, SafeArea, KeyboardAvoiding,
   RefreshControl, MediaPlayer básico, Portal.

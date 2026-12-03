@@ -16,7 +16,7 @@ Evidence strength uses three integer-backed states in the audit process:
 
 | Capability | Contract and implementation | Executable/release evidence | State |
 | --- | --- | --- | ---: |
-| ABI, wire protocol, and capability negotiation | `packages/native/src/ProtocolHandshake.php`, `crates/pam-native-protocol`, Android/iOS `ProtocolHandshake` | PHP SDK suite, Rust protocol suite, Android and iOS handshake tests, protocol parity gate | 3 |
+| ABI, wire protocol, and capability negotiation | `packages/native/src/ProtocolHandshake.php`, `engine/include/pam_native_protocol.h`, Android/iOS `ProtocolHandshake` | PHP SDK suite, Rust protocol suite, Android and iOS handshake tests, protocol parity gate | 3 |
 | Typed IDL and native contracts | `packages/native/src/Bridge/IdlCompiler.php`, `ContractCompiler.php` | deterministic PHP/Kotlin/Swift generation in `packages/native/tests/singularity.php` | 2 |
 | UI compiler, IR, source maps, and language 2 | `TemplateCompiler`, `StyleIrCompiler`, `PamPhpCompiler`, UI language 2 contracts | PHP SDK fuzz and compiler tests, PHPStan level 9, Android/iOS renderer certification | 3 |
 | Freeze, preload verification, and tree shaking | `packages/native/bin/pam-native-optimize`, `Internal/PamPhpPreloader.php` | SDK optimize/preload regressions and clean community build gate | 3 |

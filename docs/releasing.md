@@ -41,10 +41,11 @@ credentials or uploads to a store. CI/store adapters consume the resulting
 
 Build hygiene is mandatory for every gate. Final deliverables must be copied to
 `dist` or uploaded before an unconditional cleanup removes all regenerable
-Gradle, Cargo and Xcode outputs. See [Mandatory build hygiene](build-hygiene.md).
+Gradle and Xcode outputs. See [Mandatory build hygiene](build-hygiene.md).
 
 1. Run PHP SDK tests and lint.
-2. Run the Rust workspace tests.
+2. Run the C engine contracts: `scripts/engine-check.sh` (unit tests and
+   the golden corpus) and `scripts/build-performance.sh release --check`.
 3. Compile Android unit and instrumented-test sources.
 4. Execute Android instrumented tests on API 26 and the current target API.
 5. Run Swift Package tests on a current Xcode installation.
@@ -68,7 +69,7 @@ Gradle, Cargo and Xcode outputs. See [Mandatory build hygiene](build-hygiene.md)
 - Existing positional PHP parameters retain their order.
 - Status/type/kind values are sequential integer enums starting at one.
 - Optional host integrations fail with actionable errors.
-- PHP, Rust, Android and iOS artifacts ship matching protocol definitions.
+- PHP, the C engine, Android and iOS artifacts ship matching protocol definitions.
 
 The Swift `PamConstants.imageProgressiveRendering` spelling remains as a
 deprecated source-compatible alias. New code uses the authority-aligned
@@ -77,7 +78,8 @@ deprecated source-compatible alias. New code uses the authority-aligned
 ## Publish artifacts
 
 - Composer package.
-- Rust runtime libraries for Android and Apple targets.
+- C engine sources (compiled with the Android host) and the iOS engine
+  xcframework.
 - Android host template and plugin API.
 - Swift package/XCFramework.
 - Checksums, changelog, migration notes and platform support matrix.

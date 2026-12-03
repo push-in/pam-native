@@ -1,7 +1,10 @@
 # Pam Native without Rust
 
-Status: in progress (branch `norust/engine`). This document is the plan and the
-running record of the port.
+Status: done. The Rust crates, `Cargo.toml` and `Cargo.lock` are removed
+(step 5, §9); the engine is C (`engine/`) and the developer CLI is PHP
+(`packages/native/cli`). This document is the plan and the record of the
+port; paths under `crates/` and `.rs` line references name the removed
+sources (see the git history before the removal commit).
 
 Goal: remove the three Rust crates from pam-native while keeping behavior
 identical (same wire bytes, same layout frames, same exported C ABI) and equal
@@ -766,3 +769,10 @@ setups and Rust jobs) requires, in this order:
    `verify-split`), then `release.yml` on the next tag (SBOM, PHP archive,
    Android renderer archive, iOS engine asset, community first run).
 
+### Step 5 result
+
+`crates/`, `Cargo.toml`, `Cargo.lock` and the Rust staticlibs under
+`native/target` are deleted; `ci.yml` installs no Rust toolchain and runs no
+cargo step, and `scripts/test-release-workflows.php` forbids both in every
+workflow except the candidate `pam` build of `release.yml` (push-in/pam is
+still Rust). The deletion checklist above was green before this commit.
