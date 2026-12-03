@@ -29,9 +29,20 @@ final class DevScanner
     private const int MAX_PROJECT_FILES = 10_000;
     private const int MAX_FILE_BYTES = 8 * 1024 * 1024;
     private const int MAX_PROJECT_BYTES = 128 * 1024 * 1024;
+    /** The index kept between sessions, in the user cache (one per project). */
+    private const int CACHE_FORMAT = 1;
 
-    /** @var array<string, array{0: int, 1: int, 2: string, 3: int}> path => size, mtime, digest, second hashed */
+    /**
+     * path => size, mtime, digest, second hashed, ctime. A digest is reused
+     * only while size, mtime and ctime are unchanged and both times are
+     * older than the second it was hashed in; ctime cannot be set back by
+     * tools that restore mtimes, so this also holds between sessions.
+     *
+     * @var array<string, array{0: int, 1: int, 2: string, 3: int, 4: int}>
+     */
     private array $hashes = [];
+    private ?string $cacheFile = null;
+    private bool $cacheDirty = false;
     /** @var array<string, array{0: int, 1: int, 2: string, 3: int}> the change detector's content hashes */
     private array $contents = [];
     /** @var array<string, true> */
@@ -59,14 +70,21 @@ final class DevScanner
     public function manifestAt(string $root, string $entry): Manifest
     {
         clearstatcache();
+        if ($this->cacheFile === null) {
+            $this->load($root);
+        }
         $exclusions = Bundle::readExclusions($root);
         $entries = [];
         $budget = ['files' => 0, 'bytes' => 0];
         $seen = [];
         $this->nextIgnored = [];
         $this->nextBundlePaths = [];
-        $this->visit($root, $root, $exclusions, $budget, $entries, $seen);
-        $this->hashes = array_intersect_key($this->hashes, $seen);
+        $this->visit($root, $root, [], 0, $exclusions, $budget, $entries, $seen);
+        $kept = array_intersect_key($this->hashes, $seen);
+        if (count($kept) !== count($this->hashes) || count($this->nextIgnored) !== count($this->ignored)) {
+            $this->cacheDirty = true;
+        }
+        $this->hashes = $kept;
         $this->ignored = $this->nextIgnored;
         $this->bundlePaths = $this->nextBundlePaths;
         $this->nextIgnored = $this->nextBundlePaths = [];
@@ -113,7 +131,7 @@ final class DevScanner
 
     private function watch(string $projectRoot, string $directory, array &$state): void
     {
-        $names = Fs::readDir($directory, $error);
+        $names = self::names($directory, $error);
         if ($names === null) {
             throw new Failure((string) $error);
         }
@@ -146,6 +164,123 @@ final class DevScanner
                 }
             }
         }
+    }
+
+    /**
+     * Writes the index for the next session when it changed (atomically;
+     * a failure only costs the next session a full index). Called while
+     * the session is idle, never between a save and its reload.
+     */
+    public function persist(): void
+    {
+        if (!$this->cacheDirty || $this->cacheFile === null || $this->cacheFile === '') {
+            return;
+        }
+        $this->cacheDirty = false;
+        $directory = dirname($this->cacheFile);
+        if (!is_dir($directory) && !@mkdir($directory, 0777, true) && !is_dir($directory)) {
+            return;
+        }
+        $data = serialize([
+            'format' => self::CACHE_FORMAT, 'rules' => self::rulesStamp(),
+            'hashes' => $this->hashes, 'ignored' => $this->ignored, 'bundlePaths' => $this->bundlePaths,
+        ]);
+        $temporary = $this->cacheFile . '.' . getmypid() . '.tmp';
+        if (@file_put_contents($temporary, $data) !== strlen($data) || !@rename($temporary, $this->cacheFile)) {
+            @unlink($temporary);
+        }
+    }
+
+    /** Loads the previous session's index, if it is valid for these rules. */
+    private function load(string $root): void
+    {
+        $this->cacheFile = self::cachePath($root);
+        if ($this->cacheFile === '') {
+            return;
+        }
+        $data = @file_get_contents($this->cacheFile);
+        if ($data === false) {
+            return;
+        }
+        $value = @unserialize($data, ['allowed_classes' => false, 'max_depth' => 4]);
+        if (!is_array($value) || ($value['format'] ?? null) !== self::CACHE_FORMAT || ($value['rules'] ?? null) !== self::rulesStamp()
+            || !is_array($value['hashes'] ?? null) || !is_array($value['ignored'] ?? null) || !is_array($value['bundlePaths'] ?? null)) {
+            return;
+        }
+        foreach ($value['hashes'] as $path => $hash) {
+            if ((!is_string($path) && !is_int($path)) || !is_array($hash) || count($hash) !== 5 || !is_int($hash[0]) || !is_int($hash[1])
+                || !is_string($hash[2]) || strlen($hash[2]) !== 32 || !is_int($hash[3]) || !is_int($hash[4])) {
+                return;
+            }
+        }
+        foreach ($value['ignored'] as $path => $ignored) {
+            if ((!is_string($path) && !is_int($path)) || !is_bool($ignored)) {
+                return;
+            }
+        }
+        foreach ($value['bundlePaths'] as $path => $bundlePath) {
+            if ((!is_string($path) && !is_int($path)) || !is_string($bundlePath)) {
+                return;
+            }
+        }
+        $this->hashes = $value['hashes'];
+        $this->ignored = $value['ignored'];
+        $this->bundlePaths = $value['bundlePaths'];
+    }
+
+    /** `$XDG_CACHE_HOME/pam-native/dev-index/<project>.cache` ('' without a cache directory). */
+    private static function cachePath(string $root): string
+    {
+        if (getenv('PAM_NATIVE_DEV_INDEX_CACHE') === '0') {
+            return '';
+        }
+        $cache = getenv('XDG_CACHE_HOME');
+        if (!is_string($cache) || !str_starts_with($cache, '/')) {
+            $home = getenv('HOME');
+            if (!is_string($home) || !str_starts_with($home, '/')) {
+                return '';
+            }
+            $cache = Fs::join($home, '.cache');
+        }
+        $canonical = Fs::canonicalize($root) ?? $root;
+
+        return Fs::join($cache, 'pam-native/dev-index/' . substr(hash('sha256', $canonical), 0, 32) . '.cache');
+    }
+
+    /** Changes when the CLI's ignore or bundle path rules may have changed. */
+    private static function rulesStamp(): string
+    {
+        static $stamp = null;
+        if ($stamp === null) {
+            $stamp = '';
+            foreach ([__FILE__, dirname(__DIR__) . '/Project/Bundle.php', dirname(__DIR__) . '/Project/BundlePaths.php', dirname(__DIR__) . '/Commands/AndroidBuild.php'] as $file) {
+                $stamp .= $file . ':' . @filesize($file) . ':' . @filemtime($file) . ';';
+            }
+        }
+
+        return $stamp;
+    }
+
+    /**
+     * The entry names of a directory in no particular order, like
+     * `Fs::readDir` (one `scandir` call; `Fs::readDir` reports the error).
+     *
+     * @return list<string>|null
+     */
+    private static function names(string $directory, ?string &$error = null): ?array
+    {
+        $entries = @scandir($directory, SCANDIR_SORT_NONE);
+        if ($entries === false) {
+            return Fs::readDir($directory, $error);
+        }
+        $names = [];
+        foreach ($entries as $name) {
+            if ($name !== '.' && $name !== '..') {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
     }
 
     /** The SHA-256 of a file, cached while its modification second is over. */
@@ -201,17 +336,33 @@ final class DevScanner
      * @param list<array> $entries
      * @param array<string, true> $seen
      */
-    private function visit(string $root, string $current, array $exclusions, array &$budget, array &$entries, array &$seen): void
+    /**
+     * @param list<string> $parts `$current`'s `BundlePaths` parts (relative to the root)
+     * @param int $validParts how many of them are valid UTF-8
+     */
+    private function visit(string $root, string $current, array $parts, int $validParts, array $exclusions, array &$budget, array &$entries, array &$seen): void
     {
-        $names = Fs::readDir($current, $error);
+        $names = self::names($current, $error);
         if ($names === null) {
             throw new Failure('cannot read ' . Fs::display($current) . ': ' . $error);
         }
         sort($names, SORT_STRING);
+        // Fs::join($current, $name) and the root-relative path, hoisted.
+        $base = str_ends_with($current, '/') ? $current : $current . '/';
+        $rootLength = strlen(rtrim($root, '/')) + 1;
+        $previous = $this->ignored;
+        $next = &$this->nextIgnored;
         foreach ($names as $name) {
-            $path = Fs::join($current, $name);
-            $relative = substr($path, strlen(rtrim($root, '/')) + 1);
-            $ignored = $this->nextIgnored[$relative] = $this->ignored[$relative] ?? Bundle::ignored($relative);
+            $path = $base . $name;
+            $relative = substr($path, $rootLength);
+            $ignored = $previous[$relative] ?? null;
+            if ($ignored === null) {
+                // `$current` was not ignored (or is the root): checking the
+                // new component is enough (Bundle::ignoredChild).
+                $ignored = Bundle::ignoredChild($parts, $validParts, $name);
+                $this->cacheDirty = true;
+            }
+            $next[$relative] = $ignored;
             if ($ignored) {
                 continue;
             }
@@ -220,22 +371,29 @@ final class DevScanner
                     continue 2;
                 }
             }
-            $metadata = @lstat($path);
-            if ($metadata === false) {
+            // filetype() is an lstat; size and time then come from one stat
+            // of the same regular file (cheaper than lstat()'s array).
+            $type = @filetype($path);
+            if ($type === false) {
                 throw new Failure('cannot inspect ' . Fs::display($path) . ': ' . Fs::errorText($path));
             }
-            $type = $metadata['mode'] & 0170000;
-            if ($type === 0120000) {
+            if ($type === 'link') {
                 throw new Failure('mobile application bundles cannot contain symlinks: ' . Fs::display($relative));
             }
-            if ($type === 0040000) {
-                $this->visit($root, $path, $exclusions, $budget, $entries, $seen);
+            if ($type === 'dir') {
+                $valid = preg_match('//u', $name) === 1;
+                $this->visit($root, $path, [...$parts, $valid ? $name : ''], $validParts + ($valid ? 1 : 0), $exclusions, $budget, $entries, $seen);
                 continue;
             }
-            if ($type !== 0100000) {
+            if ($type !== 'file') {
                 continue;
             }
-            $size = $metadata['size'];
+            $size = @filesize($path);
+            $mtime = @filemtime($path);
+            $ctime = @filectime($path);
+            if ($size === false || $mtime === false || $ctime === false) {
+                throw new Failure('cannot inspect ' . Fs::display($path) . ': ' . Fs::errorText($path));
+            }
             $budget['files']++;
             $budget['bytes'] += $size;
             if ($size > self::MAX_FILE_BYTES) {
@@ -244,14 +402,28 @@ final class DevScanner
             if ($budget['files'] > self::MAX_PROJECT_FILES || $budget['bytes'] > self::MAX_PROJECT_BYTES) {
                 throw new Failure('mobile application exceeds the safe bundle file or size limits');
             }
-            $bundlePath = $this->nextBundlePaths[$relative] = $this->bundlePaths[$relative] ?? AndroidBuild::bundlePath($relative);
-            $mtime = $metadata['mtime'];
+            $bundlePath = $this->bundlePaths[$relative] ?? null;
+            if ($bundlePath === null) {
+                // AndroidBuild::bundlePath's own fast path, without loading
+                // that class for the common case.
+                $bundlePath = preg_match('#^[A-Za-z0-9._-]{1,255}(?:/[A-Za-z0-9._-]{1,255})*$#D', $relative) === 1
+                    && strlen($relative) <= 65535 && preg_match('#(?:^|/)\.{1,2}(?:/|$)#', $relative) !== 1
+                    ? $relative : AndroidBuild::bundlePath($relative);
+                $this->cacheDirty = true;
+            }
+            $this->nextBundlePaths[$relative] = $bundlePath;
             $cached = $this->hashes[$relative] ?? null;
-            if ($cached !== null && $cached[0] === $size && $cached[1] === $mtime && $mtime < $cached[3]) {
+            if ($cached !== null && $cached[0] === $size && $cached[1] === $mtime && $cached[4] === $ctime
+                && $mtime < $cached[3] && $ctime < $cached[3]) {
                 $digest = $cached[2];
             } else {
                 $now = time();
-                $bytes = Fs::read($path, $error);
+                // A regular file (lstat above): read it directly, and ask
+                // Fs::read only for the error text when that fails.
+                $bytes = @file_get_contents($path);
+                if ($bytes === false) {
+                    $bytes = Fs::read($path, $error);
+                }
                 if ($bytes === null) {
                     throw new Failure('cannot read ' . Fs::display($path) . ': ' . $error);
                 }
@@ -260,7 +432,8 @@ final class DevScanner
                     throw new Failure(Fs::display($relative) . ' changed while it was indexed');
                 }
                 $digest = hash('sha256', $bytes, true);
-                $this->hashes[$relative] = [$size, $mtime, $digest, $now];
+                $this->hashes[$relative] = [$size, $mtime, $digest, $now, $ctime];
+                $this->cacheDirty = true;
             }
             $seen[$relative] = true;
             $entries[] = ['path' => $bundlePath, 'sha256' => $digest, 'size' => $size, 'file' => $path, 'memory' => null];

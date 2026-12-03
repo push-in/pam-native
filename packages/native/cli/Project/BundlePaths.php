@@ -25,7 +25,17 @@ final class BundlePaths
     /** `is_sdk_host_material` for a project-relative path. */
     public static function isSdkHostMaterial(string $path): bool
     {
-        $parts = self::parts($path);
+        return self::isSdkHostMaterialParts(self::parts($path));
+    }
+
+    /**
+     * `isSdkHostMaterial` for a path already split like `parts()` (lets a
+     * directory walk extend its directory's parts instead of re-splitting).
+     *
+     * @param list<string> $parts
+     */
+    public static function isSdkHostMaterialParts(array $parts): bool
+    {
         if (count($parts) < 2 || $parts[0] !== 'vendor' || $parts[1] !== 'pushinbr') {
             return false;
         }
@@ -85,6 +95,9 @@ final class BundlePaths
      */
     private static function parts(string $path): array
     {
+        if (preg_match('//u', $path) === 1) {
+            return array_column(Fs::components($path), 1);
+        }
         $parts = [];
         foreach (Fs::components($path) as [, $value]) {
             $parts[] = preg_match('//u', $value) === 1 ? $value : '';

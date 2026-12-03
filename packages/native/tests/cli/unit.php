@@ -838,6 +838,57 @@ $assert($scanner->manifestAt($scannerRoot, 'index.php')->version !== $firstScan-
 $shim = $scanner->manifestAt($scannerRoot, 'src/A.php');
 $assert(str_contains($shim->text, ' ' . strlen("<?php\n\ndeclare(strict_types=1);\n\nrequire __DIR__.'/src/A.php';\n") . ' index.php') && count($shim->entries) === 2, 'another entry gets an index.php shim');
 $assert($fails(static fn () => $scanner->manifestAt($scannerRoot, "it's.php")) === 'mobile entry cannot contain a single quote', 'entries with quotes are refused');
+// Bundle::ignoredChild matches Bundle::ignored under every non-ignored parent.
+$ignorePieces = ['vendor', 'pushinbr', 'pam-native', 'plugin', 'packages', 'native', 'cli', 'web', 'tests', 'engine', 'src', 'android', 'docs', 'node_modules', 'build', '.git', '__pycache__', 'a.pyc', 'LICENSE', 'x.md', 'Cargo.toml', 'A.php', "\xff"];
+$ignoreMismatches = 0;
+$ignoreWalk = static function (string $parent, array $parts, int $valid, int $depth) use (&$ignoreWalk, &$ignoreMismatches, $ignorePieces): void {
+    foreach ($ignorePieces as $name) {
+        $relative = $parent === '' ? $name : $parent . '/' . $name;
+        $ignored = Bundle::ignored($relative);
+        if (Bundle::ignoredChild($parts, $valid, $name) !== $ignored) {
+            $ignoreMismatches++;
+        }
+        if (!$ignored && $depth < 4) {
+            $utf8 = preg_match('//u', $name) === 1;
+            $ignoreWalk($relative, [...$parts, $utf8 ? $name : ''], $valid + ($utf8 ? 1 : 0), $depth + 1);
+        }
+    }
+};
+$ignoreWalk('', [], 0, 0);
+$assert($ignoreMismatches === 0, 'ignoredChild agrees with ignored for every child of a non-ignored directory');
+// The dev index is kept between sessions in the user cache, and a file
+// rewritten with its old size and mtime is still hashed again (ctime).
+$cacheHome = sys_get_temp_dir() . '/pam-dev-cache-' . getmypid() . '-' . hrtime(true);
+$previousCacheHome = getenv('XDG_CACHE_HOME');
+putenv('XDG_CACHE_HOME=' . $cacheHome);
+file_put_contents($scannerRoot . '/index.php', '<?php');
+file_put_contents($scannerRoot . '/src/A.php', 'one');
+sleep(1);
+$cachedScanner = new DevScanner();
+$cachedFirst = $cachedScanner->manifestAt($scannerRoot, 'index.php');
+$cachedScanner->persist();
+$cacheFiles = glob($cacheHome . '/pam-native/dev-index/*.cache') ?: [];
+$assert(count($cacheFiles) === 1, 'the dev index is saved in the user cache');
+$assert((new DevScanner())->manifestAt($scannerRoot, 'index.php')->version === $cachedFirst->version, 'a new session indexes the same manifest from the saved index');
+$mtime = (int) filemtime($scannerRoot . '/src/A.php');
+file_put_contents($scannerRoot . '/src/A.php', 'two');
+touch($scannerRoot . '/src/A.php', $mtime);
+clearstatcache();
+$assert((new DevScanner())->manifestAt($scannerRoot, 'index.php')->version !== $cachedFirst->version, 'a rewrite that restores size and mtime is hashed again');
+file_put_contents($cacheFiles[0], 'not a cache');
+$assert((new DevScanner())->manifestAt($scannerRoot, 'index.php')->entries !== [], 'a damaged saved index is ignored');
+putenv('PAM_NATIVE_DEV_INDEX_CACHE=0');
+$disabled = new DevScanner();
+$disabled->manifestAt($scannerRoot, 'index.php');
+unlink($cacheFiles[0]);
+$disabled->persist();
+$assert((glob($cacheHome . '/pam-native/dev-index/*.cache') ?: []) === [], 'PAM_NATIVE_DEV_INDEX_CACHE=0 keeps no index');
+putenv('PAM_NATIVE_DEV_INDEX_CACHE');
+putenv($previousCacheHome === false ? 'XDG_CACHE_HOME' : 'XDG_CACHE_HOME=' . $previousCacheHome);
+array_map('unlink', glob($cacheHome . '/pam-native/dev-index/*') ?: []);
+rmdir($cacheHome . '/pam-native/dev-index');
+rmdir($cacheHome . '/pam-native');
+rmdir($cacheHome);
 unlink($scannerRoot . '/src/A.php');
 unlink($scannerRoot . '/index.php');
 rmdir($scannerRoot . '/src');
