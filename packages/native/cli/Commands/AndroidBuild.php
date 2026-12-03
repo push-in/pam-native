@@ -1115,6 +1115,11 @@ final class AndroidBuild
     /** `dev_bundle_path`: `/`-joined ASCII-safe components. */
     public static function bundlePath(string $path): string
     {
+        // Common case: already a clean path of safe names, returned as is.
+        if (strlen($path) <= 65535 && preg_match('#^[A-Za-z0-9._-]{1,255}(?:/[A-Za-z0-9._-]{1,255})*$#D', $path) === 1
+            && preg_match('#(?:^|/)\.{1,2}(?:/|$)#', $path) !== 1) {
+            return $path;
+        }
         $error = Validate::relativePath($path);
         if ($error !== null) {
             throw new Failure($error);

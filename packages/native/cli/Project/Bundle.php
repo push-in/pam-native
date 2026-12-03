@@ -192,27 +192,73 @@ final class Bundle
     public static function ignored(string $relative): bool
     {
         $components = [];
-        foreach (Fs::components($relative) as [$kind, $value]) {
-            if ($kind === 'normal' && preg_match('//u', $value) === 1) {
-                $components[] = $value;
+        if (preg_match('//u', $relative) === 1) {
+            // '/' never occurs inside a UTF-8 sequence: every component is
+            // valid, so one check replaces one per component.
+            foreach (explode('/', $relative) as $value) {
+                if ($value !== '' && $value !== '.' && $value !== '..') {
+                    $components[] = $value;
+                }
+            }
+        } else {
+            foreach (Fs::components($relative) as [$kind, $value]) {
+                if ($kind === 'normal' && preg_match('//u', $value) === 1) {
+                    $components[] = $value;
+                }
             }
         }
         if ($components === []) {
             return false;
         }
-        if (BundlePaths::isSdkHostMaterial($relative)) {
+        // SDK host material lives under vendor/pushinbr/ only.
+        if (str_contains($relative, 'pushinbr') && BundlePaths::isSdkHostMaterial($relative)) {
             return true;
         }
         foreach ($components as $index => $component) {
-            if (str_starts_with($component, '.') || $component === '__pycache__'
-                || in_array($component, ['node_modules', 'target', 'dist', 'build'], true)
-                || ($index > 0 && $component === 'vendor')) {
+            if (self::ignoredComponent($component, $index)) {
                 return true;
             }
         }
         $extension = Fs::extension($relative);
 
         return $extension === 'pyc' || $extension === 'pyo';
+    }
+
+    /**
+     * `ignored("$parent/$name")` for a directory walk: `$parent` is a clean
+     * relative path (no empty, `.` or `..` component; '' for the root) that
+     * is not ignored itself, `$parentParts` its `BundlePaths` parts and
+     * `$validParents` how many of them are valid UTF-8. Only the new
+     * component and the SDK host rules need checking then.
+     *
+     * @param list<string> $parentParts
+     */
+    public static function ignoredChild(array $parentParts, int $validParents, string $name): bool
+    {
+        $valid = preg_match('//u', $name) === 1;
+        if (!$valid && $validParents === 0) {
+            return false;
+        }
+        if ($valid && self::ignoredComponent($name, $validParents)) {
+            return true;
+        }
+        if (($parentParts[0] ?? null) === 'vendor' && ($parentParts[1] ?? null) === 'pushinbr') {
+            $parentParts[] = $valid ? $name : '';
+            if (BundlePaths::isSdkHostMaterialParts($parentParts)) {
+                return true;
+            }
+        }
+        $extension = Fs::extension($name);
+
+        return $extension === 'pyc' || $extension === 'pyo';
+    }
+
+    /** Hidden, cache and build-output components, and a nested vendor/. */
+    private static function ignoredComponent(string $component, int $index): bool
+    {
+        return str_starts_with($component, '.') || $component === '__pycache__'
+            || in_array($component, ['node_modules', 'target', 'dist', 'build'], true)
+            || ($index > 0 && $component === 'vendor');
     }
 
     /**
