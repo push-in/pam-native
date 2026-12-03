@@ -772,7 +772,72 @@ setups and Rust jobs) requires, in this order:
 ### Step 5 result
 
 `crates/`, `Cargo.toml`, `Cargo.lock` and the Rust staticlibs under
-`native/target` are deleted; `ci.yml` installs no Rust toolchain and runs no
-cargo step, and `scripts/test-release-workflows.php` forbids both in every
-workflow except the candidate `pam` build of `release.yml` (push-in/pam is
-still Rust). The deletion checklist above was green before this commit.
+`native/target` are deleted (`32a15d56`, branch `norust/final`, which also
+merges `norust/engine`, `norust/engine-desktop` and the v1.54.17 release).
+No workflow installs a Rust toolchain or runs cargo:
+`scripts/test-release-workflows.php` forbids `rust-toolchain`, `rustup`,
+`cargo ` and `rust-cache` in every workflow, and `release.yml`'s community
+first run uses the latest push-in/pam release instead of building pam from
+source (it then checks that both mobile starters installed the candidate
+from the path repository; it needs a pam that reads `Protocol::SDK_VERSION`,
+item 2 above).
+
+Release assets keep their names. The Android renderer archive carries the C
+engine sources (CMake compiles them with each app) instead of four prebuilt
+Rust staticlibs, so it shrinks from 31.6 MB (1.54.17) to about 0.8 MB; the
+iOS engine asset is the same `PamNativeEngine.xcframework` with the same
+`libpam_native_engine.a` slices, built from `engine/` by
+`scripts/build-ios-engine.sh`. pam-native never shipped a desktop library:
+pam-desktop compiles `engine/` with `PROFILE=desktop`.
+
+v1.54.17 ported: the generator theme test and the iOS privacy manifest test
+(Rust CLI tests) are PHP CLI unit checks; `justify-start` to
+`justify-evenly` have their own golden script (`justify-utilities`), whose
+hash was recorded from the Rust engine (re-recording the corpus with it
+reproduced the other 1734 hashes).
+
+Gates, with `cargo`, `rustc` and `rustup` on `PATH` replaced by stubs that
+fail (no call recorded):
+
+| Gate | Result |
+| --- | --- |
+| Engine unit/protocol tests and goldens, native profile | 1735/1735 |
+| Same, desktop profile | 1798/1798 (61 desktop checks, 1209 fixtures) |
+| Both profiles under ASan + UBSan (+ LeakSanitizer) | clean, 1735 + 1798 |
+| Strict build (`-Werror=implicit-function-declaration -Werror=int-conversion`) | clean (fixed `realpath` undeclared in the desktop profile) |
+| CLI parity, PHP CLI vs the Rust CLI built from the last commit with `crates/` | 928/928, plus 69 by-design divergences |
+| `ci.yml` contracts (composer validate x4, PHP SDK, performance, fuzz, CLI unit, phpstan, workflow, Python, editor tests; PHP 8.5) | all pass |
+| Release dry run (`validate-tag`, `split`, `verify-split`) | pass |
+| Android: renderer `assembleDebug testDebugUnitTest`, plugin API `assembleRelease` | pass |
+| Android: `pam init` native and native-ui starters on the candidate, `assembleDebug` | pass, 4 ABIs |
+| Android ecosystem certification (23 official plugins in one app), `assembleDebug lintDebug` | pass |
+| Ecosystem packages (pam-native-*, Composer path repository to the candidate, `composer test`) | 50/50; `pam-native-laravel-sync` (compatibility alias) cannot resolve against any pam-native >= 1.0, also on 1.54.17 |
+| PushinPay PAM Native: phpunit, no network | 840/840 (same as on its locked 1.54.15) |
+| Zé Chat PAM: 60 `validate:*` scripts, no network | 57/60, the same 3 failing with the same errors on its locked 1.54.16 (chat-render, session-memory, route-coverage) |
+| Both apps: `pam-native prepare` and Android `assembleDebug` | pass, 4 ABIs |
+| nimbus-* | no dependency on pushinbr/pam-native (they only call `pam_native_stream_fd` of the pam runtime): unaffected |
+
+Rust vs C, same machine and load, interleaved runs, medians:
+
+| Scenario | Rust | C | |
+| --- | --- | --- | --- |
+| Native golden corpus, 1735 driver runs (3 runs) | 1.747 s | 1.362 s | C 22% faster |
+| Desktop golden corpus, 1798 runs (3 runs) | 2.817 s | 2.330 s | C 17% faster |
+| Engine benchmark full tree, mean / p99 per commit (5 runs) | 212.4 / 224.4 us | 101.5 / 135.6 us | C 2.1x |
+| Engine benchmark property patch, mean / p99 | 92.1 / 99.0 us | 78.2 / 84.5 us | C 15% faster |
+| Peak RSS per golden script, native median / max | 3404 / 5376 KB | 1768 / 3852 KB | C less |
+| Peak RSS per golden script, desktop median / max | 3624 / 6148 KB | 2292 / 3972 KB | C less |
+| Peak RSS, engine benchmark | 2860 KB | 1920 KB | C less |
+| Engine-only Android `.so` (ABI exports, gc-sections, stripped): arm64-v8a / armeabi-v7a / x86 / x86_64 | 895 / 689 / 1071 / 1095 KB | 253 / 249 / 287 / 267 KB | C 2.8-4.1x smaller |
+| Engine static library, Android per ABI | 21.2-26.1 MB | 0.38-0.44 MB | C |
+| Engine static library, Linux x86_64 | 26.6 MB | 0.37 MB | C |
+| Android renderer release archive | 31.6 MB | 0.8 MB | C |
+
+iOS (Mac agent): build the xcframework with `scripts/build-ios-engine.sh
+1.54.17 dist` and compare slice sizes with the 1.54.17 asset (Rust
+ios-arm64 20.2 MB, simulator 40.4 MB); run the Swift package tests
+(`xcodebuild test -scheme PamNative`); `pam-native ios:prepare` and
+`ios:build` for the native and native-ui starters, Zé Chat and PushinPay
+against the candidate (same Composer path repository as above), and the
+engine goldens on Apple clang (`make test driver` and `golden.py verify`,
+both profiles, `engine/DESKTOP_PROFILE.md`).
