@@ -19,6 +19,61 @@ const PARITY_TOOLS = ['adb', 'java', 'cargo', 'rustc', 'rustup', 'xcodebuild', '
 
 require_once __DIR__ . '/parity_android_cases.php';
 require_once __DIR__ . '/parity_build_cases.php';
+require_once __DIR__ . '/parity_apple_cases.php';
+require_once __DIR__ . '/parity_dev_cases.php';
+
+/**
+ * Cases whose Rust reference output changed meaning at the switch (stage
+ * 4.9), by the reason they diverge: case name => reason.
+ *
+ * @return array<string, string>
+ */
+function parity_switch_divergences(): array
+{
+    $reasons = [
+        'doctor' => 'the doctors check the C engine sources instead of Rust, rustup targets and prebuilt engines',
+        'renderer' => 'no prebuilt Android engine archive is downloaded; CMake compiles engine/ with the app',
+        'cargo' => 'no cargo/rustup engine build; a missing engine source is reported instead',
+        'ios-hint' => 'a mismatched iOS engine names scripts/build-ios-engine.sh instead of cargo',
+    ];
+    $cases = [
+        'doctor' => [
+            'catalog-008', 'read-only-showcase', 'read-only-showcase-ready', 'read-only-tv', 'read-only-tv-ready',
+            'read-only-community-plugin-host', 'read-only-community-plugin-host-ready', 'read-only-from-subdirectory',
+            'doctor-environments', 'doctor-tools', 'doctor-java-21', 'doctor-missing-tools', 'doctor-java-fails',
+            'doctor-engine-markers', 'doctor-engine-no-fingerprint', 'doctor-engine-source-checkout', 'doctor-debug-id',
+            'doctor-firebase', 'doctor-fix-ready', 'sdk-packages-0', 'sdk-packages-1', 'sdk-packages-2', 'sdk-packages-3',
+            'ios-doctor-runtime', 'ios-doctor-cache', 'ios-doctor-pinned', 'ios-doctor-unpinned', 'ios-doctor-invalid-pins',
+            'release-android', 'release-unsigned', 'release-ios', 'release-gradle-fails', 'release-doctor-fails',
+            'release-plugin-doctor-fails', 'certify-android', 'certify-tv', 'certify-community-plugin',
+        ],
+        'renderer' => [
+            'runtime-install', 'runtime-install-engines-only', 'runtime-install-mirror', 'runtime-install-http-mirror',
+            'runtime-install-empty-mirror', 'runtime-install-checksum-star', 'runtime-install-checksum-upper',
+            'runtime-install-renderer-protocol', 'runtime-install-renderer-engine', 'runtime-install-renderer-no-marker',
+            'runtime-install-renderer-empty-engine', 'runtime-install-renderer-unsafe', 'runtime-install-renderer-other-root',
+            'runtime-install-renderer-no-protocol', 'runtime-install-renderer-missing', 'runtime-install-source-checkout',
+            'engine-stale', 'engine-stale-downloads',
+        ],
+        'cargo' => [
+            'engine-checkout', 'engine-checkout-no-protocol', 'engine-checkout-no-linker', 'engine-checkout-missing-target',
+            'engine-checkout-rustup-fails', 'engine-checkout-no-rustup', 'engine-checkout-no-cargo', 'engine-checkout-cargo-fails',
+            'benchmark-engine-checkout',
+        ],
+        'ios-hint' => [
+            'apple-prepare-stale-engine', 'ios-prepare-engine-download-missing', 'ios-prepare-engine-download-unsafe',
+            'ios-prepare-engine-download-stale', 'ios-prepare-engine-download-checksum',
+        ],
+    ];
+    $map = [];
+    foreach ($cases as $reason => $names) {
+        foreach ($names as $name) {
+            $map[$name] = $reasons[$reason];
+        }
+    }
+
+    return $map;
+}
 
 /** @return list<array{name: string, stage: string, setup: Closure, commands: list<array>}> */
 function pam_native_parity_cases(string $repository): array
@@ -192,6 +247,10 @@ function pam_native_parity_cases(string $repository): array
 
     // 4.4: Android builds and device commands (Gradle and adb stubbed).
     parity_build_cases($add, $layout, $repository);
+    parity_apple_cases($add, $layout, $repository);
+
+    // 4.6 and 4.7: development sessions, release and certification.
+    parity_dev_cases($add, $layout, $repository);
 
     return $cases;
 }
@@ -205,7 +264,7 @@ function parity_layout(string $work, string $repository, array $options): void
     }
     // Tool stubs: log the call, then run the configured behaviour.
     $tools = array_merge(parity_default_tools(), $options['tools'] ?? []);
-    foreach (PARITY_TOOLS as $tool) {
+    foreach (array_unique([...PARITY_TOOLS, ...array_keys($options['tools'] ?? [])]) as $tool) {
         if (in_array($tool, $options['missingTools'] ?? [], true)) {
             continue;
         }

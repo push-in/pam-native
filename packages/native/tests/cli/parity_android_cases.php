@@ -456,7 +456,7 @@ function parity_curl_stub(): string
     return 'out=; url=; while [ $# -gt 0 ]; do case "$1" in --output|--max-filesize|--proto) [ "$1" = --output ] && out="$2"; shift 2;; -*) shift;; *) url="$1"; shift;; esac; done'
         . "\n" . 'source="$PAM_STUB_CONFIG/downloads/${url##*/}"'
         . "\n" . 'if [ ! -f "$source" ]; then printf \'curl: (22) The requested URL returned error: 404\n\' >&2; exit 22; fi'
-        . "\n" . '/usr/bin/cp "$source" "$out"';
+        . "\n" . '/bin/cp "$source" "$out"';
 }
 
 /** Runtime and renderer release archives the curl stub serves. */
@@ -519,12 +519,18 @@ function parity_tarball(string $directory, array $files, string $archive): void
         $target = $directory . '/' . $path;
         @mkdir(dirname($target), 0755, true);
         file_put_contents($target, $contents);
+        touch($target, 0);
         $names[] = $path;
     }
     $list = $directory . '.list';
     file_put_contents($list, implode("\n", $names) . "\n");
+    // The list holds files only, so both tars write them in list order. macOS
+    // ships bsdtar (no --sort/--mtime/--owner): the files carry mtime 0 above.
+    $gnu = str_contains((string) shell_exec('/usr/bin/tar --version 2>/dev/null'), 'GNU tar');
     $command = sprintf(
-        '/usr/bin/tar -P --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu -C %s -cf - -T %s | gzip -n -9 > %s',
+        $gnu
+            ? '/usr/bin/tar -P --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu -C %s -cf - -T %s | gzip -n -9 > %s'
+            : '/usr/bin/tar -P --uid 0 --gid 0 --numeric-owner --format=gnutar -C %s -cf - -T %s | gzip -n -9 > %s',
         escapeshellarg($directory),
         escapeshellarg($list),
         escapeshellarg($archive),

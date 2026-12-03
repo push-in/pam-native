@@ -308,14 +308,14 @@ function parity_gradlew_stub(string $path): void
           :app:assembleDebug) name=debug;;
           :app:assembleRelease) name=release;;
           :app:assembleBenchmark) name=benchmark;;
-          :app:bundleRelease) /usr/bin/mkdir -p app/build/outputs/bundle/release; printf 'aab release\n' > app/build/outputs/bundle/release/app-release.aab; name=;;
+          :app:bundleRelease) /bin/mkdir -p app/build/outputs/bundle/release; printf 'aab release\n' > app/build/outputs/bundle/release/app-release.aab; name=;;
           *) name=;;
         esac
         if [ -n "$name" ] && [ "$variant" != none ]; then
-          /usr/bin/mkdir -p "app/build/outputs/apk/$name"
+          /bin/mkdir -p "app/build/outputs/apk/$name"
           suffix=; if [ "$variant" = unsigned ] && [ "$name" = release ]; then suffix=-unsigned; fi
           printf 'apk %s %s\n' "$name" "$suffix" > "app/build/outputs/apk/$name/app-$name$suffix.apk"
-          /usr/bin/chmod 0640 "app/build/outputs/apk/$name/app-$name$suffix.apk"
+          /bin/chmod 0640 "app/build/outputs/apk/$name/app-$name$suffix.apk"
         fi
         printf 'BUILD SUCCESSFUL in 1s\n'
 

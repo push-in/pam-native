@@ -49,9 +49,10 @@ Nothing in the hosts, the CLI or PHP uses them; they are not ported.
 - `PamTextMeasurer.swift` implements `PamTextMeasureCallback`.
 
 ### PHP
-- `packages/native/bin/pam-native` (PHP) downloads the prebuilt CLI binary
+- `packages/native/bin/pam-native` (PHP) downloaded the prebuilt CLI binary
   `pam-native-cli-<version>-<platform>` from the GitHub release (sha256
-  checked) and `proc_open`s it with the user's arguments.
+  checked) and `proc_open`ed it with the user's arguments. Since 4.9 it runs
+  the PHP CLI (`packages/native/cli`) and downloads nothing.
 - `packages/native/src/Protocol.php` is an independent PHP encoder of the same
   wire format (not a consumer of the crate, but the crate is its reference).
 
@@ -239,9 +240,11 @@ same arguments, exit codes, stdout/stderr text and generated files.
   are replaced by recording stubs on `PATH`, so the comparison also covers
   every command line the CLI runs, without devices or emulators.
 - The Rust unit tests (132) are ported as PHPUnit tests stage by stage.
-- Routing: `bin/pam-native` dispatches ported commands to PHP and the rest
-  to the Rust binary, so every stage ships on its own. `PAM_NATIVE_CLI`
-  keeps forcing the binary for comparisons.
+- Routing: `bin/pam-native` dispatched ported commands to PHP and the rest
+  to the Rust binary, so every stage shipped on its own. Since 4.9 every
+  command runs in PHP; `PAM_NATIVE_CLI` still runs another CLI executable
+  with the same arguments (the parity harness's Rust reference), nothing is
+  downloaded.
 
 ### Stages
 | Stage | Scope (Rust source) | Size (PHP) | Risk | Parity check |
@@ -257,7 +260,7 @@ same arguments, exit codes, stdout/stderr text and generated files.
 | 4.8 | `safe-area-lint` on the C engine: a small C helper `pam-native-layout` built from `engine/` (or PHP FFI when available) | ≈ 0.3k PHP + 0.2k C | medium | Lint output identical on the examples and the captured golden trees. |
 | 4.9 | Switch: drop the Rust binary download from `bin/pam-native`; packaged installs compile the engine from `engine/` (CMake on Android, `build-ios-engine.sh` or a release xcframework on iOS) instead of prebuilt `.a` files; `release.yml` packs `engine/` and fingerprints the C sources | small | medium | `pam init` / `pam dev` journeys of `release.yml` pass with the PHP CLI only. |
 
-### Step 4 status (stages 4.0, 4.1, 4.2, 4.3, 4.8)
+### Step 4 status (all stages done: 4.0 to 4.9)
 
 - PHP CLI in `packages/native/cli` (≈ 8.9k lines after 4.3): serde-compatible JSON
   (`Json/`: field order, defaults, `deny_unknown_fields`, untagged enums,
@@ -269,10 +272,18 @@ same arguments, exit codes, stdout/stderr text and generated files.
 - Ported commands: `help`, `doctor` (not `--fix`), `audit`, `plugin:list`,
   `plugin:doctor`, `runtime:list`, `runtime:info`, `sign`, `ios:sign`,
   `ios:doctor`, `make:screen`, `make:component`, `make:feature`,
-  `make:native-view`, `safe-area-lint`, and since 4.3 `prepare`, `codegen`,
-  `runtime:use`, `runtime:install`, `runtime:update`. `bin/pam-native` runs them in PHP
-  (`Application::handles`) unless `PAM_NATIVE_CLI` is set; everything else
-  still goes to the binary.
+  `make:native-view`, `safe-area-lint`, since 4.3 `prepare`, `codegen`,
+  `runtime:use`, `runtime:install`, `runtime:update`, since 4.4 `build`,
+  `package`, `run`, `benchmark`, `profile`, `logs`, `devices`, `screenshot`,
+  `devtools`, `diagnostics`, `android:diagnostics`, `update:bundle`,
+  `doctor --fix`, and since 4.5 `ios:prepare`, `tvos:prepare`, `ios:build`,
+  `tvos:build`, `ios:run`, `tvos:run`, `ios:package`, `ios:devices`,
+  `ios:logs`, `ios:screenshot`, `ios:devtools`, `ios:diagnostics`,
+  `tizen:*`, `webos:*` and `web:build`, since 4.6 `dev`, `ios:dev`,
+  `dev:serve` and since 4.7 `release`, `production:certify`/`certify`: every
+  command of the Rust CLI. Since 4.9 `bin/pam-native` runs the PHP CLI for
+  every argument list (unknown commands get the Rust error text from PHP)
+  unless `PAM_NATIVE_CLI` names another executable.
 - `safe-area-lint` runs on the C engine through
   `engine/tools/pam_native_layout.c` (`make -C engine tools`), which calls
   `pam_engine_lint_safe_area` (engine.c, tooling only, not in the host ABI).
@@ -293,8 +304,26 @@ same arguments, exit codes, stdout/stderr text and generated files.
   panics on the `debug_assert_eq!` in `crates/pam-native-engine/src/surface.rs:129`
   (a `TabHost` reaches `navigation_route_insets`) for random seeds 11 and 31,
   which the release CLI and the C engine ignore.
-- Unit tests: `php packages/native/tests/cli/unit.php` (206 checks after 4.3, ported
+- Unit tests: `php packages/native/tests/cli/unit.php` (252 checks after 4.5, ported
   from the Rust tests; CI runs it).
+- Parity after 4.5: 958/958 identical (4.0 13/13, 4.1 348/348, 4.2 10/10,
+  4.3 123/123, 4.4 101/101, 4.5 90/90, 4.8 273/273).
+- Parity after 4.7 (commit `e982e94a`, the last one before the switch):
+  997/997 identical (4.0 13/13, 4.1 348/348, 4.2 10/10, 4.3 123/123, 4.4
+  101/101, 4.5 90/90, 4.6 28/28, 4.7 11/11, 4.8 273/273); self-test of 4.6
+  and 4.7 clean. Unit tests: 321 checks.
+- Parity after 4.9: 928/928 identical (4.0 13/13, 4.1 325/325, 4.2 10/10,
+  4.3 107/107, 4.4 85/85, 4.5 85/85, 4.6 28/28, 4.7 2/2, 4.8 273/273); 69
+  cases are skipped because they diverge from the Rust reference by design
+  (`parity_switch_divergences()` in `parity_cases.php`;
+  `--switch-divergences` runs them): 37 doctor
+  outputs (no Rust, rustup target or prebuilt engine lines, one
+  `Native engine sources` check instead), 18 Android renderer-archive
+  downloads, 9 cargo/rustup engine builds and 5 iOS rebuild hints. Unit
+  tests: 309 checks (the prebuilt-engine marker and archive tests went with
+  that code). Most of 4.7 is skipped after the switch only because
+  `release` and `certify` print the doctor first; their pre-switch run is
+  the proof.
 - `codegen` and the resource writers of `appearance.rs` and `app_icon.rs`
   moved with 4.3 (below).
 
@@ -366,5 +395,374 @@ same arguments, exit codes, stdout/stderr text and generated files.
    `tempnam()` notice on PHP 8.4 (`packages/native/src/Internal/PamPhpCompiler.php:994`);
    unrelated to the CLI, but visible in `prepare`/`build` output.
 
-Step 5 (remove `crates/`, `Cargo.*`, the Rust CI jobs and the Rust
-toolchain from the workflows) starts after 4.9.
+### Stage 4.4 result (Android `build`, `package`, `run`, device commands, `update:bundle`)
+
+- Ported in `Commands/AndroidBuild.php`: `build` (`--release`,
+  `--benchmark`, `--abi`), `package`, `run`, `benchmark`, `profile`,
+  `logs`, `devices`, `screenshot`, `devtools`, `diagnostics`,
+  `android:diagnostics`, `update:bundle` and `doctor --fix`
+  (`repair_android_environment`). `Process::relay` relays Gradle output line
+  by line like `BufRead::lines` (a stream stops at its first non-UTF-8
+  line) and keeps the tail that `transientRepositoryError` inspects; the
+  Gradle retry (20 s × attempt, 4 attempts), engine build (`cargo` with
+  the NDK linkers), SDK packages (`sdkmanager`), signing checks, dist
+  artifacts with `.sha256`, `android-release.json`, the adb install/launch
+  retries and the build cleanup follow mobile.rs line by line.
+- `update:bundle` writes PNA1 (stored, little endian), so the bundle is
+  byte-identical; there is no zip in the Rust CLI (Tizen `.wgt` files come
+  from the `tizen` tool).
+- Harness: the template's `gradlew` becomes a recording stub that writes
+  the APK/AAB its task names (`variant=none|unsigned` per case), `adb` is a
+  stub answering like a healthy arm64 device with per-case overrides, and
+  `cargo` records the linker variables. `assert_stubbed_tools` refuses to
+  run a case if `PATH` has any entry outside the case directory or if an
+  `adb`, `emulator`, `gradle(w)`, `sdkmanager` or `avdmanager` on it or in
+  the fake SDK is not a `#!/bin/sh` stub inside the case. Request ids,
+  update staging directories and `capture-<pid>.png` are masked.
+- Parity: 101 cases, all identical. Unit tests: 218 checks after 4.4.
+- Fix in both CLIs: `bundle_paths.rs` (and `BundlePaths.php`) now also
+  treats a top-level `cli/` of `vendor/pushinbr/pam-native` as host
+  material (a Composer path repository installs `packages/native` as the
+  package root, so the CLI was bundled). Note 3 of 4.4 is closed.
+- Same behaviour in both, worth fixing later in both: `update:bundle` does
+  not skip `artifacts/` (mobile.rs:10987, `ignored_project_path` at
+  mobile.rs:8685), so a second run packs the previous
+  `artifacts/pam-update.pna` and the bundle grows.
+- Not run: the optional final `assembleDebug` through the PHP `build` (the
+  generated project is the 4.3 one, which was built for real); no
+  emulator, device or real Gradle was used.
+
+### Stage 4.5 result (iOS/tvOS and web TV)
+
+- `Project/AppleHost.php`: `prepare_apple` (runtime slot, verified iOS
+  runtime download through `curl`/`tar`, prebuilt engine cache and download
+  through `curl`/`unzip`, template sync, SDK, bridge, frameworks, plugin
+  package, bundle), the Info.plist and entitlements merge (plugins, links,
+  open schemes, privacy strings, orientations, regions, names, Firebase,
+  appearance, launch screen colour set and logos, error overlay), the app
+  icon, `adapt_host_for_tvos`, the Xcode project writer for plugin app
+  extensions (`pbx_id` = first 12 bytes of sha256(label), uppercase hex),
+  project regions, placeholders, `ios_product_name` and the Share
+  Extension activation rule of `plugin_share.rs`. `Project/ApplePlist.php`
+  reads and writes property lists through `plutil` and implements
+  `merge_plist_value`/`Value` equality (`1` and `1.0` differ).
+  `Commands/Apple.php`: `ios:build`/`tvos:build`/`ios:run`/`tvos:run`/
+  `ios:package` (macOS check, xcodebuild, `dist/` copies, IPA checksum,
+  cleanup), `booted_simulator`, `ios:devices`, `ios:logs`,
+  `ios:screenshot`, `ios:devtools`, `ios:diagnostics`. `Project/WebTv.php`:
+  `tizen:build|package|run`, `webos:build|package|run`, `web:build`.
+- Harness: `parity_plutil.php` is the `plutil` on `PATH` (XML ⇄ JSON, the
+  two conversions the CLIs run); `xcrun` answers like booted iOS and tvOS
+  simulators (overrides per case; `openurl …/diagnostics/<id>` writes the
+  snapshot into a stub app container); `unzip` and `tar` pass through to
+  the system tools; `tizen` and `ares-*` record and write the packages they
+  name; the web compiler is a recording PHP stub. The fake native home has
+  the real `ios-host` template, a minimal `ios/` (Package.swift, include,
+  Firebase, bridge) and the tree encoder; runtime slots have iOS/tvOS
+  xcframeworks with slices and engine markers.
+- Parity: 90 cases, all identical, including the whole generated
+  `.pam-native/{ios,tvos}/App` trees byte for byte (project.pbxproj with
+  three plugin extensions, Info.plists, entitlements, asset catalogs) for
+  showcase, TV, the community plugin and fixture plugins; runtime and
+  engine download paths (pinned/unpinned, mirrors, checksum, unsafe
+  archive paths, wrong runtime id, stale markers, no HOME); conflicts;
+  icons; launch logos; every simulator command and its failures; and the
+  web TV commands. Unit tests: 252 checks (`unit.php`), including the
+  xcodebuild build, archive and export command lines.
+- Not identical by construction (Linux): `build_apple_intermediate`
+  (mobile.rs:5779), `simulator_archs` (mobile.rs:5827) and
+  `package_ios_intermediate` (mobile.rs:6246) stop at the macOS check on
+  Linux in both CLIs, so their xcodebuild runs are only covered by unit
+  tests and the Mac steps below. Likewise `diagnostics` only reaches
+  `capture_ios_diagnostics` on macOS (mobile.rs:9326); `ios:diagnostics`
+  itself is compared on Linux.
+- Approximation: `tizen:package` finds the new `.wgt` by comparing
+  `(path, mtime)` before and after (web_tv.rs:228, `wgt_files` at
+  web_tv.rs:253). Rust has nanosecond mtimes; PHP has seconds, so the PHP
+  CLI compares `(mtime, inode, size)`. Only a `.wgt` rewritten in place in
+  the same second with the same size and inode would be missed.
+
+### Mac verification of 4.5 (not run here: the macOS VM was not used)
+
+On the Mac (VM or host) with Xcode, PHP 8.5, Rust and the iOS Simulator:
+
+1. Check out `norust/engine` at the commit under test; `cd` to the repo.
+2. `nice -n 10 cargo build --release --offline -j6 -p pam-native-cli`
+   (reference at `target/release/pam-native`).
+3. Unit tests: `php packages/native/tests/cli/unit.php`.
+4. Darwin branch parity (the `xcodebuild` stub fails, so both CLIs run
+   `prepare_apple` and then report `xcodebuild exited with exit status: 1`;
+   `diagnostics` takes the iOS path):
+   `php packages/native/tests/cli/parity.php --reference=target/release/pam-native --filter=apple-build`
+   and the same with `--filter=ios-prepare-showcase`, `--filter=tvos-prepare`,
+   `--filter=ios-diagnostics`, `--filter=ios-screenshot`. The download cases
+   need GNU tar for the fixtures (`brew install gnu-tar` and use `gtar` in
+   `parity_tarball`), and the `curl` stub calls `/usr/bin/cp` (`/bin/cp` on
+   macOS); skip them or adjust those two lines.
+5. Generated project identity on a real app: `cd examples/showcase &&
+   composer install`, then `cp -R ../showcase /tmp/showcase-rust` and
+   `PAM_NATIVE_CLI=$PWD/../../target/release/pam-native php ../../packages/native/bin/pam-native ios:prepare /tmp/showcase-rust`;
+   `php ../../packages/native/bin/pam-native ios:prepare .`; then
+   `diff -r /tmp/showcase-rust/.pam-native/ios/App .pam-native/ios/App`
+   must print nothing (repeat with `tvos:prepare` and `.pam-native/tvos/App`).
+6. Real builds with the PHP CLI: `php ../../packages/native/bin/pam-native ios:build .`
+   and `tvos:build .` must print `Built …/DerivedData/Build/Products/Debug-iphonesimulator/Pam Native Showcase.app`
+   (`Debug-appletvsimulator` for tvOS) and `Preserved dist/…-ios-debug.app`;
+   with a booted iPhone simulator, `ios:run .`, `ios:logs .` (Ctrl+C),
+   `ios:screenshot .`, `ios:devtools .` and `ios:diagnostics .` must work;
+   with a booted Apple TV simulator, `tvos:run .`.
+7. Optional signing: with `PAM_IOS_DEVELOPMENT_TEAM` and
+   `PAM_IOS_EXPORT_OPTIONS_PLIST` set, `ios:package .` must write
+   `dist/pam-native-showcase-<version>-ios.ipa` and its `.sha256`, as the
+   Rust CLI does.
+8. Shut the simulators down and leave the VM in its headless profile.
+
+### Stage 4.6 result (dev loop: `dev`, `ios:dev`, `dev:serve`)
+
+- `cli/Dev/`: `DevServer` (`dev_sync.rs`: `/status` with 20 s long polls,
+  `delta=1` one-round-trip `PNS1` syncs, `/manifest` with `PNMD1` deltas,
+  `POST /objects` `PNO1` streams with the file re-verified against its
+  digest, `POST /reloaded`, 8 retained versions, 16 connections, 5 s read
+  timeout, 16 KiB head and 1 MiB body limits, the Rust status codes and
+  texts), `Manifest` (`PNM1`, sorted paths, sha256 version, change summary,
+  byte formatting), `DevScanner` (the project walk, ignore rules, symlink
+  and size errors, entry shim, the 100 ms change fingerprint),
+  `DevEvent` (`@pam-event` JSON lines, `PAM_DEV_EVENTS`), `AndroidDevAdb`
+  (device port 39100 + FNV-1a(package) % 800, `PAM_NATIVE_ANDROID_DEV_PORT`,
+  serial resolution, reverse ownership, the teardown script) and
+  `AdbReverse` (establish once, 3 s keep-alive, teardown watcher).
+  `Commands/Dev.php`: `dev`, `dev:serve`, `ios:dev`.
+- Harness (`parity_dev.php`, `parity_dev_cases.php`): the CLI runs in the
+  background and a scripted device client drives the session (full sync,
+  edits between frames waited for by event or stdout line, deltas, removed
+  and restored files, `composer.json` notes, large files, symlinks, unsafe
+  names, ignored paths, every protocol error path, busy port, foreign and
+  own `adb reverse` mappings, missing or several devices, failing installs
+  and builds), then ends the session without a signal by creating an
+  unreadable directory in the project: both CLIs fail their next change
+  check, run the teardown watcher (app stop and reverse removal through the
+  stateful adb stub) and their build cleanup. Ports are fixed per case below
+  the ephemeral range (29610 and up). The client transcript and the adb log
+  are compared; timings (`N ms`), event clocks and session ids and the
+  timing-dependent idle `reverse --list` checks are masked.
+- Parity: 28/28 identical, self-test 28/28. The large-app end-to-end test
+  (`scripts/test_hot_reload_large_app.py`, 3,000 files, 35.2 MiB) passes on
+  the PHP CLI: first sync in 0.11 s, edit to delta in 96 ms.
+- Approximations (documented in the code):
+  1. One thread: the PHP server is a `stream_select` loop with a 100 ms
+     tick instead of one thread per connection. Parked long polls are
+     answered on the tick after a change; each request is served whole
+     before the next, which the protocol allows (the device opens one
+     request at a time).
+  2. Second-resolution mtimes: the change fingerprint also hashes the
+     content of the files modified in the latest second, and a cached digest
+     is reused only for files whose mtime is older than the second it was
+     hashed in (the racy-git rule), so same-second edits are never missed.
+  3. No process group in PHP: the teardown watcher is the same `sh` script
+     with `trap '' INT HUP QUIT TSTP` in front, so Ctrl+C on the terminal
+     reaches the CLI and not the watcher, which then runs the teardown on
+     stdin EOF, as the Rust `process_group(0)` child does.
+- Not compared here: real devices. The hot reload on a phone or an emulator
+  is a manual check (below).
+
+### Stage 4.7 result (`release`, `production:certify`/`certify`)
+
+- `Commands/Release.php`: option parsing (`--platform android|ios|all`,
+  default `all` on macOS, `android` elsewhere), doctor and plugin doctor
+  gates, the high-severity audit, typed contracts, the Android release
+  build or signed package (`AndroidBuild::buildWith`/`packageWith`) and on
+  macOS the iOS build or package. `plugin_share.rs` was already ported.
+- Parity: 11/11 identical, self-test clean (signed and unsigned packages,
+  Gradle failure, doctor, plugin doctor and audit stops, TV and community
+  plugin certification, the `--platform ios`/`all` macOS checks).
+
+### Stage 4.9 result (switch)
+
+- `bin/pam-native` runs the PHP CLI for every command and downloads
+  nothing; `PAM_NATIVE_CLI` runs another CLI executable with the same
+  arguments (the parity harness uses it for the Rust reference).
+- The PHP CLI has no cargo/rustup step and no prebuilt Android engine:
+  `build`, `dev`, `benchmark`/`profile` check that the SDK carries the C
+  engine sources (`AndroidBuild::requireEngineSources`) and CMake compiles
+  `engine/src` with the app (as it already did since step 3);
+  `runtime:install`/`build` no longer download
+  `pam-native-android-renderer-*.tar.gz`. `doctor` reports one
+  `Native engine sources` line (fingerprint) instead of Rust and the four
+  prebuilt engines; `ios:doctor` the same instead of the three Rust iOS
+  targets. A mismatched iOS xcframework names
+  `scripts/build-ios-engine.sh` (Xcode clang, writes the marker) or the
+  release asset `pam-native-ios-engine-<version>-<protocol>-<engine>.zip`,
+  which the CLI already downloads by fingerprint.
+- Workflows: `release.yml` builds no Rust CLI (`native-cli` job removed,
+  `publish` and `community-first-run` no longer need it), the iOS engine job
+  uses no Rust toolchain, the Android renderer archive packs `engine/include`,
+  `engine/src` and `native/pam_native_engine.h` with a marker fingerprinted
+  from those C sources (the CLI's recipe) instead of `crates/`, `Cargo.*`
+  and four `.a` files, and `community-first-run` installs the candidate
+  package as Composer would (`git archive`, nothing prebuilt, no
+  `PAM_NATIVE_CLI`); it still builds the candidate `pam` (push-in/pam is
+  Rust). `ci.yml` and `ecosystem-android.yml` run `prepare` through
+  `php packages/native/bin/pam-native` and drop the Rust toolchain from the
+  Android jobs; `ci.yml` keeps the Rust contracts while `crates/` is the
+  parity reference. `scripts/test-release-workflows.php` enforces it.
+- Journeys of `release.yml` (`community-experience-gate.sh`, `init_mobile`)
+  run locally with the PHP CLI only, both passing: the candidate package is
+  this working tree without `crates/` and `Cargo.lock` (Composer path
+  repository through `PAM_NATIVE_PACKAGE_PATH`, local pam-native-ui through
+  `PAM_MOBILE_UI_PACKAGE_PATH`), pam 2.2.27, and everything runs in
+  `unshare -rmn`: no network (Composer from its cache), `cargo`/`rustc`/
+  `rustup` stubs that fail and log (no call), and every adb path (`PATH`,
+  `/usr/bin/adb`, the SDK's `platform-tools/adb`) bind-mounted to a
+  recording stub. For `native` and `native-ui`: `pam init … --platform
+  android` installs the package; `pam dev .` runs the PHP CLI, a real Gradle
+  `assembleDebug` (CMake compiles `vendor/pushinbr/pam-native/engine/src`
+  into `libpam_native_android.so`; 22 MB APKs, 53 s and 17 s with a warm
+  cache), installs and starts the app (stub), maps `adb reverse`, serves the
+  hot reload server (first sync of 2,420 files, 9.4 MiB, in 37 ms; the
+  served objects contain the starter's text), detects an edit and serves it
+  as a one-round-trip delta; Ctrl+C (SIGINT to the session) makes the
+  teardown watcher stop the app and remove only its reverse. No Gradle
+  daemon was left running (`gradlew --stop`).
+- Open: the SBOM (`scripts/sbom.py`) still lists the crates of
+  `Cargo.lock`, which no release artifact contains any more; switch it to
+  the PHP package and the C engine when `crates/` goes (step 5).
+
+### Mac verification of 4.6, 4.7 and 4.9 (not run here)
+
+1. Unit tests and parity of the new stages with the Darwin branches:
+   `php packages/native/tests/cli/unit.php`, then
+   `php packages/native/tests/cli/parity.php --reference=target/release/pam-native --stage=4.6`
+   and `--stage=4.7` (`ios-dev*` reach the simulator path; `release-ios`,
+   `certify-*` take `--platform all` as default on macOS).
+2. `ios:dev` on a booted simulator with `examples/showcase`: the app
+   launches, an edit to `src/Showcase.php` reloads it, Ctrl+C stops it.
+3. `ios:build .` with a fresh checkout and no Rust toolchain on `PATH`:
+   either the release xcframework for the engine fingerprint is downloaded,
+   or `scripts/build-ios-engine.sh 1.54.16 /tmp/engine` builds one that
+   `ios:prepare` accepts after copying it into the runtime slot.
+4. `release --platform all` and `certify` on the showcase with signing
+   variables set (iOS IPA and Android AAB/APK in `dist/`).
+5. Android on a real device or an emulator with the PHP CLI: `pam dev .`
+   on `examples/showcase`, an edit reloads the screen, Ctrl+C removes the
+   `adb reverse` mapping (`adb reverse --list` empty for that port).
+
+## 9. Step 5: removing `crates/` (decision for the lead)
+
+`crates/` stays while the parity harness uses the Rust CLI as its
+reference. Deleting it (with `Cargo.toml`, `Cargo.lock`, `rust-toolchain`
+setups and Rust jobs) requires, in this order:
+
+1. The lead accepts the gates: CLI parity (997/997 before the switch,
+   928/928 plus 69 by-design divergences after), engine golden tests, the
+   Mac verifications of 4.5 and of 4.6/4.7/4.9, and a device hot-reload
+   check.
+2. A version source that is not `Cargo.toml`: `scripts/composer-package.sh`
+   checks the release tag against `Cargo.toml`'s `version`, and push-in/pam
+   reads the version of a local `PAM_NATIVE_PACKAGE_PATH` package from
+   `Cargo.toml` (`cargo_manifest_version` in `src/commands.rs`, used by
+   `community-first-run`). Use `Protocol::SDK_VERSION` (or a `VERSION`
+   file) in both, and release pam before pam-native drops the file.
+3. Freeze the parity harness: keep `packages/native/tests/cli/unit.php` and
+   the engine golden fixtures (they need no Rust); retire `parity.php` and
+   its cases, or keep them runnable against an archived reference binary.
+4. Replace the Rust references that still read sources:
+   `packages/native/tests/run.php` (reads
+   `crates/pam-native-protocol/src/lib.rs`), `scripts/protocol-parity.py`
+   and its CI test, `scripts/sbom.py` (`Cargo.lock`),
+   `scripts/build-performance.sh` and the engine benchmark in `ci.yml`
+   (`cargo run -p pam-native-engine --example benchmark`; the C engine needs
+   its own budget check), `PROTOCOL.md` (names the Rust crate as an
+   implementation) and comments that point at `.rs` files (hosts, CLI,
+   `engine/src`).
+5. Remove the Rust contracts from `ci.yml` (`cargo fmt/test/clippy`,
+   `cargo metadata`), `Cargo.toml`/`Cargo.lock` from the
+   `ecosystem-*.yml` paths (already done) and the Rust bits of
+   `BundlePaths` (`Cargo.lock`, `Cargo.toml` exclusions can stay harmless).
+6. Delete `crates/`, `Cargo.toml`, `Cargo.lock`; run `ci.yml` and a
+   release dry run.
+
+### Steps 2 to 4 result (prepared for the deletion)
+
+- Version source (2): `Protocol::SDK_VERSION` is the only version a release
+  tag is checked against (`scripts/composer-package.sh validate-tag`;
+  `Cargo.toml` is no longer read). `pam init` reads the version of a local
+  `PAM_NATIVE_PACKAGE_PATH` checkout from `Protocol::SDK_VERSION` (repository
+  root or `packages/native`) and falls back to `Cargo.toml` for older
+  pam-native releases: push-in/pam commit `a4aa6275` on `feat/rustless-cli`
+  (PHP tooling CLI `c/cli/src/Init/Scaffold.php` and the Rust
+  `src/commands.rs`, which `release.yml`'s `community-first-run` builds from
+  push-in/pam `main`).
+- Parity harness frozen (3): CI runs `packages/native/tests/cli/unit.php`
+  and `scripts/engine-check.sh` (engine unit tests and the 1734 goldens);
+  `scripts/test-release-workflows.php` keeps `tests/cli/parity` out of
+  `ci.yml`. `php packages/native/tests/cli/parity.php --reference=release`
+  downloads the pinned Rust CLI 1.54.16 for Linux x86_64 or macOS (SHA-256
+  pinned in `parity.php`) into `$XDG_CACHE_HOME/pam-native/parity-reference`
+  on first use; 36 cases where 1.54.16 predates three Rust changes of the
+  port (engine/ and cli/ kept out of bundles, C engine fingerprints) are
+  skipped with that reference. `--reference=<binary>` still takes a CLI
+  built from the last commit with `crates/` (`cargo build --release -p
+  pam-native-cli`), the reference of every recorded result. Results on
+  `norust/engine` after these changes: 928/928 against the Rust CLI built
+  from this tree, 892/892 against the pinned 1.54.16 release (36 more
+  skipped as above; `dev-serve-session` once timed out on the Rust side when
+  two harness runs shared the machine and passes alone).
+- Rust-reading tooling (4): `run.php` and `scripts/protocol-parity.py` read
+  the C headers (`engine/include/pam_native_protocol.h`,
+  `engine/include/pam_native_keys.h` with the native profile's conditionals
+  evaluated, the capabilities of `engine/src/protocol.c`); on this tree they
+  give exactly the Rust values (11 constants, 31 node kinds, 584 property
+  keys and names, 5 capabilities). `scripts/sbom.py` lists Pam Native, the C
+  engine (source SHA-256), ttf-parser 0.25.1 and the Rust std Unicode tables
+  it derives from, and the locked Composer runtime packages.
+  `benchmarks/engine/benchmark.c` replaces the Rust benchmark example: its
+  frames are byte-identical (`--frames`), both report `output_bytes=55982`
+  for each scenario, and the budgets and environment overrides are the
+  same. `scripts/build-performance.sh` builds it with the hosts' flags,
+  plain or with GCC/clang PGO.
+- Benchmark gate (C must win every scenario): the first C patch path was
+  1.45x the Rust time because the layout pass called `pam_node_get`,
+  `pam_value_as_number`, `pam_utf8_next` and `pam_char_is_whitespace`
+  out of line tens of thousands of times per commit (Rust inlines its
+  BTreeMap and char lookups). Inlining them (`d9201719`, outputs unchanged)
+  gives, median of 9 interleaved runs, same machine and flags: full tree
+  124 µs vs Rust 246 µs (p99 161 vs 343), property patch 93 µs vs Rust
+  111 µs (p99 111 vs 155); 2,000 patch commits run 2.65G instructions
+  under callgrind against Rust's 3.25G.
+- Kept on purpose: `.rs` file and line references in `packages/native/cli`
+  and its parity cases (provenance of the port), in `engine/src` (the Rust
+  modules each C file follows) and the fixture generators under
+  `engine/tools` (they record from the crates and are not run again); prose
+  docs that call the engine "Rust" (README, components, css, navigation,
+  platform-runtime, roadmap evidence) are a separate docs pass.
+
+### Deletion checklist
+
+`scripts/remove-rust.sh` stages the deletion commit (it deletes `crates/`,
+`Cargo.toml`, `Cargo.lock` and the unused Rust staticlibs committed under
+`native/target`, applies `docs/rust-removal.patch` and deletes both files);
+`--commit` commits it. Everything below must be green first:
+
+1. The lead accepts the gates of step 1 above (CLI parity, engine goldens,
+   the Mac verifications of 4.5 and 4.6/4.7/4.9, a device hot-reload check).
+2. push-in/pam `main` reads `Protocol::SDK_VERSION` (cherry-pick
+   `a4aa6275` or release pam with it): `community-first-run` builds that pam
+   and points `PAM_NATIVE_PACKAGE_PATH` at a checkout without `Cargo.toml`.
+3. `ci.yml` green on the commit before the deletion, including the C engine
+   step (`scripts/engine-check.sh`, `scripts/build-performance.sh release
+   --check`) and the iOS job (the Swift font tests now read
+   `engine/tests/fixtures/fonts/Inter.ttf`; not run on a Mac here).
+4. `norust/engine-desktop` merged or rebased: its `engine/tools/gen_prop_keys.py`
+   and `desktop_wire_fixture_generator.rs` read the crates, so after the
+   deletion `engine/include/pam_native_keys.h` is maintained by hand
+   (append only) or generated from the PHP enums. The patch touches nothing
+   under `engine/`.
+5. A last parity run against the Rust CLI built from that commit, recorded
+   here (`--reference=target/release/pam-native`).
+6. `git apply --check docs/rust-removal.patch` is clean on that commit
+   (regenerate the patch if the files it edits moved).
+7. After the commit: `ci.yml` and a release dry run
+   (`scripts/composer-package.sh validate-tag vX.Y.Z`, `split`,
+   `verify-split`), then `release.yml` on the next tag (SBOM, PHP archive,
+   Android renderer archive, iOS engine asset, community first run).
+

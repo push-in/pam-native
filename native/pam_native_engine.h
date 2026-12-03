@@ -47,7 +47,7 @@ typedef struct PamNativeStats {
     uint64_t deadline_misses;
 } PamNativeStats;
 
-/* Host text measurement (see crates/pam-native-engine/src/text_measure.rs).
+/* Host text measurement (see engine/src/text_measure.c).
  * Pointers are valid only during the callback; strings are UTF-8. */
 typedef struct PamTextMeasureRequest {
     uint64_t node_id;

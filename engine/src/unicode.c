@@ -15,29 +15,6 @@ typedef struct pam_case_mapping {
 
 #include "unicode_tables.inc"
 
-size_t pam_utf8_next(const uint8_t *s, size_t length, size_t i, uint32_t *cp) {
-    uint8_t c = s[i];
-    if (c < 0x80) {
-        *cp = c;
-        return i + 1;
-    }
-    if (c < 0xE0 && i + 1 < length) {
-        *cp = ((uint32_t)(c & 0x1F) << 6) | (s[i + 1] & 0x3F);
-        return i + 2;
-    }
-    if (c < 0xF0 && i + 2 < length) {
-        *cp = ((uint32_t)(c & 0x0F) << 12) | ((uint32_t)(s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F);
-        return i + 3;
-    }
-    if (i + 3 < length) {
-        *cp = ((uint32_t)(c & 0x07) << 18) | ((uint32_t)(s[i + 1] & 0x3F) << 12) | ((uint32_t)(s[i + 2] & 0x3F) << 6) |
-              (s[i + 3] & 0x3F);
-        return i + 4;
-    }
-    *cp = 0xFFFD;
-    return length;
-}
-
 size_t pam_utf8_previous(const uint8_t *s, size_t i, uint32_t *cp) {
     size_t start = i - 1;
     while (start > 0 && (s[start] & 0xC0) == 0x80) {
@@ -120,7 +97,7 @@ size_t pam_char_to_lower(uint32_t cp, uint32_t out[3]) {
     return map_case(LOWER, COUNT(LOWER), cp, out);
 }
 
-bool pam_char_is_whitespace(uint32_t cp) {
+bool pam_char_is_whitespace_table(uint32_t cp) {
     return in_ranges(WHITESPACE, COUNT(WHITESPACE), cp);
 }
 

@@ -17,7 +17,6 @@ use Pam\Native\Cli\Project\Validate;
 use Pam\Native\Cli\Support\Fs;
 use Pam\Native\Cli\Support\Process;
 use Pam\Native\Cli\Support\Rust;
-use Pam\Native\Protocol;
 
 /**
  * Android builds and device commands: `build`, `package`, `run`,
@@ -27,12 +26,6 @@ use Pam\Native\Protocol;
  */
 final class AndroidBuild
 {
-    private const array CLANG = [
-        'arm64-v8a' => 'aarch64-linux-android24-clang',
-        'x86_64' => 'x86_64-linux-android24-clang',
-        'armeabi-v7a' => 'armv7a-linux-androideabi24-clang',
-        'x86' => 'i686-linux-android24-clang',
-    ];
     private const int ADB_INSTALL_ATTEMPTS = 12;
     private const int ADB_INSTALL_SERVICE_POLLS = 60;
     private const int ADB_INSTALL_SERVICE_POLL_SECONDS = 2;
@@ -62,7 +55,7 @@ final class AndroidBuild
             // debug-signed, installable without the release keystore.
             $options['release'] = true;
         }
-        self::withCleanup($options['project'], static fn (): array => self::persist(self::buildIntermediate($options, $benchmark)));
+        self::buildWith($options, $benchmark);
 
         return 0;
     }
@@ -72,7 +65,19 @@ final class AndroidBuild
         $options = Android::parseOptions($arguments, true);
         $options['release'] = true;
 
+        return self::packageWith($options);
+    }
+
+    /** `package_android`: the signed App Bundle and APK in `dist/`. */
+    public static function packageWith(array $options): int
+    {
         return self::withCleanup($options['project'], static fn (): int => self::packageIntermediate($options));
+    }
+
+    /** `build`: the APK, preserved in `dist/` with its checksum. */
+    public static function buildWith(array $options, bool $installable): void
+    {
+        self::withCleanup($options['project'], static fn (): array => self::persist(self::buildIntermediate($options, $installable)));
     }
 
     public static function run(array $arguments): int
@@ -102,7 +107,7 @@ final class AndroidBuild
      * @param array{project: string, abis: list<array{0: string, 1: string}>, release: bool} $options
      * @return array{project: Project, path: string, release: bool, installable: bool}
      */
-    private static function buildIntermediate(array $options, bool $installable): array
+    public static function buildIntermediate(array $options, bool $installable): array
     {
         $project = Project::load($options['project']);
         Bundle::$releaseStaging = $options['release'];
@@ -124,10 +129,8 @@ final class AndroidBuild
                 ));
             }
         }
+        self::requireEngineSources($nativeHome);
         $workspace = Android::prepareWorkspace($project, $nativeHome, $abis);
-        foreach ($abis as $abi) {
-            self::buildEngine($nativeHome, $abi);
-        }
         $variant = !$options['release'] ? 'debug' : ($installable ? 'benchmark' : 'release');
         $task = !$options['release'] ? 'assembleDebug' : ($installable ? 'assembleBenchmark' : 'assembleRelease');
         $status = self::gradle(Fs::join($workspace, 'gradlew'), [':app:' . $task, '--stacktrace'], $workspace, $project->root);
@@ -257,7 +260,7 @@ final class AndroidBuild
     }
 
     /** `android_artifact_stem`: lowercase ASCII letters and digits, `-` elsewhere, trimmed. */
-    private static function artifactStem(Project $project): string
+    public static function artifactStem(Project $project): string
     {
         $stem = '';
         foreach (preg_split('//u', strtolower($project->manifest['name']), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $character) {
@@ -268,7 +271,7 @@ final class AndroidBuild
     }
 
     /** `write_artifact_checksum`: `<file>.<ext>.sha256` with `<sha256>  <name>`. */
-    private static function writeChecksum(string $path): void
+    public static function writeChecksum(string $path): void
     {
         $bytes = Fs::read($path, $error);
         if ($bytes === null) {
@@ -337,7 +340,7 @@ final class AndroidBuild
     }
 
     /** `clean_android_dev_artifacts`. */
-    private static function cleanDevArtifacts(string $projectPath): void
+    public static function cleanDevArtifacts(string $projectPath): void
     {
         $project = Project::load($projectPath);
         $generated = Fs::join($project->root, '.pam-native/android');
@@ -356,7 +359,7 @@ final class AndroidBuild
      * `with_android_build_cleanup`: the build artifacts go away whether the
      * operation worked or not; the operation's error wins.
      */
-    private static function withCleanup(string $projectPath, \Closure $operation): mixed
+    public static function withCleanup(string $projectPath, \Closure $operation): mixed
     {
         return self::cleanupAfter($operation, static fn () => self::cleanDevArtifacts($projectPath), 'Android');
     }
@@ -509,57 +512,15 @@ final class AndroidBuild
     }
 
     /**
-     * `build_engine`: a packaged SDK reuses its matching prebuilt archive; a
-     * source checkout lets Cargo check freshness.
-     *
-     * @param array{0: string, 1: string} $abi
+     * The C engine (`engine/src`) is compiled by the app's CMake build for
+     * every ABI: the SDK only has to carry its sources.
      */
-    private static function buildEngine(string $nativeHome, array $abi): void
+    public static function requireEngineSources(string $nativeHome): void
     {
-        [$android, $target] = $abi;
-        if (Engine::readyAt($nativeHome, $target) && !Engine::isSourceCheckout($nativeHome)) {
-            return;
+        if (Engine::sourceFingerprint($nativeHome) === null || Engine::protocolFingerprint($nativeHome) === null) {
+            throw new Failure('Pam Native engine sources are missing under ' . Fs::display(Fs::join($nativeHome, 'engine'))
+                . '; reinstall pushinbr/pam-native (CMake compiles the engine from engine/src with the app)');
         }
-        $mismatch = is_file(Engine::path($nativeHome, $target)) && !Engine::readyAt($nativeHome, $target);
-        $output = Process::output('rustup', ['target', 'list', '--installed']);
-        $error = is_string($output) ? 'cannot inspect Rust targets: ' . $output : ($output['status'] !== 0 ? '`rustup target list --installed` failed' : null);
-        if ($error !== null) {
-            throw new Failure($mismatch ? self::engineMismatchDetail($nativeHome) . '; building it from source needs Rust: ' . $error : $error);
-        }
-        if (!in_array($target, Engine::lines(Rust::lossy($output['stdout'])), true)) {
-            $reason = $mismatch ? self::engineMismatchDetail($nativeHome) . ', so it must be built from source, but ' : '';
-            throw new Failure($reason . 'Rust target ' . $target . ' is missing; run `rustup target add ' . $target . '`');
-        }
-        $sdk = Inspect::androidSdk($sdkError);
-        if ($sdk === null) {
-            throw new Failure((string) $sdkError);
-        }
-        $prebuilt = Fs::join($sdk, 'ndk/27.1.12297006/toolchains/llvm/prebuilt/' . (PHP_OS_FAMILY === 'Darwin' ? 'darwin-x86_64' : 'linux-x86_64'));
-        $linker = Fs::join(Fs::join($prebuilt, 'bin'), self::CLANG[$android]);
-        if (!is_file($linker)) {
-            throw new Failure('Android NDK linker is missing: ' . Fs::display($linker));
-        }
-        $key = 'CARGO_TARGET_' . strtoupper(str_replace('-', '_', $target)) . '_LINKER';
-        $status = Process::status('cargo', ['build', '--locked', '--release', '--manifest-path', 'Cargo.toml', '-p', 'pam-native-engine', '--target', $target], false, $nativeHome, [$key => $linker]);
-        if (is_string($status)) {
-            throw new Failure('cannot build Pam Native engine: ' . $status);
-        }
-        if ($status !== 0) {
-            throw new Failure('Pam Native engine build failed for ' . $android . ' with ' . Rust::exitStatus($status));
-        }
-        $protocol = Engine::protocolFingerprint($nativeHome);
-        if ($protocol !== null) {
-            Fs::writeAtomic(Fs::join($nativeHome, Engine::MARKER), Engine::markerFor($nativeHome, Protocol::SDK_VERSION, $protocol));
-        }
-    }
-
-    private static function engineMismatchDetail(string $nativeHome): string
-    {
-        $marker = Fs::readToString(Fs::join($nativeHome, Engine::MARKER));
-        $found = $marker === null ? 'no marker' : implode(' ', Engine::whitespaceSplit($marker));
-
-        return 'the prebuilt Pam Native engine (' . $found . ') does not match SDK ' . Protocol::SDK_VERSION
-            . ' with protocol ' . (Engine::protocolFingerprint($nativeHome) ?? 'unknown');
     }
 
     // Devices.
@@ -583,7 +544,7 @@ final class AndroidBuild
     }
 
     /** `connected_abi`: the ABI of the device adb reaches. @return array{0: string, 1: string} */
-    private static function connectedAbi(): array
+    public static function connectedAbi(): array
     {
         $output = self::adb(['shell', 'getprop', 'ro.product.cpu.abi']);
         if (is_string($output)) {
@@ -596,7 +557,7 @@ final class AndroidBuild
         return Android::parseAbi(Tools::trim(Rust::lossy($output['stdout'])));
     }
 
-    private static function installAndLaunch(Project $project, string $apk, bool $release): void
+    public static function installAndLaunch(Project $project, string $apk, bool $release): void
     {
         self::installApk($apk);
         $applicationId = $release
@@ -937,7 +898,7 @@ final class AndroidBuild
             return self::androidDiagnostics(['project' => $root, 'device' => $options['device']]);
         }
 
-        return Apple::iosDiagnostics($root);
+        return Apple::diagnostics($root);
     }
 
     public static function androidDiagnostics(array $options): int
@@ -1047,7 +1008,7 @@ final class AndroidBuild
             throw new Failure('verified PHP ' . $runtime->release['php_version'] . ' Android runtime is missing for ' . $abi[0]
                 . '; expected ' . Fs::display(Fs::join($runtime->root, $abi[0])));
         }
-        self::buildEngine($nativeHome, $abi);
+        self::requireEngineSources($nativeHome);
         $status = Process::status(Fs::join($workspace, 'gradlew'), [
             ':macrobenchmark:connectedBenchmarkAndroidTest',
             '-Pandroid.testInstrumentationRunnerArguments.class=' . $testClass,

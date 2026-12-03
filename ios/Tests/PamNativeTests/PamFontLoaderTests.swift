@@ -6,7 +6,7 @@ final class PamFontLoaderTests: XCTestCase {
     func testPackagedVariableFontUsesItsRequestedWeight() throws {
         var repository = URL(fileURLWithPath: #filePath)
         for _ in 0..<4 { repository.deleteLastPathComponent() }
-        let fixture = repository.appendingPathComponent("crates/pam-native-engine/tests/fixtures/fonts/Inter.ttf")
+        let fixture = repository.appendingPathComponent("engine/tests/fixtures/fonts/Inter.ttf")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let fonts = root.appendingPathComponent("pam/fonts")
         try FileManager.default.createDirectory(at: fonts, withIntermediateDirectories: true)

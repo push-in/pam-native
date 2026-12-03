@@ -7,36 +7,14 @@ namespace Pam\Native\Cli\Project;
 use Pam\Native\Cli\Support\Fs;
 use Pam\Native\Protocol;
 
-/** The prebuilt engine archives next to the SDK and their version marker. */
+/**
+ * Fingerprints of the C engine sources (`engine/`) and the version marker
+ * prebuilt iOS engines carry; Android compiles the sources with the app.
+ */
 final class Engine
 {
-    public const string MARKER = 'target/pam-native-engine-version';
     private const string PROTOCOL_SOURCE = 'engine/include/pam_native_keys.h';
     private const array SOURCES = ['engine/include', 'engine/src', 'native/pam_native_engine.h'];
-
-    public static function path(string $nativeHome, string $target): string
-    {
-        return Fs::join($nativeHome, 'target/' . $target . '/release/libpam_native_engine.a');
-    }
-
-    /** A `.git` directory or worktree file: the engine is built locally. */
-    public static function isSourceCheckout(string $nativeHome): bool
-    {
-        return file_exists(Fs::join($nativeHome, '.git'));
-    }
-
-    public static function readyAt(string $nativeHome, string $target): bool
-    {
-        if (!is_file(self::path($nativeHome, $target))) {
-            return false;
-        }
-        if (self::isSourceCheckout($nativeHome)) {
-            return true;
-        }
-        $marker = Fs::readToString(Fs::join($nativeHome, self::MARKER));
-
-        return $marker !== null && self::markerMatches($marker, $nativeHome, false);
-    }
 
     public static function protocolFingerprint(string $nativeHome): ?string
     {
