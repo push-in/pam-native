@@ -991,6 +991,12 @@ final class PamPhpCompiler
             }
             unset($components, $component);
             ksort($ordered, SORT_STRING);
+            // An app without components never created the staging directory:
+            // tempnam() would then fall back to the system temp directory with
+            // a notice and leave the data file behind.
+            if (!is_dir($staging) && !mkdir($staging, 0o755, true) && !is_dir($staging)) {
+                throw new RuntimeException("Cannot create PAM prebuild staging directory {$staging}.");
+            }
             $dataPath = tempnam($staging, 'pam-pack-data-');
             $data = $dataPath === false ? false : fopen($dataPath, 'w+b');
             if ($data === false) {
