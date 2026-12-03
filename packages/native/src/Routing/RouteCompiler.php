@@ -35,6 +35,7 @@ use function is_string;
 final class RouteCompiler
 {
     private const SCALARS = ['string', 'int', 'float', 'bool'];
+    private const CHECK_CACHE_VERSION = 1;
 
     private function __construct()
     {
@@ -179,9 +180,19 @@ final class RouteCompiler
      * @param list<string> $exclude path prefixes to skip (generated code)
      * @return list<string> errors as "file:line: message"
      */
-    public static function check(array $manifest, string $directory, array $exclude = []): array
+    public static function check(array $manifest, string $directory, array $exclude = [], ?string $cache = null): array
     {
         if (!is_dir($directory)) return [];
+        $started = time();
+        $cached = [];
+        if ($cache !== null) {
+            $contents = @file_get_contents($cache);
+            $stored = is_string($contents) ? @unserialize($contents, ['allowed_classes' => false]) : false;
+            if (is_array($stored) && ($stored['version'] ?? null) === self::CHECK_CACHE_VERSION && is_array($stored['files'] ?? null)) {
+                $cached = $stored['files'];
+            }
+        }
+        $fresh = [];
         $routes = [];
         $screens = [];
         foreach ($manifest['routes'] as $route) {
@@ -194,10 +205,18 @@ final class RouteCompiler
             $path = $file->getPathname();
             if (!str_ends_with($path, '.php')) continue;
             foreach ($exclude as $prefix) if (str_starts_with($path, $prefix)) continue 2;
-            $source = (string) file_get_contents($path);
-            if (!str_contains($source, 'navigate') && !str_contains($source, 'redirect') && !str_contains($source, '<Link')) continue;
+            $size = $file->getSize();
+            $modified = $file->getMTime();
+            $entry = $cached[$path] ?? null;
+            if (!is_array($entry) || $entry[0] !== $size || $entry[1] !== $modified) {
+                $entry = [$size, $modified, ...self::navigationFacts((string) file_get_contents($path), str_ends_with($path, '.pam.php'))];
+            }
+            // A file changed in the second this check started may change again unseen: never cached.
+            if ($modified < $started) $fresh[$path] = $entry;
+            [, , $calls, $links] = $entry;
+            if ($calls === [] && $links === []) continue;
             $relative = ltrim(substr($path, strlen($directory)), '/');
-            foreach (self::phpCalls($source) as $call) {
+            foreach ($calls as $call) {
                 $route = $call['class'] !== null ? ($screens[strtolower($call['class'])] ?? null) : ($routes[$call['route']] ?? null);
                 if ($route === null) {
                     $errors[] = "{$relative}:{$call['line']}: unknown route ".($call['class'] ?? $call['route']).'.';
@@ -207,8 +226,8 @@ final class RouteCompiler
                     $errors[] = "{$relative}:{$call['line']}: {$message}";
                 }
             }
-            if (str_ends_with($path, '.pam.php')) {
-                foreach (self::templateLinks($source) as $link) {
+            if ($links !== []) {
+                foreach ($links as $link) {
                     $route = $routes[$link['route']] ?? null;
                     if ($route === null) {
                         $errors[] = "{$relative}:{$link['line']}: <Link> to unknown route {$link['route']}.";
@@ -220,8 +239,27 @@ final class RouteCompiler
                 }
             }
         }
+        if ($cache !== null && $fresh !== $cached) {
+            $temporary = $cache.'.tmp.'.getmypid();
+            if (@file_put_contents($temporary, serialize(['version' => self::CHECK_CACHE_VERSION, 'files' => $fresh])) === false || !@rename($temporary, $cache)) {
+                @unlink($temporary);
+            }
+        }
 
         return $errors;
+    }
+
+    /**
+     * The literal navigation of one source file: its `navigate()`/`redirect()`
+     * calls and, in a `.pam.php` file, its `<Link>` elements.
+     *
+     * @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>}
+     */
+    private static function navigationFacts(string $source, bool $template): array
+    {
+        if (!str_contains($source, 'navigate') && !str_contains($source, 'redirect') && !str_contains($source, '<Link')) return [[], []];
+
+        return [self::phpCalls($source), $template ? self::templateLinks($source) : []];
     }
 
     /** Lazily discovers single-file components under `$source` the first time a class is missing. */
