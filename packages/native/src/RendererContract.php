@@ -15,7 +15,7 @@ use function json_encode;
 use function strlen;
 
 /**
- * What the installed renderer (Rust engine plus Android/iOS host) implements.
+ * What the installed renderer (C engine plus Android/iOS host) implements.
  *
  * Hosts export it before PHP starts as compact JSON in
  * `PAM_RENDERER_CONTRACT`:

@@ -102,7 +102,7 @@ final class Showcase
                             fontWeight: 700,
                             lineHeight: 36,
                         )),
-                    Text::make('Real Android views, persistent PHP and incremental Rust diffing.')
+                    Text::make('Real Android views, persistent PHP and incremental C diffing.')
                         ->key('subtitle')
                         ->style(new Style(
                             height: 52,

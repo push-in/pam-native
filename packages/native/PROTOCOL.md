@@ -1,7 +1,7 @@
 # Pam Native protocol v1
 
 Pam Native uses one bounded, little-endian binary protocol between persistent
-PHP, the Rust layout/diff engine and the Android/iOS renderers.
+PHP, the C layout/diff engine and the Android/iOS renderers.
 
 | SDK | Protocol | PHP | Android | iOS |
 | --- | ---: | --- | --- | --- |
@@ -16,9 +16,9 @@ field requires a new protocol version.
 
 | Frame | Magic | Producer | Consumer |
 | --- | --- | --- | --- |
-| complete tree | `PNT1` | PHP | Rust |
-| incremental patch | `PNP1` | PHP | Rust |
-| UI mutation batch | `PNB1` | Rust | Android / iOS |
+| complete tree | `PNT1` | PHP | C engine |
+| incremental patch | `PNP1` | PHP | C engine |
+| UI mutation batch | `PNB1` | C engine | Android / iOS |
 
 Each frame starts with its four-byte magic and a `u16` version. Counts and byte
 lengths are bounded. Node IDs are non-zero `u64` values. Decoders reject
@@ -33,7 +33,7 @@ order. PHP, Kotlin and Swift share a golden fixture, while decoders continue to
 accept valid pre-existing maps in any key order.
 
 The canonical enums are `NodeKind`, `PropKey`, `EventKind` and
-`NativeOperation` in PHP, the `pam-native-protocol` Rust crate, and
+`NativeOperation` in PHP, the C engine headers (`engine/include`), and
 `PamProtocol.kt` plus the Android registries. Protocol v1 currently appends
 properties through ID `451` and events through ID `65`. IDs `450` and `451`
 describe custom accessibility actions and their handler; event `65` returns
@@ -47,11 +47,11 @@ extension ID that the renderer did not declare.
 
 ## Compatibility gates
 
-Rust tests pin exact v1 tree, patch and batch bytes. PHP tests parse the PHP,
-Rust and Kotlin property enums and the PHP/Kotlin event enums, requiring
+C engine tests pin exact v1 tree, patch and batch bytes. PHP tests parse the PHP,
+C and Kotlin property enums and the PHP/Kotlin event enums, requiring
 identical names, values and append-only order in addition to deterministic
 full/patch encoding. The repository parity gate also compares protocol version,
-frame/mutation/property/value ceilings across PHP, Rust, Kotlin and Swift.
+frame/mutation/property/value ceilings across PHP, C, Kotlin and Swift.
 Android and iOS check the protocol version before decoding. Changing a golden
 frame while retaining protocol v1 is a release blocker.
 
@@ -66,6 +66,6 @@ frame while retaining protocol v1 is a release blocker.
 | string/opaque property | 1 MiB |
 | queued event payload | 1 MiB |
 
-Rust, Android and iOS boundary tests accept the exact property/value ceilings,
+C engine, Android and iOS boundary tests accept the exact property/value ceilings,
 reject 129 properties or 1 MiB plus one byte, and check length before copying a
 declared payload.

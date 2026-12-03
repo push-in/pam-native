@@ -1,7 +1,7 @@
 # Navigation Core 2
 
 Navigation Core 2 is PAM Native's retained, typed navigation runtime. PHP
-declares routes and handles semantic actions, Rust reconciles the resulting
+declares routes and handles semantic actions, the C engine reconciles the resulting
 tree, and Kotlin/UIKit own transitions and interactive gestures. No animation
 frame depends on PHP or a JavaScript bridge.
 

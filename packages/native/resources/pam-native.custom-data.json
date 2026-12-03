@@ -262,7 +262,7 @@
         { "name": "Slot", "description": "Named or default component slot." }
     ],
     "globalAttributes": [
-        { "name": "key", "description": "Stable identity used by the Rust diff engine." },
+        { "name": "key", "description": "Stable identity used by the engine's diff." },
         { "name": "class", "description": "Space-separated Pam utility or theme classes." },
         { "name": ":class", "description": "Expression that returns dynamic utility classes." },
         { "name": "p-if", "description": "Renders this node when its expression is truthy." },

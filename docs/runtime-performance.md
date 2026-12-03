@@ -19,15 +19,15 @@ benchmark number:
 | Display-aware scheduler | The physical 60/90/120 Hz refresh rate sets the commit deadline; priority, cancellation and coalescing protect input work. |
 | Virtualization V2 | Variable extents, stable keys, velocity-biased overscan and logarithmic window lookup keep 100,000-item lists bounded. |
 | Incremental layout | Dirty node/ancestor paths reuse retained frames and prune unchanged subtrees. |
-| Text engine | Platform font advances feed a bounded Rust metrics cache; font changes remeasure only affected text nodes. |
+| Text engine | Platform font advances feed a bounded engine metrics cache; font changes remeasure only affected text nodes. |
 | Image pipeline | Deduplicated requests, target-size downsampling, decoded-memory/disk LRU caches and generation-safe recycling stay off the UI thread. |
 | PHP Runtime Turbo | Production strict mode, OPcache preload and compiled component metadata remove parsing and reflection from startup. |
 | Aggressive codegen | Generated native view registries, property schemas and constructor factories replace hot-path discovery. |
 | Fast paths | Paint-only patches skip layout, fixed text boxes skip intrinsic measurement and unchanged component subtrees retain their output. |
-| Optimized native builds | Rust ThinLTO/O3, Android R8/section GC and Swift whole-module optimization are certified in release builds. |
+| Optimized native builds | C engine `-O3` with section GC, Android R8/section GC and Swift whole-module optimization are certified in release builds. |
 | Memory control | Every queue/cache is bounded; pooled buffers, view dematerialization and platform pressure signals reclaim retained resources. |
 | Performance Observatory | Bounded histograms export P95 stages, deadlines, retained bytes, buffer reuse, nodes and frame misses to both overlays. |
-| Performance Contract | PHP/Rust budgets, 100,000-item iOS coverage, Android renderer tests, release builds and device macrobenchmarks gate regressions. |
+| Performance Contract | PHP/engine budgets, 100,000-item iOS coverage, Android renderer tests, release builds and device macrobenchmarks gate regressions. |
 | Package Footprint | Every release artifact, including an isolated clean rebuild of the Android plugin API AAR, is built twice and compared byte-for-byte; strict reproducibility and size/digest reports are persisted, independently rehashed, provenance-attested beside explicit iOS, Android renderer, plugin API and PHP SDK byte ceilings, and reverified after artifact download before publication. |
 
 The worklet API and its safety limits are documented in
@@ -151,7 +151,7 @@ ancestor renders again), e.g. to compare.
 ## Incremental layout
 
 Property patches mark only their changed node IDs and ancestor paths as dirty.
-The Rust layout engine re-evaluates the affected container so flex, grid and
+The C layout engine re-evaluates the affected container so flex, grid and
 sibling displacement remain correct, then stops descending whenever a clean
 subtree receives the same retained frame. Dirty subtrees are removed from the
 previous map before calculation, preventing stale geometry when visibility
@@ -160,7 +160,7 @@ text/font changes because their resolved geometry cannot change. Tests compare
 incremental output byte-for-byte with a complete layout and require a deep
 two-branch fixture to visit less than one quarter of its retained nodes.
 Packaged-font advances include a bounded half-point platform guard so Android
-hinting cannot create a native wrap that the retained Rust height did not
+hinting cannot create a native wrap that the retained engine height did not
 reserve; this remains deterministic and requires no measurement bridge call.
 
 ## Compiled metadata
@@ -284,7 +284,7 @@ sample floor, rejects every failed reload and rejects p95 above both the
 snapshot's configured budget and the independent CI ceiling. Inputs are
 limited to 1 MiB before reading and symbolic links are refused.
 
-The Rust engine also receives the physical display refresh rate from
+The C engine also receives the physical display refresh rate from
 `DisplayManager` on Android and `UIScreen.maximumFramesPerSecond` on iOS. Every
 successful commit is evaluated against the corresponding 60/90/120 Hz budget.
 The bounded observatory exports measured frames, deadline misses, P95
@@ -338,7 +338,7 @@ CI runs:
 - PHP SDK and lifecycle contracts;
 - deterministic 1,000-frame tree fuzzing;
 - a 1,001-node cold/steady encoder budget;
-- Rust tests, Clippy and a release-mode engine performance gate;
+- C engine unit and golden tests (also under ASan/UBSan) and a release-mode engine performance gate;
 - Android unit, instrumented API 26/36 and macrobenchmark projects;
 - iOS simulator tests, including the 100,000-item bounded-window performance
   contract, followed by an optimized Release build;
@@ -355,8 +355,8 @@ for startup, frame timing and memory.
 
 ## Optimized native builds
 
-Rust release engines use `-O3`, one codegen unit, ThinLTO, aborting panics,
-disabled overflow checks and stripped symbols. Android release linkage adds
+The C engine is compiled with `-O3`, `-ffp-contract=off` (no FMA contraction,
+so every host lays out bit-identically); Android release builds strip it. Android release linkage adds
 function/data sections, section garbage collection and safe identical-code
 folding before R8 and resource shrinking. The release workflow compiles the
 iOS package with the Release configuration, whole-module Swift optimization,

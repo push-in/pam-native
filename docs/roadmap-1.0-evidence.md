@@ -16,16 +16,16 @@ Evidence strength uses three integer-backed states in the audit process:
 
 | Capability | Contract and implementation | Executable/release evidence | State |
 | --- | --- | --- | ---: |
-| ABI, wire protocol, and capability negotiation | `packages/native/src/ProtocolHandshake.php`, `engine/include/pam_native_protocol.h`, Android/iOS `ProtocolHandshake` | PHP SDK suite, Rust protocol suite, Android and iOS handshake tests, protocol parity gate | 3 |
+| ABI, wire protocol, and capability negotiation | `packages/native/src/ProtocolHandshake.php`, `engine/include/pam_native_protocol.h`, Android/iOS `ProtocolHandshake` | PHP SDK suite, C engine protocol suite, Android and iOS handshake tests, protocol parity gate | 3 |
 | Typed IDL and native contracts | `packages/native/src/Bridge/IdlCompiler.php`, `ContractCompiler.php` | deterministic PHP/Kotlin/Swift generation in `packages/native/tests/singularity.php` | 2 |
 | UI compiler, IR, source maps, and language 2 | `TemplateCompiler`, `StyleIrCompiler`, `PamPhpCompiler`, UI language 2 contracts | PHP SDK fuzz and compiler tests, PHPStan level 9, Android/iOS renderer certification | 3 |
 | Freeze, preload verification, and tree shaking | `packages/native/bin/pam-native-optimize`, `Internal/PamPhpPreloader.php` | SDK optimize/preload regressions and clean community build gate | 3 |
-| Incremental renderer and retained Fiber lanes | Rust `fiber.rs`, `scheduler.rs`, `reactive.rs`, transactional engine generations | Rust engine suite, frame fuzz, performance-profile gate | 3 |
-| 60/90/120/144 Hz scheduling | Rust scheduler/performance modules and adaptive iOS display scheduling | p50/p95/p99 budget tests and release performance contracts | 3 |
-| Signals, computed state, effects, and worklets | PHP `Signals`, `Worklets`; Rust reactive engine; Kotlin/Swift worklet hosts | PHP/Rust suites plus Android/iOS worklet tests | 3 |
-| CSS-to-native, layout, queries, and tokens | Style compiler family, Rust layout engine, native environment bridges | style conformance, protocol parity, Android/iOS source and visual gates | 3 |
+| Incremental renderer and retained Fiber lanes | C engine (`engine/src`): retained tree, diff and per-frame mutation batches | C engine unit and golden suites, frame fuzz, performance-profile gate | 3 |
+| 60/90/120/144 Hz scheduling | C engine refresh-rate budgets and performance stats and adaptive iOS display scheduling | p50/p95/p99 budget tests and release performance contracts | 3 |
+| Signals, computed state, effects, and worklets | PHP `Signals`, `Worklets`; Kotlin/Swift worklet hosts | PHP suites plus Android/iOS worklet tests | 3 |
+| CSS-to-native, layout, queries, and tokens | Style compiler family, C layout engine, native environment bridges | style conformance, protocol parity, Android/iOS source and visual gates | 3 |
 | Motion and interaction states | `MotionPreset`, native motion policy and worklet animators | PHP renderer tests, Android motion/worklet tests, iOS build certification | 3 |
-| Virtual lists and grids | `VirtualizedList`, `VirtualGrid`, Rust virtualization, native recycler/list hosts | PHP/Rust suites, Android virtual-scroll tests, cross-platform source gates | 3 |
+| Virtual lists and grids | `VirtualizedList`, `VirtualGrid`, C engine layout, native recycler/list hosts | PHP/C engine suites, Android virtual-scroll tests, cross-platform source gates | 3 |
 | Navigation | typed PHP navigation surface plus Android/iOS native navigation hosts | navigation performance suite, Android instrumentation, iOS source/build gate | 3 |
 
 ## Data, platform, and operations
@@ -36,7 +36,7 @@ Evidence strength uses three integer-backed states in the audit process:
 | Offline mutation and independent sync | `Sync/OfflineMutationQueue.php`; standalone optional sync packages | ecosystem latest/lowest dependency graphs and package suites | 3 |
 | Socket-free internal request/response | `InternalHttp/LocalTransport.php` | SDK assertion that the transport opens no network socket | 2 |
 | Plugin registry, trust, and capability grants | `PluginManager`, registry/trust types, manifest schema | CLI autolink/audit tests and full independent plugin ecosystem matrix | 3 |
-| Plugin independence | Composer/Rust dependency-law validators | release-blocking ecosystem inventory and latest/lowest graphs | 3 |
+| Plugin independence | Composer/CLI dependency-law validators | release-blocking ecosystem inventory and latest/lowest graphs | 3 |
 | Hybrid native and GPU surfaces | native view registry plus optional Canvas/GPU/3D packages | Android/iOS plugin compilation and ecosystem package suites | 3 |
 | Stateful hot reload and deterministic DevTools | hot reload coordinator/snapshots, replay timeline, native overlays | replay/state tests, latency contracts, Android/iOS source/build gates | 3 |
 | Signed OTA slots and rollback | signed manifests, update verifier/slot manager, Android/iOS active installers | PHP verifier tests, Android/iOS boot installer tests and release source gates | 3 |

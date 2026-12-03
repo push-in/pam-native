@@ -31,7 +31,7 @@
                 >
                     <Text height="24" textColor="#FF63E6BE" fontSize="13" fontWeight="700">TRULY NATIVE · ZERO JAVASCRIPT</Text>
                     <Text height="136" textColor="#FFFFFFFF" fontSize="30" fontWeight="700" lineHeight="35">Four products. One persistent PHP runtime.</Text>
-                    <Text height="72" textColor="#FFB7C5D8" fontSize="15" lineHeight="22">Open each experience and interact with it. Every control below is native and reconciled in Rust.</Text>
+                    <Text height="72" textColor="#FFB7C5D8" fontSize="15" lineHeight="22">Open each experience and interact with it. Every control below is native and reconciled by the C engine.</Text>
                     <Row height="64" gap="8">
                         <Column flexGrow="1" padding="10" borderRadius="14" backgroundColor="#FF163149">
                             <Text height="25" textColor="#FFFFFFFF" fontSize="19" fontWeight="700">5.8 MiB</Text>
@@ -134,7 +134,7 @@
                     </Row>
                 </Pressable>
 
-                <Text height="42" textColor="#FF71859D" textAlign="center" fontSize="12">Android API 26–36 · iOS UIKit · PHP 8.5 · Rust</Text>
+                <Text height="42" textColor="#FF71859D" textAlign="center" fontSize="12">Android API 26–36 · iOS UIKit · PHP 8.5 · C</Text>
             </Column>
         </ScrollView>
     </SafeAreaView>

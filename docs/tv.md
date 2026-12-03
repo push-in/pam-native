@@ -257,8 +257,8 @@ pam tvos:run        # installs and starts on the booted Apple TV Simulator
 `build.sh tvos` writes `runtime/tvos/<runtime>/` (`PamPhp.xcframework` and
 `PamNativeEngine.xcframework`, device and simulator slices; `tvos-simulator`
 builds the simulator only, and `PAM_TVOS_SIMULATOR_ARCHS=x86_64` only the
-Intel slice). The engine uses Rust's tier 3 tvOS targets (`nightly`,
-`-Z build-std`). PHP's `exec`, `proc_open` and `pcntl_fork` fail on tvOS,
+Intel slice). The engine is the C engine of `engine/`, compiled by Apple clang for the tvOS
+SDKs. PHP's `exec`, `proc_open` and `pcntl_fork` fail on tvOS,
 which has no processes.
 
 The host app is the iOS one with tvOS settings (tvOS 15 or later):

@@ -1,7 +1,7 @@
 # Responsive grid template contract — integration in progress
 
-`grid_template::GridTemplate` validates a bounded container-relative plan in the
-shared Rust engine. It is independent of PAM Native UI. Each level contains
+The grid template (`engine/src/grid_template.c`) validates a bounded container-relative plan in the
+shared C engine. It is independent of PAM Native UI. Each level contains
 minimum width, maximum columns, column gap and row gap. The compact transport
 representation is `minimum,columns,columnGap,rowGap;...`.
 
@@ -19,7 +19,7 @@ tests passed. This is a validated contract, not yet a wired rendering feature.
 Remaining integration must be completed before public release:
 
 1. Append a protocol property for the template without renumbering existing IDs;
-   keep PHP/Rust/Android/UIKit parity and add sixth-tier span/offset/order keys.
+   keep PHP/C engine/Android/UIKit parity and add sixth-tier span/offset/order keys.
 2. Provide typed SDK construction/serialization and template attribute mapping.
 3. Resolve one plan for both grid intrinsic measurement and final layout, including
    auto-fit maximum columns, gutters, and child breakpoint properties. Existing
@@ -33,7 +33,7 @@ Remaining integration must be completed before public release:
 ## Protocol and layout integration
 
 Appended IDs 467–470 are GridTemplate, GridSpan2xl, GridOffset2xl and GridOrder2xl
-in PHP, Rust, Android and UIKit. They invalidate layout when changed. No previous
+in PHP, the C engine, Android and UIKit. They invalidate layout when changed. No previous
 ID was renumbered. Android treats them as engine-owned geometry properties.
 
 The shared engine now activates grid layout from GridTemplate alone, rejects

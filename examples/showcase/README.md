@@ -9,7 +9,7 @@ contains four product-quality native experiences:
 - a field operations screen with native sync state.
 
 The original engineering lab remains available from the gallery. It exercises
-persistent PHP state, incremental Rust rendering, HTTPS and native storage,
+persistent PHP state, incremental C engine rendering, HTTPS and native storage,
 stack navigation, a remote image and a virtualized list with 10,000 rows.
 
 From the repository root:

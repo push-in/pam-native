@@ -246,7 +246,7 @@ are available, and the numeric input is elapsed time in milliseconds.
 
 ## Advanced virtualization
 
-`VirtualizedList`, `VirtualGrid`, and `SectionList` use Rust layout and platform
+`VirtualizedList`, `VirtualGrid`, and `SectionList` use the C engine layout and platform
 recycling. They support heterogeneous retained cells, stable keys, authored or
 estimated extents, grids, horizontal/inverted presentation, initial index,
 bounded prefetch, scroll events, and end-reached delivery.

@@ -9,8 +9,8 @@ negotiate capabilities without breaking existing applications.
 
 1. **Compile-time contracts.** Annotated PHP interfaces generate deterministic
    PHP, Kotlin, and Swift identifiers plus a canonical SHA-256 manifest.
-2. **Transactional rendering.** Rust prepares bounded generations, atomically
-   commits complete work, discards obsolete work, and budgets 60/90/120 Hz.
+2. **Transactional rendering.** The C engine turns each render into one complete
+   mutation batch that the host commits atomically, and budgets 60/90/120 Hz.
 3. **Structured concurrency.** Task groups, deferred values, hierarchical
    cancellation, deadlines, and bounded streams make task ownership explicit.
 4. **Local-first by default.** Optimistic records, outbox batches, deterministic

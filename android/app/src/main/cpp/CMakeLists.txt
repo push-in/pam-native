@@ -47,7 +47,7 @@ target_include_directories(pam_native_engine PRIVATE
     "${PAM_NATIVE_ROOT}/engine/include"
     "${PAM_NATIVE_ROOT}/native"
 )
-# Always optimized (debug apps used the release Rust engine too). No FMA
+# Always optimized (debug apps get the release engine speed too). No FMA
 # contraction or fast math: layout floats must round exactly like the
 # reference on every ABI.
 target_compile_options(pam_native_engine PRIVATE
