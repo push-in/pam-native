@@ -1,6 +1,6 @@
 /* Glyph advances of bundled `asset://` fonts (C port of font_metrics.rs). */
 #if defined(PAM_ENGINE_DESKTOP) && PAM_ENGINE_DESKTOP && !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L /* realpath */
+#define _XOPEN_SOURCE 700 /* realpath: XSI, not declared by _POSIX_C_SOURCE alone in glibc */
 #endif
 #include <stdio.h>
 #include <stdlib.h>
