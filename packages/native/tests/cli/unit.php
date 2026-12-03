@@ -224,6 +224,67 @@ $write($directory . '/routes.php', "<?php\n");
 $assert(str_contains((string) $fails(static fn () => Routes::compile($directory, $routeOptions)), 'pam-native-routes is missing'), 'missing route compiler');
 $remove($directory);
 
+// route_compilation_is_skipped_while_its_inputs_are_unchanged
+$directory = $temporary('route-stamp');
+$compilerLog = $directory . '/compiled.log';
+$write($directory . '/vendor/bin/pam-native-routes', "<?php\n"
+    . "\$options = [];\nforeach (array_slice(\$argv, 3) as \$argument) { [\$key, \$value] = explode('=', substr(\$argument, 2), 2); \$options[\$key] = \$value; }\n"
+    . "file_put_contents(" . var_export($compilerLog, true) . ", 'x', FILE_APPEND);\n"
+    . "@mkdir(dirname(\$options['manifest']), 0777, true);\n"
+    . "file_put_contents(\$options['manifest'], json_encode(['version' => 1, 'routes' => [['name' => 'home', 'path' => '/', 'linkable' => true]]]));\n"
+    . "if (getenv('OLD_COMPILER') === false && isset(\$options['deps'])) file_put_contents(\$options['deps'], json_encode([\$argv[1], __FILE__]));\n");
+$write($directory . '/routes.php', "<?php\n");
+$write($directory . '/src/Screens/Home.php', "<?php\n");
+$past = static function () use ($directory): void {
+    foreach (['routes.php', 'vendor/bin/pam-native-routes', 'src/Screens/Home.php', 'src/Screens/Extra.php'] as $file) {
+        if (is_file($directory . '/' . $file)) {
+            touch($directory . '/' . $file, time() - 30);
+        }
+    }
+};
+$compiles = static function () use ($compilerLog): int {
+    clearstatcache();
+    return is_file($compilerLog) ? (int) filesize($compilerLog) : 0;
+};
+$previousPhp = getenv('PAM_NATIVE_PHP');
+putenv('PAM_NATIVE_PHP=' . PHP_BINARY);
+$past();
+Routes::compile($directory, $routeOptions);
+$assert($compiles() === 1 && is_file($directory . '/.pam-native/routes.stamp.json') && !is_file($directory . '/.pam-native/routes.deps.json'), 'first compilation records its stamp');
+$assert(count(Routes::compile($directory, $routeOptions)['routes']) === 1 && $compiles() === 1, 'unchanged inputs reuse the manifest');
+$write($directory . '/src/Screens/Home.php', "<?php // edited\n");
+$past();
+Routes::compile($directory, $routeOptions);
+$assert($compiles() === 2, 'an edited source recompiles');
+Routes::compile($directory, $routeOptions);
+$assert($compiles() === 2, 'then the cache applies again');
+$write($directory . '/src/Screens/Extra.php', "<?php\n");
+$past();
+Routes::compile($directory, $routeOptions);
+$assert($compiles() === 3, 'a new source recompiles');
+touch($directory . '/routes.php');
+Routes::compile($directory, $routeOptions);
+Routes::compile($directory, $routeOptions);
+$assert($compiles() === 5, 'an input modified in the second of the compilation is never trusted');
+$past();
+Routes::compile($directory, $routeOptions);
+unlink($directory . '/.pam-native/routes.manifest.json');
+Routes::compile($directory, $routeOptions);
+$assert($compiles() === 7, 'a deleted manifest recompiles');
+putenv('PAM_NATIVE_ROUTES_CACHE=0');
+Routes::compile($directory, $routeOptions);
+$assert($compiles() === 8, 'PAM_NATIVE_ROUTES_CACHE=0 always compiles');
+putenv('PAM_NATIVE_ROUTES_CACHE');
+putenv('OLD_COMPILER=1');
+$write($directory . '/src/Screens/Home.php', "<?php // edited again\n");
+$past();
+Routes::compile($directory, $routeOptions);
+Routes::compile($directory, $routeOptions);
+$assert($compiles() === 10 && !is_file($directory . '/.pam-native/routes.stamp.json'), 'a compiler without --deps is never skipped');
+putenv('OLD_COMPILER');
+putenv($previousPhp === false ? 'PAM_NATIVE_PHP' : 'PAM_NATIVE_PHP=' . $previousPhp);
+$remove($directory);
+
 // host_php_gets_its_own_ini_scan_dir_back
 $scanDirectory = getenv('PHP_INI_SCAN_DIR');
 putenv('PHP_INI_SCAN_DIR=');

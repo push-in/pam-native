@@ -5,7 +5,7 @@ declare(strict_types=1);
 
 /*
  * pam-native-routes <routes.php> <output-directory> [--namespace=App\Navigation\Generated]
- *     [--manifest=.pam-native/routes.manifest.json] [--src=src] [--check-only]
+ *     [--manifest=.pam-native/routes.manifest.json] [--src=src] [--check-only] [--deps=<file>]
  *   Compiles Laravel-style routes: typed RouteName/Routes, the deep-link
  *   manifest for the CLI, and literal navigate()/redirect()/<Link> checks.
  *
@@ -92,6 +92,10 @@ try {
     $write($output, \Pam\Native\Routing\RouteCompiler::generate($manifest, $options['namespace'] ?? 'App\\Navigation\\Generated'));
     $manifestPath = $options['manifest'] ?? $project.'/.pam-native/routes.manifest.json';
     $write(dirname($manifestPath), [basename($manifestPath) => json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)."\n"]);
+    if (isset($options['deps'])) {
+        // The files this compilation loaded, for the CLI's up-to-date check.
+        file_put_contents($options['deps'], json_encode(get_included_files(), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
 } catch (Throwable $error) {
     fwrite(STDERR, $error->getMessage()."\n");
     exit(1);

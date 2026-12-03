@@ -140,21 +140,30 @@ final class Routes
         if (!is_file($compiler)) {
             throw new Failure(Fs::display($file) . ' exists but ' . Fs::display($compiler) . ' is missing; run `pam composer install`');
         }
-        $output = Process::output(HostPhp::program(), [
+        $program = HostPhp::program();
+        $arguments = [
             $compiler,
             $file,
             Fs::join($root, $options['output']),
             '--namespace=' . $options['namespace'],
             '--manifest=' . Fs::display($manifestPath),
-        ], $root, HostPhp::environment());
+        ];
+        $stamp = RouteStamp::forCompile($root, $program, $arguments, Fs::join($root, $options['output']), $manifestPath);
+        if ($stamp->current()) {
+            return self::readManifest($manifestPath);
+        }
+        $output = Process::output($program, [...$arguments, '--deps=' . $stamp->depsPath], $root, HostPhp::environment());
         if (is_string($output)) {
             throw new Failure('cannot start the route compiler: ' . $output);
         }
         if ($output['status'] !== 0) {
+            $stamp->forget();
             throw new Failure("route compilation failed:\n" . \Pam\Native\Cli\Support\Rust::lossy($output['stdout'])
                 . \Pam\Native\Cli\Support\Rust::lossy($output['stderr']));
         }
+        $manifest = self::readManifest($manifestPath);
+        $stamp->record();
 
-        return self::readManifest($manifestPath);
+        return $manifest;
     }
 }

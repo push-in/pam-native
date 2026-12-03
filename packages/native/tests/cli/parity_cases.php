@@ -415,7 +415,7 @@ function parity_layout(string $work, string $repository, array $options): void
                 . "  ['name' => 'slug', 'path' => '/{slug}', 'linkable' => true],\n"
                 . "  ['name' => 'hidden', 'path' => '/hidden', 'linkable' => false],\n"
                 . "  ['name' => 'modal'],\n"
-                . "]]));\nfile_put_contents(dirname(\$manifest) . '/compiler-arguments.txt', implode(\"\\n\", array_slice(\$argv, 1)));\n");
+                . "]]));\nfile_put_contents(dirname(\$manifest) . '/compiler-arguments.txt', implode(\"\\n\", array_filter(array_slice(\$argv, 1), static fn (\$a) => !str_starts_with(\$a, '--deps='))));\n");
         }
     }
     if (isset($options['readonly'])) {
