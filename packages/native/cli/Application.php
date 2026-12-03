@@ -21,7 +21,6 @@ use Pam\Native\Cli\Support\Rust;
  */
 final class Application
 {
-    private const string USAGE = "PAM Native commands:\n  doctor, audit, dev, dev:serve, build, run, package, release, production:certify, sign\n  devices, logs, screenshot, devtools, diagnostics\n  prepare, codegen, benchmark, profile, safe-area-lint <frame>... [--insets l,t,r,b] [--viewport WxH] [--json] [--explicit-only]\n  plugin:list, plugin:doctor\n  update:bundle [project] [output]\n  runtime:list, runtime:info, runtime:use, runtime:install, runtime:update\n  make:screen, make:component, make:feature, make:native-view\n  ios:prepare, ios:doctor, ios:dev, ios:build, ios:run, ios:package, ios:sign, ios:devices, ios:logs, ios:screenshot, ios:devtools, ios:diagnostics\n  tvos:prepare, tvos:build, tvos:run\n  tizen:build, tizen:package, tizen:run, webos:build, webos:package, webos:run, web:build";
 
     /** @param list<string> $arguments */
     public static function main(array $arguments): int
@@ -42,15 +41,18 @@ final class Application
             array_shift($arguments);
         }
         if ($arguments === []) {
-            fwrite(STDERR, self::USAGE . "\n");
+            fwrite(STDERR, self::usage());
 
             return 0;
         }
-        $command = Rust::lossy((string) array_shift($arguments));
+        $command = (string) array_shift($arguments);
+        if (preg_match('//u', $command) !== 1) {
+            $command = Rust::lossy($command);
+        }
 
         return match ($command) {
             '--help', '-h', 'help' => (static function (): int {
-                fwrite(STDERR, self::USAGE . "\n");
+                fwrite(STDERR, self::usage());
                 return 0;
             })(),
             'doctor' => (static function (array $options): int {
@@ -109,6 +111,12 @@ final class Application
             'production:certify', 'certify' => Release::certify(Release::parse($arguments)),
             default => throw new Failure('unknown mobile command ' . Rust::debug($command) . '; run `pam mobile --help`'),
         };
+    }
+
+    /** The command list (`cli/usage.txt`, also printed by bin/pam-native for `help`). */
+    public static function usage(): string
+    {
+        return (string) file_get_contents(__DIR__ . '/usage.txt');
     }
 
     /** `[project]`, defaulting to the current directory. */

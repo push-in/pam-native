@@ -7,6 +7,9 @@ declare(strict_types=1);
 spl_autoload_register(static function (string $class): void {
     $prefix = 'Pam\\Native\\Cli\\';
     if (!str_starts_with($class, $prefix)) {
+        if ($class === 'Pam\\Native\\Protocol') {
+            require dirname(__DIR__) . '/src/Protocol.php';
+        }
         return;
     }
     $path = __DIR__ . '/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
@@ -14,7 +17,3 @@ spl_autoload_register(static function (string $class): void {
         require $path;
     }
 });
-
-if (!class_exists(\Pam\Native\Protocol::class, false)) {
-    require_once dirname(__DIR__) . '/src/Protocol.php';
-}

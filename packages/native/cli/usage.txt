@@ -1,0 +1,11 @@
+PAM Native commands:
+  doctor, audit, dev, dev:serve, build, run, package, release, production:certify, sign
+  devices, logs, screenshot, devtools, diagnostics
+  prepare, codegen, benchmark, profile, safe-area-lint <frame>... [--insets l,t,r,b] [--viewport WxH] [--json] [--explicit-only]
+  plugin:list, plugin:doctor
+  update:bundle [project] [output]
+  runtime:list, runtime:info, runtime:use, runtime:install, runtime:update
+  make:screen, make:component, make:feature, make:native-view
+  ios:prepare, ios:doctor, ios:dev, ios:build, ios:run, ios:package, ios:sign, ios:devices, ios:logs, ios:screenshot, ios:devtools, ios:diagnostics
+  tvos:prepare, tvos:build, tvos:run
+  tizen:build, tizen:package, tizen:run, webos:build, webos:package, webos:run, web:build

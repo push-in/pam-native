@@ -36,6 +36,13 @@ if ((!is_string($configuredPhp) || $configuredPhp === '') && PHP_BINARY !== '') 
 
 $arguments = array_slice($argv, 1);
 
+// `help` needs none of the CLI classes.
+if (in_array($arguments, [[], ['help'], ['--help'], ['-h'], ['mobile'], ['mobile', 'help'], ['mobile', '--help'], ['mobile', '-h']], true)
+    && (!is_string(getenv('PAM_NATIVE_CLI')) || getenv('PAM_NATIVE_CLI') === '')) {
+    fwrite(STDERR, (string) file_get_contents(dirname(__DIR__) . '/cli/usage.txt'));
+    exit(0);
+}
+
 // The CLI is PHP (packages/native/cli) and compiles nothing itself: CMake
 // builds the C engine from engine/ with each Android app. PAM_NATIVE_CLI
 // runs another CLI executable with the same arguments instead (the parity
