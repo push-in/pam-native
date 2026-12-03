@@ -10,7 +10,7 @@ changes: desktop code is in `src/desktop_*.c` or under `#if PAM_ENGINE_DESKTOP`.
 ```sh
 cd engine
 make -j4 test driver
-python3 tests/golden/golden.py verify build/golden-driver --jobs 4                      # native 1734/1734
+python3 tests/golden/golden.py verify build/golden-driver --jobs 4                      # native 1735/1735
 make PROFILE=desktop -j4 test driver
 python3 tests/golden/golden.py verify build-desktop/golden-driver --profile desktop --jobs 4  # 1798/1798
 make PROFILE=desktop asan
