@@ -24,7 +24,8 @@ elif [[ $# -gt 0 ]]; then
   exit 64
 fi
 
-make -C "${engine}" -j"${jobs}" "${make_flags[@]}" test
+# ${a[@]+"${a[@]}"}: macOS bash 3.2 treats an empty array as unset under set -u.
+make -C "${engine}" -j"${jobs}" ${make_flags[@]+"${make_flags[@]}"} test
 
 driver=${engine}/${build}/golden-driver
 "${CC:-cc}" -std=c11 -Wall -Wextra -ffp-contract=off -fno-fast-math "${driver_flags[@]}" \
