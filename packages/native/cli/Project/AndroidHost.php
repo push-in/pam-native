@@ -121,7 +121,7 @@ final class AndroidHost
                 if ($error !== null) {
                     throw new Failure('cannot create parent for ' . Fs::display($target) . ': ' . $error);
                 }
-                $error = Fs::copy($path, $target);
+                $error = Fs::copyChanged($path, $target);
                 if ($error !== null) {
                     throw new Failure('cannot copy ' . Fs::display($path) . ': ' . $error);
                 }

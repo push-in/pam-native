@@ -333,6 +333,27 @@ final class Fs
         return null;
     }
 
+    /**
+     * `copy()` that leaves a target with the same bytes and permission bits
+     * alone, so re-syncing a template rewrites only what changed.
+     */
+    public static function copyChanged(string $source, string $target): ?string
+    {
+        clearstatcache();
+        $sourceStat = @stat($source);
+        $targetStat = @lstat($target);
+        if ($sourceStat !== false && $targetStat !== false && ($sourceStat['mode'] & 0170000) === 0100000
+            && ($targetStat['mode'] & 0170000) === 0100000 && $sourceStat['size'] === $targetStat['size']
+            && ($sourceStat['mode'] & 07777) === ($targetStat['mode'] & 07777)) {
+            $expected = @file_get_contents($source);
+            if (is_string($expected) && $expected === @file_get_contents($target)) {
+                return null;
+            }
+        }
+
+        return self::copy($source, $target);
+    }
+
     /** `fs::remove_dir_all` (symlinks are removed, not followed); the io error text on failure. */
     public static function removeDirAll(string $path): ?string
     {
