@@ -835,7 +835,7 @@ fail (no call recorded):
 | Same, desktop profile | 1798/1798 (61 desktop checks, 1209 fixtures) |
 | Both profiles under ASan + UBSan (+ LeakSanitizer) | clean, 1735 + 1798 |
 | Strict build (`-Werror=implicit-function-declaration -Werror=int-conversion`) | clean (fixed `realpath` undeclared in the desktop profile) |
-| CLI parity, PHP CLI vs the Rust CLI built from the last commit with `crates/` | 928/928, plus 69 by-design divergences |
+| CLI parity, PHP CLI vs the Rust CLI built from the last commit with `crates/` | 929/929, plus 69 by-design divergences |
 | `ci.yml` contracts (composer validate x4, PHP SDK, performance, fuzz, CLI unit, phpstan, workflow, Python, editor tests; PHP 8.5) | all pass |
 | Release dry run (`validate-tag`, `split`, `verify-split`) | pass |
 | Android: renderer `assembleDebug testDebugUnitTest`, plugin API `assembleRelease` | pass |
@@ -862,17 +862,43 @@ Rust vs C, same machine and load, interleaved runs, medians:
 | Engine static library, Android per ABI | 21.2-26.1 MB | 0.38-0.44 MB | C |
 | Engine static library, Linux x86_64 | 26.6 MB | 0.37 MB | C |
 | Android renderer release archive | 31.6 MB | 0.8 MB | C |
-| CLI `help` (Zé Chat project, 7 runs; Rust = PHP launcher + Rust binary, as shipped) | 26.5 ms | 28.1 ms | **PHP 6% slower** |
-| CLI `plugin:list` | 195.4 ms | 197.8 ms | **PHP 1% slower** |
-| CLI `make:component` | 296.7 ms | 304.1 ms | **PHP 2% slower** |
-| CLI `codegen` | 242.6 ms | 267.0 ms | **PHP 10% slower** |
-| CLI with opcache file cache on both: `help` / `plugin:list` / `codegen` | 24.7 / 183.4 / 208.9 ms | 24.3 / 191.0 / 229.9 ms | PHP faster on `help` only |
+| CLI `help` (Zé Chat, 101 runs), through the PAM runtime launcher script / with the runtime binary | 39.4 / 34.5 ms | 37.5 / 32.8 ms | **PHP 4.8 / 4.9% faster** (see below) |
+| CLI `plugin:list`, inputs unchanged (15 runs) | 232.7 ms | 60.8 ms | PHP 74% faster |
+| CLI `make:component`, inputs unchanged | 210.2 ms | 55.4 ms | PHP 74% faster |
+| CLI `codegen`, inputs unchanged | 241.1 ms | 84.6 ms | PHP 65% faster |
+| CLI `plugin:list`, `routes.php` edited before each run | 214.4 ms | 112.7 ms | PHP 47% faster |
+| CLI `make:component`, `routes.php` edited | 211.9 ms | 108.8 ms | PHP 49% faster |
+| CLI `codegen`, `routes.php` edited | 272.1 ms | 159.5 ms | PHP 41% faster |
+| CLI `plugin:list`, first run (no PHP CLI cache of any kind) | 273.2 ms | 233.3 ms | PHP 15% faster |
+| CLI `make:component`, first run | 265.2 ms | 224.4 ms | PHP 15% faster |
+| CLI `codegen`, first run | 258.0 ms | 223.2 ms | PHP 14% faster |
 
-The CLI rows are the ones where the Rust-free release is not better: the
-commands spend most of their time in the PHP subprocesses both CLIs start
-(route and component collection), and the PHP CLI adds 2 to 25 ms of its own
-work and compilation on top of the Rust binary's. The bare Rust binary (no
-PHP launcher, which no installation uses) runs `help` in 1.1 ms.
+CLI method: two copies of Zé Chat (88 routes, 1,614 PHP sources). The Rust
+column is the 1.54.17 release as shipped: pushinbr/pam-native 1.54.17 from
+Packagist (its launcher and route compiler) with the Rust CLI built from
+the 1.54.17 sources. The PHP column is this branch as the Composer package.
+Both run under the PAM runtime 2.2.27 (PHP 8.5.13), interleaved, the first
+round discarded, medians. Every command except `help` loads the project,
+which runs the route compiler (a PHP subprocess of about 150 ms, the same
+in both CLIs before this work). The PHP CLI now:
+
+- skips the route compiler while none of its inputs changed (files it
+  loaded, the `src/` listing, its outputs, the command line; files modified
+  in the second a compilation started are never trusted);
+- runs it with the OPcache file cache (`~/.cache/pam-native`, timestamps
+  validated, files modified in the last two seconds never cached);
+- caches each source's literal navigation by size and mtime, and analyzes
+  uncached sources in four forked workers, tokenizing only files with a
+  call site;
+- leaves unchanged Android template files alone and keeps the validated
+  route manifest in the stamp;
+- answers `help` from `cli/usage.txt` before loading anything.
+
+`help` is the one row under 5%: both CLIs start the same PHP (33 to 37 ms),
+the PHP CLI then prints from that process (0.2 ms of its own work), and
+the Rust CLI's whole extra cost is starting its second process, 1.7 to
+1.9 ms. Parity (929/929) and the ecosystem gate (50 packages) pass with
+these changes.
 
 iOS (Mac agent): build the xcframework with `scripts/build-ios-engine.sh
 1.54.17 dist` and compare slice sizes with the 1.54.17 asset (Rust
