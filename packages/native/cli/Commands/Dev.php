@@ -175,12 +175,18 @@ final class Dev
         $server = new DevServer($listener, $initial, $label);
         DevEvent::emit(DevEvent::SESSION_READY, $surface, $project->root, $ready);
         $fingerprint = $scanner->fingerprint($project->root);
-        $server->run(static function (DevServer $server) use ($project, $scanner, $label, $surface, $keepAlive, &$fingerprint): void {
+        $changedAt = microtime(true);
+        $server->run(static function (DevServer $server) use ($project, $scanner, $label, $surface, $keepAlive, &$fingerprint, &$changedAt): void {
             $keepAlive($server);
             $next = $scanner->fingerprint($project->root);
             if ($next === $fingerprint) {
+                // Save the index for the next session once saves settle.
+                if (microtime(true) - $changedAt > 1.0) {
+                    $scanner->persist();
+                }
                 return;
             }
+            $changedAt = microtime(true);
             $fingerprint = $next;
             $detected = microtime(true);
             DevEvent::emit(DevEvent::CHANGE_DETECTED, $surface, $project->root, []);

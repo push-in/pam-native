@@ -35,7 +35,13 @@ final class Manifest
     /** @param list<array> $entries */
     public static function create(array $entries): self
     {
-        usort($entries, static fn (array $left, array $right): int => strcmp($left['path'], $right['path']));
+        // Scans list most paths in order already: sort only when needed.
+        for ($index = 1, $count = count($entries); $index < $count; $index++) {
+            if (strcmp($entries[$index - 1]['path'], $entries[$index]['path']) > 0) {
+                usort($entries, static fn (array $left, array $right): int => strcmp($left['path'], $right['path']));
+                break;
+            }
+        }
         for ($index = 1; $index < count($entries); $index++) {
             if ($entries[$index - 1]['path'] === $entries[$index]['path']) {
                 throw new Failure('duplicate hot reload path ' . $entries[$index]['path']);
