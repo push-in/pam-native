@@ -646,6 +646,36 @@ On the Mac (VM or host) with Xcode, PHP 8.5, Rust and the iOS Simulator:
    on `examples/showcase`, an edit reloads the screen, Ctrl+C removes the
    `adb reverse` mapping (`adb reverse --list` empty for that port).
 
+### Results on the macOS VM (02-03/12, macOS 26.7.1 x86_64, Xcode 26.6, no Rust on PATH)
+
+- CLI unit tests 315/315 checks; parity against the pinned release with the
+  Darwin branches: 4.5 81/81, 4.6 28/28, 4.7 2/2, all stages 891/892 (the
+  one difference, `workspace-symlink`, is APFS directory order: skipped on
+  macOS since `96ddb476`).
+- Engine with Apple clang 21: unit/protocol tests, goldens 1734/1734 (-O2
+  and ASan/UBSan); arm64 builds without warnings (not runnable on the x86_64
+  VM). Desktop profile (`norust/engine-desktop`): unit tests, ASan, and
+  1798/1798 byte-identical to the Rust desktop engine built on the same Mac
+  (-O2 and ASan/UBSan); 1787/1798 match the Linux-recorded hashes, as
+  expected from the macOS constants. clang's UBSan found `(uint32_t)NaN` in
+  the golden driver's fake measurer (fixed in `tests/golden/driver.c`).
+- Swift tests reading `engine/tests/fixtures/fonts/Inter.ttf` pass.
+- `scripts/build-ios-engine.sh` builds the xcframework that `ios:prepare`
+  accepts; `ios:build`/`ios:run`/`ios:screenshot`/`ios:logs` on the booted
+  simulator; the app has the C engine (`_pam_*`) and no Rust symbols.
+- `ios:dev` on `examples/showcase`: `.pam` and `src/Showcase.php` edits reload
+  the screen (change to screen 190-230 ms once the app is up), Ctrl+C exits
+  at once (130) with no `log stream` left and port 39100 free.
+- `certify`/`release` (default `--platform all` on macOS) stop at the Android
+  doctor, as the Rust CLI does: the VM has no Android SDK/NDK/runtimes. The
+  iOS half run directly: plugin certification and audit pass, the iOS
+  release build (`CODE_SIGNING_ALLOWED=NO`) produces `dist/...-ios-release.app`
+  (universal x86_64/arm64), `release` without signing variables fails with
+  `PAM_IOS_DEVELOPMENT_TEAM is required`, and with a placeholder team the
+  archive reaches Xcode signing (`No Accounts`). Still to do with David's
+  signing identity: a signed IPA, and `release --platform all` on a Mac
+  with the Android toolchain.
+
 ## 9. Step 5: removing `crates/` (decision for the lead)
 
 `crates/` stays while the parity harness uses the Rust CLI as its
