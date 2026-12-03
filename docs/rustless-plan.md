@@ -720,6 +720,15 @@ setups and Rust jobs) requires, in this order:
   for each scenario, and the budgets and environment overrides are the
   same. `scripts/build-performance.sh` builds it with the hosts' flags,
   plain or with GCC/clang PGO.
+- Benchmark gate (C must win every scenario): the first C patch path was
+  1.45x the Rust time because the layout pass called `pam_node_get`,
+  `pam_value_as_number`, `pam_utf8_next` and `pam_char_is_whitespace`
+  out of line tens of thousands of times per commit (Rust inlines its
+  BTreeMap and char lookups). Inlining them (`d9201719`, outputs unchanged)
+  gives, median of 9 interleaved runs, same machine and flags: full tree
+  124 µs vs Rust 246 µs (p99 161 vs 343), property patch 93 µs vs Rust
+  111 µs (p99 111 vs 155); 2,000 patch commits run 2.65G instructions
+  under callgrind against Rust's 3.25G.
 - Kept on purpose: `.rs` file and line references in `packages/native/cli`
   and its parity cases (provenance of the port), in `engine/src` (the Rust
   modules each C file follows) and the fixture generators under
