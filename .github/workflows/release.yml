@@ -346,16 +346,15 @@ jobs:
         with:
           php-version: '8.5'
           coverage: none
-      # Builds the candidate pam entrypoint (push-in/pam is Rust); the Native
-      # CLI is PHP and the engine C, compiled by CMake with each starter.
-      - uses: dtolnay/rust-toolchain@1.88.0
+      # No Rust anywhere: pam is the latest push-in/pam release, the Native CLI
+      # is PHP and the engine C, compiled by CMake with each starter.
       - name: Enable KVM for the community emulator
         run: |
           sudo usermod -aG kvm "$USER"
           sudo chmod 666 /dev/kvm
       - name: Route Maven Central through Google's mirror
         run: scripts/ci-gradle-mirror.sh
-      - name: Assemble the candidate PAM entrypoint and public runtime payload
+      - name: Install the released PAM entrypoint and public runtime payload
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -374,15 +373,12 @@ jobs:
           pam_install_root=$(cd "$(dirname "${pam_launcher}")/.." && pwd)
           pam_home="${pam_install_root}/share/pam"
           test -f "${pam_home}/runtime/catalog.json"
-          PHP_CONFIG=$(command -v php-config) cargo build --locked --release \
-            --manifest-path pam-cli/Cargo.toml --bin pam
-          test -x pam-cli/target/release/pam
           # The package as Composer installs it: the PHP CLI and the C engine
           # sources, nothing prebuilt.
           candidate_package=$(mktemp -d "${RUNNER_TEMP}/pam-native-package.XXXXXXXX")
           git archive HEAD | tar -x -C "${candidate_package}"
           test -f "${candidate_package}/engine/src/engine.c"
-          printf 'PAM_BIN=%s\n' "${GITHUB_WORKSPACE}/pam-cli/target/release/pam" >>"${GITHUB_ENV}"
+          printf 'PAM_BIN=%s\n' "${pam_launcher}" >>"${GITHUB_ENV}"
           printf 'PAM_HOME=%s\n' "${pam_home}" >>"${GITHUB_ENV}"
           printf 'PAM_NATIVE_PACKAGE_PATH=%s\n' "${candidate_package}" >>"${GITHUB_ENV}"
       - name: Prove every documented pam init and pam dev journey
@@ -390,9 +386,7 @@ jobs:
         env:
           PAM_NATIVE_PACKAGE_PATH: ${{ env.PAM_NATIVE_PACKAGE_PATH }}
           PAM_HOME: ${{ env.PAM_HOME }}
-          # The candidate pam links the runner's embed SAPI, which loads no
-          # shared extensions (no tokenizer): the component prebuild runs on
-          # the runner's PHP CLI, as it runs on the static runtime users get.
+          # The component prebuild runs on the runner's PHP CLI.
           PAM_NATIVE_PHP: php
           PAM_COMMUNITY_GATE_TIMEOUT_SECONDS: '1200'
           # Keep the pam dev and logcat logs of every starter for the upload
@@ -405,6 +399,15 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: pam-cli/scripts/community-experience-gate.sh all
+      - name: Verify the starters installed this candidate
+        # pam reads the version of PAM_NATIVE_PACKAGE_PATH from
+        # Protocol::SDK_VERSION; a pam that cannot would silently install
+        # pushinbr/pam-native from Packagist instead of this checkout.
+        run: |
+          for app in mobile-app native-ui-app; do
+            jq -e '.packages[] | select(.name == "pushinbr/pam-native" and .dist.type == "path")' \
+              "${RUNNER_TEMP}/pam-community-gate/${app}/composer.lock" >/dev/null
+          done
       - name: Keep the community starter logs of a failed journey
         if: failure()
         uses: actions/upload-artifact@v7
