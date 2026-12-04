@@ -1889,6 +1889,9 @@ public final class PamRuntime {
             if let elapsed = PamProcessClock.millisecondsSinceProcessStart() {
                 NSLog("[PamNativePerf] firstFrameMs=%ld batches=%ld", elapsed, mutations.count)
             }
+            #if PAM_BENCH && os(iOS)
+            PamBenchScroll.startIfRequested()
+            #endif
         }
         surfaceAwaitingFirstFrame = false
         let mountNanos = Int64(DispatchTime.now().uptimeNanoseconds - started)

@@ -715,13 +715,36 @@ read small gaps as ties.
   123-227 s per run). maestro's iOS driver also failed in 5 of 14 runs,
   which is why n is 4/3 here: a frame-pacing scroll benchmark on a device
   remains the real check.
+- Scroll CPU without XCTest (to run on the Mac, not run yet): bench builds
+  (`SWIFT_ACTIVE_COMPILATION_CONDITIONS=PAM_BENCH`) compile
+  `ios/Sources/PamNative/Runtime/PamBenchScroll.swift`; launched with
+  `-PamBenchScroll <swipes>`, the app drives the swipes on its first
+  virtualized list itself (one offset per display frame, half down, half
+  up), prints `[PamBench] scroll ... cpuMs=` (process user+system CPU of the
+  swipes only) and exits. Release apps do not contain it. Steps, on a quiet
+  Mac with one booted simulator:
+  1. Copy `pam-native-ui/examples/showcase` to `/tmp/bench-c` and
+     `/tmp/bench-rust`, and start both on the list screen:
+     `sed -i '' "s/initial: 'catalog'/initial: 'lists'/" index.php`.
+  2. `scripts/ios-scroll-bench.sh build /tmp/bench-c /tmp/C.app` (C engine
+     from this tree) and
+     `scripts/ios-scroll-bench.sh build /tmp/bench-rust /tmp/Rust.app <unzipped 1.54.17 PamNativeEngine.xcframework>`.
+     Each build checks that the bench code is in the executable and prints
+     the `_pam_` symbol and `.rs` string counts.
+  3. `scripts/ios-scroll-bench.sh run /tmp/C.app /tmp/Rust.app 10 16`:
+     ABBA-interleaved launches (at least 8 rounds), medians of CPU ms,
+     frames and wall ms per app. That row replaces the maestro row above.
 - "change to screen" is not an engine number: `PamHotReloadClient`
   (`ios/Sources/PamNative/Runtime/PamHotReload.swift`) posts `/reloaded`
   on the same serial queue whose `sync()` blocks in `download()` on the next
   20 s long poll, so when that poll starts first the report (and the CLI's
   total) lands ~20 s late, although the screen updated in ~200 ms. Same
-  Swift code in both builds; fix it in the Swift client (separate queue for
-  the report).
+  Swift code in both builds. Fixed after this run: the report now goes out
+  on its own queue (as Android's `reporter` executor does), covered by
+  `PamHotReloadClientReportTests` (a parked `/status` must not hold the
+  `/reloaded` POST back). To verify on the Mac: `swift test --filter
+  PamHotReloadClientReportTests` in `ios/`, and `ios:dev` "change to
+  screen" ~200 ms on every edit.
 - Zé Chat was not built: its WebRTC and media plugins do not fit the VM disk
   (5-7 GB free) beside Xcode, and its checkout is a `wip/` branch.
 - Device (`iphoneos`) app slices were not built (no signing); the device
