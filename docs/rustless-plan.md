@@ -133,8 +133,9 @@ All C code is portable C11 under `engine/` (no platform headers beyond the C
 library and `<pthread.h>`/`<time.h>` for the buffer-pool lock and timings).
 
 - `engine/include/pam_native_protocol.h`, `engine/src/protocol.c`: the wire
-  format. Property keys are generated from the Rust enum
-  (`engine/tools/gen_prop_keys.py`).
+  format. Property keys were generated from the Rust enum; since the
+  crates are gone, `engine/include/pam_native_keys.h` is edited by hand
+  (append only).
 - `engine/src/*.c`: the engine, one C file per Rust module, same function
   names (`layout_node`, `intrinsic_extent`, …) and the same `f32` arithmetic
   in the same order. Built with `-ffp-contract=off` so no FMA changes a
@@ -854,8 +855,9 @@ setups and Rust jobs) requires, in this order:
   under callgrind against Rust's 3.25G.
 - Kept on purpose: `.rs` file and line references in `packages/native/cli`
   and its parity cases (provenance of the port), in `engine/src` (the Rust
-  modules each C file follows) and the fixture generators under
-  `engine/tools` (they record from the crates and are not run again); prose
+  modules each C file follows); the fixture generators that recorded from
+  the crates (`engine/tools/*.rs`, `gen_prop_keys.py`) were deleted with
+  them, so the tree has no `.rs` file; prose
   docs that call the engine "Rust" (README, components, css, navigation,
   platform-runtime, roadmap evidence) are a separate docs pass.
 

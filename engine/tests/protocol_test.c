@@ -1,7 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 /* Protocol tests: the Rust crate's unit tests, ported, plus a differential
  * run over fixtures/protocol_v1.tsv. Each fixture line was produced by the
- * Rust protocol crate (engine/tools/protocol_fixture_generator.rs):
+ * Rust protocol crate (its generator left with the crates, see git history):
  *   <T|P|B> \t <input hex> \t ok|err \t <canonical dump | Rust Debug error> \t <re-encoded hex | !error | ->
  * The C decoder must accept and reject exactly the same frames, decode them
  * to the same values and re-encode them to the same bytes. */
