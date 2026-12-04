@@ -1000,3 +1000,55 @@ ios-arm64 20.2 MB, simulator 40.4 MB); run the Swift package tests
 against the candidate (same Composer path repository as above), and the
 engine goldens on Apple clang (`make test driver` and `golden.py verify`,
 both profiles, `engine/DESKTOP_PROFILE.md`).
+
+### Final branch gates on Linux (04/12) and release order
+
+`norust/final` after merging `norust/engine` (hot reload report fix, scroll
+bench, first `pam dev` index from the build digests) and deleting the last
+`.rs` files (`git ls-files` has no `.rs`, `Cargo.*` or `crates/`). Every run
+went through the shared heavy-job queue (nice 15, 6 GB cap, Gradle
+`--max-workers=4`):
+
+| Gate | Result |
+| --- | --- |
+| `scripts/engine-check.sh`: unit/protocol tests and goldens | native 1735/1735, desktop 1798/1798 |
+| `scripts/engine-check.sh --asan` (ASan + UBSan) | 1735/1735 and 1798/1798, clean |
+| CLI unit tests | 341/341 checks |
+| CLI parity against the Rust CLI built from `a6977c71` (last commit with `crates/`) | 929/929 (+69 by-design divergences); one case first differed by a `.kotlin/sessions` file a concurrent Gradle build wrote into the copied tree, identical on rerun |
+| Journeys, C `pam` (phast `9b18c165`) + this tree as Composer path package, adb and `cargo`/`rustc`/`rustup` stubbed (bind mounts in a private mount namespace) | `native` and `native-ui`: `pam init --platform android` installs the path package; `pam dev .` builds the APK (CMake compiles `engine/src`, 21-22 MB), installs and starts it (stub), maps `adb reverse`, serves the first sync (2,444 files, 9.4 MiB, indexed in 35 ms) and the edit as a one-file delta; SIGINT: force-stop, then only its reverse removed; no Rust tool called |
+| Android renderer `:app:testDebugUnitTest :app:assembleDebug :plugin-api:assembleRelease` | pass, 459 unit tests |
+
+Found on the way (not a regression): run as root in a user namespace,
+`tar -xzf` of the PAM Android runtime archive tries to restore uid 1001 and
+fails (`RuntimeInstall`); the journey sets `TAR_OPTIONS=--no-same-owner`.
+The PAM runtime archive (pam v2.2.21-v2.2.28) still carries the Rust
+`native/target/*/libpam_native_engine.a`; nothing reads them, and the pam
+release without Rust drops them.
+
+Left for the Mac: the Swift tests (`PamHotReloadClientReportTests`, the
+whole `PamNative` scheme), `ios:dev` "change to screen" ~200 ms on every
+edit (no 20 s tail), and the scroll CPU benchmark
+(`scripts/ios-scroll-bench.sh`, at least 8 rounds, C against Rust 1.54.17).
+Left for a quiet machine: Zé Chat logged in on the Android emulator.
+
+Release order (pam first):
+
+1. push-in/pam releases first (the no-Rust line, `norust/remove-rust`, with
+   `a4aa6275`): `pam init` must read a local package's version from
+   `Protocol::SDK_VERSION`. `release.yml`'s `community-first-run` installs
+   the latest push-in/pam release and checks out `pam-cli` from pam `main`
+   (`scripts/community-experience-gate.sh`), and then checks that both
+   starters installed this candidate as a path package; with pam v2.2.28 or
+   older it falls back to `Cargo.toml`, which no longer exists, and the
+   starters would take pushinbr/pam-native from Packagist (job fails).
+2. pam-native then: bump `Protocol::SDK_VERSION` (the only version source;
+   `composer-package.sh validate-tag` checks the tag against it) and the
+   assertion in `packages/native/tests/run.php`, add the CHANGELOG entry.
+   Suggested 1.55.0: no PHP API change, but the engine is a different
+   implementation, the iOS engine asset key changes (new engine
+   fingerprint) and the Android renderer archive carries C sources instead
+   of `.a` files (31.6 MB to 0.8 MB).
+3. No pin to change elsewhere: pam's scaffold requires `pushinbr/pam-native`
+   `^1.0` (`^1.53.9` with pam-native-ui), pam-native-web `^1.48`, apps lock
+   their own versions. `scripts/prepare-android-runtime.sh` pins the PAM
+   runtime tag (v2.2.21); moving it to the new pam release is optional.
