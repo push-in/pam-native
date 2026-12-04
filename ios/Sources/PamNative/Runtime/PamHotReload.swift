@@ -115,11 +115,15 @@ final class PamHotReloadClient {
     private let onReload: ReloadCallback
     private let onError: ErrorCallback
     private let queue = DispatchQueue(label: "dev.pam.native.hot-reload", qos: .utility)
+    /// `/reloaded` goes out here: `queue` spends most of its time blocked in
+    /// the next 20 s `/status` long poll, which would hold the report back.
+    private let reportQueue = DispatchQueue(label: "dev.pam.native.hot-reload.report", qos: .utility)
     private let session: URLSession
     private let stateLock = NSLock()
     private var closed = false
     private var runningLive: Bool
     private var failures = 0
+    /// Guarded by `stateLock`: set by `queue`, taken by `reportQueue`.
     private var pendingReport: (version: String, files: Int, bytes: Int64)?
 
     /// - Parameters:
@@ -130,6 +134,7 @@ final class PamHotReloadClient {
         baseURL: URL,
         destination: URL,
         initialEntryPath: String?,
+        configuration: URLSessionConfiguration = .ephemeral,
         onReload: @escaping ReloadCallback,
         onError: @escaping ErrorCallback
     ) {
@@ -142,7 +147,7 @@ final class PamHotReloadClient {
         let bootDirectory = isLive ? nil : initialEntryPath.map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
         store = PamHotReloadStore(root: destination, localSources: bootDirectory.map { [$0] } ?? [])
         runningLive = isLive
-        let configuration = URLSessionConfiguration.ephemeral
+        let configuration = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
         configuration.timeoutIntervalForRequest = 25
         configuration.timeoutIntervalForResource = 600
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -168,9 +173,8 @@ final class PamHotReloadClient {
 
     /// The runtime committed (or failed) the first frame of the last reload.
     func reportReloaded(durationNanos: Int64, failed: Bool) {
-        queue.async { [weak self] in
-            guard let self, let report = self.pendingReport, !self.isClosed else { return }
-            self.pendingReport = nil
+        reportQueue.async { [weak self] in
+            guard let self, let report = self.takePendingReport() else { return }
             let milliseconds = durationNanos / 1_000_000
             var request = URLRequest(url: self.url(
                 "reloaded",
@@ -181,6 +185,19 @@ final class PamHotReloadClient {
             request.timeoutInterval = 2
             self.session.dataTask(with: request).resume()
         }
+    }
+
+    /// The reload `version` the next `reportReloaded` describes.
+    func expectReport(version: String, files: Int, bytes: Int64) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        pendingReport = (version, files, bytes)
+    }
+
+    private func takePendingReport() -> (version: String, files: Int, bytes: Int64)? {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard !closed, let report = pendingReport else { return nil }
+        pendingReport = nil
+        return report
     }
 
     private func url(_ path: String, _ query: [String: String]) -> URL {
@@ -297,7 +314,7 @@ final class PamHotReloadClient {
                 throw error
             }
         }
-        pendingReport = (next, plan.changed.count + plan.removed.count, plan.changedBytes)
+        expectReport(version: next, files: plan.changed.count + plan.removed.count, bytes: plan.changedBytes)
         runningLive = true
         let store = self.store
         let prepare: (() -> Void)? = inPlace ? { _ = try? store.apply(plan) } : nil
