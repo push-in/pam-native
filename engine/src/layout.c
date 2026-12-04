@@ -269,7 +269,7 @@ static bool section_equal(section_ref a, section_ref b) {
 
 /* Two Option<&str> section keys compare equal. */
 static bool section_keys_equal(const pam_node *a, const pam_node *b) {
-    section_ref first, second;
+    section_ref first = {NULL, 0}, second = {NULL, 0};
     bool has_first = section_key(a, PAM_PROP_LIST_SECTION, &first);
     bool has_second = section_key(b, PAM_PROP_LIST_SECTION, &second);
     if (has_first != has_second) {
