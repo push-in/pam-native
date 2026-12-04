@@ -81,3 +81,77 @@ final class PamHotReloadTests: XCTestCase {
         XCTAssertEqual(snapshot.p95WithinBudget, false)
     }
 }
+
+final class PamHotReloadClientReportTests: XCTestCase {
+    override func tearDown() {
+        ParkedStatusProtocol.observe(nil)
+        super.tearDown()
+    }
+
+    /// The client's sync queue sits in the parked `/status` long poll (up to
+    /// 20 s on a real server); the `/reloaded` report must not wait for it.
+    func testReloadReportIsSentWhileTheLongPollIsParked() throws {
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pam-hot-reload-report-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let parked = expectation(description: "long poll parked")
+        parked.assertForOverFulfill = false
+        let reported = expectation(description: "reload reported")
+        var reportedQuery: [String: String] = [:]
+        ParkedStatusProtocol.observe { url in
+            guard let url, let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+            if url.path.hasSuffix("/status") {
+                parked.fulfill()
+            } else if url.path.hasSuffix("/reloaded") {
+                reportedQuery = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+                reported.fulfill()
+            }
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ParkedStatusProtocol.self]
+        let client = PamHotReloadClient(
+            baseURL: URL(string: "http://hot-reload.test:39100")!,
+            destination: destination,
+            initialEntryPath: nil,
+            configuration: configuration,
+            onReload: { _ in },
+            onError: { _ in }
+        )
+        defer { client.close() }
+        client.start()
+        wait(for: [parked], timeout: 5)
+
+        client.expectReport(version: "abc123", files: 1, bytes: 42)
+        client.reportReloaded(durationNanos: 7_000_000, failed: false)
+        wait(for: [reported], timeout: 2)
+        XCTAssertEqual(reportedQuery["version"], "abc123")
+        XCTAssertEqual(reportedQuery["outcome"], "1")
+        XCTAssertEqual(reportedQuery["ms"], "7")
+        XCTAssertEqual(reportedQuery["files"], "1")
+        XCTAssertEqual(reportedQuery["bytes"], "42")
+    }
+}
+
+/// `/status` never answers (a parked long poll); `/reloaded` gets 204.
+private final class ParkedStatusProtocol: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    private static var onStart: ((URL?) -> Void)?
+    static func observe(_ callback: ((URL?) -> Void)?) {
+        lock.lock()
+        onStart = callback
+        lock.unlock()
+    }
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "hot-reload.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.lock.lock()
+        let callback = Self.onStart
+        Self.lock.unlock()
+        callback?(request.url)
+        guard request.url?.path.hasSuffix("/reloaded") == true, let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 204, httpVersion: "HTTP/1.1", headerFields: nil) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}

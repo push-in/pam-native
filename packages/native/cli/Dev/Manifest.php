@@ -36,30 +36,31 @@ final class Manifest
     public static function create(array $entries): self
     {
         // Scans list most paths in order already: sort only when needed.
-        for ($index = 1, $count = count($entries); $index < $count; $index++) {
+        $count = count($entries);
+        for ($index = 1; $index < $count; $index++) {
             if (strcmp($entries[$index - 1]['path'], $entries[$index]['path']) > 0) {
                 usort($entries, static fn (array $left, array $right): int => strcmp($left['path'], $right['path']));
                 break;
             }
         }
-        for ($index = 1; $index < count($entries); $index++) {
-            if ($entries[$index - 1]['path'] === $entries[$index]['path']) {
-                throw new Failure('duplicate hot reload path ' . $entries[$index]['path']);
-            }
-        }
+        // One pass: duplicates (sorted, so adjacent), the entry file and
+        // the text (self::line() inlined).
         $index = false;
+        $previous = null;
+        $text = self::MANIFEST_MAGIC;
         foreach ($entries as $entry) {
-            if ($entry['path'] === 'index.php') {
-                $index = true;
-                break;
+            $path = $entry['path'];
+            if ($path === $previous) {
+                throw new Failure('duplicate hot reload path ' . $path);
             }
+            $previous = $path;
+            if ($path === 'index.php') {
+                $index = true;
+            }
+            $text .= bin2hex($entry['sha256']) . ' ' . $entry['size'] . ' ' . $path . "\n";
         }
         if (!$index) {
             throw new Failure('hot reload bundle must contain index.php');
-        }
-        $text = self::MANIFEST_MAGIC;
-        foreach ($entries as $entry) {
-            $text .= self::line('', $entry);
         }
 
         return new self(hash('sha256', $text), $text, $entries);

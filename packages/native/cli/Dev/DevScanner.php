@@ -191,8 +191,53 @@ final class DevScanner
         }
     }
 
+    /** Whether bundle staging hands its digests to the dev index (pam dev only). */
+    private static bool $collecting = false;
+
+    /** @var array<string, array<array-key, array{int, int, string, int, int}>> project root => seeded entries */
+    private static array $seeds = [];
+
+    /**
+     * Called by `pam dev` before its build: the bundle staging then hashes
+     * every file it copies (Bundle::stageAt) and the session's first index
+     * reuses those digests instead of reading and hashing the project again.
+     */
+    public static function collectSeeds(): void
+    {
+        self::$collecting = true;
+    }
+
+    public static function collecting(): bool
+    {
+        return self::$collecting;
+    }
+
+    /**
+     * Digests computed elsewhere for files of `$root`, for the next index in
+     * this process. Each tuple is an index entry (size, mtime, digest, second
+     * hashed, ctime) and is trusted under the same rule.
+     *
+     * @param array<array-key, array{int, int, string, int, int}> $hashes
+     */
+    public static function seed(string $root, array $hashes): void
+    {
+        self::$seeds[$root] = $hashes + (self::$seeds[$root] ?? []);
+    }
+
     /** Loads the previous session's index, if it is valid for these rules. */
     private function load(string $root): void
+    {
+        $this->loadSaved($root);
+        if (isset(self::$seeds[$root])) {
+            foreach (self::$seeds[$root] as $relative => $hash) {
+                $this->hashes[$relative] = $hash;
+            }
+            unset(self::$seeds[$root]);
+            $this->cacheDirty = true;
+        }
+    }
+
+    private function loadSaved(string $root): void
     {
         $this->cacheFile = self::cachePath($root);
         if ($this->cacheFile === '') {
@@ -350,6 +395,7 @@ final class DevScanner
         // Fs::join($current, $name) and the root-relative path, hoisted.
         $base = str_ends_with($current, '/') ? $current : $current . '/';
         $rootLength = strlen(rtrim($root, '/')) + 1;
+        $rule = Bundle::childRule($parts);
         $previous = $this->ignored;
         $next = &$this->nextIgnored;
         foreach ($names as $name) {
@@ -359,7 +405,7 @@ final class DevScanner
             if ($ignored === null) {
                 // `$current` was not ignored (or is the root): checking the
                 // new component is enough (Bundle::ignoredChild).
-                $ignored = Bundle::ignoredChild($parts, $validParts, $name);
+                $ignored = Bundle::ignoredChildByRule($rule, $parts, $validParts, $name);
                 $this->cacheDirty = true;
             }
             $next[$relative] = $ignored;

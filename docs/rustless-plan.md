@@ -679,6 +679,96 @@ On the Mac (VM or host) with Xcode, PHP 8.5, Rust and the iOS Simulator:
   signing identity: a signed IPA, and `release --platform all` on a Mac
   with the Android toolchain.
 
+### iOS performance, C engine against the Rust v1.54.17 engine (macOS VM, 03/12)
+
+Same app built twice: the PAM Native UI showcase (`pam-native-ui`
+`examples/showcase`, 500-row virtualized list), Release, simulator, this
+tree's Swift host and PHP package. The only difference is
+`PamNativeEngine.xcframework`: the C one from `scripts/build-ios-engine.sh`
+(Apple clang 21, `-O3`), or the published
+`pam-native-ios-engine-1.54.17-ffee281bec6793eb-1944e0624d4d524f.zip`
+(SHA-256 checked; its marker rewritten so the 1.54.16 CLI accepts it; the
+v1.54.17 engine and protocol crates equal this tree's `crates/`). Checked in
+each binary: C has 110 `_pam_*` symbols and no `.rs` strings, Rust 19 and 33.
+macOS 26.7.1 x86_64 VM (4 vCPU, headless), iPhone 17 Pro simulator (iOS
+26.5, x86_64 slice). Interleaved C/Rust runs, medians. The VM is noisy:
+read small gaps as ties.
+
+| Metric | C | Rust 1.54.17 | n (C/Rust) | C better |
+| --- | --- | --- | --- | --- |
+| Cold launch to first frame (`[PamNativePerf] firstFrameMs`, from process start), median | 1,339 ms | 1,695 ms | 18/18 | yes |
+| same, min / p75 | 802 / 3,414 ms | 954 / 2,237 ms | 18/18 | min yes, p75 no (three outliers in two runs) |
+| Footprint after the first screen (`footprint`, phys_footprint) | 33.2 MB | 33.25 MB | 6/6 | tie |
+| Footprint after opening the list and 16 scripted swipes | 74.9 MB | 77.4 MB | 4/3 | yes |
+| Peak footprint in that run | 81.3 MB | 81.5 MB | 4/3 | tie |
+| App CPU time during the 16 swipes (maestro) | 3.06 s | 2.70 s | 4/3 | no: see profile |
+| `ios:dev`: edit received to screen committed (device, "screen updated in") | 208.5 ms | 254 ms | 6/6 | yes |
+| `ios:dev`: CLI "change to screen" | 76-89 ms ×3, ~20.2 s ×3 | ~20.2 s ×6 | 6/6 | not engine: see below |
+| xcframework, unpacked / release zip | 0.9 MiB / 0.36 MiB | 57.8 MiB / 21.1 MiB | | yes |
+| Engine archive per slice: device arm64, sim arm64, sim x86_64 | 290 / 293 / 328 KB | 20,176 / 20,158 / 20,254 KB | | yes |
+| App executable (linked), arm64 / x86_64 slice | 17,457,864 / 17,571,736 B | 18,205,496 / 18,439,472 B | | yes (-4.1% / -4.7%) |
+| App bundle | 41,188 KiB | 42,764 KiB | | yes |
+
+- Scroll CPU: `sample` of each app over the whole 16-swipe script puts 35
+  samples (of 263,634 C and 250,211 Rust thread samples) under a
+  `pam_native_engine_*` entry point in both. The app's busy time in this
+  measurement is XCTest's accessibility snapshots
+  (`XCTElementSnapshotRequest`, `objc_msgSend`, dictionary churn) serving
+  maestro, not the engine; the 0.36 s gap is maestro noise (scroll wall time
+  123-227 s per run). maestro's iOS driver also failed in 5 of 14 runs,
+  which is why n is 4/3 here: a frame-pacing scroll benchmark on a device
+  remains the real check.
+- Scroll CPU without XCTest (to run on the Mac, not run yet): bench builds
+  (`SWIFT_ACTIVE_COMPILATION_CONDITIONS=PAM_BENCH`) compile
+  `ios/Sources/PamNative/Runtime/PamBenchScroll.swift`; launched with
+  `-PamBenchScroll <swipes>`, the app drives the swipes on its first
+  virtualized list itself (one offset per display frame, half down, half
+  up), prints `[PamBench] scroll ... cpuMs=` (process user+system CPU of the
+  swipes only) and exits. Release apps do not contain it. Steps, on a quiet
+  Mac with one booted simulator:
+  1. Copy `pam-native-ui/examples/showcase` to `/tmp/bench-c` and
+     `/tmp/bench-rust`, and start both on the list screen:
+     `sed -i '' "s/initial: 'catalog'/initial: 'lists'/" index.php`.
+  2. `scripts/ios-scroll-bench.sh build /tmp/bench-c /tmp/C.app` (C engine
+     from this tree) and
+     `scripts/ios-scroll-bench.sh build /tmp/bench-rust /tmp/Rust.app <unzipped 1.54.17 PamNativeEngine.xcframework>`.
+     Each build checks that the bench code is in the executable and prints
+     the `_pam_` symbol and `.rs` string counts.
+  3. `scripts/ios-scroll-bench.sh run /tmp/C.app /tmp/Rust.app 10 16`:
+     ABBA-interleaved launches (at least 8 rounds), medians of CPU ms,
+     frames and wall ms per app. That row replaces the maestro row above.
+- "change to screen" is not an engine number: `PamHotReloadClient`
+  (`ios/Sources/PamNative/Runtime/PamHotReload.swift`) posts `/reloaded`
+  on the same serial queue whose `sync()` blocks in `download()` on the next
+  20 s long poll, so when that poll starts first the report (and the CLI's
+  total) lands ~20 s late, although the screen updated in ~200 ms. Same
+  Swift code in both builds. Fixed after this run: the report now goes out
+  on its own queue (as Android's `reporter` executor does), covered by
+  `PamHotReloadClientReportTests` (a parked `/status` must not hold the
+  `/reloaded` POST back). To verify on the Mac: `swift test --filter
+  PamHotReloadClientReportTests` in `ios/`, and `ios:dev` "change to
+  screen" ~200 ms on every edit.
+- Zé Chat was not built: its WebRTC and media plugins do not fit the VM disk
+  (5-7 GB free) beside Xcode, and its checkout is a `wip/` branch.
+- Device (`iphoneos`) app slices were not built (no signing); the device
+  archive size is in the slice row.
+
+Engine-only microbench on the same Mac (Apple clang 21 against rustc
+1.100.1 `--release`, LTO fat, one codegen unit): golden corpus through
+`tests/golden/driver.c` (one process per script, -O2 drivers, median of 7
+interleaved runs) and `benchmarks/engine/benchmark.c` against the Rust
+`examples/benchmark.rs` (median of 9). The Rust desktop driver is
+pam-desktop `70ff496` with `tools/desktop_reference.patch`, the reference
+of the desktop goldens.
+
+| Microbench | C | Rust | C better |
+| --- | --- | --- | --- |
+| Native goldens, 1734 scripts: wall / max RSS | 6.39 s / 2,684 KiB | 8.43 s / 3,192 KiB | yes |
+| Desktop goldens, 1798 scripts: wall / max RSS | 8.68 s / 3,612 KiB | 9.36 s / 8,572 KiB | yes |
+| Full tree commit (250 nodes): mean / p99 | 100 µs / 133 µs | 258 µs / 327 µs | yes |
+| Property patch commit: mean / p99 | 77 µs / 97 µs | 108 µs / 140 µs | yes |
+| Benchmark max RSS | 1,264 KiB | 2,520 KiB | yes |
+
 ## 9. Step 5: removing `crates/` (decision for the lead)
 
 `crates/` stays while the parity harness uses the Rust CLI as its
