@@ -19,6 +19,10 @@ permissions:
 env:
   PAM_RUNTIME_RELEASE_TAG: v2.2.21
   PAM_RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+  # pam release of the community first run (the entrypoint and its
+  # community-experience-gate.sh). Empty: the latest push-in/pam release and
+  # pam main. It must read Protocol::SDK_VERSION from PAM_NATIVE_PACKAGE_PATH.
+  PAM_CLI_RELEASE: ''
 
 defaults:
   run:
@@ -334,7 +338,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: push-in/pam
-          ref: main
+          ref: ${{ env.PAM_CLI_RELEASE || 'main' }}
           path: pam-cli
           persist-credentials: false
       - uses: actions/setup-java@v5
@@ -365,7 +369,7 @@ jobs:
             --connect-timeout 15 --max-time 120 --max-filesize 1048576 \
             --retry 6 --retry-all-errors --retry-delay 15 \
             -fsSL -o "${RUNNER_TEMP}/pam-install.sh" https://github.com/push-in/pam/releases/latest/download/install.sh
-          PAM_VERSION=$(gh release view -R push-in/pam --json tagName -q .tagName)
+          PAM_VERSION=${PAM_CLI_RELEASE:-$(gh release view -R push-in/pam --json tagName -q .tagName)}
           export PAM_VERSION
           for attempt in 1 2 3; do sh "${RUNNER_TEMP}/pam-install.sh" && break; [ "${attempt}" = 3 ] && exit 1; sleep 30; done
           test -x "${HOME}/.local/bin/pam"

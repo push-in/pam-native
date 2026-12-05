@@ -6990,8 +6990,8 @@ $assert(
 );
 $nestedStateSubscription->unsubscribe();
 $assert(
-    \Pam\Native\Protocol::SDK_VERSION === '1.54.17',
-    'The runtime SDK contract must match the 1.54.17 release.',
+    \Pam\Native\Protocol::SDK_VERSION === '1.55.0',
+    'The runtime SDK contract must match the 1.55.0 release.',
 );
 $protocolReport = \Pam\Native\Protocol::negotiate(new \Pam\Native\ProtocolHandshake(
     abiVersion: 1,
