@@ -169,7 +169,7 @@ internal class AssetInstaller(
     }
 
     private fun verifyManifest(directory: File, expected: String) {
-        // The CLI (Rust `Path` ordering) hashes in path-component order, so
+        // The CLI hashes in path-component order, so
         // check that first; plain string order is kept for older bundles.
         // Matching the producer avoids a second full hash on every install.
         val cli = manifestDigest(directory, legacyComponentOrder = true)

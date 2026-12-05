@@ -2,7 +2,7 @@
 
 PAM Native compiles CSS from `src/app.css`, `@import`ed files and component
 `<style>` blocks **at build time**. Every declaration becomes a typed native
-property; nothing is parsed while rendering. Layout runs in the Rust engine
+property; nothing is parsed while rendering. Layout runs in the C engine
 (shared by Android and iOS), paint runs in the platform renderer.
 
 Unsupported but valid CSS never disappears silently: the compiler fails with
@@ -292,7 +292,7 @@ properties.
 
 * Values are compiled once; the renderer receives typed integers/floats.
 * Each property has a `StyleRenderCost` (`Composite`, `Paint`, `Layout`) in
-  `StylePropertyCatalog`. Only layout keys mark the Rust layout tree dirty;
+  `StylePropertyCatalog`. Only layout keys mark the engine layout tree dirty;
   paint-only changes (colors, shadows, transforms, opacity) never trigger a
   relayout.
 * Transitions and keyframes animate on the native UI thread.

@@ -7,7 +7,7 @@
     <!-- Verified false positive: these two drawables are the bundled
          defaults of the splash resource set that the PAM Native CLI
          regenerates from pam-native.json "appearance.splash"
-         (crates/pam-native-cli/src/appearance.rs). With a splash logo the
+         (packages/native/cli/Project/AndroidResources.php). With a splash logo the
          generated themes reference them (windowBackground and
          windowSplashScreenAnimatedIcon); without one the CLI rewrites them
          to these placeholders so a removed logo leaves no stale drawable.

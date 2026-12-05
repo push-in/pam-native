@@ -6,8 +6,8 @@ first sync (manifest + streamed objects), then verifies that edits, vendor
 updates and deletions arrive as one-round-trip deltas carrying only the
 changed files.
 
-Run with the CLI built (`cargo build -p pam-native-cli`), or point
-PAM_NATIVE_CLI at a binary:
+It runs the PHP CLI (`packages/native/bin/pam-native` with the `php` on
+PATH); PAM_NATIVE_CLI points it at another CLI executable instead:
 
     python3 -m unittest scripts/test_hot_reload_large_app.py
 """
@@ -30,7 +30,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = Path(os.environ.get("PAM_NATIVE_CLI", ROOT / "target/debug/pam-native"))
+PHP = shutil.which("php")
+CLI = (
+    [os.environ["PAM_NATIVE_CLI"]]
+    if os.environ.get("PAM_NATIVE_CLI")
+    else ([PHP, str(ROOT / "packages/native/bin/pam-native")] if PHP else [])
+)
 SOURCE_FILES = 2_400
 VENDOR_FILES = 600
 FILE_BYTES = 12 * 1024
@@ -151,14 +156,14 @@ class Device:
 
 class HotReloadLargeAppTest(unittest.TestCase):
     def setUp(self) -> None:
-        if not CLI.is_file():
-            self.skipTest(f"build the CLI first ({CLI} is missing)")
+        if not CLI or not Path(CLI[-1]).is_file():
+            self.skipTest("no php on PATH and no PAM_NATIVE_CLI")
         self.root = Path(tempfile.mkdtemp(prefix="pam-hot-reload-large-"))
         generate(self.root)
         self.port = free_port()
         environment = dict(os.environ, PAM_NATIVE_DEV_NO_ADB="1", PAM_NATIVE_ANDROID_DEV_PORT=str(self.port))
         self.server = subprocess.Popen(
-            [str(CLI), "dev:serve", str(self.root)],
+            [*CLI, "dev:serve", str(self.root)],
             env=environment,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

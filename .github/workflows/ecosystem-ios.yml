@@ -9,8 +9,14 @@ on:
   push:
     branches: [main]
     paths:
-      - Cargo.toml
-      - Cargo.lock
+      - engine/**
+      - ios/**
+      - packages/native/**
+      - certification/ios-ecosystem/**
+      - .github/workflows/ecosystem-ios.yml
+  pull_request:
+    paths:
+      - engine/**
       - ios/**
       - packages/native/**
       - certification/ios-ecosystem/**

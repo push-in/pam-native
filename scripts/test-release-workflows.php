@@ -71,17 +71,38 @@ requireFragments($ci, 'ci.yml', [
     "php scripts/test-hot-reload-evidence.php\n",
     "python3 -m unittest benchmarks/package/test_reproducibility.py\n",
     "python3 -m json.tool benchmarks/package/reproducibility.schema.json >/dev/null\n",
+    // The C engine contract: unit tests, the golden corpus and the benchmark
+    // budgets (the former Rust example's scenarios) run without Rust.
+    "          scripts/engine-check.sh\n",
+    "          scripts/build-performance.sh release --check\n",
+    "          php packages/native/tests/cli/unit.php\n",
     "            runtime/catalog.json \\\n",
-    "if [ \"\${{ matrix.api-level }}\" = \"36\" ]; then PAM_HOME=\"\$GITHUB_WORKSPACE\" PAM_NATIVE_HOME=\"\$GITHUB_WORKSPACE\" cargo run --locked --release --package pam-native-cli -- prepare examples/showcase; fi\n",
+    "if [ \"\${{ matrix.api-level }}\" = \"36\" ]; then PAM_HOME=\"\$GITHUB_WORKSPACE\" PAM_NATIVE_HOME=\"\$GITHUB_WORKSPACE\" php packages/native/bin/pam-native prepare examples/showcase; fi\n",
     "if [ \"\${{ matrix.api-level }}\" = \"36\" ]; then ./examples/showcase/.pam-native/android/gradlew -p examples/showcase/.pam-native/android -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR :macrobenchmark:connectedBenchmarkAndroidTest; fi\n",
 ]);
+foreach (['ci.yml' => $ci, 'release.yml' => $release, 'ecosystem-android.yml' => $android, 'ecosystem-ios.yml' => $ios] as $name => $contents) {
+    // The Native CLI is PHP and the engine C: no workflow installs Rust,
+    // builds with cargo, downloads the Rust CLI or ships prebuilt engine
+    // archives (release.yml's community first run uses the released pam).
+    // The CLI parity harness is frozen: it needs a Rust reference binary and
+    // never runs in CI.
+    $forbiddenHere = ['pam-native-cli', '-p pam-native-engine', 'rust-cache', 'rust-toolchain', 'rustup', 'cargo ', 'PAM_NATIVE_CLI', 'libpam_native_engine.a', 'crates/', ' Cargo.toml', 'Cargo.lock', 'tests/cli/parity'];
+    foreach ($forbiddenHere as $forbidden) {
+        if (str_contains($contents, $forbidden)) {
+            fail("{$name} must not use {$forbidden}");
+        }
+    }
+}
+if (!str_contains($release, "find engine/include engine/src native/pam_native_engine.h -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16")) {
+    fail('release.yml must fingerprint the C engine sources as the CLI does');
+}
 if (str_contains($ci, 'if [[')) {
     fail('ci.yml emulator scripts must remain POSIX sh compatible');
 }
 requireFragments($android, 'ecosystem-android.yml', [
     "  workflow_call:\n",
     "      - android/**\n",
-    "      - crates/**\n",
+    "      - engine/**\n",
     "      - native/**\n",
     "      - packages/native/**\n",
 ]);
@@ -108,7 +129,6 @@ requireFragments($release, 'release.yml', [
     "          test -f \"\${pam_home}/runtime/catalog.json\"\n",
     "          printf 'PAM_HOME=%s\\n' \"\${pam_home}\" >>\"\${GITHUB_ENV}\"\n",
     "          PAM_HOME: \${{ env.PAM_HOME }}\n",
-    "          targets: x86_64-linux-android\n",
     "          script: pam-cli/scripts/community-experience-gate.sh all\n",
     "      - community-first-run\n",
     "              --mtime=\"@\${source_date_epoch}\" \\\n",

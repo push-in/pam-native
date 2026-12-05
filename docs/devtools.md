@@ -186,7 +186,7 @@ component once (about 5 s); after that a cold app start switches in under
 
 ### Protocol
 
-`crates/pam-native-cli/src/dev_sync.rs` documents the HTTP endpoints
+`packages/native/cli/Dev/DevServer.php` documents the HTTP endpoints
 (`/status`, `/manifest`, `/objects`, `/reloaded`) and the `PNM1`, `PNMD1`,
 `PNO1` and `PNS1` formats. Android implements the client in
 `HotReloadClient.kt` and `HotReloadStore.kt`, iOS in `PamHotReload.swift`

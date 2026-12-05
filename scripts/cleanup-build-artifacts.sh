@@ -7,6 +7,9 @@ root=$(cd "${root}" && pwd -P)
 paths=(
   .build
   target
+  benchmarks/engine/build
+  engine/build
+  engine/build-asan
   android/.gradle
   android/build
   android/app/build

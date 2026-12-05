@@ -1,0 +1,405 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pam\Native\Cli\Commands;
+
+use Pam\Native\Cli\Failure;
+use Pam\Native\Cli\Json\Deserializer;
+use Pam\Native\Cli\Json\JsonError;
+use Pam\Native\Cli\Json\JsonObject;
+use Pam\Native\Cli\Json\Type;
+use Pam\Native\Cli\Project\Engine;
+use Pam\Native\Cli\Project\Plugin;
+use Pam\Native\Cli\Project\Project;
+use Pam\Native\Cli\Project\Runtime;
+use Pam\Native\Cli\Project\Tools;
+use Pam\Native\Cli\Support\Fs;
+use Pam\Native\Protocol;
+
+/**
+ * Read-only commands: environment doctors, signing status, runtimes and
+ * plugins. They print reports and never change the project.
+ */
+final class Inspect
+{
+
+    public static function doctor(string $path): int
+    {
+        $project = Project::load($path);
+        $nativeHome = Runtime::nativeHome();
+        $runtime = Runtime::resolve($project->manifest, Runtime::pamHome());
+        echo "Pam Native Android doctor\n\n";
+        Tools::check('Native SDK', true, Fs::display($nativeHome));
+        Tools::check('Project', true, $project->manifest['name'] . ' (' . $project->manifest['application_id'] . ')');
+        $debugId = $project->isolatedDebugApplicationId($error);
+        $healthy = $debugId !== null;
+        Tools::check('Debug application ID', $debugId !== null, $debugId ?? (string) $error);
+        $javaVersion = Tools::version('java', ['-version']);
+        $major = Tools::javaMajorVersion($javaVersion);
+        $javaReady = Tools::commandExists('java') && $major !== null && $major >= 17;
+        $healthy = $healthy && $javaReady;
+        Tools::check('Java 17+', $javaReady, $javaVersion);
+        $sdk = self::androidSdk($sdkError);
+        $healthy = $healthy && $sdk !== null;
+        Tools::check('Android SDK', $sdk !== null, $sdk === null ? (string) $sdkError : Fs::display($sdk));
+        $ndkVersion = $runtime->release['ndk_version'];
+        $ndk = $sdk !== null && is_dir(Fs::join(Fs::join($sdk, 'ndk'), $ndkVersion));
+        $healthy = $healthy && $ndk;
+        Tools::check('Android NDK', $ndk, $ndkVersion);
+        $targetSdk = $project->manifest['android']['target_sdk'];
+        $platform = $sdk !== null && is_dir(Fs::join($sdk, 'platforms/android-' . $targetSdk));
+        $healthy = $healthy && $platform;
+        Tools::check('Android platform', $platform, 'android-' . $targetSdk);
+        $cmake = $sdk !== null && is_dir(Fs::join($sdk, 'cmake/3.22.1'));
+        $healthy = $healthy && $cmake;
+        Tools::check('CMake', $cmake, '3.22.1');
+        $adb = $sdk !== null && is_file(Fs::join($sdk, 'platform-tools/adb'));
+        $healthy = $healthy && $adb;
+        Tools::check('ADB', $adb, 'Android platform-tools');
+        foreach (Runtime::ABIS as [$abi]) {
+            $ready = Runtime::readyAt($runtime->root, $abi);
+            $healthy = $healthy && $ready;
+            Tools::check(
+                'PHP ' . $runtime->release['php_version'] . ' runtime (' . $abi . ')',
+                $ready,
+                Fs::display(Fs::join($runtime->root, $abi)),
+            );
+        }
+        $engine = self::engineCheck($nativeHome, 'compiled by CMake with the app');
+        $healthy = $healthy && $engine;
+        if (!$healthy) {
+            throw new Failure('Pam Native doctor found blocking Android requirements');
+        }
+        echo "\nPam Native is ready to build Android applications.\n";
+
+        return 0;
+    }
+
+    /** `android_sdk`: ANDROID_HOME, ANDROID_SDK_ROOT, then ~/Android/Sdk. */
+    public static function androidSdk(?string &$error = null): ?string
+    {
+        foreach (['ANDROID_HOME', 'ANDROID_SDK_ROOT'] as $name) {
+            $path = getenv($name);
+            if (is_string($path) && $path !== '' && is_dir($path)) {
+                $resolved = Fs::canonicalize($path, $reason);
+                if ($resolved === null) {
+                    $error = 'cannot resolve ' . Fs::display($path) . ': ' . $reason;
+                }
+                return $resolved;
+            }
+        }
+        $home = getenv('HOME');
+        if (is_string($home)) {
+            $candidate = Fs::join($home, 'Android/Sdk');
+            if (is_dir($candidate)) {
+                $resolved = Fs::canonicalize($candidate, $reason);
+                if ($resolved === null) {
+                    $error = 'cannot resolve Android SDK: ' . $reason;
+                }
+                return $resolved;
+            }
+        }
+        $error = 'Android SDK not found; set ANDROID_HOME';
+
+        return null;
+    }
+
+    /** The C engine sources the build compiles; their fingerprint, or what is missing. */
+    private static function engineCheck(string $nativeHome, string $how): bool
+    {
+        $fingerprint = Engine::sourceFingerprint($nativeHome);
+        $ready = $fingerprint !== null && Engine::protocolFingerprint($nativeHome) !== null;
+        Tools::check(
+            'Native engine sources',
+            $ready,
+            $ready ? 'engine ' . $fingerprint . ', ' . $how : 'missing under ' . Fs::display(Fs::join($nativeHome, 'engine')),
+        );
+
+        return $ready;
+    }
+
+    public static function iosDoctor(string $path): int
+    {
+        $project = Project::load($path);
+        $runtime = Runtime::resolve($project->manifest, Runtime::pamHome());
+        $macos = PHP_OS_FAMILY === 'Darwin';
+        $healthy = $macos;
+        echo "Pam Native iOS doctor\n\n";
+        Tools::check('macOS host', $macos, $macos ? 'macos' : strtolower(PHP_OS_FAMILY));
+        $xcode = Tools::succeeds('xcodebuild', ['-version']);
+        $healthy = $healthy && $xcode;
+        Tools::check('Xcode', $xcode, Tools::version('xcodebuild', ['-version']));
+        $simctl = Tools::succeeds('xcrun', ['--find', 'simctl']);
+        $healthy = $healthy && $simctl;
+        Tools::check('Xcode command line tools', $simctl, Tools::version('xcrun', ['--find', 'simctl']));
+        $cacheRoot = self::appleEngineCacheRoot();
+        $cached = $cacheRoot === null ? null : Fs::join(Fs::join($cacheRoot, 'ios-runtime'), $runtime->id);
+        if ($cached !== null && !self::applePhpReady($cached)) {
+            $cached = null;
+        }
+        if (self::applePhpReady($runtime->iosRoot)) {
+            $detail = Fs::display($runtime->iosRoot);
+        } elseif ($cached !== null) {
+            $detail = Fs::display($cached);
+        } else {
+            $detail = 'downloaded on the first ios:prepare (' . self::iosRuntimeSource(Runtime::pamHome(), $runtime->id)[0] . ')';
+        }
+        Tools::check('PHP ' . $runtime->release['php_version'] . ' iOS runtime', true, $detail);
+        $engine = self::engineCheck(Runtime::nativeHome(), 'prebuilt for this fingerprint or built with scripts/build-ios-engine.sh');
+        $healthy = $healthy && $engine;
+        if (!$healthy) {
+            throw new Failure('Pam Native doctor found blocking iOS requirements');
+        }
+        echo "\nPam Native is ready to build iOS applications.\n";
+
+        return 0;
+    }
+
+    private static function applePhpReady(string $root): bool
+    {
+        return is_file(Fs::join($root, 'PamPhp.xcframework/Info.plist')) && is_file(Fs::join($root, 'runtime.json'));
+    }
+
+    /** `apple_engine_cache_root`, or null when HOME is unset. */
+    public static function appleEngineCacheRoot(): ?string
+    {
+        $configured = getenv('PAM_NATIVE_ENGINE_CACHE');
+        if (is_string($configured) && $configured !== '') {
+            return $configured;
+        }
+        $cache = getenv('XDG_CACHE_HOME');
+        if (is_string($cache) && $cache !== '' && str_starts_with($cache, '/')) {
+            return Fs::join($cache, 'pam-native/engines');
+        }
+        $home = getenv('HOME');
+        if (!is_string($home) || $home === '') {
+            return null;
+        }
+
+        return Fs::join($home, PHP_OS_FAMILY === 'Darwin' ? 'Library/Caches/pam-native/engines' : '.cache/pam-native/engines');
+    }
+
+    /**
+     * URL and pinned sha256 of the iOS PHP runtime: from ios-runtimes.json,
+     * else the release asset (verified by its published .sha256).
+     *
+     * @return array{0: string, 1: ?string}
+     */
+    public static function iosRuntimeSource(string $pamHome, string $runtimeId): array
+    {
+        $text = Fs::readToString(Fs::join($pamHome, 'runtime/ios-runtimes.json'));
+        if ($text !== null) {
+            try {
+                $manifest = Deserializer::fromStr($text, Type::value());
+            } catch (JsonError) {
+                $manifest = null;
+            }
+            $entry = self::member(self::member($manifest, 'runtimes'), $runtimeId);
+            $url = self::member($entry, 'url');
+            $sha256 = self::member($entry, 'sha256');
+            if (is_string($url) && is_string($sha256) && strlen($sha256) === 64 && preg_match('/^[0-9A-Fa-f]+$/D', $sha256) === 1) {
+                return [$url, strtolower($sha256)];
+            }
+        }
+        $base = getenv('PAM_IOS_RUNTIME_BASE_URL');
+        if (!is_string($base)) {
+            $base = 'https://github.com/push-in/pam/releases/download/runtime-ios-' . $runtimeId;
+        }
+
+        return [rtrim($base, '/') . '/pam-ios-runtime-' . $runtimeId . '.tar.gz', null];
+    }
+
+    /** `Value::get(key)` on an object. */
+    public static function member(mixed $value, string $key): mixed
+    {
+        return $value instanceof JsonObject && $value->has($key) ? $value->get($key) : null;
+    }
+
+    public static function sign(string $path): int
+    {
+        $project = Project::load($path);
+        $missing = [];
+        foreach (['PAM_ANDROID_KEYSTORE', 'PAM_ANDROID_KEY_ALIAS', 'PAM_ANDROID_KEYSTORE_PASSWORD', 'PAM_ANDROID_KEY_PASSWORD'] as $name) {
+            $value = getenv($name);
+            if (!is_string($value) || $value === '') {
+                $missing[] = $name;
+            }
+        }
+        if ($missing !== []) {
+            echo 'Android release signing is not configured for ' . $project->manifest['name'] . '. Set: ' . implode(', ', $missing)
+                . ". PAM never writes signing passwords into the project.\n";
+            return 1;
+        }
+        $keystore = (string) getenv('PAM_ANDROID_KEYSTORE');
+        if (!is_file($keystore)) {
+            echo 'Android keystore does not exist: ' . Fs::display($keystore) . "\n";
+            return 1;
+        }
+        echo 'Android release signing is configured for ' . $project->manifest['name'] . ".\n";
+
+        return 0;
+    }
+
+    public static function iosSign(string $path): int
+    {
+        Project::load($path);
+        $team = getenv('PAM_IOS_DEVELOPMENT_TEAM');
+        if (!is_string($team) || preg_match('//u', $team) !== 1) {
+            echo "PAM_IOS_DEVELOPMENT_TEAM is required for an iOS release\n";
+            return 1;
+        }
+        if (strlen($team) !== 10 || preg_match('/^[A-Za-z0-9]+$/D', $team) !== 1) {
+            echo "PAM_IOS_DEVELOPMENT_TEAM must be a 10-character Apple team ID\n";
+            return 1;
+        }
+        $options = getenv('PAM_IOS_EXPORT_OPTIONS_PLIST');
+        if (!is_string($options)) {
+            echo "PAM_IOS_EXPORT_OPTIONS_PLIST must point to release export options\n";
+            return 1;
+        }
+        if (!is_file($options)) {
+            echo 'iOS export options do not exist: ' . Fs::display($options) . "\n";
+            return 1;
+        }
+        echo 'iOS release signing is configured for team ' . $team . ' with ' . Fs::display($options) . ".\n";
+
+        return 0;
+    }
+
+    public static function runtimeList(string $path): int
+    {
+        $project = Project::load($path);
+        $pamHome = Runtime::pamHome();
+        $catalog = Runtime::catalog($pamHome);
+        echo "Pam Native PHP runtimes\n\n";
+        foreach ($catalog['channels'] as [$series, $id]) {
+            $release = Runtime::lookup($catalog['releases'], $id)
+                ?? throw new Failure('runtime catalog points to missing release ' . $id);
+            $installed = true;
+            foreach (Runtime::ABIS as [$abi]) {
+                $installed = $installed && Runtime::readyAt(Fs::join(Fs::join($pamHome, 'runtime/android'), $id), $abi);
+            }
+            echo ($series === $project->manifest['runtime']['php'] ? '*' : ' ') . ' PHP ' . $release['php_version']
+                . ' · ' . $id . ' · ' . ($installed ? 'installed' : 'not built') . "\n";
+        }
+
+        return 0;
+    }
+
+    public static function runtimeInfo(string $path): int
+    {
+        $project = Project::load($path);
+        $runtime = Runtime::resolve($project->manifest, Runtime::pamHome());
+        $release = $runtime->release;
+        echo "Pam Native runtime\n\n";
+        echo 'PHP:          ' . $release['php_version'] . "\n";
+        echo 'Runtime:      ' . $runtime->id . "\n";
+        echo 'Revision:     ' . $release['runtime_revision'] . "\n";
+        echo 'Android API:  ' . $release['android_api'] . "\n";
+        echo 'NDK:          ' . $release['ndk_version'] . "\n";
+        echo 'Extensions:   ' . implode(', ', $release['extensions']) . "\n";
+        echo 'Location:     ' . Fs::display($runtime->root) . "\n";
+
+        return 0;
+    }
+
+    public static function pluginList(string $path): int
+    {
+        $project = Project::load($path);
+        if ($project->plugins === []) {
+            echo "No Pam Native Composer plugins are installed.\n";
+            return 0;
+        }
+        echo 'Pam Native plugins · protocol ' . Plugin::PROTOCOL_VERSION . ' · SDK ' . Protocol::SDK_VERSION . "\n\n";
+        foreach ($project->plugins as $plugin) {
+            $provider = $plugin->manifest['php']['provider'];
+            echo $plugin->package . ' ' . ($plugin->packageVersion === '' ? 'unknown' : $plugin->packageVersion)
+                . ' · ' . count($plugin->manifest['modules']) . ' module(s) · ' . count($plugin->manifest['views']) . ' view(s)'
+                . ($provider === null ? '' : ' · provider ' . $provider) . "\n";
+            echo '  ' . Fs::display($plugin->descriptor) . "\n";
+        }
+
+        return 0;
+    }
+
+    public static function pluginDoctor(string $path): int
+    {
+        $project = Project::load($path);
+        echo "Pam Native plugin doctor\n\n";
+        $metadata = Fs::join($project->root, 'vendor/composer/installed.json');
+        Tools::check(
+            'Composer metadata',
+            is_file($metadata),
+            is_file($metadata) ? Fs::display($metadata) : 'not generated; no Composer plugins can be discovered',
+        );
+        Tools::check('Plugin protocol', true, 'version ' . Plugin::PROTOCOL_VERSION);
+        Tools::check('Installed plugins', true, (string) count($project->plugins));
+        $errors = self::pluginLockErrors($project);
+        Tools::check(
+            'Composer plugin lock',
+            $errors === [],
+            $errors === [] ? 'every plugin is pinned by name and exact version' : implode('; ', $errors),
+        );
+        foreach ($project->plugins as $plugin) {
+            Tools::check(
+                $plugin->package,
+                true,
+                ($plugin->packageVersion === '' ? 'unknown' : $plugin->packageVersion) . ' · descriptor ' . substr($plugin->descriptorDigest, 0, 16),
+            );
+        }
+        if ($errors === []) {
+            echo "\nAll discovered plugins are compatible, independent, locked, and safe to autolink.\n";
+            return 0;
+        }
+        echo "\nPlugin certification failed; regenerate and commit composer.lock.\n";
+
+        return 1;
+    }
+
+    /** @return list<string> */
+    private static function pluginLockErrors(Project $project): array
+    {
+        $path = Fs::join($project->root, 'composer.lock');
+        $bytes = Fs::read($path, $error);
+        if ($bytes === null) {
+            throw new Failure('cannot read ' . Fs::display($path) . ': ' . $error);
+        }
+        if (strlen($bytes) > 16 * 1024 * 1024) {
+            throw new Failure('composer.lock exceeds the 16 MiB certification limit');
+        }
+        try {
+            $document = Deserializer::fromSlice($bytes, Type::value());
+        } catch (JsonError $error) {
+            throw new Failure('invalid ' . Fs::display($path) . ': ' . $error->getMessage());
+        }
+        $locked = [];
+        foreach (['packages', 'packages-dev'] as $key) {
+            $packages = self::member($document, $key);
+            if (!is_array($packages)) {
+                continue;
+            }
+            foreach ($packages as $package) {
+                $name = self::member($package, 'name');
+                $version = self::member($package, 'version');
+                if (is_string($name) && is_string($version)) {
+                    $locked["\0" . $name] = $version;
+                }
+            }
+        }
+        $errors = [];
+        foreach ($project->plugins as $plugin) {
+            $version = $locked["\0" . $plugin->package] ?? null;
+            if ($version === null) {
+                $errors[] = $plugin->package . ' is absent from composer.lock';
+            } elseif ($version !== $plugin->packageVersion) {
+                $errors[] = $plugin->package . ' installed ' . $plugin->packageVersion . ' but lock pins ' . $version;
+            }
+            if ($plugin->packageVersion === '' || str_starts_with($plugin->packageVersion, 'dev-') || str_ends_with($plugin->packageVersion, '-dev')) {
+                $errors[] = $plugin->package . ' does not use an immutable release version';
+            }
+        }
+
+        return $errors;
+    }
+}

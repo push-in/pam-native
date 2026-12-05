@@ -62,6 +62,28 @@ $assert($errors === [
     'BrokenCard.pam.php:14: <Link> route chat requires parameter id.',
 ], 'Wrong route names, params and literal types must fail the compile: '.implode(' | ', $errors));
 
+// The per-file cache of literal navigation gives the same errors and is reused.
+$checkCache = $directory.'/route-check.cache';
+$copy = $directory.'/bad-copy';
+mkdir($copy);
+foreach (glob($fixture.'/bad/*') as $source) {
+    copy($source, $copy.'/'.basename($source));
+    touch($copy.'/'.basename($source), time() - 10);
+}
+$cold = RouteCompiler::check($manifest, $copy, [], $checkCache);
+sort($cold);
+$assert($cold === $errors && is_file($checkCache), 'The cached check reports the same errors and writes its cache.');
+$stored = unserialize((string) file_get_contents($checkCache), ['allowed_classes' => false]);
+$assert(count($stored['files'] ?? []) === count(glob($copy.'/*.php')), 'Every source older than the check is cached.');
+$warm = RouteCompiler::check($manifest, $copy, [], $checkCache);
+sort($warm);
+$assert($warm === $errors, 'A warm check reports the same errors.');
+file_put_contents($copy.'/Broken.php', str_replace('chta', 'chat2', (string) file_get_contents($copy.'/Broken.php')));
+$edited = RouteCompiler::check($manifest, $copy, [], $checkCache);
+$assert(in_array('Broken.php:15: unknown route chat2.', $edited, true) && !in_array('Broken.php:15: unknown route chta.', $edited, true), 'An edited file is read again: '.implode(' | ', $edited));
+$stored = unserialize((string) file_get_contents($checkCache), ['allowed_classes' => false]);
+$assert(!isset($stored['files'][$copy.'/Broken.php']), 'A file modified in the same second as the check is not cached.');
+
 // The bin end to end (what the CLI runs before a build).
 $output = $directory.'/Generated';
 $command = sprintf('%s %s %s %s --namespace=ArchV2Bin --manifest=%s 2>&1', escapeshellarg(PHP_BINARY), escapeshellarg(__DIR__.'/../bin/pam-native-routes'), escapeshellarg($fixture.'/routes.php'), escapeshellarg($output), escapeshellarg($directory.'/routes.manifest.json'));

@@ -121,7 +121,7 @@ enum PamTextAttribute {
 
 /// React Native iOS text pipeline on CoreText: the same attributed string,
 /// line breaking, line-height rule and pixel rounding are used to measure a
-/// box for the Rust engine and to draw it, so text never clips or reflows.
+/// box for the C engine and to draw it, so text never clips or reflows.
 enum PamTextLayout {
     static let ellipsis = "\u{2026}"
 

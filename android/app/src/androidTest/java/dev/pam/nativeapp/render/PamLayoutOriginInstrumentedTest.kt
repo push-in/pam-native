@@ -34,7 +34,7 @@ class PamLayoutOriginInstrumentedTest {
         try {
             instrumentation.runOnMainSync {
                 renderer = PamRenderer(activity, activity.host) { _, _, _ -> }
-                // Rust golden: Layout(2, x = -34, y = -200, 390 x 200).
+                // Engine golden: Layout(2, x = -34, y = -200, 390 x 200).
                 val layout = BatchDecoder.decode(
                     ByteBuffer.wrap(
                         hex("504e4231010001000000050200000000000000000008c2000048c30000c34300004843"),

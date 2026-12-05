@@ -239,7 +239,7 @@ row state.
 ### 8. Native compositor animations
 
 Keyframes accept compositor-safe properties only. They are sorted and encoded
-at build time, then executed by the Rust worklet VM and platform animators.
+at build time, then executed by the platform animators.
 
 ```css
 @keyframes enter {

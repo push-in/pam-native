@@ -6,7 +6,7 @@
 </picture>
 
 **Build real Android and iOS applications with typed PHP.**<br>
-A Rust reconciler, retained native renderer, signals, navigation, UI-thread motion and modular platform capabilities.<br>No JavaScript runtime or WebView.
+A C reconciler, retained native renderer, signals, navigation, UI-thread motion and modular platform capabilities.<br>No JavaScript runtime or WebView.
 
 [![Packagist](https://img.shields.io/packagist/v/pushinbr/pam-native?label=packagist&color=f53003)](https://packagist.org/packages/pushinbr/pam-native)
 [![Latest release](https://img.shields.io/github/v/release/push-in/pam-native?label=release&color=e3a008)](https://github.com/push-in/pam-native/releases/latest)
@@ -49,7 +49,7 @@ pam dev
 
 With the official component library, `pam init my-app --template native-ui` gives the same flow with [PAM Native UI](https://github.com/push-in/pam-native-ui). On a Mac, `pam mobile ios:run` needs only Xcode: the CLI downloads, verifies (SHA-256) and caches the prebuilt iOS PHP runtime and engine of your exact versions ([iOS engine and runtime](docs/ios-engine.md)). `pam dev` gives each Android app its own device port and keeps the running app when the installed bundle is already current, so pending native prompts and callbacks survive the first sync.
 
-Every build follows the mandatory [build hygiene contract](docs/build-hygiene.md): final APK/AAB/IPA/app deliverables are preserved in `dist`, while regenerable Gradle, Cargo and Xcode intermediates are removed when the command exits. Device bundles keep the PHP SDK and its resources; the SDK's native host sources and documentation stay on the development machine.
+Every build follows the mandatory [build hygiene contract](docs/build-hygiene.md): final APK/AAB/IPA/app deliverables are preserved in `dist`, while regenerable Gradle, CMake and Xcode intermediates are removed when the command exits. Device bundles keep the PHP SDK and its resources; the SDK's native host sources and documentation stay on the development machine.
 
 <details>
 <summary><b>Advanced: install only the SDK</b></summary>
@@ -65,7 +65,7 @@ pam composer require pushinbr/pam-native:^1.0
 <a id="quick-example"></a>
 ## <picture><img src=".github/assets/icons/code.svg" width="22" height="22" alt=""></picture> Quick example
 
-Write familiar PHP components, state, actions and Laravel-inspired named routes. PAM keeps your PHP application alive, reconciles its interface in Rust, and renders real UIKit and Android controls.
+Write familiar PHP components, state, actions and Laravel-inspired named routes. PAM keeps your PHP application alive, reconciles its interface in a portable C engine, and renders real UIKit and Android controls.
 
 ```php
 <?php
@@ -154,7 +154,7 @@ indicator on each side: see [Pull to refresh](docs/pull-to-refresh.md).
 Need precise imperative control without introducing a browser runtime? The
 [Visual DOM](docs/visual-dom.md) adds indexed selectors, atomic tree mutations,
 events, native animation and asynchronous layout observation directly on the
-same retained PHP → Rust → Android/UIKit pipeline.
+same retained PHP → C engine → Android/UIKit pipeline.
 
 A small chat app that shows the whole v2 architecture (globals, routes, middleware, composables and screens that use only `setup()`) is in [docs/complete-app.md](docs/complete-app.md); the full reference is [Architecture v2](docs/architecture-v2.md).
 
@@ -172,7 +172,7 @@ A small chat app that shows the whole v2 architecture (globals, routes, middlewa
 - Hot reload, profiling, time travel, diagnostics, and repeatable benchmarks
 - A plugin SDK for application-specific native modules and views
 
-PHP describes the experience. Rust performs reconciliation and layout. Kotlin
+PHP describes the experience. The C engine performs reconciliation and layout. Kotlin
 and Swift apply bounded native mutations once per display frame.
 
 <a id="built-for-real-products"></a>

@@ -35,7 +35,7 @@ pam doctor --fix
 <!-- pam:distribution-page:end -->
 
 Pam Native renders real Android views from persistent PHP. PHP owns application
-state and events, Rust performs retained layout and incremental diffing, and
+state and events, the C engine performs retained layout and incremental diffing, and
 Kotlin mounts bounded mutation batches on the Android UI thread.
 
 ## Build your first application
@@ -185,7 +185,7 @@ family through inherited text styles and selects the closest face for each
 element, so there is no font registry, CSS parser, or selector work in the
 native application runtime. PAM accepts TTF and OTF files, rejects traversal,
 caches decoded native typefaces, and keeps ordinary installed family names such
-as `sans-serif` working unchanged. The Rust layout engine also reads and caches
+as `sans-serif` working unchanged. The C layout engine also reads and caches
 the selected asset face before the first mount, so intrinsic width and wrapping
 use its real glyph advances without a UI-thread measurement or corrective
 second render.
