@@ -20,7 +20,7 @@ on:
       rounds:
         description: ABBA rounds of the scroll benchmark (at least 8)
         required: false
-        default: '12'
+        default: '16'
       edits:
         description: Saves per engine in the ios:dev hot reload run
         required: false
@@ -36,7 +36,7 @@ concurrency:
 env:
   # The engine every release up to this one shipped (Rust).
   RUST_ENGINE_RELEASE: v1.54.17
-  ROUNDS: ${{ inputs.rounds || '12' }}
+  ROUNDS: ${{ inputs.rounds || '16' }}
   EDITS: ${{ inputs.edits || '10' }}
 
 defaults:
@@ -75,7 +75,7 @@ jobs:
   c-vs-rust:
     name: iOS C engine vs Rust v1.54.17
     runs-on: macos-15
-    timeout-minutes: 120
+    timeout-minutes: 160
     env:
       PAM_HOME: ${{ github.workspace }}
       PAM_NATIVE_HOME: ${{ github.workspace }}
@@ -129,7 +129,7 @@ jobs:
             "${RUNNER_TEMP}/rust-engine/PamNativeEngine.xcframework"
       - name: Scroll CPU, first frame, memory and in-process reload (ABBA)
         run: |
-          scripts/ios-scroll-bench.sh run "${RUNNER_TEMP}/C.app" "${RUNNER_TEMP}/Rust.app" "${ROUNDS}" 16 6 \
+          scripts/ios-scroll-bench.sh run "${RUNNER_TEMP}/C.app" "${RUNNER_TEMP}/Rust.app" "${ROUNDS}" 24 6 \
             | tee "${RUNNER_TEMP}/scroll.txt"
       - name: ios:dev hot reload (C, Rust, C, Rust)
         run: |

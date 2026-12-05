@@ -84,6 +84,12 @@ run() {
             xcrun simctl terminate "${udid}" "${id}" >/dev/null 2>&1 || true
             xcrun simctl uninstall "${udid}" "${id}" >/dev/null 2>&1 || true
             xcrun simctl install "${udid}" "${app}"
+            # One unmeasured launch first: the first launch after an install
+            # also pays for the system's first look at the new binary, which
+            # is noise for both apps; firstFrameMs is the second launch.
+            xcrun simctl launch "${udid}" "${id}" >/dev/null
+            sleep 6
+            xcrun simctl terminate "${udid}" "${id}" >/dev/null 2>&1 || true
             sleep 3
             line=$(bounded 300 xcrun simctl launch --console-pty --terminate-running-process \
                 "${udid}" "${id}" -PamBenchScroll "${swipes}" -PamBenchReload "${reloads}" 2>&1 | tr -d '\r' | grep '\[PamBench\] scroll' | tail -1 || true)
