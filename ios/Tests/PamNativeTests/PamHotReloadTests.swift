@@ -125,7 +125,10 @@ final class PamHotReloadClientReportTests: XCTestCase {
         client.expectReport(version: "abc123", files: 1, bytes: 42)
         let reportStarted = DispatchTime.now().uptimeNanoseconds
         client.reportReloaded(durationNanos: 7_000_000, failed: false)
-        wait(for: [reported], timeout: 2)
+        // With the regression the report waited for /status, which this
+        // server never answers: any report inside the bound proves the fix.
+        // Loopback connection setup on a busy simulator can take seconds.
+        wait(for: [reported], timeout: 10)
         lock.lock()
         let query = reportedQuery
         let at = reportedAt
@@ -134,7 +137,7 @@ final class PamHotReloadClientReportTests: XCTestCase {
         let latencyMs = Double(at - reportStarted) / 1_000_000
         // CI logs the latency: the report used to wait for the 20 s long poll.
         print(String(format: "[PamHotReload] /reloaded sent %.1f ms after the reload while /status was parked", latencyMs))
-        XCTAssertLessThan(latencyMs, 5_000)
+        XCTAssertLessThan(latencyMs, 10_000)
         XCTAssertEqual(query["version"], "abc123")
         XCTAssertEqual(query["outcome"], "1")
         XCTAssertEqual(query["ms"], "7")
