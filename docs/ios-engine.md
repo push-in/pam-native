@@ -1,9 +1,9 @@
 # iOS engine and PHP runtime: prebuilt, downloaded, cached
 
 `pam mobile ios:prepare`, `ios:run` and `ios:build` link
-`PamNativeEngine.xcframework`, the Rust engine built from the same
+`PamNativeEngine.xcframework`, the C engine built from the same
 pam-native sources as the PHP package in `vendor/`. Since 1.52.0 every
-release publishes it, so a Mac needs no Rust toolchain:
+release publishes it, so a Mac needs only Xcode:
 
 - Asset: `pam-native-ios-engine-<version>-<protocol>-<engine>.zip` and its
   `.sha256`, on the GitHub release `v<version>`. `<protocol>` and `<engine>`
@@ -20,7 +20,7 @@ release publishes it, so a Mac needs no Rust toolchain:
 3. Download the release asset, verify its SHA-256 (and a 256 MiB cap),
    unpack it into the cache and check the marker again.
 4. Otherwise the error names both causes; a local rebuild of the slot
-   (`cargo` with the iOS targets) stays the fallback.
+   (`scripts/build-ios-engine.sh`, Xcode clang) stays the fallback.
 
 Projects on different pam-native versions get different keys: they never
 share or overwrite one engine.

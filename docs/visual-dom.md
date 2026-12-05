@@ -139,7 +139,7 @@ Detachment reports `false`, so callers can release visibility-scoped resources.
   siblings move or are inserted.
 - Elements remain immutable; only changed ancestor paths are cloned.
 - A transaction schedules one render and emits one coalesced mutation record.
-- The existing binary protocol, Rust diff/layout engine and bounded Android/iOS
+- The existing binary protocol, C diff/layout engine and bounded Android/iOS
   UI-thread mutation queues remain the only rendering pipeline.
 - No selector evaluation, PHP callback or bridge message runs per animation
   frame.

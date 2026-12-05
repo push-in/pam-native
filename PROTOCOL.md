@@ -1,7 +1,7 @@
 # Pam Native protocol v1
 
 Pam Native uses one versioned, bounded, little-endian binary protocol between
-the persistent PHP runtime, the Rust layout/diff engine and the Android/iOS UI
+the persistent PHP runtime, the C layout/diff engine and the Android/iOS UI
 renderers.
 
 ## Compatibility
@@ -55,25 +55,25 @@ Every integer and floating-point value is little-endian.
 
 | Frame | Magic | Producer | Consumer |
 | --- | --- | --- | --- |
-| complete tree | `PNT1` | PHP | Rust |
-| incremental patch | `PNP1` | PHP | Rust |
-| UI mutation batch | `PNB1` | Rust | Android / iOS |
+| complete tree | `PNT1` | PHP | engine |
+| incremental patch | `PNP1` | PHP | engine |
+| UI mutation batch | `PNB1` | engine | Android / iOS |
 
 Each frame starts with its four-byte magic, a `u16` protocol version and bounded
 payload counts. Strings and opaque values use a `u32` byte length. Node IDs are
 non-zero `u64` values. The implementation rejects duplicate IDs/properties,
 cycles, disconnected trees, invalid enum values, trailing bytes and payloads
 over their published limits. Text is strict UTF-8: the PHP producer and the
-Rust, Android and iOS decoders reject malformed sequences instead of replacing
+engine, Android and iOS decoders reject malformed sequences instead of replacing
 bytes or silently producing empty strings. Opaque tag-`5` values remain binary.
 Floating-point properties and module-map decimals must be finite; `NaN` and
 positive/negative infinity are rejected by producers and consumers.
 Layout frames (`PNB1` mutation `5`) carry `x`, `y`, `width` and `height` as
 `f32` points. The origin may be any finite value, negative included: CSS
 offsets and negative margins place a box outside its parent (`top: -200px`).
-Width and height must be finite and non-negative. The Rust layout engine
-never emits anything else, the Rust encoder refuses it and the Rust, Android
-and iOS decoders reject it. A host that rejects a batch (or fails part-way
+Width and height must be finite and non-negative. The layout engine
+never emits anything else, the engine encoder refuses it and the engine,
+Android and iOS decoders reject it. A host that rejects a batch (or fails part-way
 through mounting one) clears its tree and asks the engine for a full remount
 of the retained tree, so later patches never target nodes it never created.
 Wire maps encode portable ASCII keys in ascending byte order. PHP, Kotlin and
@@ -89,16 +89,18 @@ bridges expose the exact failure through `pam_native_engine_last_error`.
 The canonical enum tables live in:
 
 - PHP: `NodeKind`, `PropKey`, `EventKind`, `NativeOperation`;
-- Rust: `pam-native-protocol/src/lib.rs`;
+- C engine: `engine/include/pam_native_protocol.h`, the generated
+  `engine/include/pam_native_keys.h` and `engine/src/protocol.c`;
 - Android: `PamProtocol.kt`, `PamRenderer.kt`, `NativeModuleRegistry.kt`.
 - iOS: `PamProtocol.swift`, `PamRenderer.swift`, `NativeModuleRegistry.swift`.
 
 ## Golden compatibility gates
 
-Rust tests pin byte-for-byte v1 tree, patch and batch frames. PHP tests pin
+C engine tests (`engine/tests/protocol_test.c`) pin byte-for-byte v1 tree,
+patch and batch frames. PHP tests pin
 sequential integer enums and deterministic full/patch encoding. Android and iOS
 always check `PAM_PROTOCOL_VERSION` before decoding a mutation batch.
-`python3 scripts/protocol-parity.py` additionally proves PHP/Rust/Kotlin/Swift
+`python3 scripts/protocol-parity.py` additionally proves PHP/C engine/Kotlin/Swift
 version and safety-limit equality, including the one-MiB total WireMap envelope,
 exact host enum coverage where required, and rejects duplicate, unknown or
 renamed numeric identifiers.
@@ -122,7 +124,7 @@ is a release blocker, not a snapshot update.
 | queued native event payload | 1 MiB |
 
 These limits are part of protocol v1 and protect both memory use and decoder
-complexity. Rust, PHP, Android and iOS boundary tests accept their exact limits,
+complexity. C engine, PHP, Android and iOS boundary tests accept their exact limits,
 reject the next unit, and validate declared lengths before copying payloads.
 WireMap's one-MiB limit covers the complete encoded envelope rather than each
 field independently, so the SDK cannot produce a call that only fails at the

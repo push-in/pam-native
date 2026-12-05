@@ -167,7 +167,7 @@ final class PamProtocolTests: XCTestCase {
     }
 
     func testExtensionPropertyDecodesFromTheOrdinaryU16Field() throws {
-        // Update(id 7, key 1001, set, bool true): the Rust encoder's bytes.
+        // Update(id 7, key 1001, set, bool true): the engine encoder's bytes.
         let mutations = try BatchDecoder.decode(Data(hex: "504e4231010001000000030700000000000000e903010401"))
         guard case let .update(id, key, _) = mutations.first else {
             return XCTFail("Expected an Update mutation")

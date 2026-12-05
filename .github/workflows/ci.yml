@@ -30,7 +30,7 @@ defaults:
 
 jobs:
   contracts:
-    name: Rust, PHP ${{ matrix.php }}, and protocol contracts
+    name: C engine, PHP ${{ matrix.php }}, and protocol contracts
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -42,36 +42,29 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
-      - uses: dtolnay/rust-toolchain@1.88.0
-        with:
-          components: clippy,rustfmt
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2, phpstan:2.2.9
-      - uses: Swatinem/rust-cache@v2
       - name: Validate manifests
         run: |
-          cargo metadata --locked --no-deps
           composer validate --strict --no-check-lock composer.json
           composer validate --strict --no-check-lock packages/native/composer.json
           composer validate --strict --no-check-lock examples/community-plugin/composer.json
           composer validate --strict --working-dir=examples/showcase
-      - name: Rust contracts
+      - name: C engine unit, golden and benchmark contracts
         run: |
-          bash -n scripts/build-performance.sh
-          cargo fmt --all -- --check
-          cargo test --locked --all-targets
-          cargo clippy --locked --all-targets -- -D warnings
+          scripts/engine-check.sh
+          scripts/build-performance.sh release --check
       - name: PHP and benchmark contracts
         run: |
           composer install --working-dir=examples/showcase --no-interaction
-          cargo run --locked --profile performance -p pam-native-engine --example benchmark -- --check
           php packages/native/tests/run.php
           php packages/native/tests/performance.php
           php packages/native/tests/visual_dom_performance.php
           php packages/native/tests/navigation_performance.php
           php packages/native/tests/fuzz.php
+          php packages/native/tests/cli/unit.php
           phpstan analyse --configuration=packages/native/phpstan-singularity.neon --no-progress
           php scripts/test-release-workflows.php
           php scripts/test-hot-reload-evidence.php
@@ -114,10 +107,7 @@ jobs:
       - uses: android-actions/setup-android@v4
       - name: Install Android build dependencies
         run: scripts/ci-sdkmanager.sh "platforms;android-36" "ndk;27.1.12297006" "cmake;3.22.1"
-      - uses: dtolnay/rust-toolchain@1.88.0
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: android
+      # The engine is C (engine/): CMake compiles it with the app.
       - name: Prepare checksummed runtime and native engine
         run: scripts/prepare-android-runtime.sh
       - name: Route Maven Central through Google's mirror
@@ -137,11 +127,7 @@ jobs:
           mkdir -p dist
           tar -czf dist/pam-native-android-prerequisites.tar.gz \
             runtime/catalog.json \
-            runtime/android \
-            target/aarch64-linux-android/release/libpam_native_engine.a \
-            target/armv7-linux-androideabi/release/libpam_native_engine.a \
-            target/i686-linux-android/release/libpam_native_engine.a \
-            target/x86_64-linux-android/release/libpam_native_engine.a
+            runtime/android
       - uses: actions/upload-artifact@v7
         with:
           name: pam-native-android-build
@@ -188,12 +174,6 @@ jobs:
         with:
           php-version: '8.5'
           tools: composer:v2
-      - uses: dtolnay/rust-toolchain@1.88.0
-        if: matrix.api-level == 36
-      - uses: Swatinem/rust-cache@v2
-        if: matrix.api-level == 36
-        with:
-          key: android-macrobenchmark
       - name: Install Android build dependencies
         run: scripts/ci-sdkmanager.sh "platforms;android-36" "ndk;27.1.12297006" "cmake;3.22.1"
       - uses: actions/download-artifact@v8
@@ -224,7 +204,7 @@ jobs:
             scripts/ci-ime-ready.sh
             scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest
             if [ "${{ matrix.api-level }}" = "36" ]; then composer install --working-dir=examples/showcase --no-interaction --prefer-dist --no-progress; fi
-            if [ "${{ matrix.api-level }}" = "36" ]; then PAM_HOME="$GITHUB_WORKSPACE" PAM_NATIVE_HOME="$GITHUB_WORKSPACE" cargo run --locked --release --package pam-native-cli -- prepare examples/showcase; fi
+            if [ "${{ matrix.api-level }}" = "36" ]; then PAM_HOME="$GITHUB_WORKSPACE" PAM_NATIVE_HOME="$GITHUB_WORKSPACE" php packages/native/bin/pam-native prepare examples/showcase; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then ./examples/showcase/.pam-native/android/gradlew -p examples/showcase/.pam-native/android -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR :macrobenchmark:connectedBenchmarkAndroidTest; fi
       - uses: actions/upload-artifact@v7
         if: always()

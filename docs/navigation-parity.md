@@ -2,7 +2,7 @@
 
 This matrix tracks the 17 native-mobile capability blocks selected from React
 Navigation's common, native-stack, bottom-tabs, material-top-tabs and drawer
-surfaces. “Implemented” means the public PHP contract reaches the Rust retained
+surfaces. “Implemented” means the public PHP contract reaches the C engine's retained
 tree and is executed by Kotlin/UIKit without a per-frame PHP callback.
 
 | # | Capability | PAM Native implementation and optimization |
@@ -39,6 +39,6 @@ tree and is executed by Kotlin/UIKit without a per-frame PHP callback.
   iOS Reduced Motion bypass decorative movement.
 
 The CI contract runs PHP 8.5, PHPStan level 9 for new Singularity boundaries,
-Rust formatting/tests/clippy, protocol tests,
+the C engine unit and golden tests, protocol tests,
 Android unit/lint/build checks, API 26/API 36 instrumented navigation tests,
 UIKit simulator tests, deterministic fuzzing and navigation performance gates.

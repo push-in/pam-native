@@ -23,7 +23,7 @@ class PamProtocolTest {
 
     @Test
     fun extensionPropertyDecodesFromTheOrdinaryU16Field() {
-        // Update(id 7, key 1001, set, bool true): the Rust encoder's bytes.
+        // Update(id 7, key 1001, set, bool true): the engine encoder's bytes.
         val mutations = BatchDecoder.decode(
             ByteBuffer.wrap("504e4231010001000000030700000000000000e903010401".hexBytes()),
         )

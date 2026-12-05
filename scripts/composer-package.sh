@@ -17,14 +17,7 @@ validate_tag() {
     [[ ${release_tag} =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] ||
         fail "release tag must use stable SemVer with a v prefix"
 
-    local workspace_version
-    workspace_version=$(
-        sed -n 's/^version = "\([^"]*\)"$/\1/p' "${repository_root}/Cargo.toml" |
-            head -n 1
-    )
-    [[ v${workspace_version} == "${release_tag}" ]] ||
-        fail "${release_tag} does not match Cargo.toml ${workspace_version}"
-
+    # Protocol::SDK_VERSION is the single version source of the release.
     local sdk_version
     sdk_version=$(
         sed -n "s/.*SDK_VERSION = '\\([^']*\\)'.*/\\1/p" \

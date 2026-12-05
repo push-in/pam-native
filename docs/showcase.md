@@ -3,7 +3,7 @@
 The PAM Native Gallery is an executable product demo, not a collection of
 static mockups. The screenshots below were captured from the debug APK on a
 physical Android device. The same PHP components and `.pam` templates run
-through the production retained-tree, Rust layout and native renderer paths.
+through the production retained-tree, C layout and native renderer paths.
 
 ## Four native product experiences
 

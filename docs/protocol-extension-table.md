@@ -11,7 +11,7 @@ events (`EventKind`):
 Each table counts up from its start with no gaps. `544`–`1000` and `81`–`1000`
 are never used. The constants are `CORE_PROPERTY_LIMIT = 543`,
 `CORE_EVENT_LIMIT = 80` and `EXTENSION_BASE = 1001`, defined in PHP
-(`Protocol`), Rust (`pam-native-protocol`), Kotlin (`PamProtocol.kt`) and
+(`Protocol`), C (`engine/include/pam_native_protocol.h`), Kotlin (`PamProtocol.kt`) and
 Swift (`PamProtocol.swift`). `scripts/protocol-parity.py` checks that all four
 are equal.
 
@@ -23,7 +23,7 @@ the table itself, not the wire. An escape key followed by a varint would
 have changed the golden frames for no gain. An extension ID travels in the
 same field: `1001` is `e9 03`. No frame, version or golden byte changes.
 
-What older renderers lacked was a way to *refuse clearly*. The Rust engine
+What older renderers lacked was a way to *refuse clearly*. The C engine
 and the Android decoder reject an unknown key with `UnknownProperty`. The
 host then clears its tree and asks for a remount, which fails again. iOS
 skips the unknown key without a word. The renderer contract fixes both.
@@ -82,14 +82,14 @@ properties `541`–`543` refuses them too.
 ## Adding an identifier
 
 1. Append the next extension ID (`1001`, `1002`, …) to `PropKey` or
-   `EventKind` in PHP, the Rust enum and its `try_from`, the Kotlin enum, and
+   `EventKind` in PHP, the C engine headers (`engine/include`), the Kotlin enum, and
    Swift (`PamConstants` or `EventKind`).
 2. On iOS, raise `PAM_EXTENSION_PROPERTY_CEILING` or
    `PAM_EXTENSION_EVENT_CEILING`. The parity gate fails until you do.
 3. A new event also needs its handler property. Add it to the extension
    table as well.
 4. Run `python3 scripts/protocol-parity.py`, `php packages/native/tests/run.php`
-   and the Rust, Android and iOS protocol tests.
+   and the C engine (`scripts/engine-check.sh`), Android and iOS protocol tests.
 
 Parallel branches reserve their IDs before using them, because two branches
 that take the same next number collide on rebase.

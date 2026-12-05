@@ -11,7 +11,7 @@ precisa. Referência completa: `PAM_CORE_SLIMMING.md`, na pasta Pushin.
 
 ## 1. O que pode ficar no core
 
-- Runtime, bridge, protocolo e wire, renderer, layout engine (Rust), templates e compilador de CSS.
+- Runtime, bridge, protocolo e wire, renderer, layout engine (C), templates e compilador de CSS.
 - Primitivos: View, Text, Image, Input, listas (Flat/Section/Virtualized/VirtualGrid), Pressable,
   Modal, BottomSheet, ActivityIndicator, Switch, StatusBar, SafeArea, KeyboardAvoiding,
   RefreshControl, MediaPlayer básico, Portal.
@@ -49,7 +49,7 @@ Se uma feature nova não está na lista do §1, ela vai para plugin. Na dúvida,
 - **Nome ou regra de app.** Nada de "Zé Chat", "PushinPay", `zechat://` ou `dev.zechat`, nem em comentários,
   fixtures e testes. Use nomes genéricos. Nada específico da PushinPay entra no core.
 - **Nome de lib externa vazando** em classe ou API (ex.: `PamVuetifySpinner` deve virar `PamSpinner`).
-- **Dependência nova** (Gradle, CocoaPods/SPM, Composer, crate) ou **permissão nova** sem
+- **Dependência nova** (Gradle, CocoaPods/SPM, Composer, CMake) ou **permissão nova** sem
   necessidade comprovada. Se a feature precisa delas, elas vão no `pam-native.plugin.json` do plugin.
   A CLI mescla essas declarações no app.
 - **Trabalho em background sem necessidade**: timer, listener, polling, service, job ou animação contínua

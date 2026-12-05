@@ -35,6 +35,7 @@ use function is_string;
 final class RouteCompiler
 {
     private const SCALARS = ['string', 'int', 'float', 'bool'];
+    private const CHECK_CACHE_VERSION = 1;
 
     private function __construct()
     {
@@ -179,9 +180,19 @@ final class RouteCompiler
      * @param list<string> $exclude path prefixes to skip (generated code)
      * @return list<string> errors as "file:line: message"
      */
-    public static function check(array $manifest, string $directory, array $exclude = []): array
+    public static function check(array $manifest, string $directory, array $exclude = [], ?string $cache = null): array
     {
         if (!is_dir($directory)) return [];
+        $started = time();
+        $cached = [];
+        if ($cache !== null) {
+            $contents = @file_get_contents($cache);
+            $stored = is_string($contents) ? @unserialize($contents, ['allowed_classes' => false]) : false;
+            if (is_array($stored) && ($stored['version'] ?? null) === self::CHECK_CACHE_VERSION && is_array($stored['files'] ?? null)) {
+                $cached = $stored['files'];
+            }
+        }
+        $fresh = [];
         $routes = [];
         $screens = [];
         foreach ($manifest['routes'] as $route) {
@@ -189,15 +200,30 @@ final class RouteCompiler
             if ($route['screen'] !== null) $screens[strtolower($route['screen'])] ??= $route;
         }
         $errors = [];
+        $sources = [];
+        $pending = [];
         $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, RecursiveDirectoryIterator::SKIP_DOTS));
         foreach ($files as $file) {
             $path = $file->getPathname();
             if (!str_ends_with($path, '.php')) continue;
             foreach ($exclude as $prefix) if (str_starts_with($path, $prefix)) continue 2;
-            $source = (string) file_get_contents($path);
-            if (!str_contains($source, 'navigate') && !str_contains($source, 'redirect') && !str_contains($source, '<Link')) continue;
+            $size = $file->getSize();
+            $modified = $file->getMTime();
+            $sources[$path] = $modified;
+            $entry = $cached[$path] ?? null;
+            if (!is_array($entry) || $entry[0] !== $size || $entry[1] !== $modified) {
+                $pending[$path] = [$size, $modified];
+            }
+        }
+        $analyzed = self::analyze($pending);
+        foreach ($sources as $path => $modified) {
+            $entry = $analyzed[$path] ?? $cached[$path];
+            // A file changed in the second this check started may change again unseen: never cached.
+            if ($modified < $started) $fresh[$path] = $entry;
+            [, , $calls, $links] = $entry;
+            if ($calls === [] && $links === []) continue;
             $relative = ltrim(substr($path, strlen($directory)), '/');
-            foreach (self::phpCalls($source) as $call) {
+            foreach ($calls as $call) {
                 $route = $call['class'] !== null ? ($screens[strtolower($call['class'])] ?? null) : ($routes[$call['route']] ?? null);
                 if ($route === null) {
                     $errors[] = "{$relative}:{$call['line']}: unknown route ".($call['class'] ?? $call['route']).'.';
@@ -207,8 +233,8 @@ final class RouteCompiler
                     $errors[] = "{$relative}:{$call['line']}: {$message}";
                 }
             }
-            if (str_ends_with($path, '.pam.php')) {
-                foreach (self::templateLinks($source) as $link) {
+            if ($links !== []) {
+                foreach ($links as $link) {
                     $route = $routes[$link['route']] ?? null;
                     if ($route === null) {
                         $errors[] = "{$relative}:{$link['line']}: <Link> to unknown route {$link['route']}.";
@@ -220,8 +246,88 @@ final class RouteCompiler
                 }
             }
         }
+        if ($cache !== null && $fresh !== $cached) {
+            $temporary = $cache.'.tmp.'.getmypid();
+            if (@file_put_contents($temporary, serialize(['version' => self::CHECK_CACHE_VERSION, 'files' => $fresh])) === false || !@rename($temporary, $cache)) {
+                @unlink($temporary);
+            }
+        }
 
         return $errors;
+    }
+
+    /**
+     * The literal navigation of one source file: its `navigate()`/`redirect()`
+     * calls and, in a `.pam.php` file, its `<Link>` elements.
+     *
+     * @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>}
+     */
+    private static function navigationFacts(string $source, bool $template): array
+    {
+        if (!str_contains($source, 'navigate') && !str_contains($source, 'redirect') && !str_contains($source, '<Link')) return [[], []];
+
+        // Only a name followed by "(" (or a comment, then "(") can be a call.
+        $calls = preg_match('~(?:navigate|redirect)\s*(?:\(|/[*/]|#)~i', $source) === 1 ? self::phpCalls($source) : [];
+
+        return [$calls, $template ? self::templateLinks($source) : []];
+    }
+
+    /**
+     * Facts of the sources not in the cache, path => [size, mtime, calls,
+     * links]. Many files are split across forked workers when pcntl is
+     * available (each worker returns its share through a temporary file and
+     * stops with SIGKILL, so no shutdown handler or destructor of the
+     * compiled app runs twice); any failed worker falls back to doing its
+     * share here.
+     *
+     * @param array<string, array{0: int, 1: int}> $pending
+     * @return array<string, array{0: int, 1: int, 2: list<array<string, mixed>>, 3: list<array<string, mixed>>}>
+     */
+    private static function analyze(array $pending): array
+    {
+        $workers = count($pending) >= 64 && function_exists('pcntl_fork') && function_exists('pcntl_waitpid')
+            && function_exists('posix_kill') && function_exists('posix_getpid') ? 4 : 1;
+        $shares = array_fill(0, $workers, []);
+        $index = 0;
+        foreach ($pending as $path => $stat) $shares[$index++ % $workers][$path] = $stat;
+        $children = [];
+        for ($worker = 1; $worker < $workers; $worker++) {
+            $output = tempnam(sys_get_temp_dir(), 'pam-routes-');
+            $pid = $output === false ? -1 : pcntl_fork();
+            if ($pid === 0) {
+                @file_put_contents($output, serialize(self::analyzeShare($shares[$worker])));
+                posix_kill(posix_getpid(), 9);
+                exit(1); // not reached
+            }
+            $children[$worker] = [$pid, $output];
+        }
+        $facts = self::analyzeShare($shares[0]);
+        foreach ($children as $worker => [$pid, $output]) {
+            $share = false;
+            if ($pid > 0) {
+                pcntl_waitpid($pid, $status);
+                $contents = @file_get_contents((string) $output);
+                $share = is_string($contents) ? @unserialize($contents, ['allowed_classes' => false]) : false;
+            }
+            if (is_string($output)) @unlink($output);
+            $facts += is_array($share) && count($share) === count($shares[$worker]) ? $share : self::analyzeShare($shares[$worker]);
+        }
+
+        return $facts;
+    }
+
+    /**
+     * @param array<string, array{0: int, 1: int}> $share
+     * @return array<string, array{0: int, 1: int, 2: list<array<string, mixed>>, 3: list<array<string, mixed>>}>
+     */
+    private static function analyzeShare(array $share): array
+    {
+        $facts = [];
+        foreach ($share as $path => [$size, $modified]) {
+            $facts[$path] = [$size, $modified, ...self::navigationFacts((string) file_get_contents($path), str_ends_with($path, '.pam.php'))];
+        }
+
+        return $facts;
     }
 
     /** Lazily discovers single-file components under `$source` the first time a class is missing. */
@@ -288,7 +394,12 @@ final class RouteCompiler
         } catch (Throwable) {
             return [];
         }
-        $tokens = array_values(array_filter($tokens, static fn ($token): bool => !is_array($token) || !in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)));
+        $significant = [];
+        foreach ($tokens as $token) {
+            if (is_array($token) && ($token[0] === T_WHITESPACE || $token[0] === T_COMMENT || $token[0] === T_DOC_COMMENT)) continue;
+            $significant[] = $token;
+        }
+        $tokens = $significant;
         $namespace = '';
         $uses = [];
         $calls = [];

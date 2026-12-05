@@ -490,7 +490,7 @@ CSS travels as private render context and never becomes a constructor prop or
 component variant; typed components therefore receive only attributes authored
 on their tag. A child that changes only `font-weight` keeps the inherited
 logical family and resolves the matching packaged `@font-face`.
-Before the first native mount, the Rust layout engine reads each selected TTF
+Before the first native mount, the C layout engine reads each selected TTF
 or OTF face directly from the extracted application assets and caches its
 normalized glyph advances. Intrinsic widths, wrapping, accessibility font
 scaling, and flex centering therefore use the metrics of the font Android and
@@ -1302,7 +1302,7 @@ final class Checkout extends Component
 ```
 
 Tree components and `.pam` components can render each other because both
-use the same component lifecycle, element identities, Rust diff engine, binary
+use the same component lifecycle, element identities, C diff engine, binary
 protocol, and Android UI-thread commit queue.
 
 ## Media progress

@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.55.0 - 2026-12-05
+
+No Rust anywhere in Pam Native: the engine is C, the developer CLI is PHP.
+
+- Engine: the layout, protocol and text measurement engine is portable C11
+  (`engine/`), byte-for-byte equal to the previous Rust engine on the golden
+  corpus (1,735 native and 1,798 desktop-profile cases), ASan/UBSan clean.
+  Android compiles it with CMake; iOS uses `PamNativeEngine.xcframework`
+  built by `scripts/build-ios-engine.sh` (about 0.36 MiB zipped instead of
+  21 MiB).
+- CLI: every `pam-native` command (`prepare`, `build`, `run`, `dev`,
+  `ios:*`, `tvos:*`, `release`, `production:certify`, `plugin:*`,
+  `runtime:*`, `make:*`, `safe-area-lint`, …) runs in PHP; no prebuilt CLI
+  binary is downloaded. The dev index is kept between sessions and help
+  prints without loading the CLI classes.
+- iOS: the hot reload report (`/reloaded`) goes out on its own queue, so the
+  CLI no longer learns of a reload up to 20 s late while the `/status` long
+  poll is parked.
+- Release: `release.yml` packages only the C engine sources, the iOS engine
+  xcframework and the PHP SDK; the community first run uses the released
+  `pam`, which reads `Protocol::SDK_VERSION` from the candidate checkout.
+
+Migration: no API, wire or protocol changes, and the engine ABI
+(`native/pam_native_engine.h`) is unchanged. Run `ios:prepare` (or `pam dev`)
+again so the iOS host picks up the C engine; Android rebuilds it from source.
+Projects no longer need a Rust toolchain. Requires `pam` 3.0.0 or later, which
+reads `Protocol::SDK_VERSION` for local `PAM_NATIVE_PACKAGE_PATH` checkouts.
+
 ## 1.54.17 - 2026-12-02
 
 - Styles: add the `justify-start`, `justify-center`, `justify-end`,

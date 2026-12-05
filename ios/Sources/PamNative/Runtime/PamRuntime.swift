@@ -1115,6 +1115,16 @@ public final class PamRuntime {
         didRequestReload(entry: entry)
     }
 
+#if PAM_BENCH && os(iOS)
+    /// Bench builds only (`PamBenchScroll`): reloads the running entry the
+    /// way a hot reload does, without the network.
+    func benchReload() -> Bool {
+        guard let entry = runtimeEntry else { return false }
+        reload(entry: entry)
+        return true
+    }
+#endif
+
     /// `App::reload()`: relaunches like a cold start. The old request records
     /// no hot reload state, so no `#[State]` comes back.
     private func reloadFresh(entry: String) {
@@ -1889,7 +1899,13 @@ public final class PamRuntime {
             if let elapsed = PamProcessClock.millisecondsSinceProcessStart() {
                 NSLog("[PamNativePerf] firstFrameMs=%ld batches=%ld", elapsed, mutations.count)
             }
+            #if PAM_BENCH && os(iOS)
+            PamBenchScroll.startIfRequested(runtime: self, firstFrameMs: PamProcessClock.millisecondsSinceProcessStart())
+            #endif
         }
+        #if PAM_BENCH && os(iOS)
+        PamBenchScroll.didCommit()
+        #endif
         surfaceAwaitingFirstFrame = false
         let mountNanos = Int64(DispatchTime.now().uptimeNanoseconds - started)
         let metrics = RuntimeFrameMetrics(

@@ -1,0 +1,548 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Pam\Native\Cli\Project;
+
+use Pam\Native\Cli\Failure;
+use Pam\Native\Cli\Json\Deserializer;
+use Pam\Native\Cli\Json\JsonError;
+use Pam\Native\Cli\Json\ValueDeserializer;
+use Pam\Native\Cli\Support\Fs;
+use Pam\Native\Cli\Support\Rust;
+use Pam\Native\Protocol;
+
+/** A Composer package that ships `pam-native.plugin.json`. */
+final class Plugin
+{
+    public const int PROTOCOL_VERSION = 1;
+    public const array CAPABILITIES = [
+        'compiler.freeze.v1',
+        'plugins.composer.v1',
+        'renderer.incremental.v1',
+        'runtime.modules.v1',
+        'wire.binary.v1',
+    ];
+    private const int MAX_FILE_BYTES = 8 * 1024 * 1024;
+    private const int MANIFEST_MAX_BYTES = 1024 * 1024;
+    private const int SHARE_MAX_TYPES = 16;
+
+    private function __construct(
+        public readonly string $package,
+        public readonly string $packageVersion,
+        public readonly string $root,
+        public readonly string $descriptor,
+        public readonly string $descriptorDigest,
+        public readonly ?string $idlDigest,
+        public readonly array $manifest,
+    ) {
+    }
+
+    /** @return list<array> Composer packages from installed.json */
+    public static function installedPackages(string $path): array
+    {
+        $contents = Fs::readToString($path, $error);
+        if ($contents === null) {
+            throw new Failure('cannot read ' . Fs::display($path) . ': ' . $error);
+        }
+        try {
+            return Deserializer::fromStr($contents, Schema::composerInstalled());
+        } catch (JsonError $error) {
+            throw new Failure('invalid ' . Fs::display($path) . ': ' . $error->getMessage());
+        }
+    }
+
+    /** `installed_pam_native_version`. */
+    public static function installedPamNativeVersion(string $root): string
+    {
+        foreach (self::installedPackages(Fs::join($root, 'vendor/composer/installed.json')) as $package) {
+            if ($package['name'] === 'pushinbr/pam-native') {
+                return $package['version'];
+            }
+        }
+
+        throw new Failure('Composer package pushinbr/pam-native is not installed');
+    }
+
+    /** `installed_release_version`: branch installs check against the CLI release. */
+    public static function installedReleaseVersion(string $version): array
+    {
+        $release = str_starts_with($version, 'v') ? substr($version, 1) : $version;
+        if (str_starts_with($release, 'dev-') || str_ends_with($release, '-dev')) {
+            $release = Protocol::SDK_VERSION;
+        }
+        $parsed = Validate::releaseVersion($release, $error);
+        if ($parsed === null) {
+            throw new Failure((string) $error);
+        }
+
+        return $parsed;
+    }
+
+    /** @return list<self> */
+    public static function discover(string $root, array $app): array
+    {
+        $composerDirectory = Fs::join($root, 'vendor/composer');
+        $installedPath = Fs::join($composerDirectory, 'installed.json');
+        clearstatcache();
+        if (!is_file($installedPath)) {
+            return [];
+        }
+        $size = @filesize($installedPath);
+        if ($size === false) {
+            throw new Failure('cannot inspect ' . Fs::display($installedPath) . ': ' . Fs::errorText($installedPath));
+        }
+        if ($size > self::MAX_FILE_BYTES) {
+            throw new Failure('Composer metadata ' . Fs::display($installedPath) . ' exceeds the 8 MiB safety limit');
+        }
+        $packages = self::installedPackages($installedPath);
+        $resolvedComposer = Fs::canonicalize($composerDirectory, $error);
+        if ($resolvedComposer === null) {
+            throw new Failure('cannot resolve Composer directory ' . Fs::display($composerDirectory) . ': ' . $error);
+        }
+        $vendor = Fs::canonicalize(Fs::join($root, 'vendor'), $error);
+        if ($vendor === null) {
+            throw new Failure('cannot resolve Composer vendor directory: ' . $error);
+        }
+        $currentText = Protocol::SDK_VERSION;
+        foreach ($packages as $package) {
+            if ($package['name'] === 'pushinbr/pam-native') {
+                $currentText = $package['version'];
+                break;
+            }
+        }
+        $current = self::installedReleaseVersion($currentText);
+        $plugins = [];
+        foreach ($packages as $package) {
+            $descriptorPath = $package['extra']['pam_native']['plugin'] ?? null;
+            if ($descriptorPath === null) {
+                continue;
+            }
+            $name = $package['name'];
+            $installPath = $package['install_path'];
+            if ($installPath === null) {
+                throw new Failure('Pam Native plugin package ' . $name . ' has no Composer install-path');
+            }
+            if (!Validate::composerPackage($name)) {
+                throw new Failure('Pam Native plugin package name ' . Rust::debug($name) . ' is invalid');
+            }
+            $invalid = Validate::composerInstallPath($installPath) ?? Validate::relativePath($descriptorPath);
+            if ($invalid !== null) {
+                throw new Failure($invalid);
+            }
+            $packagePath = Fs::join($resolvedComposer, $installPath);
+            $packageRoot = Fs::canonicalize($packagePath, $error);
+            if ($packageRoot === null) {
+                throw new Failure('cannot resolve Composer package ' . $name . ' at ' . Fs::display($packagePath) . ': ' . $error);
+            }
+            if (!is_dir($packageRoot)) {
+                throw new Failure('Composer package ' . $name . ' install path is not a directory');
+            }
+            if (!Fs::startsWith($packageRoot, $vendor)) {
+                throw new Failure('Composer package ' . $name . ' install path escapes the project vendor directory');
+            }
+            $descriptor = Fs::canonicalize(Fs::join($packageRoot, $descriptorPath), $error);
+            if ($descriptor === null) {
+                throw new Failure('cannot resolve Pam Native plugin descriptor for ' . $name . ': ' . $error);
+            }
+            if (!Fs::startsWith($descriptor, $packageRoot)) {
+                throw new Failure('Pam Native plugin descriptor for ' . $name . ' escapes its Composer package');
+            }
+            $descriptorSize = @filesize($descriptor);
+            if ($descriptorSize === false) {
+                throw new Failure('cannot inspect ' . Fs::display($descriptor) . ': ' . Fs::errorText($descriptor));
+            }
+            if (!is_file($descriptor) || $descriptorSize > self::MANIFEST_MAX_BYTES) {
+                throw new Failure('Pam Native plugin descriptor for ' . $name . ' must be a file no larger than 1 MiB');
+            }
+            $bytes = Fs::read($descriptor, $error);
+            if ($bytes === null) {
+                throw new Failure('cannot read ' . Fs::display($descriptor) . ': ' . $error);
+            }
+            try {
+                $manifest = Deserializer::fromSlice($bytes, Schema::plugin());
+            } catch (JsonError $error) {
+                throw new Failure('invalid ' . Fs::display($descriptor) . ': ' . $error->getMessage());
+            }
+            self::validateManifest($name, $packageRoot, $manifest, $app, $current, $currentText);
+            $coupled = [];
+            foreach ($package['require'] as [$dependency]) {
+                if (str_starts_with($dependency, 'pushinbr/pam-native-') && $dependency !== 'pushinbr/pam-native') {
+                    $coupled[] = $dependency;
+                }
+            }
+            if ($coupled !== []) {
+                throw new Failure('plugin ' . $name . ' depends on sibling PAM Native plugins: ' . implode(', ', $coupled)
+                    . '; depend only on pushinbr/pam-native and negotiate public capabilities instead');
+            }
+            $idlDigest = $manifest['idl'] === null ? null : self::digestIdl($name, $packageRoot, $manifest['idl']);
+            $plugins[] = new self($name, $package['version'], $packageRoot, $descriptor, hash('sha256', $bytes), $idlDigest, $manifest);
+        }
+        // Rust's sort_by is stable, like usort since PHP 8.0.
+        usort($plugins, static fn (self $left, self $right): int => strcmp($left->package, $right->package));
+        self::validateBindings($app, $plugins);
+        self::validateConfig($app, $plugins);
+
+        return $plugins;
+    }
+
+    private static function digestIdl(string $package, string $root, string $path): string
+    {
+        $resolved = Fs::canonicalize(Fs::join($root, $path), $error);
+        if ($resolved === null) {
+            throw new Failure('plugin ' . $package . ' IDL ' . Fs::display($path) . ' cannot be resolved: ' . $error);
+        }
+        if (!Fs::startsWith($resolved, $root) || !is_file($resolved)) {
+            throw new Failure('plugin ' . $package . ' IDL ' . Fs::display($path) . ' must be a package file');
+        }
+        if ((int) filesize($resolved) > self::MANIFEST_MAX_BYTES) {
+            throw new Failure('plugin ' . $package . ' IDL exceeds the one MiB safety limit');
+        }
+        $bytes = Fs::read($resolved, $error);
+        if ($bytes === null) {
+            throw new Failure('cannot read plugin ' . $package . ' IDL: ' . $error);
+        }
+
+        return hash('sha256', $bytes);
+    }
+
+    /** @param list<self> $plugins */
+    private static function validateBindings(array $app, array $plugins): void
+    {
+        $modules = [];
+        foreach ($app['modules'] as $module) {
+            $modules["\0" . $module['name']] = true;
+        }
+        $views = [];
+        foreach ($app['views'] as $view) {
+            $views["\0" . $view['name']] = true;
+        }
+        foreach ($plugins as $plugin) {
+            foreach ($plugin->manifest['modules'] as $module) {
+                if (isset($modules["\0" . $module['name']])) {
+                    throw new Failure('duplicate native module name ' . Rust::debug($module['name']) . ' introduced by plugin ' . $plugin->package);
+                }
+                $modules["\0" . $module['name']] = true;
+            }
+            foreach ($plugin->manifest['views'] as $view) {
+                if (isset($views["\0" . $view['name']])) {
+                    throw new Failure('duplicate native view name ' . Rust::debug($view['name']) . ' introduced by plugin ' . $plugin->package);
+                }
+                $views["\0" . $view['name']] = true;
+            }
+        }
+    }
+
+    /** @param list<self> $plugins */
+    private static function validateConfig(array $app, array $plugins): void
+    {
+        $keys = [];
+        foreach ($plugins as $plugin) {
+            $share = $plugin->manifest['share'];
+            if ($share === null) {
+                continue;
+            }
+            if (!Validate::configKey($share['config_key'])) {
+                throw new Failure('plugin ' . $plugin->package . ' share configKey ' . Rust::debug($share['config_key']) . ' must be a lowerCamelCase identifier');
+            }
+            $other = $keys["\0" . $share['config_key']] ?? null;
+            if ($other !== null) {
+                throw new Failure('plugins ' . $other . ' and ' . $plugin->package . ' both use the configuration key ' . Rust::debug($share['config_key']));
+            }
+            $keys["\0" . $share['config_key']] = $plugin->package;
+            $plugin->shareTypes($app);
+        }
+        foreach ($app['plugins'] as [$key]) {
+            if (!isset($keys["\0" . $key])) {
+                throw new Failure(Project::MANIFEST_NAME . ' plugins.' . $key . ' is not used by any installed plugin');
+            }
+        }
+    }
+
+    /**
+     * MIME types this plugin receives through share sheets after the app's
+     * `plugins.<configKey>` configuration (`plugin_share::resolve`).
+     *
+     * @return list<array{mime: string, multiple: bool}>|null
+     */
+    public function shareTypes(array $app): ?array
+    {
+        $share = $this->manifest['share'];
+        if ($share === null) {
+            return null;
+        }
+        $label = 'plugins.' . $share['config_key'];
+        $config = null;
+        foreach ($app['plugins'] as [$key, $value]) {
+            if ($key === $share['config_key']) {
+                try {
+                    $config = ValueDeserializer::deserialize(Schema::shareConfig(), $value);
+                } catch (JsonError $error) {
+                    throw new Failure('invalid pam-native.json ' . $label . ' for plugin ' . $this->package . ': ' . $error->getMessage());
+                }
+            }
+        }
+        $accept = $config['accept'] ?? $share['accept'];
+        $multiple = $config['multiple'] ?? $share['multiple'];
+        if ($accept === [] || count($accept) > self::SHARE_MAX_TYPES) {
+            throw new Failure($label . ' accept for plugin ' . $this->package . ' must list 1 to ' . self::SHARE_MAX_TYPES . ' MIME types');
+        }
+        $types = [];
+        foreach ($accept as $mime) {
+            if (!Validate::mimeType($mime) || $mime !== strtolower($mime)) {
+                throw new Failure($label . ' accept for plugin ' . $this->package . ' has invalid MIME type ' . Rust::debug($mime) . '; use lowercase type/subtype');
+            }
+            foreach ($types as $existing) {
+                if ($existing['mime'] === $mime) {
+                    throw new Failure($label . ' accept for plugin ' . $this->package . ' lists ' . Rust::debug($mime) . ' twice');
+                }
+            }
+            $types[] = ['mime' => $mime, 'multiple' => false];
+        }
+        if (is_bool($multiple)) {
+            foreach ($types as $index => $type) {
+                $types[$index]['multiple'] = $multiple;
+            }
+        } else {
+            foreach ($multiple as $mime) {
+                $found = false;
+                foreach ($types as $index => $type) {
+                    if ($type['mime'] === $mime) {
+                        $types[$index]['multiple'] = true;
+                        $found = true;
+                        break;
+                    }
+                }
+                if (!$found) {
+                    throw new Failure($label . ' multiple for plugin ' . $this->package . ' lists ' . Rust::debug($mime) . ', which is not in accept');
+                }
+            }
+        }
+
+        return $types;
+    }
+
+    /** @param array{0: int, 1: int, 2: int} $current */
+    public static function validateManifest(string $package, string $root, array $manifest, array $app, array $current, string $currentText): void
+    {
+        if ($manifest['version'] !== 1) {
+            throw new Failure('plugin ' . $package . ' uses unsupported manifest version ' . $manifest['version'] . '; expected 1');
+        }
+        if ($manifest['protocol'] !== self::PROTOCOL_VERSION) {
+            throw new Failure('plugin ' . $package . ' requires protocol ' . $manifest['protocol'] . ', but this SDK implements ' . self::PROTOCOL_VERSION);
+        }
+        self::validateCapabilities($package, 'required', $manifest['capabilities']['required']);
+        self::validateCapabilities($package, 'optional', $manifest['capabilities']['optional']);
+        $missing = array_values(array_filter(
+            $manifest['capabilities']['required'],
+            static fn (string $capability): bool => !in_array($capability, self::CAPABILITIES, true),
+        ));
+        if ($missing !== []) {
+            throw new Failure('plugin ' . $package . ' requires unavailable capabilities: ' . implode(', ', $missing));
+        }
+        $minimum = Validate::releaseVersion($manifest['pam_native']['minimum'], $error);
+        if ($minimum === null) {
+            throw new Failure('plugin ' . $package . ' has invalid pamNative.minimum: ' . $error);
+        }
+        $maximum = Validate::releaseVersion($manifest['pam_native']['maximum_exclusive'], $error);
+        if ($maximum === null) {
+            throw new Failure('plugin ' . $package . ' has invalid pamNative.maximumExclusive: ' . $error);
+        }
+        if ($minimum >= $maximum) {
+            throw new Failure('plugin ' . $package . ' compatibility minimum must be lower than maximumExclusive');
+        }
+        if ($current < $minimum || $current >= $maximum) {
+            throw new Failure('plugin ' . $package . ' supports Pam Native ' . $manifest['pam_native']['minimum'] . ' through '
+                . $manifest['pam_native']['maximum_exclusive'] . ', exclusive; installed SDK is ' . $currentText);
+        }
+        $provider = $manifest['php']['provider'];
+        if ($provider !== null && !Validate::phpClassName($provider)) {
+            throw new Failure('plugin ' . $package . ' has invalid PHP provider ' . Rust::debug($provider));
+        }
+        $android = $manifest['android'];
+        if ($android['min_sdk'] < Project::ANDROID_MIN_SDK_FLOOR || $android['min_sdk'] > $app['android']['min_sdk']) {
+            throw new Failure('plugin ' . $package . ' requires Android minSdk ' . $android['min_sdk'] . ', but the app uses '
+                . $app['android']['min_sdk'] . '; plugin minSdk must be between ' . Project::ANDROID_MIN_SDK_FLOOR . ' and the app minSdk');
+        }
+        if ($android['namespace'] !== null && !Validate::applicationId($android['namespace'])) {
+            throw new Failure('plugin ' . $package . ' has invalid Android namespace ' . Rust::debug($android['namespace']));
+        }
+        foreach ($android['permissions'] as $permission) {
+            if (!Validate::androidPermission($permission)) {
+                throw new Failure('plugin ' . $package . ' has invalid Android permission ' . Rust::debug($permission));
+            }
+        }
+        foreach ($android['repositories'] as $repository) {
+            if (!str_starts_with($repository, 'https://') || strpbrk($repository, "\n\r\0\"") !== false || strlen($repository) > 2048) {
+                throw new Failure('plugin ' . $package . ' repository URLs must use HTTPS and contain no control characters');
+            }
+        }
+        foreach ($android['dependencies'] as $dependency) {
+            if (!Validate::mavenCoordinate($dependency)) {
+                throw new Failure('plugin ' . $package . ' has invalid Maven dependency ' . Rust::debug($dependency));
+            }
+        }
+        foreach (self::androidPaths($android) as $path) {
+            self::validatePath($package, $root, $path);
+        }
+        $ios = $manifest['ios'];
+        $pluginIos = Validate::iosVersion($ios['minimum_version']);
+        if ($pluginIos === null) {
+            throw new Failure('plugin ' . $package . ' has invalid iOS minimumVersion ' . Rust::debug($ios['minimum_version']) . '; expected major.minor');
+        }
+        $appIos = Validate::iosVersion($app['ios']['minimum_version']);
+        if ($pluginIos > $appIos) {
+            throw new Failure('plugin ' . $package . ' requires iOS ' . $ios['minimum_version'] . ', but the app minimum is '
+                . $app['ios']['minimum_version'] . '; raise ios.minimumVersion in ' . Project::MANIFEST_NAME);
+        }
+        $directories = [...$ios['source_dirs'], ...$ios['resource_dirs']];
+        foreach ($ios['extensions'] as $extension) {
+            array_push($directories, ...$extension['source_dirs'], ...$extension['resource_dirs']);
+        }
+        foreach (self::iosPaths($ios) as $path) {
+            self::validatePath($package, $root, $path);
+            $expectsDirectory = false;
+            foreach ($directories as $directory) {
+                $expectsDirectory = $expectsDirectory || Fs::same($directory, $path);
+            }
+            if ($expectsDirectory && !is_dir(Fs::join($root, $path))) {
+                throw new Failure('plugin ' . $package . ' iOS path ' . Fs::display($path) . ' must be a directory');
+            }
+        }
+        self::validateIosIntegration($package, $ios);
+        if ($manifest['idl'] !== null) {
+            self::validatePath($package, $root, $manifest['idl']);
+            if (!is_file(Fs::join($root, $manifest['idl']))) {
+                throw new Failure('plugin ' . $package . ' IDL ' . Fs::display($manifest['idl']) . ' must be a file');
+            }
+        }
+        foreach (['module' => $manifest['modules'], 'view' => $manifest['views']] as $kind => $bindings) {
+            foreach ($bindings as $binding) {
+                if (!Validate::moduleName($binding['name'])) {
+                    throw new Failure('plugin ' . $package . ' ' . $kind . ' name ' . Rust::debug($binding['name']) . ' must use lowercase letters, digits, dots, _ or -');
+                }
+                if (!Validate::className($binding['class'])) {
+                    throw new Failure('plugin ' . $package . ' has invalid Kotlin ' . $kind . ' class ' . Rust::debug($binding['class']));
+                }
+                if ($binding['ios_class'] !== null && !Validate::swiftClassName($binding['ios_class'])) {
+                    throw new Failure('plugin ' . $package . ' has invalid Swift ' . $kind . ' class ' . Rust::debug($binding['ios_class']));
+                }
+            }
+        }
+    }
+
+    /** @param list<string> $capabilities */
+    private static function validateCapabilities(string $package, string $kind, array $capabilities): void
+    {
+        if (count($capabilities) > 64 || count(array_unique($capabilities)) !== count($capabilities)) {
+            throw new Failure('plugin ' . $package . ' has an invalid ' . $kind . ' capability list');
+        }
+        foreach ($capabilities as $capability) {
+            $parts = count(preg_split('/[._-]/', $capability) ?: []);
+            if (strlen($capability) > 96 || $parts < 2 || $parts > 8
+                || ($capability !== '' && preg_match('/^[a-z0-9][a-z0-9._-]*$/D', $capability) !== 1)) {
+                throw new Failure('plugin ' . $package . ' has an invalid ' . $kind . ' capability');
+            }
+        }
+    }
+
+    /** @return list<string> */
+    public static function androidPaths(array $android): array
+    {
+        return [
+            ...$android['local_aars'],
+            ...$android['source_dirs'],
+            ...$android['resource_dirs'],
+            ...$android['asset_dirs'],
+            ...$android['jni_lib_dirs'],
+            ...($android['manifest'] === null ? [] : [$android['manifest']]),
+            ...($android['consumer_rules'] === null ? [] : [$android['consumer_rules']]),
+        ];
+    }
+
+    /** @return list<string> */
+    public static function iosPaths(array $ios): array
+    {
+        $paths = [...$ios['source_dirs'], ...$ios['resource_dirs']];
+        foreach (['entitlements', 'info_plist'] as $key) {
+            if ($ios[$key] !== null) {
+                $paths[] = $ios[$key];
+            }
+        }
+        foreach ($ios['extensions'] as $extension) {
+            array_push($paths, ...$extension['source_dirs'], ...$extension['resource_dirs']);
+            foreach (['entitlements', 'info_plist'] as $key) {
+                if ($extension[$key] !== null) {
+                    $paths[] = $extension[$key];
+                }
+            }
+        }
+
+        return $paths;
+    }
+
+    private static function validatePath(string $package, string $root, string $path): void
+    {
+        $invalid = Validate::relativePath($path);
+        if ($invalid !== null) {
+            throw new Failure('plugin ' . $package . ' path ' . Fs::display($path) . ': ' . $invalid);
+        }
+        $resolved = Fs::canonicalize(Fs::join($root, $path), $error);
+        if ($resolved === null) {
+            throw new Failure('plugin ' . $package . ' path ' . Fs::display($path) . ' cannot be resolved: ' . $error);
+        }
+        if (!Fs::startsWith($resolved, $root)) {
+            throw new Failure('plugin ' . $package . ' path ' . Fs::display($path) . ' escapes its Composer package');
+        }
+    }
+
+    private static function validateIosIntegration(string $package, array $ios): void
+    {
+        $urls = [];
+        foreach ($ios['swift_packages'] as $dependency) {
+            $url = $dependency['url'];
+            if (!str_starts_with($url, 'https://') || !str_ends_with($url, '.git') || strlen($url) > 2048 || strpbrk($url, "\n\r\0\"") !== false) {
+                throw new Failure('plugin ' . $package . ' Swift package URL must be a safe HTTPS .git URL');
+            }
+            if (isset($urls["\0" . $url])) {
+                throw new Failure('plugin ' . $package . ' declares Swift package ' . $url . ' more than once');
+            }
+            $urls["\0" . $url] = true;
+            $value = $dependency['requirement']['value'];
+            if ($value === '' || strlen($value) > 160 || strpbrk($value, "\n\r\0\"") !== false) {
+                throw new Failure('plugin ' . $package . ' Swift package requirement value is invalid');
+            }
+            $products = $dependency['products'];
+            $invalid = $products === [];
+            foreach ($products as $product) {
+                $invalid = $invalid || !Validate::appleIdentifier($product);
+            }
+            if ($invalid) {
+                throw new Failure('plugin ' . $package . ' Swift package products must be non-empty safe identifiers');
+            }
+        }
+        foreach ($ios['frameworks'] as $framework) {
+            if (!Validate::appleIdentifier($framework)) {
+                throw new Failure('plugin ' . $package . ' contains an invalid Apple framework name');
+            }
+        }
+        foreach ($ios['usage_descriptions'] as [$key, $value]) {
+            if (!Project::validUsageDescription($key, $value)) {
+                throw new Failure('plugin ' . $package . ' contains an invalid iOS usage description');
+            }
+        }
+        $names = [];
+        $suffixes = [];
+        foreach ($ios['extensions'] as $extension) {
+            if (!Validate::appleIdentifier($extension['name'])
+                || !Validate::bundleSuffix($extension['bundle_suffix'])
+                || isset($names["\0" . $extension['name']])
+                || isset($suffixes["\0" . $extension['bundle_suffix']])
+                || $extension['source_dirs'] === []) {
+                throw new Failure('plugin ' . $package . ' contains an invalid iOS extension declaration');
+            }
+            $names["\0" . $extension['name']] = true;
+            $suffixes["\0" . $extension['bundle_suffix']] = true;
+        }
+    }
+}

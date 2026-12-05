@@ -9,10 +9,8 @@ on:
   push:
     branches: [main]
     paths:
-      - Cargo.toml
-      - Cargo.lock
       - android/**
-      - crates/**
+      - engine/**
       - native/**
       - packages/native/**
       - scripts/**
@@ -45,7 +43,6 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v4
-      - uses: dtolnay/rust-toolchain@1.88.0
       - name: Install pinned Android SDK
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
       - name: Install verified PAM CLI release
@@ -73,10 +70,7 @@ jobs:
         run: ${GITHUB_WORKSPACE}/scripts/ci-gradle-mirror.sh
       - name: Generate the aggregate Android host
         working-directory: certification/android-ecosystem
-        run: >-
-          cargo run --locked --release
-          --manifest-path ../../Cargo.toml
-          --package pam-native-cli -- prepare .
+        run: php ../../packages/native/bin/pam-native prepare .
       - name: Compile and lint every plugin in one application
         working-directory: certification/android-ecosystem/.pam-native/android
         # Maven Central answers 429 under load: retry only those failures.

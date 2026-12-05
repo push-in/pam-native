@@ -1,0 +1,451 @@
+Reference recorder for the desktop goldens: apply to a copy of
+pam-desktop's crates/pam-desktop-engine (pam-desktop 70ff496, workspace
+with pam-desktop-wire), then
+
+  cargo rustc --offline --release -p pam-desktop-engine --features ffi --crate-type staticlib
+  cc -std=c11 -O2 -DPAM_ENGINE_DESKTOP=1 -Iinclude -I../native tests/golden/driver.c \
+     $CARGO_TARGET_DIR/release/libpam_desktop_engine.a -o driver-rust-desktop -lm -lpthread -ldl
+
+It adds the script recorder (recorder.rs, `PAM_RECORD_DIR`), the C ABI
+entry points the driver uses (surface sizes, text measurement
+invalidation) and the layout-call hook. The layout itself is
+unchanged.
+
+diff -ruN '--exclude=fixtures' '--exclude=examples' a/src/ffi.rs b/src/ffi.rs
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -892,3 +892,35 @@
+         }
+     }
+ }
++
++/// TEMPORARY (scratch copy): `surface::set_surface_size` for the golden driver.
++/// A non-positive or non-finite size is `None`.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn pam_desktop_engine_set_surface_size(
++    surface: u64,
++    width: f32,
++    height: f32,
++    changed: *mut u8,
++) -> PamStatus {
++    match catch_unwind(|| crate::surface::set_surface_size(surface, Some((width, height)))) {
++        Ok(value) => {
++            if !changed.is_null() {
++                unsafe { *changed = u8::from(value) };
++            }
++            PamStatus::Success
++        }
++        Err(_) => PamStatus::Panic,
++    }
++}
++
++/// TEMPORARY (scratch copy): `Engine::invalidate_text_measurements`.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn pam_desktop_engine_invalidate_text_measurements(
++    handle: *mut PamDesktopEngineHandle,
++) -> PamStatus {
++    let Some(handle) = (unsafe { handle.as_mut() }) else {
++        return PamStatus::InvalidArgument;
++    };
++    handle.engine.invalidate_text_measurements();
++    PamStatus::Success
++}
+diff -ruN '--exclude=fixtures' '--exclude=examples' a/src/layout.rs b/src/layout.rs
+--- a/src/layout.rs
++++ b/src/layout.rs
+@@ -34,6 +34,10 @@
+     HOST_SWITCH_HEIGHT.store(height.to_bits(), std::sync::atomic::Ordering::Relaxed);
+ }
+ 
++pub(crate) fn host_switch_size_bits() -> (u32, u32) {
++    (HOST_SWITCH_WIDTH.load(std::sync::atomic::Ordering::Relaxed), HOST_SWITCH_HEIGHT.load(std::sync::atomic::Ordering::Relaxed))
++}
++
+ fn switch_extent(axis: Axis) -> f32 {
+     let (cell, default) = match axis {
+         Axis::Horizontal => (&HOST_SWITCH_WIDTH, DEFAULT_SWITCH_WIDTH),
+@@ -196,6 +200,7 @@
+     text_scale: f32,
+     text_metrics: &TextMetrics,
+ ) -> Result<BTreeMap<u64, Layout>, LayoutError> {
++    crate::recorder::layout_call(tree, viewport, text_scale, !text_metrics.is_empty());
+     if !viewport.width.is_finite()
+         || !viewport.height.is_finite()
+         || viewport.width <= 0.0
+@@ -256,6 +261,7 @@
+     previous: &BTreeMap<u64, Layout>,
+     dirty_nodes: &BTreeSet<u64>,
+ ) -> Result<(BTreeMap<u64, Layout>, usize), LayoutError> {
++    crate::recorder::layout_call(tree, viewport, text_scale, !text_metrics.is_empty());
+     if !viewport.width.is_finite()
+         || !viewport.height.is_finite()
+         || viewport.width <= 0.0
+diff -ruN '--exclude=fixtures' '--exclude=examples' a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -4,6 +4,7 @@
+ mod ffi;
+ pub mod fiber;
+ pub mod font_family;
++pub mod recorder;
+ mod font_metrics;
+ pub mod grid_template;
+ pub mod grid_tracks;
+@@ -72,6 +73,7 @@
+     output_bytes: u64,
+     frame_budget: Duration,
+     performance: performance::PerformanceObserver,
++    record: std::cell::RefCell<recorder::Script>,
+ }
+ 
+ impl Default for Engine {
+@@ -102,6 +104,7 @@
+             output_bytes: 0,
+             frame_budget: scheduler::RefreshRate::Hertz60.frame_budget(),
+             performance: performance::PerformanceObserver::default(),
++            record: std::cell::RefCell::default(),
+         }
+     }
+ }
+@@ -113,6 +116,7 @@
+     }
+ 
+     pub fn set_viewport(&mut self, width: f32, height: f32) -> Result<(), EngineError> {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push(format!("viewport {} {}", crate::recorder::f(width), crate::recorder::f(height))); }
+         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+             return Err(EngineError::InvalidViewport);
+         }
+@@ -121,6 +125,7 @@
+     }
+ 
+     pub fn set_text_scale(&mut self, text_scale: f32) -> Result<(), EngineError> {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push(format!("text_scale {}", crate::recorder::f(text_scale))); }
+         if !text_scale.is_finite() || text_scale <= 0.0 {
+             return Err(EngineError::InvalidViewport);
+         }
+@@ -129,6 +134,7 @@
+     }
+ 
+     pub fn set_refresh_rate(&mut self, refresh_rate_hz: f64) -> Result<(), EngineError> {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push(format!("refresh {refresh_rate_hz:?}")); }
+         if !refresh_rate_hz.is_finite() || refresh_rate_hz <= 0.0 {
+             return Err(EngineError::InvalidViewport);
+         }
+@@ -150,6 +156,7 @@
+         &mut self,
+         measurer: Option<(PamTextMeasureCallback, *mut std::ffi::c_void)>,
+     ) {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push(format!("measurer {}", if measurer.is_some() { "on" } else { "off" })); }
+         self.text_measurer = measurer
+             .map(|(callback, context)| text_measure::HostTextMeasurer::new(callback, context));
+     }
+@@ -164,6 +171,7 @@
+         right: f32,
+         bottom: f32,
+     ) -> Result<(), EngineError> {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push(format!("insets {} {} {} {}", crate::recorder::f(left), crate::recorder::f(top), crate::recorder::f(right), crate::recorder::f(bottom))); }
+         let values = [left, top, right, bottom];
+         if values
+             .iter()
+@@ -182,6 +190,7 @@
+     /// (a chat timeline) shrink, like Android `adjustResize`. Returns whether
+     /// the value changed; the host relayouts afterwards.
+     pub fn set_keyboard_inset(&mut self, bottom: f32) -> Result<bool, EngineError> {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push(format!("keyboard {}", crate::recorder::f(bottom))); }
+         if !bottom.is_finite() || bottom < 0.0 {
+             return Err(EngineError::InvalidViewport);
+         }
+@@ -207,6 +216,7 @@
+         surface: u64,
+         bottom: f32,
+     ) -> Result<bool, EngineError> {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push(format!("surface_keyboard {surface} {}", crate::recorder::f(bottom))); }
+         if !bottom.is_finite() || bottom < 0.0 {
+             return Err(EngineError::InvalidViewport);
+         }
+@@ -234,6 +244,7 @@
+     /// window insets for translucent/edge-to-edge edges. Returns whether the
+     /// policy changed; the host relayouts afterwards.
+     pub fn set_surface_policy(&mut self, policy: SurfacePolicy) -> bool {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push(format!("policy {}", policy as u32)); }
+         let changed = self.surface_policy != policy;
+         self.surface_policy = policy;
+         changed
+@@ -241,16 +252,20 @@
+ 
+     /// Drops cached host text measurements (fonts or configuration changed).
+     pub fn invalidate_text_measurements(&mut self) {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push("invalidate".to_string()); }
+         if let Some(measurer) = &self.text_measurer {
+             measurer.clear();
+         }
+     }
+ 
+     pub fn set_asset_root(&mut self, asset_root: impl Into<std::path::PathBuf>) {
++        let asset_root: std::path::PathBuf = asset_root.into();
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push(format!("asset_root {}", if asset_root.ends_with("tests/fixtures") { "tests/fixtures".to_string() } else { asset_root.display().to_string() })); }
+         self.font_metrics.set_asset_root(asset_root);
+     }
+ 
+     pub fn relayout(&mut self, width: f32, height: f32) -> Result<Vec<u8>, EngineError> {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push(format!("relayout {} {}", crate::recorder::f(width), crate::recorder::f(height))); }
+         self.relayout_with_metrics(width, height, self.text_scale)
+     }
+ 
+@@ -272,6 +287,7 @@
+         text_scale: f32,
+         output: &mut Vec<u8>,
+     ) -> Result<(), EngineError> {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push(format!("relayout_metrics {} {} {}", crate::recorder::f(width), crate::recorder::f(height), crate::recorder::f(text_scale))); }
+         output.clear();
+         self.set_viewport(width, height)?;
+         self.set_text_scale(text_scale)?;
+@@ -337,6 +353,7 @@
+         child: u64,
+         visible: bool,
+     ) -> Result<Vec<u8>, EngineError> {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push(format!("child {owner} {child} {}", u8::from(visible))); }
+         let current = self.current.as_ref().ok_or(EngineError::PatchWithoutTree)?;
+         let host = current
+             .nodes
+@@ -367,6 +384,7 @@
+     /// Activity) attaches to a live runtime: the new renderer starts empty and
+     /// receives the current tree without PHP re-rendering anything.
+     pub fn remount_into(&mut self, output: &mut Vec<u8>) -> Result<(), EngineError> {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push("remount".to_string()); }
+         output.clear();
+         let Some(current) = self.current.as_ref() else {
+             return Ok(());
+@@ -382,6 +400,7 @@
+     }
+ 
+     pub fn commit_into(&mut self, frame: &[u8], output: &mut Vec<u8>) -> Result<(), EngineError> {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push(format!("commit {}", crate::recorder::hex(frame))); }
+         let frame_started = Instant::now();
+         output.clear();
+         let magic = frame.get(..4).ok_or(EngineError::Protocol(
+@@ -804,6 +823,7 @@
+ 
+     #[must_use]
+     pub fn stats(&self) -> EngineStats {
++let _rec = crate::recorder::enter(); if _rec.outer { self.record.borrow_mut().push("stats".to_string()); }
+         let performance = self.performance.snapshot();
+         let percentile = |stage| {
+             performance
+diff -ruN '--exclude=fixtures' '--exclude=examples' a/src/recorder.rs b/src/recorder.rs
+--- a/src/recorder.rs
++++ b/src/recorder.rs
+@@ -0,0 +1,184 @@
++//! TEMPORARY golden recorder (scratch copy only, never shipped): writes the
++//! trees and engine call sequences of the crate's own tests as driver
++//! scripts when `PAM_RECORD_DIR` is set.
++use std::cell::{Cell, RefCell};
++use std::collections::BTreeMap;
++use std::fmt::Write as _;
++
++thread_local! {
++    static DEPTH: Cell<u32> = const { Cell::new(0) };
++    static SURFACES: RefCell<BTreeMap<u64, (f32, f32)>> = const { RefCell::new(BTreeMap::new()) };
++}
++
++pub fn enabled() -> bool {
++    std::env::var_os("PAM_RECORD_DIR").is_some()
++}
++
++pub fn f(v: f32) -> String {
++    format!("{v:?}")
++}
++
++/// Mirror of `surface::set_surface_size` state for the recorder.
++pub fn note_surface_size(surface: u64, size: Option<(f32, f32)>) {
++    SURFACES.with(|s| {
++        let mut s = s.borrow_mut();
++        match size.filter(|(w, h)| w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0) {
++            Some(size) => {
++                s.insert(surface, size);
++            }
++            None => {
++                s.remove(&surface);
++            }
++        }
++    });
++}
++
++pub struct Guard {
++    pub outer: bool,
++}
++
++impl Drop for Guard {
++    fn drop(&mut self) {
++        DEPTH.with(|d| d.set(d.get() - 1));
++    }
++}
++
++pub fn enter() -> Guard {
++    let outer = DEPTH.with(|d| {
++        let v = d.get();
++        d.set(v + 1);
++        v == 0
++    });
++    Guard { outer }
++}
++
++pub fn hex(bytes: &[u8]) -> String {
++    let mut s = String::with_capacity(bytes.len() * 2);
++    for b in bytes {
++        let _ = write!(s, "{b:02x}");
++    }
++    s
++}
++
++fn fnv(data: &[u8]) -> u64 {
++    let mut h: u64 = 0xcbf29ce484222325;
++    for b in data {
++        h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
++    }
++    h
++}
++
++pub fn write(prefix: &str, script: &str) {
++    let Some(dir) = std::env::var_os("PAM_RECORD_DIR") else {
++        return;
++    };
++    let dir = std::path::PathBuf::from(dir);
++    let _ = std::fs::create_dir_all(&dir);
++    let name = format!("{prefix}-{:012x}.script", fnv(script.as_bytes()) & 0xffff_ffff_ffff);
++    let _ = std::fs::write(dir.join(name), script);
++}
++
++/// Lines that bring the process-wide state (switch size, surface sizes) of
++/// the replay up to date.
++#[derive(Default, Debug)]
++pub struct Sync {
++    switch: Option<(u32, u32)>,
++    surfaces: BTreeMap<u64, (f32, f32)>,
++}
++
++impl Sync {
++    pub fn lines(&mut self, out: &mut String) {
++        let (w, h) = crate::layout::host_switch_size_bits();
++        if self.switch != Some((w, h)) {
++            let _ = writeln!(out, "switch {} {}", f(f32::from_bits(w)), f(f32::from_bits(h)));
++            self.switch = Some((w, h));
++        }
++        let now = SURFACES.with(|s| s.borrow().clone());
++        for id in self.surfaces.keys() {
++            if !now.contains_key(id) {
++                let _ = writeln!(out, "surface_size {id} 0.0 0.0");
++            }
++        }
++        for (id, (w, h)) in &now {
++            if self.surfaces.get(id) != Some(&(*w, *h)) {
++                let _ = writeln!(out, "surface_size {id} {} {}", f(*w), f(*h));
++            }
++        }
++        self.surfaces = now;
++    }
++}
++
++/// An engine's script, written when the engine is dropped.
++#[derive(Default, Debug)]
++pub struct Script {
++    pub text: String,
++    pub sync: Sync,
++    pub ops: usize,
++}
++
++impl Script {
++    pub fn push(&mut self, line: String) {
++        if !enabled() {
++            return;
++        }
++        let mut sync = std::mem::take(&mut self.sync);
++        sync.lines(&mut self.text);
++        self.sync = sync;
++        self.text.push_str(&line);
++        self.text.push('\n');
++        self.ops += 1;
++    }
++}
++
++impl Drop for Script {
++    fn drop(&mut self) {
++        if self.ops > 0 && enabled() {
++            write("engine", &self.text);
++        }
++    }
++}
++
++/// A layout-level calculation made outside an engine (the layout tests).
++pub fn layout_call(
++    tree: &pam_desktop_wire::Tree,
++    viewport: crate::layout::Size,
++    text_scale: f32,
++    has_text_metrics: bool,
++) {
++    if !enabled() || DEPTH.with(Cell::get) > 0 {
++        return;
++    }
++    let Ok(frame) = tree.encode() else {
++        return;
++    };
++    let mut text = String::new();
++    Sync::default().lines(&mut text);
++    let (w, h) = (viewport.width, viewport.height);
++    let _ = writeln!(text, "viewport {} {}", f(w), f(h));
++    let _ = writeln!(text, "text_scale {}", f(text_scale));
++    if let Some([l, t, r, b]) = crate::text_measure::safe_area() {
++        let _ = writeln!(text, "insets {} {} {} {}", f(l), f(t), f(r), f(b));
++    }
++    let _ = writeln!(text, "keyboard {}", f(crate::text_measure::keyboard_inset()));
++    let policy = match crate::text_measure::surface_policy() {
++        crate::surface::SurfacePolicy::InWindow => 0,
++        crate::surface::SurfacePolicy::SystemWindows => 1,
++        crate::surface::SurfacePolicy::EdgeToEdgeWindows => 2,
++    };
++    let _ = writeln!(text, "policy {policy}");
++    for (id, inset) in crate::text_measure::surface_keyboard_insets() {
++        let _ = writeln!(text, "surface_keyboard {id} {}", f(inset));
++    }
++    if crate::text_measure::has_active_measurer() {
++        text.push_str("measurer on\n");
++    }
++    if has_text_metrics {
++        text.push_str("asset_root tests/fixtures\n");
++    }
++    let _ = writeln!(text, "commit {}", hex(&frame));
++    text.push_str("remount\n");
++    let _ = writeln!(text, "relayout_metrics {} {} {}", f(w + 37.0), f(h - 50.0), f(text_scale));
++    let _ = writeln!(text, "relayout_metrics {} {} {}", f(w), f(h), f(text_scale * 1.25));
++    text.push_str("stats\n");
++    write("layout", &text);
++}
+diff -ruN '--exclude=fixtures' '--exclude=examples' a/src/surface.rs b/src/surface.rs
+--- a/src/surface.rs
++++ b/src/surface.rs
+@@ -79,6 +79,7 @@
+ /// host shows it in a separate window. `None` returns it to the main
+ /// window. Returns whether anything changed.
+ pub fn set_surface_size(surface: u64, size: Option<(f32, f32)>) -> bool {
++    crate::recorder::note_surface_size(surface, size);
+     SURFACE_SIZES.with(|sizes| {
+         let mut sizes = sizes.borrow_mut();
+         match size.filter(|(width, height)| {
+diff -ruN '--exclude=fixtures' '--exclude=examples' a/src/text_measure.rs b/src/text_measure.rs
+--- a/src/text_measure.rs
++++ b/src/text_measure.rs
+@@ -240,6 +240,14 @@
+     }
+ }
+ 
++pub(crate) fn surface_keyboard_insets() -> Vec<(u64, f32)> {
++    SURFACE_KEYBOARD_INSETS.with(|i| i.borrow().iter().map(|(k, v)| (*k, *v)).collect())
++}
++
++pub(crate) fn has_active_measurer() -> bool {
++    ACTIVE.with(|a| !a.get().is_null())
++}
++
+ /// How presentation surfaces relate to the window's system bars.
+ pub(crate) fn surface_policy() -> crate::surface::SurfacePolicy {
+     SURFACE_POLICY.with(Cell::get)

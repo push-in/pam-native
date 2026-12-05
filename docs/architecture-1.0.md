@@ -30,8 +30,8 @@ Composer package or product name.
 - Cross-product integrations are explicit application composition over public
   interfaces or JSON/HTTP contracts.
 
-Both PHP discovery and the Rust build/autolink path enforce required
-capabilities. The Rust path also rejects Composer-installed plugins that depend
+Both PHP discovery and the CLI build/autolink path enforce required
+capabilities. The CLI path also rejects Composer-installed plugins that depend
 on sibling PAM Native plugins.
 
 ## PAM Freeze

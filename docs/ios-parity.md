@@ -62,7 +62,7 @@ contract (iOS gestures, animations and native modules shipped in 1.8.0).
 | 1.29.0 | Boot from the bundle's component pack listing | ✅ | PHP SDK change, shared by both hosts. |
 | 1.29.1 | In-cell moves keep their views | ✅ | iOS `move` already re-attaches the existing views of a list cell. |
 | 1.29.2 | A Modal's `StatusBar` reaches its window | n/a | Android-only cause (the Dialog window is created after the StatusBar commits and `enableEdgeToEdge` resets its icons); the iOS `StatusBar` node does not drive the status bar yet. |
-| 1.30.0 | `aspect-ratio` with min/max (Yoga rules) | ✅ | Rust layout engine, shared by both hosts. |
+| 1.30.0 | `aspect-ratio` with min/max (Yoga rules) | ✅ | C layout engine, shared by both hosts. |
 | 1.30.0 | A Modal's navigation bar follows the app theme | n/a | Android-only (Dialog window navigation bar); iOS has no navigation bar. |
 | 1.30.0 | `StatusBar` on iOS | ✅ (uncompiled) | `PamStatusBarCoordinator` resolves the active `StatusBar` nodes (visible route, open or opening modals) in mount order; `PamHostViewController`, `PamNativeViewController` and presented route controllers report `preferredStatusBarStyle`/`prefersStatusBarHidden`/`preferredStatusBarUpdateAnimation` and every change calls `setNeedsStatusBarAppearanceUpdate()` (animated with `animated`). `UIViewControllerBasedStatusBarAppearance` NO falls back to the application status bar like RN. `PamStatusBarTests`. |
 | 1.30.1 | Heavy batches committed after the frame | ✅ (uncompiled) | `PamRuntime.deferHeavyCommitPastFrame`: a batch of 32+ mutations runs in a one-shot `beforeWaiting` run loop observer ordered after Core Animation's commit (2_000_001) instead of inside the display link tick. Android also defers any batch while a list scrolls and lays the dirtied lists out between frames (RecyclerView passes). |
@@ -88,7 +88,7 @@ contract (iOS gestures, animations and native modules shipped in 1.8.0).
 | 1.33.0 | `BottomSheetKeyboardBehavior::Contain` | ✅ (uncompiled) | `PamModalHost.setBottomSheetKeyboardBehavior(4)`: no sheet lift, the keyboard overlap is published as the surface keyboard inset. |
 | 1.33.0 | `Location.watch` / `clearWatch` | ✅ (uncompiled) | `LocationModule` creates one `CLLocationManager` per subscription (`LocationWatch`, `distanceFilter`, `desiredAccuracy`), buffers fixes in `WatchChannel` and stops on `stop`/module close. Android registers a `LocationListener` per watch with `minTime`/`minDistance`. |
 | 1.33.1 | Header-less `Files::download*` | ✅ (PHP only) | PHP sends `{}` for no headers; `FilesModule.downloadHeaders` decodes `[String: String]` and rejected `[]`. |
-| 1.34.0 | Absolute insets from the padding box | ✅ | Rust layout engine, shared by both hosts. |
+| 1.34.0 | Absolute insets from the padding box | ✅ | C layout engine, shared by both hosts. |
 | 1.34.0 | Wrapping text measures the available width | n/a | Android-only (RN 0.85 `TextLayoutManager`); iOS keeps RN iOS `usedRect` (widest line). |
 | 1.34.0 | `opacity` without offscreen compositing, `needsOffscreenAlphaCompositing` (527) | n/a | Android-only (RN `ReactViewGroup.hasOverlappingRendering`); iOS keeps group opacity like RN iOS. `PamConstants.needsOffscreenAlphaCompositing` exists for protocol parity. |
 | 1.34.0 | AppCompat `Switch` geometry | n/a | Android-only; iOS uses `UISwitch` like RN iOS. |
@@ -118,7 +118,7 @@ mirror the Android instrumented tests: `PamCssPaintTests`,
 
 Visual checks that tests cannot fully cover:
 
-- Scroll content min/max (1.37.1): engine-only (Rust); in Zé Chat Editar
+- Scroll content min/max (1.37.1): engine-only (C engine); in Zé Chat Editar
   perfil scrolled to the end the "Senha" row must sit 68 pt above the home
   indicator, as in RN.
 - ScrollView bottom padding (1.36.0): no Swift change (iOS already sizes the

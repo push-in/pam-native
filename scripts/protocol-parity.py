@@ -100,6 +100,95 @@ def swift_properties(source: str) -> dict[int, Entry]:
     )
 
 
+def c_native_profile(source: str, label: str) -> str:
+    """Lines of a C header as the native engine build sees them.
+
+    Evaluates the conditionals the engine headers use (`#ifdef`, `#ifndef`,
+    `#if NAME`, `#if !NAME`, `#else`, `#endif`) with the macros the header
+    itself defines, so the PAM_ENGINE_DESKTOP=0 (native) branches are kept.
+    Any other conditional fails closed.
+    """
+    defines: dict[str, str] = {}
+    stack: list[tuple[bool, bool]] = []  # (enclosing active, branch taken)
+    active = True
+    kept: list[str] = []
+    for line in source.splitlines():
+        directive = re.match(r"^\s*#\s*(\w+)\s*(.*?)\s*(?:/\*.*)?$", line)
+        if directive is None:
+            if active:
+                kept.append(line)
+            continue
+        name, argument = directive.groups()
+        if name in ("if", "ifdef", "ifndef"):
+            if name == "ifdef":
+                condition = argument in defines
+            elif name == "ifndef":
+                condition = argument not in defines
+            else:
+                match = re.fullmatch(r"(!?)\s*([A-Za-z_]\w*)", argument)
+                if match is None:
+                    raise ValueError(f"{label}: unsupported conditional #if {argument}")
+                value = defines.get(match.group(2), "0").strip()
+                if not value.isdigit():
+                    raise ValueError(f"{label}: #if {argument} is not an integer macro")
+                condition = (int(value) != 0) != (match.group(1) == "!")
+            stack.append((active, condition))
+            active = active and condition
+        elif name == "else":
+            if not stack:
+                raise ValueError(f"{label}: #else without #if")
+            enclosing, taken = stack[-1]
+            stack[-1] = (enclosing, True)
+            active = enclosing and not taken
+        elif name == "endif":
+            if not stack:
+                raise ValueError(f"{label}: #endif without #if")
+            active = stack.pop()[0]
+        elif name == "elif":
+            raise ValueError(f"{label}: unsupported #elif")
+        elif active:
+            if name == "define":
+                match = re.match(r"([A-Za-z_]\w*)(?:\s+(.*))?$", argument)
+                if match is not None:
+                    defines[match.group(1)] = match.group(2) or ""
+            kept.append(line)
+    if stack:
+        raise ValueError(f"{label}: unterminated conditional")
+    return "\n".join(kept) + "\n"
+
+
+def c_define(source: str, name: str, label: str) -> int:
+    """Integer value of `#define PAM_<name> <literal product>` (size_t casts allowed)."""
+    matches = re.findall(rf"^#define PAM_{name} (.+)$", source, re.MULTILINE)
+    if len(matches) != 1:
+        raise ValueError(f"{label} PAM_{name} must be defined exactly once")
+    expression = matches[0].strip()
+    expression = re.sub(r"\(\s*size_t\s*\)", "", expression)
+    while expression.startswith("(") and expression.endswith(")"):
+        expression = expression[1:-1].strip()
+    return numeric_expression(expression, f"{label} PAM_{name}")
+
+
+def c_enum(source: str, enum_name: str, prefix: str, label: str) -> dict[int, Entry]:
+    start = source.find(f"enum {enum_name} {{")
+    if start < 0:
+        raise ValueError(f"{label} enum {enum_name} is missing")
+    end = source.find("\n};", start)
+    if end < 0:
+        raise ValueError(f"{label} enum {enum_name} is unterminated")
+    return entries(rf"^\s*{prefix}(\w+) = (\d+),$", source[start:end], f"{label} {enum_name}")
+
+
+def c_protocol(root: Path) -> tuple[str, str]:
+    """The engine protocol header and the generated keys header (native profile)."""
+    include = root / "engine/include"
+    protocol = c_native_profile(
+        (include / "pam_native_protocol.h").read_text(encoding="utf-8"), "pam_native_protocol.h"
+    )
+    keys = c_native_profile((include / "pam_native_keys.h").read_text(encoding="utf-8"), "pam_native_keys.h")
+    return protocol, keys
+
+
 def compare(authority: dict[int, Entry], candidate: dict[int, Entry], label: str, *, exact: bool) -> None:
     missing = sorted(set(authority) - set(candidate)) if exact else []
     extra = sorted(set(candidate) - set(authority))
@@ -138,7 +227,7 @@ def verify_extension_tables(
     root: Path,
     properties: dict[int, Entry],
     events: dict[int, Entry],
-    rust_source: str,
+    c_source: str,
     kotlin_source: str,
     swift_source: str,
 ) -> None:
@@ -147,8 +236,8 @@ def verify_extension_tables(
         name: constant(protocol_source, rf"^\s*public const int {name} = ([0-9_ *]+);$", f"PHP {name}")
         for name in ("CORE_PROPERTY_LIMIT", "CORE_EVENT_LIMIT", "EXTENSION_BASE")
     }
-    rust = {
-        name: constant(rust_source, rf"^pub const {name}: u16 = ([0-9_ *]+);$", f"Rust {name}")
+    engine = {
+        name: c_define(c_source, name, "C engine")
         for name in ("CORE_PROPERTY_LIMIT", "CORE_EVENT_LIMIT", "EXTENSION_BASE")
     }
     kotlin = {
@@ -159,8 +248,10 @@ def verify_extension_tables(
         name: constant(swift_source, rf"^public let PAM_{name} = ([0-9_ *]+)$", f"Swift {name}")
         for name in ("CORE_PROPERTY_LIMIT", "CORE_EVENT_LIMIT", "EXTENSION_BASE")
     }
-    if not (php == rust == kotlin == swift):
-        raise ValueError(f"Extension table constants differ: PHP {php}, Rust {rust}, Kotlin {kotlin}, Swift {swift}")
+    if not (php == engine == kotlin == swift):
+        raise ValueError(
+            f"Extension table constants differ: PHP {php}, C engine {engine}, Kotlin {kotlin}, Swift {swift}"
+        )
     base = php["EXTENSION_BASE"]
     if base <= php["CORE_PROPERTY_LIMIT"] or base <= php["CORE_EVENT_LIMIT"]:
         raise ValueError("The extension table must start after both core tables")
@@ -205,25 +296,26 @@ def verify(root: Path = ROOT) -> None:
     compare(properties, kotlin_entries(kotlin_source, "PropKey"), "Kotlin PropKey", exact=True)
     compare(properties, swift_properties(swift_source), "Swift PamConstants", exact=False)
 
-    rust_source = (root / "crates/pam-native-protocol/src/lib.rs").read_text(
-        encoding="utf-8"
+    c_source, c_keys = c_protocol(root)
+    compare(
+        php_entries((php / "NodeKind.php").read_text(encoding="utf-8"), "PHP NodeKind"),
+        c_enum(c_keys, "pam_node_kind", "PAM_KIND_", "C engine"),
+        "C engine NodeKind",
+        exact=True,
     )
+    compare(properties, c_enum(c_keys, "pam_prop_key", "PAM_PROP_", "C engine"), "C engine PropKey", exact=True)
     verify_extension_tables(
         root,
         properties,
         php_entries((php / "EventKind.php").read_text(encoding="utf-8"), "PHP EventKind"),
-        rust_source,
+        c_source,
         kotlin_source,
         swift_source,
     )
     protocol_source = (php / "Protocol.php").read_text(encoding="utf-8")
     wire_source = (php / "Internal/Wire.php").read_text(encoding="utf-8")
-    rust = {
-        name: constant(
-            rust_source,
-            rf"^pub const {name}: [^=]+ = ([0-9_ *]+);$",
-            f"Rust {name}",
-        )
+    engine = {
+        name: c_define(c_source, name, "C engine")
         for name in (
             "PROTOCOL_VERSION",
             "MAX_FRAME_BYTES",
@@ -261,11 +353,11 @@ def verify(root: Path = ROOT) -> None:
         )
     }
     expected = {
-        "PAM_PROTOCOL_VERSION": rust["PROTOCOL_VERSION"],
-        "MAX_FRAME_BYTES": rust["MAX_FRAME_BYTES"],
-        "MAX_MUTATIONS": rust["MAX_NODES"] * 8,
-        "MAX_PROPERTIES": rust["MAX_PROPERTIES_PER_NODE"],
-        "MAX_VALUE_BYTES": rust["MAX_VALUE_BYTES"],
+        "PAM_PROTOCOL_VERSION": engine["PROTOCOL_VERSION"],
+        "MAX_FRAME_BYTES": engine["MAX_FRAME_BYTES"],
+        "MAX_MUTATIONS": engine["MAX_NODES"] * 8,
+        "MAX_PROPERTIES": engine["MAX_PROPERTIES_PER_NODE"],
+        "MAX_VALUE_BYTES": engine["MAX_VALUE_BYTES"],
     }
     if kotlin != expected:
         raise ValueError(
