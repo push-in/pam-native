@@ -14,6 +14,12 @@
 #       the medians of every metric of the `[PamBench]` line (scroll CPU,
 #       first frame, memory footprint, in-process reload) plus the size of
 #       each app executable.
+#   scripts/ios-scroll-bench.sh launch <A.app> <B.app> [pairs=48]
+#       First frame only: <pairs> A/B pairs in ABBA order, each launch after
+#       an install and an unmeasured warm-up launch, with `-PamBenchLaunch`.
+#       Prints the medians, the engine time on the first-frame path, and the
+#       paired bootstrap 95% CI (10,000 resamples of the pairs, fixed seed)
+#       of median(A) - median(B) for firstFrameMs and engineMs.
 #   scripts/ios-scroll-bench.sh hot-reload <project> [edits=8] [engine.xcframework]
 #       Runs `ios:dev` on the booted simulator (optionally with another engine
 #       xcframework), saves `<edits>` edits of the entry script and prints
@@ -56,13 +62,16 @@ build() {
     (cd "${workspace}" && xcodebuild -project PamNativeApp.xcodeproj -scheme PamNativeApp \
         -configuration Release -destination "platform=iOS Simulator,id=${udid}" \
         -derivedDataPath "${derived}" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS=PAM_BENCH build) >"${derived}.log" 2>&1 \
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS=PAM_BENCH 'GCC_PREPROCESSOR_DEFINITIONS=$(inherited) PAM_BENCH=1' \
+        build) >"${derived}.log" 2>&1 \
         || { tail -40 "${derived}.log"; die "xcodebuild failed (${derived}.log)"; }
     app=$(find "${derived}/Build/Products/Release-iphonesimulator" -maxdepth 1 -name '*.app' | head -1)
     [ -n "${app}" ] || die "Xcode produced no .app"
     exe="${app}/$(plist "${app}" CFBundleExecutable)"
     grep -q '\[PamBench\] scroll' "${exe}" \
         || die "PamBenchScroll is not in ${exe}: PAM_BENCH did not reach the PamNative package"
+    grep -q '\[PamBench\] launch' "${exe}" \
+        || die "the launch benchmark is not in ${exe}"
     rm -rf "${out}"
     cp -R "${app}" "${out}"
     rm -rf "${derived}"
@@ -116,6 +125,68 @@ run() {
         done
         printf '\n'
     done
+    rm -f "${results}"
+}
+
+# One measured launch (after install and a warm-up launch); prints the line.
+launch_once() {
+    local app=$1 id=$2 line
+    xcrun simctl terminate "${udid}" "${id}" >/dev/null 2>&1 || true
+    xcrun simctl uninstall "${udid}" "${id}" >/dev/null 2>&1 || true
+    xcrun simctl install "${udid}" "${app}"
+    xcrun simctl launch "${udid}" "${id}" >/dev/null
+    sleep 6
+    xcrun simctl terminate "${udid}" "${id}" >/dev/null 2>&1 || true
+    sleep 3
+    line=$(bounded 120 xcrun simctl launch --console-pty --terminate-running-process \
+        "${udid}" "${id}" -PamBenchLaunch 2>&1 | tr -d '\r' | grep '\[PamBench\] launch' | tail -1 || true)
+    case "${line}" in
+        *engineMs=*) echo "${line#*\[PamBench\] launch }" ;;
+        *) die "no launch result (${line:-app printed nothing})" ;;
+    esac
+}
+
+launch() {
+    local a=$1 b=$2 pairs=${3:-48} id results pair order which app line
+    [ "${pairs}" -ge 8 ] || die "use at least 8 pairs"
+    id=$(plist "${a}" CFBundleIdentifier)
+    [ "$(plist "${b}" CFBundleIdentifier)" = "${id}" ] || die "A and B must share a bundle id"
+    results=$(mktemp)
+    for pair in $(seq 1 "${pairs}"); do
+        if [ $((pair % 2)) = 1 ]; then order="A B"; else order="B A"; fi
+        for which in ${order}; do
+            app=${a}; [ "${which}" = B ] && app=${b}
+            line=$(launch_once "${app}" "${id}")
+            echo "pair ${pair} ${which}: ${line}"
+            echo "${pair} ${which} ${line}" >>"${results}"
+            sleep 3
+        done
+    done
+    python3 - "${results}" <<'PY'
+import random
+import statistics
+import sys
+
+pairs = {}
+for row in open(sys.argv[1]):
+    pair, which, *fields = row.split()
+    pairs.setdefault(int(pair), {})[which] = {k: float(v) for k, v in (f.split("=") for f in fields)}
+pairs = [p for _, p in sorted(pairs.items()) if "A" in p and "B" in p]
+random.seed(20261205)
+for key in ("firstFrameMs", "preMainMs", "engineInitMs", "engineCommitMs", "measureMs", "engineMs"):
+    a = [p["A"][key] for p in pairs]
+    b = [p["B"][key] for p in pairs]
+    observed = statistics.median(a) - statistics.median(b)
+    diffs = []
+    for _ in range(10000):
+        sample = [random.randrange(len(pairs)) for _ in pairs]
+        diffs.append(statistics.median(a[i] for i in sample) - statistics.median(b[i] for i in sample))
+    diffs.sort()
+    low, high = diffs[249], diffs[9749]
+    better = sum(1 for x, y in zip(a, b) if x < y)
+    print(f"launch {key}: n={len(pairs)} A median={statistics.median(a):.3f} B median={statistics.median(b):.3f} "
+          f"diff(A-B)={observed:+.3f} CI95=[{low:+.3f}, {high:+.3f}] A better in {better}/{len(pairs)} pairs")
+PY
     rm -f "${results}"
 }
 
@@ -179,6 +250,7 @@ hot_reload() {
 case "${1:-}" in
     build) [ $# -ge 3 ] || die "usage: build <project> <out.app> [engine.xcframework]"; shift; build "$@" ;;
     run) [ $# -ge 3 ] || die "usage: run <A.app> <B.app> [rounds] [swipes] [reloads]"; shift; run "$@" ;;
+    launch) [ $# -ge 3 ] || die "usage: launch <A.app> <B.app> [pairs]"; shift; launch "$@" ;;
     hot-reload) [ $# -ge 2 ] || die "usage: hot-reload <project> [edits] [engine.xcframework]"; shift; hot_reload "$@" ;;
     *) die "usage: $0 build <project> <out.app> [engine.xcframework] | run <A.app> <B.app> [rounds=8] [swipes=16] [reloads=6] | hot-reload <project> [edits=8] [engine.xcframework]" ;;
 esac

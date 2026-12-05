@@ -179,3 +179,84 @@ jobs:
       - name: Remove regenerable build artifacts
         if: always()
         run: scripts/cleanup-build-artifacts.sh
+
+  first-frame:
+    # Pre-registered (PR #314): first frame only, 48 ABBA pairs. Primary
+    # statistic: median(C) - median(Rust) of firstFrameMs with a paired
+    # bootstrap 95% CI (10,000 resamples of the pairs, seed 20261205), plus
+    # the engine's own time on the first-frame path (engineMs). If the CI
+    # contains 0 and the C engine time is <= Rust's, the gap is a tie not
+    # attributable to the engine; a CI entirely above 0 means C is slower.
+    name: iOS first frame, C vs Rust v1.54.17 (48 pairs)
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      PAM_HOME: ${{ github.workspace }}
+      PAM_NATIVE_HOME: ${{ github.workspace }}
+      PAM_NATIVE_PHP: php
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+      - name: Install the showcase
+        run: |
+          printf 'PAM_NATIVE_ENGINE_CACHE=%s\n' "${RUNNER_TEMP}/engines" >>"${GITHUB_ENV}"
+          composer install --working-dir=examples/showcase --no-interaction --prefer-dist --no-progress
+      - name: Boot a simulator
+        run: |
+          udid=$(
+            xcrun simctl list devices available |
+              awk -F '[()]' '/iPhone/ { print $2; exit }'
+          )
+          test -n "${udid}"
+          xcrun simctl boot "${udid}"
+          xcrun simctl bootstatus "${udid}" -b
+      - name: Build the C engine and fetch the Rust one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(php -r 'require "packages/native/src/Protocol.php"; echo Pam\Native\Protocol::SDK_VERSION;')
+          zip=$(scripts/build-ios-engine.sh "${version}" "${RUNNER_TEMP}/c-engine" | tail -1)
+          key=$(basename "${zip}" .zip); key=${key#pam-native-ios-engine-}
+          mkdir -p "${PAM_NATIVE_ENGINE_CACHE}/ios/${key}"
+          unzip -q "${zip}" -d "${PAM_NATIVE_ENGINE_CACHE}/ios/${key}"
+          gh release download "${RUST_ENGINE_RELEASE}" -R "${GITHUB_REPOSITORY}" \
+            -p 'pam-native-ios-engine-*.zip' -D "${RUNNER_TEMP}/rust-zip"
+          unzip -q "${RUNNER_TEMP}"/rust-zip/pam-native-ios-engine-*.zip -d "${RUNNER_TEMP}/rust-engine"
+      - name: Start on the 10,000-row list
+        run: |
+          sed -i '' "s/initial: 'gallery'/initial: 'details'/" examples/showcase/index.php
+          grep -q "initial: 'details'" examples/showcase/index.php
+      - name: Build the bench apps
+        run: |
+          scripts/ios-scroll-bench.sh build examples/showcase "${RUNNER_TEMP}/C.app"
+          scripts/ios-scroll-bench.sh build examples/showcase "${RUNNER_TEMP}/Rust.app" \
+            "${RUNNER_TEMP}/rust-engine/PamNativeEngine.xcframework"
+      - name: First frame, 48 ABBA pairs (A = C, B = Rust)
+        run: |
+          scripts/ios-scroll-bench.sh launch "${RUNNER_TEMP}/C.app" "${RUNNER_TEMP}/Rust.app" 48 \
+            | tee "${RUNNER_TEMP}/first-frame.txt"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '### iOS first frame, C (A) vs Rust ${{ env.RUST_ENGINE_RELEASE }} (B), 48 ABBA pairs, paired bootstrap 95% CI'
+            echo '```'
+            grep '^launch ' "${RUNNER_TEMP}/first-frame.txt" 2>/dev/null || true
+            echo '```'
+          } >>"${GITHUB_STEP_SUMMARY}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-first-frame-c-vs-rust
+          path: ${{ runner.temp }}/first-frame.txt
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove regenerable build artifacts
+        if: always()
+        run: scripts/cleanup-build-artifacts.sh

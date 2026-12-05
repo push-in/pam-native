@@ -18,6 +18,8 @@
 #include <os/log.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <sys/time.h>
+#include <unistd.h>
 
 #include <sapi/embed/php_embed.h>
 #include <Zend/zend_alloc.h>
@@ -29,6 +31,58 @@
 
 #include "pam_native_ios_bridge.h"
 #include "pam_native_engine.h"
+
+#ifdef PAM_BENCH
+// Bench builds only (GCC_PREPROCESSOR_DEFINITIONS=PAM_BENCH=1, see
+// scripts/ios-scroll-bench.sh): time spent in the engine on the way to the
+// first frame, read by PamBenchScroll through pam_native_bench_engine_time.
+namespace pam_bench {
+std::atomic<std::int64_t> pre_main_us{-1};
+std::atomic<std::int64_t> engine_init_ns{0};
+std::atomic<std::int64_t> engine_commit_ns{0};
+std::atomic<std::int64_t> measure_ns{0};
+
+struct Timer {
+    std::atomic<std::int64_t>& total;
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    explicit Timer(std::atomic<std::int64_t>& into) : total(into) {}
+    ~Timer() {
+        total += std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start
+        ).count();
+    }
+};
+
+// Process start to static initializers: dyld mapping and binding of the
+// executable, which links the engine statically (there is no separate load).
+__attribute__((constructor)) void record_pre_main() {
+    kinfo_proc info{};
+    std::size_t size = sizeof(info);
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+    if (sysctl(mib, 4, &info, &size, nullptr, 0) != 0) {
+        return;
+    }
+    timeval now{};
+    gettimeofday(&now, nullptr);
+    const auto started = info.kp_proc.p_un.__p_starttime;
+    pre_main_us = (static_cast<std::int64_t>(now.tv_sec) - started.tv_sec) * 1000000
+        + (static_cast<std::int64_t>(now.tv_usec) - started.tv_usec);
+}
+}  // namespace pam_bench
+
+// out: pre-main µs, engine init ns, engine commit/relayout/remount ns
+// (including host text measurement), host text measurement ns.
+extern "C" void pam_native_bench_engine_time(std::int64_t* out) {
+    out[0] = pam_bench::pre_main_us.load();
+    out[1] = pam_bench::engine_init_ns.load();
+    out[2] = pam_bench::engine_commit_ns.load();
+    out[3] = pam_bench::measure_ns.load();
+}
+
+#define PAM_BENCH_TIME(total) pam_bench::Timer pam_bench_timer{pam_bench::total}
+#else
+#define PAM_BENCH_TIME(total) static_cast<void>(0)
+#endif
 
 namespace {
 
@@ -202,6 +256,7 @@ std::int32_t measure_text(
     if (callback == nullptr || request == nullptr || result == nullptr) {
         return 0;
     }
+    PAM_BENCH_TIME(measure_ns);
     std::array<float, 4> output{0.0F, 0.0F, 0.0F, 0.0F};
     const auto measured = callback(
         request->node_id,
@@ -350,6 +405,7 @@ void publish_remount(RuntimeState* state) {
     PamStatus status;
     {
         std::lock_guard<std::mutex> lock(state->engine_mutex);
+        PAM_BENCH_TIME(engine_commit_ns);
         status = pam_native_engine_remount(state->engine, &buffer);
     }
     if (status != PAM_STATUS_SUCCESS) {
@@ -449,6 +505,7 @@ PHP_FUNCTION(pam_native_commit) {
     std::string detail;
     {
         std::lock_guard<std::mutex> lock(state->engine_mutex);
+        PAM_BENCH_TIME(engine_commit_ns);
         status = pam_native_engine_commit(
             state->engine,
             reinterpret_cast<const std::uint8_t*>(frame),
@@ -1418,6 +1475,9 @@ uint64_t pam_native_runtime_start(
     state->height = height_dp;
     state->text_scale = text_scale;
 
+#ifdef PAM_BENCH
+    const auto pam_bench_init_start = std::chrono::steady_clock::now();
+#endif
     state->engine = pam_native_engine_new();
     const auto entry_separator = state->entry.find_last_of("/\\");
     const auto asset_root = entry_separator == std::string::npos
@@ -1463,6 +1523,11 @@ uint64_t pam_native_runtime_start(
         }
     }
 
+#ifdef PAM_BENCH
+    pam_bench::engine_init_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - pam_bench_init_start
+    ).count();
+#endif
     auto handle = reinterpret_cast<uint64_t>(state.get());
     state->worker = std::thread(runtime_loop, state.get());
     state.release();
@@ -1500,6 +1565,7 @@ void pam_native_runtime_set_safe_area_insets(
         return;
     }
     std::lock_guard<std::mutex> lock(state->engine_mutex);
+    PAM_BENCH_TIME(engine_commit_ns);
     pam_native_engine_set_safe_area_insets(state->engine, left, top, right, bottom);
 }
 
@@ -1522,6 +1588,7 @@ void pam_native_runtime_relayout(
     PamStatus status;
     {
         std::lock_guard<std::mutex> lock(state->engine_mutex);
+        PAM_BENCH_TIME(engine_commit_ns);
         status = pam_native_engine_relayout_with_metrics(
             state->engine,
             width_dp,
@@ -1553,6 +1620,7 @@ void pam_native_runtime_set_keyboard_inset(
     PamStatus status;
     {
         std::lock_guard<std::mutex> lock(state->engine_mutex);
+        PAM_BENCH_TIME(engine_commit_ns);
         uint8_t changed = 0;
         status = pam_native_engine_set_keyboard_inset(state->engine, bottom, &changed);
         if (status != PAM_STATUS_SUCCESS || changed == 0) {
@@ -1591,6 +1659,7 @@ void pam_native_runtime_set_surface_keyboard_inset(
     PamStatus status;
     {
         std::lock_guard<std::mutex> lock(state->engine_mutex);
+        PAM_BENCH_TIME(engine_commit_ns);
         uint8_t changed = 0;
         status = pam_native_engine_set_surface_keyboard_inset(state->engine, surface, bottom, &changed);
         if (status != PAM_STATUS_SUCCESS || changed == 0) {
@@ -1622,6 +1691,7 @@ void pam_native_runtime_set_child_visibility(uint64_t handle, uint64_t owner, ui
     PamStatus status;
     {
         std::lock_guard<std::mutex> lock(state->engine_mutex);
+        PAM_BENCH_TIME(engine_commit_ns);
         status = pam_native_engine_set_native_child_visibility(
             state->engine, owner, child, visible ? 1 : 0, &batch
         );
@@ -1639,6 +1709,7 @@ void pam_native_runtime_set_refresh_rate(uint64_t handle, double refresh_rate_hz
         return;
     }
     std::lock_guard<std::mutex> lock(state->engine_mutex);
+    PAM_BENCH_TIME(engine_commit_ns);
     pam_native_engine_set_refresh_rate(state->engine, refresh_rate_hz);
 }
 

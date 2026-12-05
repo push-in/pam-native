@@ -2,6 +2,10 @@
 import Darwin
 import UIKit
 
+/// Defined in the bridge of bench builds only (`PAM_BENCH=1`).
+@_silgen_name("pam_native_bench_engine_time")
+private func pam_native_bench_engine_time(_ out: UnsafeMutablePointer<Int64>)
+
 /// Scroll benchmark, compiled only into bench builds
 /// (`SWIFT_ACTIVE_COMPILATION_CONDITIONS=PAM_BENCH`): launched with
 /// `-PamBenchScroll <swipes>`, the app waits for its first screen to settle,
@@ -18,12 +22,35 @@ import UIKit
 /// reloads of the entry script (the hot reload path without the network):
 /// median request-to-commit time (`reloadMs`) and the CPU of the reloads
 /// (`reloadCpuMs`).
+/// With `-PamBenchLaunch` the app instead logs one `[PamBench] launch` line at
+/// its first frame and exits: `firstFrameMs`, `preMainMs` (process start to
+/// static initializers, which covers loading the executable and the engine
+/// linked into it) and the engine time on the way there, measured in the
+/// bridge (`pam_native_bench_engine_time`): `engineInitMs` (engine creation
+/// and setup), `engineCommitMs` (commits, relayouts and remounts, host text
+/// measurement included), `measureMs` (that host text measurement) and
+/// `engineMs` (init + commit - measurement: the engine's own time).
 final class PamBenchScroll: NSObject {
     private static var running: PamBenchScroll?
 
     static func startIfRequested(runtime: PamRuntime, firstFrameMs: Int?) {
         guard running == nil else { return }
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-PamBenchLaunch") {
+            var times = [Int64](repeating: -1, count: 4)
+            pam_native_bench_engine_time(&times)
+            let ms = { (nanos: Int64) in Double(nanos) / 1_000_000 }
+            let line = String(
+                format: "[PamBench] launch firstFrameMs=%ld preMainMs=%.2f engineInitMs=%.3f engineCommitMs=%.3f measureMs=%.3f engineMs=%.3f",
+                firstFrameMs ?? -1, Double(times[0]) / 1_000, ms(times[1]), ms(times[2]), ms(times[3]),
+                ms(times[1] + times[2] - times[3])
+            )
+            NSLog("%@", line)
+            print(line)
+            fflush(stdout)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exit(0) }
+            return
+        }
         guard let flag = arguments.firstIndex(of: "-PamBenchScroll"),
               flag + 1 < arguments.count, let swipes = Int(arguments[flag + 1]), swipes > 0 else { return }
         var reloads = 0
