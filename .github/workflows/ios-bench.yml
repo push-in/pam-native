@@ -80,7 +80,6 @@ jobs:
       PAM_HOME: ${{ github.workspace }}
       PAM_NATIVE_HOME: ${{ github.workspace }}
       PAM_NATIVE_PHP: php
-      PAM_NATIVE_ENGINE_CACHE: ${{ runner.temp }}/engines
     steps:
       - uses: actions/checkout@v7
         with:
@@ -91,7 +90,9 @@ jobs:
           tools: composer:v2
           coverage: none
       - name: Install the showcase
-        run: composer install --working-dir=examples/showcase --no-interaction --prefer-dist --no-progress
+        run: |
+          printf 'PAM_NATIVE_ENGINE_CACHE=%s\n' "${RUNNER_TEMP}/engines" >>"${GITHUB_ENV}"
+          composer install --working-dir=examples/showcase --no-interaction --prefer-dist --no-progress
       - name: Boot a simulator
         run: |
           udid=$(
@@ -118,7 +119,9 @@ jobs:
             printf '%s device arm64 static library: %s bytes\n' "${engine}" "$(stat -f %z "${slice}")"
           done | tee "${RUNNER_TEMP}/engine-sizes.txt"
       - name: Start on the 10,000-row list
-        run: sed -i '' "s/initial: 'gallery'/initial: 'details'/" examples/showcase/index.php
+        run: |
+          sed -i '' "s/initial: 'gallery'/initial: 'details'/" examples/showcase/index.php
+          grep -q "initial: 'details'" examples/showcase/index.php
       - name: Build the bench apps
         run: |
           scripts/ios-scroll-bench.sh build examples/showcase "${RUNNER_TEMP}/C.app"
