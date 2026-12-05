@@ -109,7 +109,10 @@ run() {
             "$(awk -v w="${which}" '$1 == w && $2 == "cpuMs"' "${results}" | wc -l | tr -d ' ')" \
             "$(stat -f %z "${app}/$(plist "${app}" CFBundleExecutable)")"
         for key in cpuMs frames wallMs firstFrameMs footprintMb peakMb reloadMs reloadCpuMs; do
-            printf ' %s=%s' "${key}" "$(awk -v w="${which}" -v k="${key}" '$1 == w && $2 == k {print $3}' "${results}" | median)"
+            # median/mean
+            printf ' %s=%s/%s' "${key}" \
+                "$(awk -v w="${which}" -v k="${key}" '$1 == w && $2 == k {print $3}' "${results}" | median)" \
+                "$(awk -v w="${which}" -v k="${key}" '$1 == w && $2 == k {s += $3; n++} END {if (n) printf "%.2f", s / n; else print "-"}' "${results}")"
         done
         printf '\n'
     done

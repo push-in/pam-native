@@ -131,7 +131,7 @@ final class PamBenchScroll: NSObject {
         let wall = (CACurrentMediaTime() - wallStart) * 1000
         let memory = Self.footprintMegabytes()
         scrollLine = String(
-            format: "[PamBench] scroll swipes=%ld frames=%ld cpuMs=%.1f wallMs=%.0f firstFrameMs=%ld footprintMb=%.1f peakMb=%.1f",
+            format: "[PamBench] scroll swipes=%ld frames=%ld cpuMs=%.1f wallMs=%.0f firstFrameMs=%ld footprintMb=%.2f peakMb=%.2f",
             swipes, frames, cpu, wall, firstFrameMs, memory.current, memory.peak
         )
         guard reloads > 0 else { return report(scrollLine) }

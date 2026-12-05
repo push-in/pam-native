@@ -20,11 +20,11 @@ on:
       rounds:
         description: ABBA rounds of the scroll benchmark (at least 8)
         required: false
-        default: '16'
+        default: '24'
       edits:
         description: Saves per engine in the ios:dev hot reload run
         required: false
-        default: '10'
+        default: '16'
 
 permissions:
   contents: read
@@ -36,8 +36,8 @@ concurrency:
 env:
   # The engine every release up to this one shipped (Rust).
   RUST_ENGINE_RELEASE: v1.54.17
-  ROUNDS: ${{ inputs.rounds || '16' }}
-  EDITS: ${{ inputs.edits || '10' }}
+  ROUNDS: ${{ inputs.rounds || '24' }}
+  EDITS: ${{ inputs.edits || '16' }}
 
 defaults:
   run:
@@ -141,11 +141,25 @@ jobs:
                 "${RUNNER_TEMP}/rust-engine/PamNativeEngine.xcframework"
             fi
           done | tee "${RUNNER_TEMP}/hot-reload.txt"
+          # Every edit of both sessions per engine: median device and
+          # change-to-screen times.
+          awk '
+            BEGIN { n = 0 }
+            /^edit / { match($0, /updated in [0-9]+/); d[n] = substr($0, RSTART + 11, RLENGTH - 11)
+                       match($0, /change to screen [0-9]+/); c[n] = substr($0, RSTART + 17, RLENGTH - 17); n++ }
+            /^hot reload / { e = ($3 == "checkout") ? "C" : "Rust"
+                             for (i = 0; i < n; i++) { print e, "deviceMs", d[i]; print e, "changeToScreenMs", c[i] }
+                             n = 0 }
+          ' "${RUNNER_TEMP}/hot-reload.txt" | sort -k1,1 -k2,2 -k3,3n | awk '
+            { k = $1 " " $2; v[k, ++m[k]] = $3 }
+            END { for (k in m) { x = m[k]; med = (x % 2) ? v[k, (x + 1) / 2] : (v[k, x / 2] + v[k, x / 2 + 1]) / 2
+                                 print "hot reload all edits " k " median=" med " n=" x } }
+          ' | sort | tee -a "${RUNNER_TEMP}/hot-reload.txt"
       - name: Summary
         if: always()
         run: |
           {
-            echo '### iOS C engine vs Rust ${{ env.RUST_ENGINE_RELEASE }} (A = C, B = Rust)'
+            echo '### iOS C engine vs Rust ${{ env.RUST_ENGINE_RELEASE }} (A = C, B = Rust; median/mean)'
             echo '```'
             cat "${RUNNER_TEMP}/engine-sizes.txt" 2>/dev/null || true
             grep -E '^(A|B) ' "${RUNNER_TEMP}/scroll.txt" 2>/dev/null || true
