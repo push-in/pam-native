@@ -11,20 +11,45 @@ import UIKit
 /// (`[PamBench] scroll ... cpuMs=`) and exits. No XCTest or UI automation runs
 /// in the process, so the CPU is the app's own. Driver:
 /// `scripts/ios-scroll-bench.sh`.
+///
+/// The same line carries the first frame time (`firstFrameMs`, process start
+/// to the first commit), the memory footprint after the swipes
+/// (`footprintMb`, `peakMb`) and, with `-PamBenchReload <n>`, `<n>` in-process
+/// reloads of the entry script (the hot reload path without the network):
+/// median request-to-commit time (`reloadMs`) and the CPU of the reloads
+/// (`reloadCpuMs`).
 final class PamBenchScroll: NSObject {
     private static var running: PamBenchScroll?
 
-    static func startIfRequested() {
+    static func startIfRequested(runtime: PamRuntime, firstFrameMs: Int?) {
         guard running == nil else { return }
         let arguments = ProcessInfo.processInfo.arguments
         guard let flag = arguments.firstIndex(of: "-PamBenchScroll"),
               flag + 1 < arguments.count, let swipes = Int(arguments[flag + 1]), swipes > 0 else { return }
-        let bench = PamBenchScroll(swipes: swipes)
+        var reloads = 0
+        if let reloadFlag = arguments.firstIndex(of: "-PamBenchReload"), reloadFlag + 1 < arguments.count {
+            reloads = max(0, Int(arguments[reloadFlag + 1]) ?? 0)
+        }
+        let bench = PamBenchScroll(swipes: swipes, reloads: reloads, runtime: runtime, firstFrameMs: firstFrameMs ?? -1)
         running = bench
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { bench.begin() }
     }
 
+    /// Main thread, after every renderer commit.
+    static func didCommit() {
+        running?.committed()
+    }
+
     private let swipes: Int
+    private let reloads: Int
+    private weak var runtime: PamRuntime?
+    private let firstFrameMs: Int
+    private var scrollLine = ""
+    private var reloadTimes: [Double] = []
+    private var reloadCpu: Double = 0
+    private var reloadStart: CFTimeInterval = 0
+    private var reloadCpuStart: Double = 0
+    private var awaitingReloadCommit = false
     private weak var scrollView: UIScrollView?
     private var link: CADisplayLink?
     private var swipe = 0
@@ -38,8 +63,11 @@ final class PamBenchScroll: NSObject {
     private let flingSeconds: CFTimeInterval = 0.6
     private let restSeconds: CFTimeInterval = 0.2
 
-    private init(swipes: Int) {
+    private init(swipes: Int, reloads: Int, runtime: PamRuntime, firstFrameMs: Int) {
         self.swipes = swipes
+        self.reloads = reloads
+        self.runtime = runtime
+        self.firstFrameMs = firstFrameMs
     }
 
     private func begin() {
@@ -101,12 +129,68 @@ final class PamBenchScroll: NSObject {
         link = nil
         let cpu = Self.processCpuMilliseconds() - cpuStart
         let wall = (CACurrentMediaTime() - wallStart) * 1000
-        let line = String(format: "[PamBench] scroll swipes=%ld frames=%ld cpuMs=%.1f wallMs=%.0f", swipes, frames, cpu, wall)
+        let memory = Self.footprintMegabytes()
+        scrollLine = String(
+            format: "[PamBench] scroll swipes=%ld frames=%ld cpuMs=%.1f wallMs=%.0f firstFrameMs=%ld footprintMb=%.1f peakMb=%.1f",
+            swipes, frames, cpu, wall, firstFrameMs, memory.current, memory.peak
+        )
+        guard reloads > 0 else { return report(scrollLine) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.nextReload() }
+    }
+
+    private func nextReload() {
+        guard reloadTimes.count < reloads, let runtime else {
+            let sorted = reloadTimes.sorted()
+            let median = sorted.isEmpty ? -1 : (sorted.count % 2 == 1
+                ? sorted[sorted.count / 2]
+                : (sorted[sorted.count / 2 - 1] + sorted[sorted.count / 2]) / 2)
+            return report(scrollLine + String(format: " reloads=%ld reloadMs=%.1f reloadCpuMs=%.1f", reloadTimes.count, median, reloadCpu))
+        }
+        reloadCpuStart = Self.processCpuMilliseconds()
+        reloadStart = CACurrentMediaTime()
+        awaitingReloadCommit = true
+        guard runtime.benchReload() else {
+            return report("[PamBench] scroll failed: the runtime has no entry to reload")
+        }
+        // A reload that never commits fails the round instead of hanging it.
+        let expected = reloadTimes.count
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            guard let self, self.awaitingReloadCommit, self.reloadTimes.count == expected else { return }
+            self.report("[PamBench] scroll failed: reload \(expected + 1) did not commit in 30 s")
+        }
+    }
+
+    private func committed() {
+        guard awaitingReloadCommit else { return }
+        awaitingReloadCommit = false
+        reloadTimes.append((CACurrentMediaTime() - reloadStart) * 1000)
+        // The CPU window keeps the layout and mounts that follow the commit.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self else { return }
+            self.reloadCpu += Self.processCpuMilliseconds() - self.reloadCpuStart
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.nextReload() }
+        }
+    }
+
+    private func report(_ line: String) {
         NSLog("%@", line)
         // `simctl launch --console-pty` (scripts/ios-scroll-bench.sh) reads stdout.
         print(line)
         fflush(stdout)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exit(0) }
+    }
+
+    /// `phys_footprint` (what Xcode and jetsam count) and its peak, in MiB.
+    private static func footprintMegabytes() -> (current: Double, peak: Double) {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return (-1, -1) }
+        return (Double(info.phys_footprint) / 1_048_576, Double(info.ledger_phys_footprint_peak) / 1_048_576)
     }
 
     /// User plus system CPU time of the whole process (every thread).

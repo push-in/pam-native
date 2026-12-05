@@ -98,12 +98,14 @@ final class PamHotReloadClientReportTests: XCTestCase {
         parked.assertForOverFulfill = false
         let reported = expectation(description: "reload reported")
         var reportedQuery: [String: String] = [:]
+        var reportedAt: UInt64 = 0
         ParkedStatusProtocol.observe { url in
             guard let url, let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
             if url.path.hasSuffix("/status") {
                 parked.fulfill()
             } else if url.path.hasSuffix("/reloaded") {
                 reportedQuery = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+                reportedAt = DispatchTime.now().uptimeNanoseconds
                 reported.fulfill()
             }
         }
@@ -122,8 +124,13 @@ final class PamHotReloadClientReportTests: XCTestCase {
         wait(for: [parked], timeout: 5)
 
         client.expectReport(version: "abc123", files: 1, bytes: 42)
+        let reportStarted = DispatchTime.now().uptimeNanoseconds
         client.reportReloaded(durationNanos: 7_000_000, failed: false)
         wait(for: [reported], timeout: 2)
+        let latencyMs = Double(reportedAt - reportStarted) / 1_000_000
+        // CI logs the latency: the report used to wait for the 20 s long poll.
+        print(String(format: "[PamHotReload] /reloaded sent %.1f ms after the reload while /status was parked", latencyMs))
+        XCTAssertLessThan(latencyMs, 1_000)
         XCTAssertEqual(reportedQuery["version"], "abc123")
         XCTAssertEqual(reportedQuery["outcome"], "1")
         XCTAssertEqual(reportedQuery["ms"], "7")

@@ -1,0 +1,164 @@
+name: iOS engine benchmark
+
+# Pull request evidence only: compares this checkout's C engine with the
+# engine of the last Rust release on the iOS Simulator. Nothing is published;
+# the results go to the job summary and a short-lived artifact.
+on:
+  pull_request:
+    paths:
+      - engine/**
+      - native/**
+      - ios/**
+      - ios-host/**
+      - packages/native/**
+      - examples/showcase/**
+      - scripts/build-ios-engine.sh
+      - scripts/ios-scroll-bench.sh
+      - .github/workflows/ios-bench.yml
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: ABBA rounds of the scroll benchmark (at least 8)
+        required: false
+        default: '12'
+      edits:
+        description: Saves per engine in the ios:dev hot reload run
+        required: false
+        default: '10'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-bench-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The engine every release up to this one shipped (Rust).
+  RUST_ENGINE_RELEASE: v1.54.17
+  ROUNDS: ${{ inputs.rounds || '12' }}
+  EDITS: ${{ inputs.edits || '10' }}
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+jobs:
+  swift-tests:
+    name: Swift tests on macOS 15
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Test PamNative on an iOS Simulator
+        working-directory: ios
+        run: |
+          udid=$(
+            xcrun simctl list devices available |
+              awk -F '[()]' '/iPhone/ { print $2; exit }'
+          )
+          test -n "${udid}"
+          xcodebuild \
+            -scheme PamNative \
+            -destination "platform=iOS Simulator,id=${udid}" \
+            CODE_SIGNING_ALLOWED=NO \
+            test 2>&1 | tee "${RUNNER_TEMP}/swift-tests.log" | grep -E 'Test Suite|error:|failed|PamHotReload\]' || true
+          grep -q "PamHotReloadClientReportTests.*passed\|Test case 'PamHotReloadClientReportTests.*passed" "${RUNNER_TEMP}/swift-tests.log"
+          grep -q '\*\* TEST SUCCEEDED \*\*' "${RUNNER_TEMP}/swift-tests.log"
+          grep -h '\[PamHotReload\]' "${RUNNER_TEMP}/swift-tests.log" | tee -a "${GITHUB_STEP_SUMMARY}"
+      - name: Remove regenerable build artifacts
+        if: always()
+        run: scripts/cleanup-build-artifacts.sh
+
+  c-vs-rust:
+    name: iOS C engine vs Rust v1.54.17
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      PAM_HOME: ${{ github.workspace }}
+      PAM_NATIVE_HOME: ${{ github.workspace }}
+      PAM_NATIVE_PHP: php
+      PAM_NATIVE_ENGINE_CACHE: ${{ runner.temp }}/engines
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+      - name: Install the showcase
+        run: composer install --working-dir=examples/showcase --no-interaction --prefer-dist --no-progress
+      - name: Boot a simulator
+        run: |
+          udid=$(
+            xcrun simctl list devices available |
+              awk -F '[()]' '/iPhone/ { print $2; exit }'
+          )
+          test -n "${udid}"
+          xcrun simctl boot "${udid}"
+          xcrun simctl bootstatus "${udid}" -b
+      - name: Build the C engine and fetch the Rust one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(php -r 'require "packages/native/src/Protocol.php"; echo Pam\Native\Protocol::SDK_VERSION;')
+          zip=$(scripts/build-ios-engine.sh "${version}" "${RUNNER_TEMP}/c-engine" | tail -1)
+          key=$(basename "${zip}" .zip); key=${key#pam-native-ios-engine-}
+          mkdir -p "${PAM_NATIVE_ENGINE_CACHE}/ios/${key}"
+          unzip -q "${zip}" -d "${PAM_NATIVE_ENGINE_CACHE}/ios/${key}"
+          gh release download "${RUST_ENGINE_RELEASE}" -R "${GITHUB_REPOSITORY}" \
+            -p 'pam-native-ios-engine-*.zip' -D "${RUNNER_TEMP}/rust-zip"
+          unzip -q "${RUNNER_TEMP}"/rust-zip/pam-native-ios-engine-*.zip -d "${RUNNER_TEMP}/rust-engine"
+          for engine in "${PAM_NATIVE_ENGINE_CACHE}/ios/${key}" "${RUNNER_TEMP}/rust-engine"; do
+            slice=$(find "${engine}/PamNativeEngine.xcframework" -path '*ios-arm64/*' -name '*.a' | head -1)
+            printf '%s device arm64 static library: %s bytes\n' "${engine}" "$(stat -f %z "${slice}")"
+          done | tee "${RUNNER_TEMP}/engine-sizes.txt"
+      - name: Start on the 10,000-row list
+        run: sed -i '' "s/initial: 'gallery'/initial: 'details'/" examples/showcase/index.php
+      - name: Build the bench apps
+        run: |
+          scripts/ios-scroll-bench.sh build examples/showcase "${RUNNER_TEMP}/C.app"
+          scripts/ios-scroll-bench.sh build examples/showcase "${RUNNER_TEMP}/Rust.app" \
+            "${RUNNER_TEMP}/rust-engine/PamNativeEngine.xcframework"
+      - name: Scroll CPU, first frame, memory and in-process reload (ABBA)
+        run: |
+          scripts/ios-scroll-bench.sh run "${RUNNER_TEMP}/C.app" "${RUNNER_TEMP}/Rust.app" "${ROUNDS}" 16 6 \
+            | tee "${RUNNER_TEMP}/scroll.txt"
+      - name: ios:dev hot reload (C, Rust, C, Rust)
+        run: |
+          for engine in c rust c rust; do
+            if [ "${engine}" = c ]; then
+              scripts/ios-scroll-bench.sh hot-reload examples/showcase "$((EDITS / 2))"
+            else
+              scripts/ios-scroll-bench.sh hot-reload examples/showcase "$((EDITS / 2))" \
+                "${RUNNER_TEMP}/rust-engine/PamNativeEngine.xcframework"
+            fi
+          done | tee "${RUNNER_TEMP}/hot-reload.txt"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '### iOS C engine vs Rust ${{ env.RUST_ENGINE_RELEASE }} (A = C, B = Rust)'
+            echo '```'
+            cat "${RUNNER_TEMP}/engine-sizes.txt" 2>/dev/null || true
+            grep -E '^(A|B) ' "${RUNNER_TEMP}/scroll.txt" 2>/dev/null || true
+            grep -E '^(edit|hot reload)' "${RUNNER_TEMP}/hot-reload.txt" 2>/dev/null || true
+            echo '```'
+          } >>"${GITHUB_STEP_SUMMARY}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-c-vs-rust
+          path: |
+            ${{ runner.temp }}/engine-sizes.txt
+            ${{ runner.temp }}/scroll.txt
+            ${{ runner.temp }}/hot-reload.txt
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove regenerable build artifacts
+        if: always()
+        run: scripts/cleanup-build-artifacts.sh

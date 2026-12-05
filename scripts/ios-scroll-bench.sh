@@ -8,9 +8,18 @@
 #       ios:prepare the project with this checkout's PHP CLI, optionally swap
 #       the engine xcframework (e.g. the published Rust one), then build a
 #       Release simulator app for the booted simulator with PAM_BENCH.
-#   scripts/ios-scroll-bench.sh run <A.app> <B.app> [rounds=8] [swipes=16]
+#   scripts/ios-scroll-bench.sh run <A.app> <B.app> [rounds=8] [swipes=16] [reloads=6]
 #       Installs and launches A and B alternately (ABBA order), each launch
-#       with `-PamBenchScroll <swipes>`, and prints the medians.
+#       with `-PamBenchScroll <swipes> -PamBenchReload <reloads>`, and prints
+#       the medians of every metric of the `[PamBench]` line (scroll CPU,
+#       first frame, memory footprint, in-process reload) plus the size of
+#       each app executable.
+#   scripts/ios-scroll-bench.sh hot-reload <project> [edits=8] [engine.xcframework]
+#       Runs `ios:dev` on the booted simulator (optionally with another engine
+#       xcframework), saves `<edits>` edits of the entry script and prints
+#       what the CLI reports for each: the device's reload time and the
+#       change-to-screen total (which includes the /reloaded report, so a
+#       report stuck behind the /status long poll shows up as ~20 s).
 #
 # The first screen must show a virtualized list: for the pam-native-ui
 # showcase, copy it and start on the list screen
@@ -63,7 +72,7 @@ build() {
 median() { sort -n | awk '{v[NR]=$1} END {if (NR == 0) print "-"; else if (NR % 2) print v[(NR+1)/2]; else print (v[NR/2]+v[NR/2+1])/2}'; }
 
 run() {
-    local a=$1 b=$2 rounds=${3:-8} swipes=${4:-16} id results order app line round
+    local a=$1 b=$2 rounds=${3:-8} swipes=${4:-16} reloads=${5:-6} id results order app line round key
     [ "${rounds}" -ge 8 ] || die "use at least 8 rounds"
     id=$(plist "${a}" CFBundleIdentifier)
     [ "$(plist "${b}" CFBundleIdentifier)" = "${id}" ] || die "A and B must share a bundle id"
@@ -77,29 +86,90 @@ run() {
             xcrun simctl install "${udid}" "${app}"
             sleep 3
             line=$(bounded 300 xcrun simctl launch --console-pty --terminate-running-process \
-                "${udid}" "${id}" -PamBenchScroll "${swipes}" 2>&1 | tr -d '\r' | grep '\[PamBench\] scroll' | tail -1 || true)
+                "${udid}" "${id}" -PamBenchScroll "${swipes}" -PamBenchReload "${reloads}" 2>&1 | tr -d '\r' | grep '\[PamBench\] scroll' | tail -1 || true)
             case "${line}" in
                 *cpuMs=*) ;;
                 *) die "round ${round} ${which}: no result (${line:-app printed nothing})" ;;
             esac
             echo "round ${round} ${which}: ${line#*\[PamBench\] }"
-            echo "${which} $(sed -E 's/.*frames=([0-9]+) cpuMs=([0-9.]+) wallMs=([0-9]+).*/\1 \2 \3/' <<<"${line}")" >>"${results}"
+            # One "<A|B> <key> <value>" row per metric of the line.
+            tr ' ' '\n' <<<"${line#*\[PamBench\] scroll }" | awk -F= -v w="${which}" 'NF == 2 {print w, $1, $2}' >>"${results}"
             sleep 5
         done
     done
     for which in A B; do
         app=${a}; [ "${which}" = B ] && app=${b}
-        printf '%s %s: n=%s cpuMs median %s, frames median %s, wallMs median %s\n' "${which}" "$(basename "${app}")" \
-            "$(grep -c "^${which} " "${results}")" \
-            "$(awk -v w="${which}" '$1 == w {print $3}' "${results}" | median)" \
-            "$(awk -v w="${which}" '$1 == w {print $2}' "${results}" | median)" \
-            "$(awk -v w="${which}" '$1 == w {print $4}' "${results}" | median)"
+        printf '%s %s: n=%s executableBytes=%s' "${which}" "$(basename "${app}")" \
+            "$(awk -v w="${which}" '$1 == w && $2 == "cpuMs"' "${results}" | wc -l | tr -d ' ')" \
+            "$(stat -f %z "${app}/$(plist "${app}" CFBundleExecutable)")"
+        for key in cpuMs frames wallMs firstFrameMs footprintMb peakMb reloadMs reloadCpuMs; do
+            printf ' %s=%s' "${key}" "$(awk -v w="${which}" -v k="${key}" '$1 == w && $2 == k {print $3}' "${results}" | median)"
+        done
+        printf '\n'
     done
     rm -f "${results}"
 }
 
+# `ios:dev` with <edits> saves of the entry script; prints the CLI's reload lines.
+hot_reload() {
+    local project=$1 edits=${2:-8} engine=${3:-} cache log pid entry marker key i before line
+    project=$(cd "${project}" && pwd)
+    entry="${project}/index.php"
+    cache=$(mktemp -d)
+    if [ -n "${engine}" ]; then
+        # ios:dev takes the engine whose marker matches these sources: give
+        # the other engine this checkout's marker.
+        marker=$(cat "${PAM_NATIVE_ENGINE_CACHE:?set PAM_NATIVE_ENGINE_CACHE to the engine cache of this checkout}"/ios/*/PamNativeEngine.xcframework/pam-native-engine-version)
+        key=$(basename "$(dirname "$(ls -d "${PAM_NATIVE_ENGINE_CACHE}"/ios/*/PamNativeEngine.xcframework | head -1)")")
+        mkdir -p "${cache}/ios/${key}"
+        cp -R "${engine}" "${cache}/ios/${key}/PamNativeEngine.xcframework"
+        printf '%s\n' "${marker}" >"${cache}/ios/${key}/PamNativeEngine.xcframework/pam-native-engine-version"
+        cp -R "${PAM_NATIVE_ENGINE_CACHE}/ios-runtime" "${cache}/ios-runtime" 2>/dev/null || true
+    else
+        cache=${PAM_NATIVE_ENGINE_CACHE:-${cache}}
+    fi
+    log=$(mktemp)
+    cp "${entry}" "${log}.entry"
+    PAM_NATIVE_ENGINE_CACHE=${cache} "${cli[@]}" ios:dev "${project}" >"${log}" 2>&1 &
+    pid=$!
+    cleanup_dev() {
+        kill "${pid}" 2>/dev/null || true
+        wait "${pid}" 2>/dev/null || true
+        cp "${log}.entry" "${entry}"
+    }
+    trap cleanup_dev EXIT
+    # Build, install and launch, then the app's first /status poll.
+    for i in $(seq 1 900); do
+        grep -q 'sync: indexed' "${log}" && break
+        kill -0 "${pid}" 2>/dev/null || { cat "${log}"; die "ios:dev exited"; }
+        sleep 1
+    done
+    grep -q 'sync: indexed' "${log}" || { tail -40 "${log}"; die "ios:dev did not start"; }
+    sleep 15
+    for i in $(seq 1 "${edits}"); do
+        before=$(grep -c ' reload ' "${log}" || true)
+        printf '\n// pam bench hot reload edit %s\n' "${i}" >>"${entry}"
+        for _ in $(seq 1 60); do
+            [ "$(grep -c ' reload ' "${log}" || true)" -gt "${before}" ] && break
+            sleep 1
+        done
+        line=$(grep ' reload ' "${log}" | tail -1)
+        [ "$(grep -c ' reload ' "${log}" || true)" -gt "${before}" ] || { tail -40 "${log}"; die "edit ${i}: no reload report in 60 s"; }
+        echo "edit ${i}: ${line}"
+        sleep 3
+    done
+    trap - EXIT
+    cleanup_dev
+    grep ' reload ' "${log}" | sed -nE 's/.*updated in ([0-9]+) ms.*change to screen ([0-9]+) ms.*/\1 \2/p' >"${log}.ms"
+    printf 'hot reload %s: n=%s deviceMs=%s changeToScreenMs=%s\n' "${engine:-checkout engine}" \
+        "$(wc -l <"${log}.ms" | tr -d ' ')" \
+        "$(awk '{print $1}' "${log}.ms" | median)" "$(awk '{print $2}' "${log}.ms" | median)"
+    rm -f "${log}" "${log}.entry" "${log}.ms"
+}
+
 case "${1:-}" in
     build) [ $# -ge 3 ] || die "usage: build <project> <out.app> [engine.xcframework]"; shift; build "$@" ;;
-    run) [ $# -ge 3 ] || die "usage: run <A.app> <B.app> [rounds] [swipes]"; shift; run "$@" ;;
-    *) die "usage: $0 build <project> <out.app> [engine.xcframework] | run <A.app> <B.app> [rounds=8] [swipes=16]" ;;
+    run) [ $# -ge 3 ] || die "usage: run <A.app> <B.app> [rounds] [swipes] [reloads]"; shift; run "$@" ;;
+    hot-reload) [ $# -ge 2 ] || die "usage: hot-reload <project> [edits] [engine.xcframework]"; shift; hot_reload "$@" ;;
+    *) die "usage: $0 build <project> <out.app> [engine.xcframework] | run <A.app> <B.app> [rounds=8] [swipes=16] [reloads=6] | hot-reload <project> [edits=8] [engine.xcframework]" ;;
 esac
