@@ -112,7 +112,10 @@ final class PamHotReloadClientReportTests: XCTestCase {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ParkedStatusProtocol.self]
         let client = PamHotReloadClient(
-            baseURL: URL(string: "http://hot-reload.test:39100")!,
+            // https: App Transport Security on iOS 26 stops plain HTTP to a
+            // named host before a URLProtocol sees it (the dev server itself
+            // is loopback HTTP, which ATS allows).
+            baseURL: URL(string: "https://hot-reload.test:39100")!,
             destination: destination,
             initialEntryPath: nil,
             configuration: configuration,
@@ -127,6 +130,7 @@ final class PamHotReloadClientReportTests: XCTestCase {
         let reportStarted = DispatchTime.now().uptimeNanoseconds
         client.reportReloaded(durationNanos: 7_000_000, failed: false)
         wait(for: [reported], timeout: 2)
+        guard reportedAt >= reportStarted else { return XCTFail("no /reloaded report") }
         let latencyMs = Double(reportedAt - reportStarted) / 1_000_000
         // CI logs the latency: the report used to wait for the 20 s long poll.
         print(String(format: "[PamHotReload] /reloaded sent %.1f ms after the reload while /status was parked", latencyMs))
