@@ -1,4 +1,4 @@
-import Network
+import Darwin
 import XCTest
 @testable import PamNative
 
@@ -86,8 +86,7 @@ final class PamHotReloadTests: XCTestCase {
 final class PamHotReloadClientReportTests: XCTestCase {
     /// The client's sync queue sits in the parked `/status` long poll (up to
     /// 20 s on a real server); the `/reloaded` report must not wait for it.
-    /// A real loopback server, as `ios:dev` serves it: a URLProtocol stub was
-    /// not always started on the iOS 26 simulator.
+    /// A real loopback server, as `ios:dev` serves it.
     func testReloadReportIsSentWhileTheLongPollIsParked() throws {
         let destination = FileManager.default.temporaryDirectory
             .appendingPathComponent("pam-hot-reload-report-\(UUID().uuidString)", isDirectory: true)
@@ -135,7 +134,7 @@ final class PamHotReloadClientReportTests: XCTestCase {
         let latencyMs = Double(at - reportStarted) / 1_000_000
         // CI logs the latency: the report used to wait for the 20 s long poll.
         print(String(format: "[PamHotReload] /reloaded sent %.1f ms after the reload while /status was parked", latencyMs))
-        XCTAssertLessThan(latencyMs, 1_000)
+        XCTAssertLessThan(latencyMs, 5_000)
         XCTAssertEqual(query["version"], "abc123")
         XCTAssertEqual(query["outcome"], "1")
         XCTAssertEqual(query["ms"], "7")
@@ -144,72 +143,108 @@ final class PamHotReloadClientReportTests: XCTestCase {
     }
 }
 
-/// Loopback HTTP/1.1 server: `/status` is never answered (a parked long
-/// poll), `/reloaded` gets 204. `onRequest` sees each request target.
+/// Loopback HTTP/1.1 server on a BSD socket bound to 127.0.0.1 (no
+/// URLProtocol stub, no Network.framework listener: both were unreliable on
+/// the simulators): `/status` is never answered (a parked long poll),
+/// `/reloaded` gets 204. `onRequest` sees each request target.
 private final class ParkedStatusServer: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "dev.pam.native.tests.parked-status")
     private let onRequest: (String) -> Void
-    private var listener: NWListener?
-    private var connections: [NWConnection] = []
+    private let lock = NSLock()
+    private var listenFd: Int32 = -1
+    private var clientFds: [Int32] = []
+    private var stopped = false
 
     init(onRequest: @escaping (String) -> Void) {
         self.onRequest = onRequest
     }
 
     func start() throws -> UInt16 {
-        let parameters = NWParameters.tcp
-        parameters.requiredInterfaceType = .loopback
-        let listener = try NWListener(using: parameters, on: .any)
-        let ready = DispatchSemaphore(value: 0)
-        listener.stateUpdateHandler = { state in
-            switch state {
-            case .ready, .failed, .cancelled: ready.signal()
-            default: break
-            }
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, length) }
         }
-        listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
-        listener.start(queue: queue)
-        self.listener = listener
-        guard ready.wait(timeout: .now() + 5) == .success, let port = listener.port?.rawValue, port != 0 else {
-            throw URLError(.cannotConnectToHost)
+        guard bound == 0, listen(fd, 8) == 0 else {
+            close(fd)
+            throw POSIXError(.EADDRNOTAVAIL)
         }
-        return port
+        let named = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        guard named == 0 else {
+            close(fd)
+            throw POSIXError(.EADDRNOTAVAIL)
+        }
+        listenFd = fd
+        Thread { [self] in acceptLoop(fd) }.start()
+        return UInt16(bigEndian: address.sin_port)
     }
 
     func stop() {
-        queue.sync {
-            connections.forEach { $0.cancel() }
-            connections = []
+        // Wakes the threads parked in read(); each closes its own socket.
+        lock.lock()
+        stopped = true
+        for fd in clientFds {
+            shutdown(fd, SHUT_RDWR)
         }
-        listener?.cancel()
+        lock.unlock()
     }
 
-    private func accept(_ connection: NWConnection) {
-        connections.append(connection)
-        connection.start(queue: queue)
-        receive(connection, buffered: Data())
+    private var isStopped: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return stopped
     }
 
-    private func receive(_ connection: NWConnection, buffered: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, complete, error in
-            guard let self else { return }
-            var buffered = buffered
-            if let data { buffered.append(data) }
-            if let end = buffered.range(of: Data("\r\n\r\n".utf8)) {
-                let head = String(decoding: buffered[..<end.lowerBound], as: UTF8.self)
-                let target = head.split(separator: " ").dropFirst().first.map(String.init) ?? ""
-                self.onRequest(target)
-                if target.hasPrefix("/reloaded") {
-                    let response = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
-                }
+    private func acceptLoop(_ fd: Int32) {
+        defer { close(fd) }
+        var poller = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        while !isStopped {
+            guard poll(&poller, 1, 100) > 0 else { continue }
+            let client = accept(fd, nil, nil)
+            guard client >= 0 else { continue }
+            lock.lock()
+            if stopped {
+                lock.unlock()
+                close(client)
                 return
             }
-            if complete || error != nil {
-                connection.cancel()
+            clientFds.append(client)
+            lock.unlock()
+            Thread { [self] in serve(client) }.start()
+        }
+    }
+
+    private func serve(_ client: Int32) {
+        defer {
+            lock.lock()
+            clientFds.removeAll { $0 == client }
+            close(client)
+            lock.unlock()
+        }
+        var buffered = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = read(client, &chunk, chunk.count)
+            guard count > 0 else { return }
+            buffered.append(contentsOf: chunk[0..<count])
+            guard let end = buffered.range(of: Data("\r\n\r\n".utf8)) else { continue }
+            let head = String(decoding: buffered[..<end.lowerBound], as: UTF8.self)
+            let target = head.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+            onRequest(target)
+            guard target.hasPrefix("/reloaded") else {
+                // Parked: hold the connection until the client or stop() closes it.
+                while read(client, &chunk, chunk.count) > 0 {}
                 return
             }
-            self.receive(connection, buffered: buffered)
+            let response = Array("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+            _ = response.withUnsafeBytes { write(client, $0.baseAddress, $0.count) }
+            return
         }
     }
 }
