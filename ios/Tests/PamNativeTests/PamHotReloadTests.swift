@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import PamNative
 
@@ -83,13 +84,10 @@ final class PamHotReloadTests: XCTestCase {
 }
 
 final class PamHotReloadClientReportTests: XCTestCase {
-    override func tearDown() {
-        ParkedStatusProtocol.observe(nil)
-        super.tearDown()
-    }
-
     /// The client's sync queue sits in the parked `/status` long poll (up to
     /// 20 s on a real server); the `/reloaded` report must not wait for it.
+    /// A real loopback server, as `ios:dev` serves it: a URLProtocol stub was
+    /// not always started on the iOS 26 simulator.
     func testReloadReportIsSentWhileTheLongPollIsParked() throws {
         let destination = FileManager.default.temporaryDirectory
             .appendingPathComponent("pam-hot-reload-report-\(UUID().uuidString)", isDirectory: true)
@@ -97,72 +95,121 @@ final class PamHotReloadClientReportTests: XCTestCase {
         let parked = expectation(description: "long poll parked")
         parked.assertForOverFulfill = false
         let reported = expectation(description: "reload reported")
+        let lock = NSLock()
         var reportedQuery: [String: String] = [:]
         var reportedAt: UInt64 = 0
-        ParkedStatusProtocol.observe { url in
-            guard let url, let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
-            if url.path.hasSuffix("/status") {
+        let server = ParkedStatusServer { target in
+            guard let components = URLComponents(string: "http://127.0.0.1" + target) else { return }
+            if components.path.hasSuffix("/status") {
                 parked.fulfill()
-            } else if url.path.hasSuffix("/reloaded") {
+            } else if components.path.hasSuffix("/reloaded") {
+                lock.lock()
                 reportedQuery = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
                 reportedAt = DispatchTime.now().uptimeNanoseconds
+                lock.unlock()
                 reported.fulfill()
             }
         }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [ParkedStatusProtocol.self]
+        let port = try server.start()
+        defer { server.stop() }
         let client = PamHotReloadClient(
-            // https: App Transport Security on iOS 26 stops plain HTTP to a
-            // named host before a URLProtocol sees it (the dev server itself
-            // is loopback HTTP, which ATS allows).
-            baseURL: URL(string: "https://hot-reload.test:39100")!,
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
             destination: destination,
             initialEntryPath: nil,
-            configuration: configuration,
             onReload: { _ in },
             onError: { _ in }
         )
         defer { client.close() }
         client.start()
-        wait(for: [parked], timeout: 5)
+        wait(for: [parked], timeout: 10)
 
         client.expectReport(version: "abc123", files: 1, bytes: 42)
         let reportStarted = DispatchTime.now().uptimeNanoseconds
         client.reportReloaded(durationNanos: 7_000_000, failed: false)
         wait(for: [reported], timeout: 2)
-        guard reportedAt >= reportStarted else { return XCTFail("no /reloaded report") }
-        let latencyMs = Double(reportedAt - reportStarted) / 1_000_000
+        lock.lock()
+        let query = reportedQuery
+        let at = reportedAt
+        lock.unlock()
+        guard at >= reportStarted else { return XCTFail("no /reloaded report") }
+        let latencyMs = Double(at - reportStarted) / 1_000_000
         // CI logs the latency: the report used to wait for the 20 s long poll.
         print(String(format: "[PamHotReload] /reloaded sent %.1f ms after the reload while /status was parked", latencyMs))
         XCTAssertLessThan(latencyMs, 1_000)
-        XCTAssertEqual(reportedQuery["version"], "abc123")
-        XCTAssertEqual(reportedQuery["outcome"], "1")
-        XCTAssertEqual(reportedQuery["ms"], "7")
-        XCTAssertEqual(reportedQuery["files"], "1")
-        XCTAssertEqual(reportedQuery["bytes"], "42")
+        XCTAssertEqual(query["version"], "abc123")
+        XCTAssertEqual(query["outcome"], "1")
+        XCTAssertEqual(query["ms"], "7")
+        XCTAssertEqual(query["files"], "1")
+        XCTAssertEqual(query["bytes"], "42")
     }
 }
 
-/// `/status` never answers (a parked long poll); `/reloaded` gets 204.
-private final class ParkedStatusProtocol: URLProtocol, @unchecked Sendable {
-    private static let lock = NSLock()
-    private static var onStart: ((URL?) -> Void)?
-    static func observe(_ callback: ((URL?) -> Void)?) {
-        lock.lock()
-        onStart = callback
-        lock.unlock()
+/// Loopback HTTP/1.1 server: `/status` is never answered (a parked long
+/// poll), `/reloaded` gets 204. `onRequest` sees each request target.
+private final class ParkedStatusServer: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "dev.pam.native.tests.parked-status")
+    private let onRequest: (String) -> Void
+    private var listener: NWListener?
+    private var connections: [NWConnection] = []
+
+    init(onRequest: @escaping (String) -> Void) {
+        self.onRequest = onRequest
     }
-    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "hot-reload.test" }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() {
-        Self.lock.lock()
-        let callback = Self.onStart
-        Self.lock.unlock()
-        callback?(request.url)
-        guard request.url?.path.hasSuffix("/reloaded") == true, let url = request.url,
-              let response = HTTPURLResponse(url: url, statusCode: 204, httpVersion: "HTTP/1.1", headerFields: nil) else { return }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocolDidFinishLoading(self)
+
+    func start() throws -> UInt16 {
+        let parameters = NWParameters.tcp
+        parameters.requiredInterfaceType = .loopback
+        let listener = try NWListener(using: parameters, on: .any)
+        let ready = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { state in
+            switch state {
+            case .ready, .failed, .cancelled: ready.signal()
+            default: break
+            }
+        }
+        listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+        listener.start(queue: queue)
+        self.listener = listener
+        guard ready.wait(timeout: .now() + 5) == .success, let port = listener.port?.rawValue, port != 0 else {
+            throw URLError(.cannotConnectToHost)
+        }
+        return port
     }
-    override func stopLoading() {}
+
+    func stop() {
+        queue.sync {
+            connections.forEach { $0.cancel() }
+            connections = []
+        }
+        listener?.cancel()
+    }
+
+    private func accept(_ connection: NWConnection) {
+        connections.append(connection)
+        connection.start(queue: queue)
+        receive(connection, buffered: Data())
+    }
+
+    private func receive(_ connection: NWConnection, buffered: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, complete, error in
+            guard let self else { return }
+            var buffered = buffered
+            if let data { buffered.append(data) }
+            if let end = buffered.range(of: Data("\r\n\r\n".utf8)) {
+                let head = String(decoding: buffered[..<end.lowerBound], as: UTF8.self)
+                let target = head.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+                self.onRequest(target)
+                if target.hasPrefix("/reloaded") {
+                    let response = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+                }
+                return
+            }
+            if complete || error != nil {
+                connection.cancel()
+                return
+            }
+            self.receive(connection, buffered: buffered)
+        }
+    }
 }
