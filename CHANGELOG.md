@@ -25,8 +25,8 @@ No Rust anywhere in Pam Native: the engine is C, the developer CLI is PHP.
 Migration: no API, wire or protocol changes, and the engine ABI
 (`native/pam_native_engine.h`) is unchanged. Run `ios:prepare` (or `pam dev`)
 again so the iOS host picks up the C engine; Android rebuilds it from source.
-Projects no longer need a Rust toolchain. Requires a `pam` release that reads
-`Protocol::SDK_VERSION` for local `PAM_NATIVE_PACKAGE_PATH` checkouts.
+Projects no longer need a Rust toolchain. Requires `pam` 3.0.0 or later, which
+reads `Protocol::SDK_VERSION` for local `PAM_NATIVE_PACKAGE_PATH` checkouts.
 
 ## 1.54.17 - 2026-12-02
 
