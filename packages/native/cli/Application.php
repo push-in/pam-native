@@ -87,6 +87,7 @@ final class Application
             'devtools' => AndroidBuild::devtools(self::projectOnly($arguments)),
             'diagnostics' => AndroidBuild::diagnostics(AndroidBuild::parseDiagnostics($arguments)),
             'android:diagnostics' => AndroidBuild::androidDiagnostics(AndroidBuild::parseDiagnostics($arguments)),
+            'android:page-size' => AndroidBuild::pageSize($arguments),
             'logs' => AndroidBuild::logs(self::projectOnly($arguments)),
             'devices' => AndroidBuild::devices(self::projectOnly($arguments)),
             'screenshot' => AndroidBuild::screenshot(AndroidBuild::parseScreenshot($arguments, 'android.png')),

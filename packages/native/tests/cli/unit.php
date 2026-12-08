@@ -35,6 +35,7 @@ use Pam\Native\Cli\Project\Bundle;
 use Pam\Native\Cli\Project\BundlePaths;
 use Pam\Native\Cli\Project\Engine;
 use Pam\Native\Cli\Project\HostPhp;
+use Pam\Native\Cli\Project\PageAlignment;
 use Pam\Native\Cli\Project\Plugin;
 use Pam\Native\Cli\Project\PluginPlans;
 use Pam\Native\Cli\Project\Project;
@@ -1012,10 +1013,167 @@ foreach ([
     $assert(str_contains($pbx, $expected), "privacy manifest in the Xcode project: {$expected}");
 }
 
+// 16 KB page size (PageAlignment): the four examples of "Check the RELRO
+// security flag" (developer.android.com/guide/practices/page-sizes), the old
+// LLD layout of androidx.datastore 1.1.7, and 4 KB LOAD alignment.
+$pageLoad = 1;
+$pageRelro = 0x6474E552;
+$pageCases = [
+    'doc example 1: RELRO shares its LOAD with .data' => [[[$pageLoad, 5, 0x0, 0xcfaf0, 0x4000], [$pageLoad, 6, 0xdfaf0, 0x4510, 0x4000], [$pageRelro, 4, 0xdfaf0, 0x1510, 1]], PageAlignment::FAIL],
+    'doc example 2: RELRO ends on a 16 KB boundary' => [[[$pageLoad, 5, 0x0, 0xcfaf0, 0x4000], [$pageLoad, 6, 0xdfaf0, 0x3510, 0x4000], [$pageRelro, 4, 0xdfaf0, 0x510, 1]], PageAlignment::OK],
+    'doc example 3: no GNU_RELRO' => [[[$pageLoad, 5, 0x0, 0x680, 0x4000], [$pageLoad, 6, 0x4680, 0x1d8, 0x4000]], PageAlignment::OK],
+    'doc example 4: RELRO fills its LOAD' => [[[$pageLoad, 5, 0x0, 0x680, 0x4000], [$pageLoad, 6, 0x4680, 0x980, 0x4000], [$pageRelro, 4, 0x4680, 0x980, 1]], PageAlignment::OK],
+    'old LLD: RELRO past its LOAD, .bss on the next 16 KB page' => [[[$pageLoad, 5, 0x0, 0x11c0, 0x4000], [$pageLoad, 6, 0x51c0, 0x268, 0x4000], [$pageLoad, 6, 0x9428, 0x1, 0x4000], [$pageRelro, 4, 0x51c0, 0xe40, 1]], PageAlignment::WARN],
+    'old LLD: writable LOAD inside the protected page' => [[[$pageLoad, 5, 0x0, 0x11c0, 0x4000], [$pageLoad, 6, 0x51c0, 0x268, 0x4000], [$pageLoad, 6, 0x7010, 0x20, 0x4000], [$pageRelro, 4, 0x51c0, 0xe40, 1]], PageAlignment::FAIL],
+    'LOAD aligned to 4 KB' => [[[$pageLoad, 5, 0x0, 0x680, 0x1000], [$pageLoad, 6, 0x1680, 0x1d8, 0x1000]], PageAlignment::FAIL],
+];
+foreach ($pageCases as $name => [$segments, $expected]) {
+    $verdict = PageAlignment::analyse(unit_elf64($segments));
+    $assert(($verdict['status'] ?? null) === $expected && ($verdict['is64'] ?? null) === true, "16 KB page size, {$name}: " . json_encode($verdict));
+}
+$assert(str_contains((string) (PageAlignment::analyse(unit_elf64($pageCases['LOAD aligned to 4 KB'][0]))['note'] ?? ''), 'LOAD alignment 4 KB (below 16 KB)'), '16 KB page size names the LOAD alignment');
+$assert(str_contains((string) (PageAlignment::analyse(unit_elf64($pageCases['old LLD: writable LOAD inside the protected page'][0]))['note'] ?? ''), 'writable data at 0x7010-0x7030 becomes read-only up to 0x8000'), '16 KB page size names the writable range');
+$assert(PageAlignment::analyse("\x7fELF") === null && PageAlignment::analyse(str_repeat("\0", 64)) === null, '16 KB page size: not an ELF image');
+$assert(PageAlignment::analyse(substr(unit_elf64($pageCases['doc example 3: no GNU_RELRO'][0]), 0, 100)) === null, '16 KB page size: truncated program headers');
+$assert((PageAlignment::analyse(unit_elf32([[$pageLoad, 5, 0x0, 0x680, 0x1000]]))['is64'] ?? null) === false, '16 KB page size reads ELF32');
+
+$pageRoot = $temporary('page-size');
+$good = unit_elf64($pageCases['doc example 4: RELRO fills its LOAD'][0]);
+$fourKb = unit_elf64($pageCases['LOAD aligned to 4 KB'][0]);
+$warned = unit_elf64($pageCases['old LLD: RELRO past its LOAD, .bss on the next 16 KB page'][0]);
+$write($pageRoot . '/good.apk', unit_zip([
+    ['AndroidManifest.xml', 'manifest', 8, 0],
+    ['lib/arm64-v8a/libpam.so', $good, 0, 0x4000],
+    ['lib/x86_64/libpam.so', $good . str_repeat("\0", 70000), 8, 0],
+    ['lib/x86_64/libdatastore.so', $warned, 0, 0x4000],
+    ['lib/armeabi-v7a/libpam.so', $fourKb, 0, 0x1000],
+    ['assets/lib/x86_64/libasset.so', $fourKb, 0, 0],
+]));
+$reports = PageAlignment::inspect($pageRoot . '/good.apk');
+$byLibrary = array_column($reports, null, 'library');
+$assert(array_keys($byLibrary) === ['lib/arm64-v8a/libpam.so', 'lib/armeabi-v7a/libpam.so', 'lib/x86_64/libdatastore.so', 'lib/x86_64/libpam.so'], '16 KB page size lists only lib/<abi>/*.so: ' . implode(', ', array_keys($byLibrary)));
+$assert(($byLibrary['lib/arm64-v8a/libpam.so']['status'] ?? null) === PageAlignment::OK && ($byLibrary['lib/x86_64/libpam.so']['status'] ?? null) === PageAlignment::OK, '16 KB page size: aligned stored and compressed libraries pass');
+$assert(($byLibrary['lib/x86_64/libdatastore.so']['status'] ?? null) === PageAlignment::WARN, '16 KB page size: the RELRO checklist warning');
+$assert(($byLibrary['lib/armeabi-v7a/libpam.so']['status'] ?? null) === PageAlignment::OK
+    && str_contains((string) ($byLibrary['lib/armeabi-v7a/libpam.so']['note'] ?? ''), '32-bit ABI, 4 KB pages; as 64-bit: fail'), '16 KB page size: 32-bit ABIs never fail');
+$output = $quiet(static function () use ($pageRoot, &$failuresFound): void {
+    $failuresFound = PageAlignment::check($pageRoot . '/good.apk');
+});
+$assert($failuresFound === [] && str_contains($output, 'good.apk: 4 native libraries, 0 failing, 1 with a RELRO warning')
+    && str_contains($output, '16 KB page size: lib/x86_64/libdatastore.so warn (') && !str_contains($output, 'libpam.so'), '16 KB page size summary: ' . $output);
+
+$write($pageRoot . '/bad.apk', unit_zip([
+    ['AndroidManifest.xml', 'manifest', 8, 0],
+    ['lib/arm64-v8a/libpam.so', $good, 0, 0],
+    ['lib/x86_64/libold.so', $fourKb, 0, 0x4000],
+]));
+$output = $quiet(static function () use ($pageRoot, &$failuresFound): void {
+    $failuresFound = PageAlignment::check($pageRoot . '/bad.apk');
+});
+$assert(count($failuresFound) === 2 && str_contains($failuresFound[0], 'lib/arm64-v8a/libpam.so: ') && str_contains($failuresFound[0], 'not on a 16 KB boundary (zipalign -P 16)')
+    && str_contains($failuresFound[1], 'lib/x86_64/libold.so: LOAD alignment 4 KB (below 16 KB)'), '16 KB page size failures: ' . json_encode($failuresFound));
+$message = '';
+$quiet(static function () use ($pageRoot, $fails, &$message): void {
+    $message = (string) $fails(static fn () => AndroidBuild::verifyPageAlignment($pageRoot . '/bad.apk', true));
+});
+$assert(str_contains($message, 'bad.apk has 2 native libraries that 16 KB page-size devices cannot load')
+    && str_contains($message, 'NDK r28 or later') && str_contains($message, 'lib/x86_64/libold.so'), 'a release with a 4 KB library stops: ' . $message);
+$output = $quiet(static fn () => AndroidBuild::verifyPageAlignment($pageRoot . '/bad.apk', false));
+$assert(str_contains($output, 'warning: ') && str_contains($output, 'bad.apk has 2 native libraries'), 'a debug build only warns');
+$passed = false;
+$quiet(static function () use ($pageRoot, $fails, &$passed): void {
+    $passed = $fails(static fn () => AndroidBuild::verifyPageAlignment($pageRoot . '/good.apk', true)) === null;
+});
+$assert($passed, 'a 16 KB release passes');
+
+// App Bundle: Play aligns the zip when it builds the APKs, so only ELF
+// segments count; libraries live under <module>/lib/<abi>/.
+$write($pageRoot . '/app.aab', unit_zip([
+    ['BundleConfig.pb', 'config', 8, 0],
+    ['base/lib/arm64-v8a/libpam.so', $good, 0, 0],
+    ['base/lib/x86_64/libold.so', $fourKb, 8, 0],
+    ['base/assets/lib/x86_64/libasset.so', $fourKb, 0, 0],
+]));
+$byLibrary = array_column(PageAlignment::inspect($pageRoot . '/app.aab'), null, 'library');
+$assert(array_keys($byLibrary) === ['base/lib/arm64-v8a/libpam.so', 'base/lib/x86_64/libold.so']
+    && ($byLibrary['base/lib/arm64-v8a/libpam.so']['status'] ?? null) === PageAlignment::OK
+    && ($byLibrary['base/lib/x86_64/libold.so']['status'] ?? null) === PageAlignment::FAIL, '16 KB page size of an App Bundle: ' . json_encode($byLibrary));
+
+$write($pageRoot . '/libold.so', $fourKb);
+$write($pageRoot . '/lib32.so', unit_elf32([[$pageLoad, 5, 0x0, 0x680, 0x1000]]));
+$output = $quiet(static function () use ($pageRoot, &$pageStatus): void {
+    $pageStatus = AndroidBuild::pageSize([$pageRoot . '/good.apk', $pageRoot . '/lib32.so', $pageRoot . '/libold.so']);
+});
+$assert($pageStatus === 1 && str_contains($output, '16 KB page size: lib/arm64-v8a/libpam.so ok (LOAD alignment 16 KB; RELRO fills its LOAD (ends at 0x5000))')
+    && str_contains($output, '16 KB page size: lib32.so ok (32-bit ABI, 4 KB pages') && str_contains($output, 'libold.so has 1 native library that 16 KB'), 'android:page-size: ' . $output);
+$output = $quiet(static function () use ($pageRoot, &$pageStatus): void {
+    $pageStatus = AndroidBuild::pageSize([$pageRoot . '/good.apk']);
+});
+$assert($pageStatus === 0, 'android:page-size exits 0 for a 16 KB archive');
+$assert($fails(static fn () => AndroidBuild::pageSize([])) === 'android:page-size requires an APK, an App Bundle or a .so', 'android:page-size needs a file');
+$write($pageRoot . '/notes.txt', 'not a zip');
+$assert(str_contains((string) $fails(static fn () => PageAlignment::inspect($pageRoot . '/notes.txt')), 'notes.txt is not a zip archive (APK or App Bundle)'), '16 KB page size rejects other files');
+$assert(str_contains((string) $fails(static fn () => PageAlignment::inspect($pageRoot . '/missing.apk')), 'missing.apk: no such file'), '16 KB page size: missing file');
+$remove($pageRoot);
+
 /** A PNG signature and IHDR of the given width. */
 function parity_unit_png(int $width): string
 {
     return "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" . pack('NN', $width, $width);
+}
+
+/**
+ * A little-endian ELF64 header and program headers.
+ *
+ * @param list<array{0: int, 1: int, 2: int, 3: int, 4: int}> $segments [type, flags, vaddr, memsz, align]
+ */
+function unit_elf64(array $segments): string
+{
+    $elf = "\x7fELF\x02\x01\x01" . str_repeat("\0", 9) . pack('vvVPPPVvvvvvv', 3, 183, 1, 0, 64, 0, 0, 64, 56, count($segments), 0, 0, 0);
+    foreach ($segments as [$type, $flags, $vaddr, $memsz, $align]) {
+        $elf .= pack('VVPPPPPP', $type, $flags, 0, $vaddr, $vaddr, $memsz, $memsz, $align);
+    }
+
+    return $elf;
+}
+
+/**
+ * A little-endian ELF32 header and program headers.
+ *
+ * @param list<array{0: int, 1: int, 2: int, 3: int, 4: int}> $segments [type, flags, vaddr, memsz, align]
+ */
+function unit_elf32(array $segments): string
+{
+    $elf = "\x7fELF\x01\x01\x01" . str_repeat("\0", 9) . pack('vvVVVVVvvvvvv', 3, 40, 1, 0, 52, 0, 0, 52, 32, count($segments), 0, 0, 0);
+    foreach ($segments as [$type, $flags, $vaddr, $memsz, $align]) {
+        $elf .= pack('VVVVVVVV', $type, 0, $vaddr, $vaddr, $memsz, $memsz, $flags, $align);
+    }
+
+    return $elf;
+}
+
+/**
+ * A zip archive of [name, bytes, method (0 stored, 8 deflated), data
+ * alignment] entries; the padding goes into the local extra field, as
+ * zipalign does.
+ *
+ * @param list<array{0: string, 1: string, 2: int, 3: int}> $entries
+ */
+function unit_zip(array $entries): string
+{
+    $zip = '';
+    $directory = '';
+    foreach ($entries as [$name, $bytes, $method, $alignment]) {
+        $data = $method === 8 ? (string) gzdeflate($bytes) : $bytes;
+        $crc = crc32($bytes);
+        $offset = strlen($zip);
+        $padding = $alignment > 0 ? ($alignment - ($offset + 30 + strlen($name)) % $alignment) % $alignment : 0;
+        $zip .= pack('VvvvvvVVVvv', 0x04034b50, 20, 0, $method, 0, 0, $crc, strlen($data), strlen($bytes), strlen($name), $padding)
+            . $name . str_repeat("\0", $padding) . $data;
+        $directory .= pack('VvvvvvvVVVvvvvvVV', 0x02014b50, 20, 20, 0, $method, 0, 0, $crc, strlen($data), strlen($bytes), strlen($name), 0, 0, 0, 0, 0, $offset) . $name;
+    }
+
+    return $zip . $directory . pack('VvvvvVVv', 0x06054b50, 0, 0, count($entries), count($entries), strlen($directory), strlen($zip), 0);
 }
 
 echo $failures === 0 ? "CLI unit tests passed ({$checks} checks)\n" : "CLI unit tests: {$failures} of {$checks} checks failed\n";

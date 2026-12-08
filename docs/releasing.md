@@ -37,6 +37,37 @@ signing and producing checksummed release artifacts. It never creates signing
 credentials or uploads to a store. CI/store adapters consume the resulting
 `dist` metadata and retain rollout authority.
 
+## Google Play: 16 KB page size
+
+Google Play refuses app updates whose native libraries cannot load on devices
+with 16 KB memory pages
+([page sizes](https://developer.android.com/guide/practices/page-sizes)). PAM
+Native links `libpam_native_android.so` with `-z max-page-size=16384` and
+`-z common-page-size=16384`. The CLI checks every library of what it builds,
+the app's own and those of plugins and their dependencies:
+
+- `pam mobile build --release` checks the APK, and `pam mobile package` (the
+  `package` step of `pam release`) checks the APK and the App Bundle. A
+  failing 64-bit library stops the release with its name and the reason.
+  Debug builds only print a warning.
+- `pam mobile android:page-size <apk|aab|so>...` prints the verdict of every
+  library and exits 1 when one fails, for artifacts built elsewhere.
+
+A 64-bit library (arm64-v8a, x86_64) fails when:
+
+- one of its LOAD segments is aligned below 16 KB;
+- writable data sits between the end of its GNU_RELRO segment and the next
+  16 KB boundary, which a 16 KB device makes read-only;
+- in an APK, it is stored uncompressed at a zip offset that is not a multiple
+  of 16 KB (`zipalign -P 16`).
+
+A RELRO that ends neither on a 16 KB boundary nor at the end of its LOAD, with
+no writable data in that range, is reported as a warning: the library works,
+but a literal reading of the RELRO checklist rejects it. Old linkers produce
+this layout, for example `androidx.datastore` before 1.2.1. 32-bit ABIs keep
+4 KB pages, so their libraries are reported but never fail. To fix a failing
+library, rebuild it with NDK r28 or later, or link it with both flags above.
+
 ## Release gate
 
 Build hygiene is mandatory for every gate. Final deliverables must be copied to
