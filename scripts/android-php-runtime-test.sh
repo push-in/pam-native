@@ -9,7 +9,11 @@
 #   ANDROID_SERIAL=emulator-5554 scripts/android-php-runtime-test.sh [script...]
 #
 # PAM_HOME selects the PAM installation whose runtime/android is tested
-# (default: the one `pam` runs from). Everything pushed is removed afterwards.
+# (default: the one `pam` runs from) and PAM_RUNTIME_ID one of its catalog
+# releases (default: the catalog's default channel, e.g. 8.5). The runtime's
+# runtime.json is pushed next to the SDK, for
+# packages/native/tests/device/runtime_identity.php. Everything pushed is
+# removed afterwards.
 
 set -euo pipefail
 
@@ -32,12 +36,15 @@ if [[ -z ${pam_home} ]]; then
     pam_binary=$(readlink -f "$(command -v pam)")
     pam_home="$(dirname "${pam_binary}")/../share/pam"
 fi
-runtime_id=$(python3 - "${pam_home}/runtime/catalog.json" <<'PY'
+runtime_id=$(python3 - "${pam_home}/runtime/catalog.json" "${PAM_RUNTIME_ID:-}" <<'PY'
 import json
 import sys
 
 catalog = json.load(open(sys.argv[1], encoding="utf-8"))
-print(catalog["channels"][catalog["default"]])
+requested = sys.argv[2]
+if requested and requested not in catalog["releases"]:
+    sys.exit(f"PAM_RUNTIME_ID={requested} is not a release of {sys.argv[1]}")
+print(requested or catalog["channels"][catalog["default"]])
 PY
 )
 
@@ -77,6 +84,7 @@ cp -R "${repository_root}/packages/native/tests/Fixtures" "${repository_root}/pa
 "${adb}" shell rm -rf "${remote}"
 "${adb}" shell mkdir -p "${remote}"
 "${adb}" push "${work}/payload/packages" "${remote}/" >/dev/null
+"${adb}" push "${runtime}/runtime.json" "${remote}/runtime.json" >/dev/null
 "${adb}" push "${work}/pam-php" "${remote}/pam-php" >/dev/null
 "${adb}" shell chmod 755 "${remote}/pam-php"
 

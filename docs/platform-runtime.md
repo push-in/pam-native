@@ -156,7 +156,14 @@ crypto itself runs in the instrumented tests `NativeCryptoInstrumentedTest`
 (vectors through `PamCrypto`) and `NativeCryptoBridgeInstrumentedTest` (a PHP
 entry calling `pam_native_crypto()` through the real runtime; run that class on
 its own). `packages/native/tests/device/integer_runtime.php` checks the 64-bit
-integers of the 32-bit runtimes (see below). It removes everything it pushed.
+integers of the 32-bit runtimes (see below).
+`packages/native/tests/device/runtime_identity.php` checks that the `libphp.a`
+linked for the device ABI is the PHP release its `runtime.json` declares, with
+every extension listed there, and prints the device's `php -v` line
+(`PAM_RUNTIME_IDENTITY_OK PHP 8.5.13 (runtime 8.5.13-r1, x86_64, 64-bit
+integers): ctype filter opcache …`). The script tests the catalog's default
+channel; `PAM_RUNTIME_ID=8.4.28-r1` selects another release of the catalog. It
+removes everything it pushed.
 
 ### 32-bit Android
 
