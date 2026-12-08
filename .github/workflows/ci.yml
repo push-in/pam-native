@@ -201,6 +201,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: |
+            for id in $(jq -r '.channels[]' runtime/catalog.json); do PAM_HOME="$GITHUB_WORKSPACE" PAM_RUNTIME_ID="$id" scripts/android-php-runtime-test.sh packages/native/tests/device/runtime_identity.php packages/native/tests/device/integer_runtime.php packages/native/tests/device/mbstring_runtime.php packages/native/tests/device/crypto_runtime.php || exit 1; done
             scripts/ci-ime-ready.sh
             scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest
             if [ "${{ matrix.api-level }}" = "36" ]; then composer install --working-dir=examples/showcase --no-interaction --prefer-dist --no-progress; fi
