@@ -297,6 +297,11 @@ class PamConfigurationRemountStateInstrumentedTest {
     fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDisplayBecomesATablet() =
         focusedInputSurvives(rebuilt = true, timings = "tablet") { it.remount(tablet = true) }
 
+    /** What a split screen does to the window: a new size at the same density, with no remount. */
+    @Test
+    fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheWindowIsResized() =
+        focusedInputSurvives(rebuilt = false, timings = "resize") { it.resize() }
+
     /**
      * [rebuilt]: the change remounts the surface, so the input is a new view.
      * [timings]: name of the file (in the test's additional output) where
@@ -490,6 +495,28 @@ class PamConfigurationRemountStateInstrumentedTest {
             assertTrue(
                 "the rotation never reached the activity (orientation $before)",
                 waitFor { activity.resources.configuration.orientation != before },
+            )
+            assertFalse("the activity is updated in place", activity.isDestroyed)
+            instrumentation.waitForIdleSync()
+            waitFrames(4)
+        }
+
+        /**
+         * The window shrinks to the upper half of the display at the same
+         * density, as a split screen does: a new size and screen layout,
+         * PamActivity lays its views out again, with no remount.
+         */
+        fun resize() {
+            val before = activity.resources.configuration.screenHeightDp
+            val physical = requireNotNull(Regex("Physical size: (\\d+)x(\\d+)").find(shell("wm size"))) {
+                "the display reports no physical size"
+            }
+            val (width, height) = physical.destructured
+            displayChanged = true
+            shell("wm size ${width}x${height.toInt() / 2}")
+            assertTrue(
+                "the new window size never reached the activity (${before}dp high)",
+                waitFor { activity.resources.configuration.screenHeightDp != before },
             )
             assertFalse("the activity is updated in place", activity.isDestroyed)
             instrumentation.waitForIdleSync()
