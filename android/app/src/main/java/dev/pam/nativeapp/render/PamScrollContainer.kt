@@ -164,6 +164,18 @@ internal class PamScrollContainer @JvmOverloads constructor(
             if (child.translationY != pinned.toFloat()) child.translationY = pinned.toFloat()
         }
     }
+
+    /**
+     * Test hook: gets the snap of a paging release without a fling instead of
+     * [View.post], to start it frames later, as a busy main thread can.
+     */
+    internal var releaseSnapScheduler: ((Runnable) -> Unit)? = null
+
+    private fun scheduleReleaseSnap(view: View, snap: Runnable) {
+        val hook = releaseSnapScheduler
+        if (hook != null) hook(snap) else view.post(snap)
+    }
+
     private var activeScroll: ViewGroup = if (horizontal) createHorizontalScroll() else createVerticalScroll()
 
     init {
@@ -814,7 +826,7 @@ internal class PamScrollContainer @JvmOverloads constructor(
     }
 
     private fun createVerticalScroll(): ViewGroup =
-        PamVerticalScrollView(indicatorContext(), ::dismissKeyboard).apply {
+        PamVerticalScrollView(indicatorContext(), ::dismissKeyboard, ::scheduleReleaseSnap).apply {
             setOnScrollChangeListener { _, scrollX, scrollY, _, _ ->
                 updateStickyChildren()
                 dispatchViewport(scrollX, scrollY)
@@ -822,7 +834,7 @@ internal class PamScrollContainer @JvmOverloads constructor(
         }
 
     private fun createHorizontalScroll(): ViewGroup =
-        PamHorizontalScrollView(indicatorContext(), ::dismissKeyboard).apply {
+        PamHorizontalScrollView(indicatorContext(), ::dismissKeyboard, ::scheduleReleaseSnap).apply {
             setOnScrollChangeListener { _, scrollX, scrollY, _, _ ->
                 applyPageTransform()
                 dispatchViewport(scrollX, scrollY)
@@ -946,7 +958,8 @@ internal class PamScrollContainer @JvmOverloads constructor(
     /**
      * RN scroll lifecycle on the UI thread: begin drag, end drag (with
      * release velocity in dp/s) and momentum end once the offset has been
-     * stable for [MOMENTUM_STABLE_FRAMES] frames (paging snap included).
+     * stable for [MOMENTUM_STABLE_FRAMES] frames at a place a release rests
+     * (a page or snap point when paging or snapping, see [pamMomentumEnded]).
      */
     fun setOnScrollPhase(listener: ((Int, Float, Float, Float, Float) -> Unit)?) {
         scrollPhase = listener
@@ -1056,7 +1069,12 @@ internal class PamScrollContainer @JvmOverloads constructor(
                 momentumLastX = x
                 momentumLastY = y
             }
-            if (momentumStableFrames >= MOMENTUM_STABLE_FRAMES) {
+            if (
+                pamMomentumEnded(
+                    momentumStableFrames,
+                    configurable().restsAt(if (horizontal) x else y),
+                )
+            ) {
                 momentumWatching = false
                 emitPhase(SCROLL_PHASE_MOMENTUM_END, 0f, 0f)
                 return
@@ -1170,11 +1188,15 @@ internal class PamScrollContainer @JvmOverloads constructor(
          * between. A synthetic down/cancel aborts it like a finger would.
          */
         fun stopFling()
+
+        /** Whether a release can rest at [offset] on the scroll axis ([pamRestsOnSnap]). */
+        fun restsAt(offset: Int): Boolean
     }
 
     private class PamVerticalScrollView(
         context: Context,
         private val dismissKeyboard: () -> Unit,
+        private val scheduleSnap: (View, Runnable) -> Unit,
     ) : ScrollView(context), ConfigurableScroll, PamDragOwner {
         override var scrollingEnabled = true
         override var pagingEnabled = false
@@ -1276,7 +1298,7 @@ internal class PamScrollContainer @JvmOverloads constructor(
             val handled = super.onTouchEvent(event)
             if (handled && event.actionMasked == MotionEvent.ACTION_UP) {
                 if (!touch.moved) performClick()
-                if (!flingStarted) post(::snapToNearest)
+                if (!flingStarted) scheduleSnap(this, Runnable(::snapToNearest))
             }
             touch.finish(event)
             if (
@@ -1322,6 +1344,8 @@ internal class PamScrollContainer @JvmOverloads constructor(
             }
         }
 
+        override fun restsAt(offset: Int): Boolean = pamRestsOnSnap(offset, snapExtent(), maxScroll())
+
         private fun snapExtent(): Int =
             when {
                 snapIntervalPx > 0 -> snapIntervalPx
@@ -1342,6 +1366,7 @@ internal class PamScrollContainer @JvmOverloads constructor(
     private class PamHorizontalScrollView(
         context: Context,
         private val dismissKeyboard: () -> Unit,
+        private val scheduleSnap: (View, Runnable) -> Unit,
     ) : HorizontalScrollView(context), ConfigurableScroll, PamDragOwner {
         override var scrollingEnabled = true
         override var pagingEnabled = false
@@ -1408,7 +1433,7 @@ internal class PamScrollContainer @JvmOverloads constructor(
             val handled = super.onTouchEvent(event)
             if (handled && event.actionMasked == MotionEvent.ACTION_UP) {
                 if (!touch.moved) performClick()
-                if (!flingStarted) post(::snapToNearest)
+                if (!flingStarted) scheduleSnap(this, Runnable(::snapToNearest))
             }
             touch.finish(event)
             if (
@@ -1453,6 +1478,8 @@ internal class PamScrollContainer @JvmOverloads constructor(
                 )
             }
         }
+
+        override fun restsAt(offset: Int): Boolean = pamRestsOnSnap(offset, snapExtent(), maxScroll())
 
         private fun snapExtent(): Int =
             when {
@@ -1511,6 +1538,8 @@ internal class PamScrollContainer @JvmOverloads constructor(
         const val SCROLL_PHASE_END_DRAG = 2
         const val SCROLL_PHASE_MOMENTUM_END = 3
         const val MOMENTUM_STABLE_FRAMES = 3
+        /** Stable frames after which a paging scroll ends its momentum off a snap point (no snap came). */
+        const val MOMENTUM_SNAP_WAIT_FRAMES = 30
         const val SCROLL_TARGET_START = 1
         const val SCROLL_TARGET_CENTER = 2
         const val SCROLL_TARGET_END = 3
@@ -1558,6 +1587,29 @@ internal class PamScrollContainer @JvmOverloads constructor(
         }
     }
 }
+
+/**
+ * Whether a released paging or snapping scroll can rest at [offset]: on a
+ * multiple of [extent] or at either end, the only targets of
+ * [pamOnePageTarget]. Without paging or snapping ([extent] 0) any offset is.
+ */
+internal fun pamRestsOnSnap(offset: Int, extent: Int, maxScroll: Int): Boolean =
+    extent <= 0 || offset <= 0 || offset >= maxScroll || offset % extent == 0
+
+/**
+ * Momentum end after a release: the offset has not moved for
+ * [PamScrollContainer.MOMENTUM_STABLE_FRAMES] frames and rests where a release
+ * can rest. A paging release without a fling posts its snap, and a busy main
+ * thread can run frames before it starts (its first step can round to no
+ * pixel): those stable frames sit at the dragged offset, between pages, and
+ * reporting them would give PHP the page the scroll is leaving. Off a snap
+ * point the end waits for the snap, up to
+ * [PamScrollContainer.MOMENTUM_SNAP_WAIT_FRAMES] stable frames (a layout or a
+ * contentOffset can leave the offset there with no snap to come).
+ */
+internal fun pamMomentumEnded(stableFrames: Int, restsHere: Boolean): Boolean =
+    stableFrames >= PamScrollContainer.MOMENTUM_STABLE_FRAMES &&
+        (restsHere || stableFrames >= PamScrollContainer.MOMENTUM_SNAP_WAIT_FRAMES)
 
 internal fun pamOnePageTarget(
     startPosition: Int,

@@ -3,6 +3,7 @@ package dev.pam.nativeapp.render
 import android.app.Instrumentation
 import android.content.Intent
 import android.os.SystemClock
+import android.view.Choreographer
 import android.view.FrameMetrics
 import android.view.MotionEvent
 import android.view.View
@@ -428,11 +429,83 @@ class PamGestureAnimationInstrumentedTest {
 
     @Test
     fun horizontalPagingReportsMomentumEndWithThePageIndex() {
+        // Past 18% of the page and held still before lifting: no fling, so
+        // the snap comes from the displacement (snapToNearest, posted).
+        val events = pagerGesture(
+            path = dragThenHold(toDp = 140f),
+            beforeUp = { pager -> assertOffsetBetween(pager, minFraction = 0.18f, maxFraction = 0.5f) },
+        )
+        assertMomentumEndOnPage(events, page = 1L, xDp = 360.0)
+    }
+
+    @Test
+    fun horizontalPagingFlingReportsMomentumEndWithThePageIndex() {
+        // 40 dp in 32 ms (about 1250 dp/s), lifted while moving: below 18% of
+        // the page, only the fling can turn it (fling -> snapOnePage).
+        val path = (0..4).map { step -> step * 8L to 300f - step * 10f } + (40L to 260f)
+        val events = pagerGesture(
+            path = path,
+            beforeUp = { pager -> assertOffsetBetween(pager, minFraction = 0f, maxFraction = 0.18f) },
+        )
+        assertMomentumEndOnPage(events, page = 1L, xDp = 360.0)
+    }
+
+    @Test
+    fun pagingMomentumEndWaitsForASnapThatStartsFramesLater() {
+        // CI failures of 2026-12-09 (board #355): frames ran before the posted
+        // snap moved, and the momentum end came at the dragged offset with the
+        // page the pager was leaving. Here the snap starts only after more
+        // stable frames than the end needs; the end must still wait for it.
+        val waitFrames = PamScrollContainer.MOMENTUM_STABLE_FRAMES + 2
+        var snapScheduled = false
+        var snapStartedAt = -1L
+        val events = pagerGesture(
+            path = dragThenHold(toDp = 140f),
+            beforeUp = { pager ->
+                pager.releaseSnapScheduler = { snap ->
+                    snapScheduled = true
+                    val choreographer = Choreographer.getInstance()
+                    choreographer.postFrameCallback(object : Choreographer.FrameCallback {
+                        private var frames = 0
+
+                        override fun doFrame(frameTimeNanos: Long) {
+                            frames += 1
+                            if (frames < waitFrames) {
+                                choreographer.postFrameCallback(this)
+                            } else {
+                                snapStartedAt = SystemClock.uptimeMillis()
+                                snap.run()
+                            }
+                        }
+                    })
+                }
+            },
+        )
+        assertTrue("The release did not take the posted snap (no fling)", snapScheduled)
+        assertMomentumEndOnPage(events, page = 1L, xDp = 360.0)
+        assertTrue(
+            "Momentum end at ${events.last().atMs} ms came before the snap started at $snapStartedAt ms",
+            snapStartedAt > 0L && events.last().atMs >= snapStartedAt,
+        )
+    }
+
+    /**
+     * Mounts a three-page horizontal pager (360 dp pages, RN scroll phase
+     * events), plays [path] on it and returns the events once the renderer
+     * reports the momentum end, or after 5 s. [path] is (ms after DOWN, dp
+     * from the pager's left edge): the first point is the DOWN, the last the
+     * UP. The times are the events' own, so VelocityTracker sees the same
+     * gesture on any emulator. [beforeUp] runs on the test thread before UP.
+     */
+    private fun pagerGesture(
+        path: List<Pair<Long, Float>>,
+        beforeUp: (PamScrollContainer) -> Unit,
+    ): List<Dispatched> {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val activity = launchActivity(instrumentation)
         val events = Collections.synchronizedList(mutableListOf<Dispatched>())
         lateinit var renderer: PamRenderer
-        lateinit var scroll: View
+        lateinit var pager: PamScrollContainer
         try {
             onMain(instrumentation) {
                 renderer = recordingRenderer(activity, events)
@@ -458,22 +531,25 @@ class PamGestureAnimationInstrumentedTest {
                 }
                 mutations += Mutation.SetRoot(1)
                 renderer.commit(listOf(mutations))
-                scroll = views(renderer)[2]
+                pager = views(renderer)[2] as PamScrollContainer
             }
             instrumentation.waitForIdleSync()
             val origin = locationOf(instrumentation, activity.host)
-            val y = origin.second + 320f.dp(scroll)
             val decor = activity.window.decorView
             val decorOrigin = locationOf(instrumentation, decor)
-            val fromX = origin.first + 300f.dp(scroll) - decorOrigin.first
-            val toX = origin.first + 140f.dp(scroll) - decorOrigin.first
-            val localY = y - decorOrigin.second
-            var downTime = 0L
-            fun touch(action: Int, x: Float) {
+            val y = origin.second + 320f.dp(pager) - decorOrigin.second
+            var down = 0L
+            path.forEachIndexed { index, (atMs, xDp) ->
+                val action = when (index) {
+                    0 -> MotionEvent.ACTION_DOWN
+                    path.lastIndex -> MotionEvent.ACTION_UP
+                    else -> MotionEvent.ACTION_MOVE
+                }
+                if (action == MotionEvent.ACTION_UP) beforeUp(pager)
                 onMain(instrumentation) {
-                    val now = SystemClock.uptimeMillis()
-                    if (action == MotionEvent.ACTION_DOWN) downTime = now
-                    val event = MotionEvent.obtain(downTime, now, action, x, localY, 0).apply {
+                    if (action == MotionEvent.ACTION_DOWN) down = SystemClock.uptimeMillis()
+                    val x = origin.first + xDp.dp(pager) - decorOrigin.first
+                    val event = MotionEvent.obtain(down, down + atMs, action, x, y, 0).apply {
                         source = android.view.InputDevice.SOURCE_TOUCHSCREEN
                     }
                     try {
@@ -483,51 +559,56 @@ class PamGestureAnimationInstrumentedTest {
                     }
                 }
             }
-            // Use actual delivery times and controlled window dispatch. Other
-            // gesture tests retain OS-level injection through InputDispatcher.
-            // The same 160 dp gesture exceeds the 18% displacement threshold;
-            // this momentum contract must not depend on a synthetic fling speed.
-            touch(MotionEvent.ACTION_DOWN, fromX)
-            repeat(6) { step ->
-                SystemClock.sleep(16)
-                touch(MotionEvent.ACTION_MOVE, fromX + (toX - fromX) * ((step + 1) / 6f))
-            }
-            onMain(instrumentation) {
-                val pager = scroll as PamScrollContainer
-                val offset = pager.snapshotOffsetPixels().first
-                val extent = pager.primaryViewportPixels()
-                assertTrue(
-                    "Paging fixture must cross 18% but stay below half a page before UP: offsetPx=$offset extentPx=$extent",
-                    extent > 0 && offset > extent * 0.18f && offset < extent * 0.5f,
-                )
-            }
-            SystemClock.sleep(16)
-            touch(MotionEvent.ACTION_UP, toX)
             waitUntil(5_000) { events.any { it.kind == EventKind.MOMENTUM_SCROLL_END.value } }
-            onMain(instrumentation) {
-                val kinds = events.map { it.kind }
-                val detail = events.joinToString { event ->
-                    "kind=${event.kind} x=${event.payload["x"]} velocityX=${event.payload["velocityX"]} page=${event.payload["page"]}"
-                }
-                assertEquals(
-                    detail,
-                    listOf(
-                        EventKind.SCROLL_BEGIN_DRAG.value,
-                        EventKind.SCROLL_END_DRAG.value,
-                        EventKind.MOMENTUM_SCROLL_END.value,
-                    ),
-                    kinds,
-                )
-                val momentum = events.last().payload
-                assertEquals(detail, 1L, (momentum["page"] as WireValue.Integer).value)
-                assertEquals(detail, 360.0, (momentum["x"] as WireValue.Decimal).value, 1.0)
-            }
+            return synchronized(events) { events.toList() }
         } finally {
             onMain(instrumentation) {
                 renderer.close()
                 activity.finish()
             }
         }
+    }
+
+    /**
+     * Six moves 16 ms apart from 300 dp to [toDp], then the finger held still
+     * for [HOLD_STILL_MS] (a pause of 40 ms or more resets VelocityTracker on
+     * every API level) and lifted: a release with no fling velocity.
+     */
+    private fun dragThenHold(toDp: Float): List<Pair<Long, Float>> {
+        val moves = (0..6).map { step -> step * 16L to 300f + (toDp - 300f) * step / 6f }
+        val held = 6 * 16L + HOLD_STILL_MS
+        return moves + (held to toDp) + (held + 16L to toDp)
+    }
+
+    private fun assertOffsetBetween(pager: PamScrollContainer, minFraction: Float, maxFraction: Float) {
+        var offset = 0
+        var extent = 0
+        onMain(InstrumentationRegistry.getInstrumentation()) {
+            offset = pager.snapshotOffsetPixels().first
+            extent = pager.primaryViewportPixels()
+        }
+        assertTrue(
+            "Paging fixture before UP: offsetPx=$offset extentPx=$extent, expected between $minFraction and $maxFraction of a page",
+            extent > 0 && offset > extent * minFraction && offset < extent * maxFraction,
+        )
+    }
+
+    private fun assertMomentumEndOnPage(events: List<Dispatched>, page: Long, xDp: Double) {
+        val detail = events.joinToString { event ->
+            "kind=${event.kind} x=${event.payload["x"]} velocityX=${event.payload["velocityX"]} page=${event.payload["page"]}"
+        }
+        assertEquals(
+            detail,
+            listOf(
+                EventKind.SCROLL_BEGIN_DRAG.value,
+                EventKind.SCROLL_END_DRAG.value,
+                EventKind.MOMENTUM_SCROLL_END.value,
+            ),
+            events.map { it.kind },
+        )
+        val momentum = events.last().payload
+        assertEquals(detail, page, (momentum["page"] as WireValue.Integer).value)
+        assertEquals(detail, xDp, (momentum["x"] as WireValue.Decimal).value, 1.0)
     }
 
     @Test
@@ -747,6 +828,9 @@ class PamGestureAnimationInstrumentedTest {
     private companion object {
         /** PamModalHost's default scrim is argb(82, 0, 0, 0). */
         const val DEFAULT_BACKDROP_ALPHA = 82
+
+        /** A still finger before UP; VelocityTracker assumes a stop after 40 ms. */
+        const val HOLD_STILL_MS = 100L
     }
 
     private fun recordingRenderer(activity: PamTestActivity, events: MutableList<Dispatched>): PamRenderer =

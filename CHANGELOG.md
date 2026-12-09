@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Android: `onMomentumScrollEnd` of a paging or `snapToInterval` ScrollView
+  reports the page the scroll snaps to. A release without a fling starts its
+  snap on the next message, and when the main thread was busy as the finger
+  lifted, frames could run before the snap moved: the event came at the
+  dragged offset, between pages, with the page the user was leaving, and no
+  event followed the snap. The momentum end now waits for a page or snap
+  point (or 30 stable frames, when a layout or a `contentOffset` leaves the
+  scroll off one).
+
 ## 1.55.1 - 2026-12-09
 
 - **Security:** the Android PHP runtimes move to PHP 8.5.13 and 8.4.28, the
