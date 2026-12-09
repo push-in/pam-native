@@ -30,6 +30,7 @@ $check('a malformed manifest', ecosystemPluginPlatforms(['android' => 'yes', 'io
 $check('a pull request workflow that tests the Android module', ecosystemWorkflowBuildsAndroid("on:\n  push:\n  pull_request:\njobs:\n  android:\n    steps:\n      - run: ./gradlew -p android testDebugUnitTest lintDebug\n"), true);
 $check('a pull request workflow that compiles and lints', ecosystemWorkflowBuildsAndroid("on: [push, pull_request]\njobs:\n  a:\n    steps:\n      - run: gradlew assembleDebug lintDebug\n"), true);
 $check('a pull request workflow on the core harness', ecosystemWorkflowBuildsAndroid("on:\n  pull_request:\njobs:\n  android:\n    uses: push-in/pam-native/.github/workflows/plugin.yml@0123abc\n"), true);
+$check('a workflow on pull requests only', ecosystemWorkflowBuildsAndroid("on: pull_request\njobs:\n  a:\n    steps:\n      - run: gradlew -p android testDebugUnitTest\n"), true);
 $check('a workflow without pull requests', ecosystemWorkflowBuildsAndroid("on:\n  push:\njobs:\n  a:\n    steps:\n      - run: gradlew assembleDebug\n"), false);
 $check('the PHP-only publication check', ecosystemWorkflowBuildsAndroid("on:\n  pull_request:\njobs:\n  compatibility:\n    uses: push-in/pam/.github/workflows/ecosystem-compatibility.yml@main\n"), false);
 $check('a missing workflow', ecosystemWorkflowBuildsAndroid(''), false);

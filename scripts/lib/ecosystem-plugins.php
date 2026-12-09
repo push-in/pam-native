@@ -27,7 +27,7 @@ function ecosystemPluginPlatforms(array $manifest): array
  */
 function ecosystemWorkflowBuildsAndroid(string $workflow): bool
 {
-    if (preg_match('/^\s*pull_request\s*:|^on:\s*\[[^\]]*\bpull_request\b/m', $workflow) !== 1) {
+    if (preg_match('/^\s*pull_request\s*:|^on:\s*(\[[^\]]*)?\bpull_request\b/m', $workflow) !== 1) {
         return false;
     }
 
