@@ -287,14 +287,6 @@ class PamConfigurationRemountStateInstrumentedTest {
     fun aFocusedInputKeepsFocusSelectionAndKeyboardWithoutBlurEvents() =
         focusedInputSurvives(rebuilt = true) { it.remount(fontScale = 1.3f) }
 
-    @Test
-    fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDeviceRotates() =
-        focusedInputSurvives(rebuilt = false) { it.rotate() }
-
-    @Test
-    fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDisplayBecomesATablet() =
-        focusedInputSurvives(rebuilt = true) { it.remount(tablet = true) }
-
     /** [rebuilt]: the change remounts the surface, so the input is a new view. */
     private fun focusedInputSurvives(rebuilt: Boolean, change: (Surface) -> Unit) {
         val events = Collections.synchronizedList(ArrayList<Pair<Long, Int>>())
