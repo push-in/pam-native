@@ -86,29 +86,23 @@ final class PamHotReloadTests: XCTestCase {
 final class PamHotReloadClientReportTests: XCTestCase {
     /// The client's sync queue sits in the parked `/status` long poll (up to
     /// 20 s on a real server); the `/reloaded` report must not wait for it.
-    /// A real loopback server, as `ios:dev` serves it.
+    /// A real loopback server parks `/status`, as `ios:dev` serves it.
+    ///
+    /// The proof is the order of the client's own signals, not a clock: the
+    /// report is handed to the session while the sync queue still waits for
+    /// `/status`. With the regression it went out only after the long poll
+    /// ended (here the 25 s request timeout: this server never answers). A
+    /// slow simulator network delays the signals but cannot reorder them;
+    /// the timeouts only stop a test that hangs.
     func testReloadReportIsSentWhileTheLongPollIsParked() throws {
         let destination = FileManager.default.temporaryDirectory
             .appendingPathComponent("pam-hot-reload-report-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: destination) }
         let parked = expectation(description: "long poll parked")
-        parked.assertForOverFulfill = false
-        let reported = expectation(description: "reload reported")
+        let handed = expectation(description: "report handed to the session")
         let lock = NSLock()
-        var reportedQuery: [String: String] = [:]
-        var reportedAt: UInt64 = 0
-        let server = ParkedStatusServer { target in
-            guard let components = URLComponents(string: "http://127.0.0.1" + target) else { return }
-            if components.path.hasSuffix("/status") {
-                parked.fulfill()
-            } else if components.path.hasSuffix("/reloaded") {
-                lock.lock()
-                reportedQuery = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
-                reportedAt = DispatchTime.now().uptimeNanoseconds
-                lock.unlock()
-                reported.fulfill()
-            }
-        }
+        var activity: [PamHotReloadClient.Activity] = []
+        let server = ParkedStatusServer { _ in }
         let port = try server.start()
         defer { server.stop() }
         let client = PamHotReloadClient(
@@ -116,28 +110,47 @@ final class PamHotReloadClientReportTests: XCTestCase {
             destination: destination,
             initialEntryPath: nil,
             onReload: { _ in },
-            onError: { _ in }
+            onError: { _ in },
+            onActivity: { event in
+                lock.lock()
+                activity.append(event)
+                let first = activity.filter { $0 == event }.count == 1
+                lock.unlock()
+                guard first else { return }
+                switch event {
+                case .longPoll(true): parked.fulfill()
+                case .report: handed.fulfill()
+                case .longPoll(false): break
+                }
+            }
         )
         defer { client.close() }
+        let started = DispatchTime.now().uptimeNanoseconds
         client.start()
-        wait(for: [parked], timeout: 10)
+        wait(for: [parked], timeout: 60)
+        let parkedAt = DispatchTime.now().uptimeNanoseconds
 
         client.expectReport(version: "abc123", files: 1, bytes: 42)
-        let reportStarted = DispatchTime.now().uptimeNanoseconds
         client.reportReloaded(durationNanos: 7_000_000, failed: false)
-        // With the regression the report waited for /status, which this
-        // server never answers: any report inside the bound proves the fix.
-        // Loopback connection setup on a busy simulator can take seconds.
-        wait(for: [reported], timeout: 10)
+        wait(for: [handed], timeout: 60)
+        let handedAt = DispatchTime.now().uptimeNanoseconds
         lock.lock()
-        let query = reportedQuery
-        let at = reportedAt
+        let order = activity
         lock.unlock()
-        guard at >= reportStarted else { return XCTFail("no /reloaded report") }
-        let latencyMs = Double(at - reportStarted) / 1_000_000
-        // CI logs the latency: the report used to wait for the 20 s long poll.
-        print(String(format: "[PamHotReload] /reloaded sent %.1f ms after the reload while /status was parked", latencyMs))
-        XCTAssertLessThan(latencyMs, 10_000)
+        guard let index = order.firstIndex(where: { if case .report = $0 { return true } else { return false } }),
+              case let .report(url) = order[index] else {
+            return XCTFail("no /reloaded report: \(order)")
+        }
+        let poll = order[..<index].last(where: { $0 == .longPoll(true) || $0 == .longPoll(false) })
+        XCTAssertEqual(poll, .longPoll(true), "the report waited for the /status long poll to end: \(order)")
+        // CI logs it: the report used to wait for the 20 s long poll.
+        print(String(
+            format: "[PamHotReload] /reloaded handed to the session %.1f ms after the reload while /status was parked (parked %.1f ms after start)",
+            Double(handedAt - parkedAt) / 1_000_000, Double(parkedAt - started) / 1_000_000
+        ))
+        let query = Dictionary(uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
+            .map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(url.path, "/reloaded")
         XCTAssertEqual(query["version"], "abc123")
         XCTAssertEqual(query["outcome"], "1")
         XCTAssertEqual(query["ms"], "7")

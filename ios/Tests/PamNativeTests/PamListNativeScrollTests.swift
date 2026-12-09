@@ -338,7 +338,13 @@ final class PamVisibleAutoplayTests: XCTestCase {
         ahead.removeFromSuperview()
     }
 
+    /// The glide advances by its own frames here, not by the display link and
+    /// the clock: nothing runs the run loop between the glide's start and its
+    /// end, so the runner's speed cannot end it early.
     func testAPlayerInAGlidingPagerWaitsForTheGlideToEnd() throws {
+        // Before the glide: writing the clip runs the run loop, and on a slow
+        // runner its display link used to play the whole 280 ms glide there.
+        let video = try PamMediaParityTests.makeVideo()
         let window = pamTestWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 600))
         defer { window.isHidden = true }
         window.isHidden = false
@@ -351,17 +357,30 @@ final class PamVisibleAutoplayTests: XCTestCase {
         pager.layoutIfNeeded()
         pager.pamRequestedContentOffsetX = 300
         pager.layoutIfNeeded()
-        XCTAssertEqual(pager.pamOffsetGlide?.isRunning, true)
+        let glide = try XCTUnwrap(pager.pamOffsetGlide)
+        XCTAssertTrue(glide.isRunning)
         let media = PamMediaView(frame: CGRect(x: 300, y: 0, width: 300, height: 600))
         pager.addSubview(media)
-        media.setSource(try PamMediaParityTests.makeVideo().absoluteString)
+        media.setSource(video.absoluteString)
         XCTAssertFalse(media.hasPlayer, "no AVPlayer inside the glide")
         XCTAssertTrue(media.awaitingGlide)
-        let deadline = Date().addingTimeInterval(2)
-        while Date() < deadline, !media.hasPlayer {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        }
+        // The first frame starts the glide's clock; a visibility pass in the
+        // middle of the glide keeps the player waiting.
+        let start = CACurrentMediaTime()
+        glide.tick(start)
+        XCTAssertTrue(glide.isRunning)
+        PamMediaVisibility.evaluateNow()
+        XCTAssertFalse(media.hasPlayer, "still gliding: no AVPlayer yet")
+        XCTAssertTrue(media.awaitingGlide)
+        // A frame past the 280 ms lands the page and ends the glide, whose
+        // end schedules the visibility pass that prepares the player.
+        glide.tick(start + 1)
+        XCTAssertFalse(glide.isRunning)
+        XCTAssertNil(pager.pamOffsetGlide)
+        XCTAssertEqual(pager.contentOffset.x, 300, accuracy: 0.5)
+        PamMediaVisibility.evaluateNow()
         XCTAssertTrue(media.hasPlayer, "prepared once the glide ended")
+        XCTAssertFalse(media.awaitingGlide)
         media.removeFromSuperview()
     }
 }
