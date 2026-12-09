@@ -14,8 +14,17 @@ on:
       - native/**
       - packages/native/**
       - scripts/**
-      - certification/android-ecosystem/**
+      - certification/**
       - .github/workflows/ecosystem-android.yml
+  pull_request:
+    paths:
+      - certification/**
+      - scripts/ecosystem-plugins.php
+      - scripts/lib/ecosystem-plugins.php
+      - .github/workflows/ecosystem-android.yml
+  # A plugin release changes nothing here: build the newest releases daily.
+  schedule:
+    - cron: '17 6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -31,23 +40,39 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.checkout_ref || github.ref }}
-      - uses: shivammathur/setup-php@v2
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.5'
           tools: composer:v2
-      - uses: actions/setup-java@v5
+      - name: Test the plugin list generator
+        run: php scripts/test-ecosystem-plugins.php
+      # A pull request or a push carries the list it certifies. A release (called
+      # with checkout_ref) and the daily run take the newest plugin releases
+      # instead: a plugin release must not fail the next core release.
+      - name: Check the plugin list against the inventory and Packagist
+        if: github.event_name != 'schedule' && !inputs.checkout_ref
+        run: php scripts/ecosystem-plugins.php --check
+      - name: Take the newest plugin releases
+        if: github.event_name == 'schedule' || inputs.checkout_ref
+        run: |
+          php scripts/ecosystem-plugins.php
+          composer update --working-dir=certification/ecosystem --no-install --no-interaction --no-progress
+          git diff --stat -- certification | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - name: Install pinned Android SDK
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
       - name: Install verified PAM CLI release
         env:
-          PAM_VERSION: v2.0.7
+          # The 2.2.x line; v2.2.29 once its tag is out. Never 3.x.
+          PAM_VERSION: v2.2.28
         run: |
           curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
             https://github.com/push-in/pam/releases/download/${PAM_VERSION}/install.sh | sh
@@ -63,15 +88,17 @@ jobs:
           # under this checkout. Point host generation at that exact tree so
           # CMake consumes the same immutable PHP 8.5 payload we certified.
           echo "PAM_HOME=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
-      - name: Install exact public Composer packages
-        working-directory: certification/android-ecosystem
-        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Install the released plugins
+        working-directory: certification/ecosystem
+        run: |
+          composer install --no-interaction --prefer-dist --no-progress
+          composer show 'pushinbr/pam-native*' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Route Maven Central through Google's mirror
         run: ${GITHUB_WORKSPACE}/scripts/ci-gradle-mirror.sh
       - name: Generate the aggregate Android host
-        working-directory: certification/android-ecosystem
+        working-directory: certification/ecosystem
         run: php ../../packages/native/bin/pam-native prepare .
       - name: Compile and lint every plugin in one application
-        working-directory: certification/android-ecosystem/.pam-native/android
+        working-directory: certification/ecosystem/.pam-native/android
         # Maven Central answers 429 under load: retry only those failures.
         run: ${GITHUB_WORKSPACE}/scripts/ci-gradle-retry.sh ./gradlew :app:assembleDebug :app:lintDebug --stacktrace --no-daemon

@@ -12,15 +12,22 @@ on:
       - engine/**
       - ios/**
       - packages/native/**
-      - certification/ios-ecosystem/**
+      - certification/**
+      - scripts/ecosystem-plugins.php
+      - scripts/lib/ecosystem-plugins.php
       - .github/workflows/ecosystem-ios.yml
   pull_request:
     paths:
       - engine/**
       - ios/**
       - packages/native/**
-      - certification/ios-ecosystem/**
+      - certification/**
+      - scripts/ecosystem-plugins.php
+      - scripts/lib/ecosystem-plugins.php
       - .github/workflows/ecosystem-ios.yml
+  # A plugin release changes nothing here: build the newest releases daily.
+  schedule:
+    - cron: '47 6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -36,107 +43,43 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.checkout_ref || github.ref }}
-      - name: Fetch released plugin sources
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+      # A release (called with checkout_ref) and the daily run certify the
+      # newest plugin releases; other events build the committed list.
+      - name: Take the newest plugin releases
+        if: github.event_name == 'schedule' || inputs.checkout_ref
+        run: |
+          php scripts/ecosystem-plugins.php
+          composer update --working-dir=certification/ecosystem --no-install --no-interaction --no-progress
+          git diff --stat -- certification | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install the released plugins
+        working-directory: certification/ecosystem
+        run: |
+          composer install --no-interaction --prefer-dist --no-progress
+          composer show 'pushinbr/pam-native*' | tee -a "$GITHUB_STEP_SUMMARY"
+      # The PamNativePlugins package that ios:prepare generates for this
+      # application, on the candidate core's PamNative package, plus the app
+      # extension sources.
+      - name: Generate the plugin package
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          repos=(
-            pam-native-auth pam-native-background-transfer pam-native-bluetooth
-            pam-native-feature-flags pam-native-firebase pam-native-health
-            pam-native-intents pam-native-live-activities pam-native-maps
-            pam-native-media pam-native-nfc pam-native-payments
-            pam-native-realtime pam-native-scanner pam-native-share-extension
-            pam-native-subscriptions pam-native-video pam-native-widgets
-            pam-native-camera pam-native-canvas pam-native-gpu pam-native-3d
-            pam-native-image pam-native-audio pam-native-calls
-            pam-native-webrtc pam-native-observability pam-native-svg
-          )
-          for repo in "${repos[@]}"; do
-            git clone --depth 1 --branch main \
-              "https://github.com/push-in/${repo}.git" \
-              "${RUNNER_TEMP}/${repo}"
-          done
-      - name: Assemble generated Swift package
-        run: |
-          set -euo pipefail
-          root=certification/ios-ecosystem/Sources
-          repos=(
-            pam-native-auth pam-native-background-transfer pam-native-bluetooth
-            pam-native-feature-flags pam-native-firebase pam-native-health
-            pam-native-intents pam-native-live-activities pam-native-maps
-            pam-native-media pam-native-nfc pam-native-payments
-            pam-native-realtime pam-native-scanner pam-native-share-extension
-            pam-native-subscriptions pam-native-video pam-native-widgets
-            pam-native-camera pam-native-canvas pam-native-gpu pam-native-3d
-            pam-native-image pam-native-audio pam-native-calls
-            pam-native-webrtc pam-native-observability pam-native-svg
-          )
-          targets=(
-            PamPlugin0PushinbrPamNativeAuth
-            PamPlugin1PushinbrPamNativeBackgroundTransfer
-            PamPlugin2PushinbrPamNativeBluetooth
-            PamPlugin3PushinbrPamNativeFeatureFlags
-            PamPlugin4PushinbrPamNativeFirebase
-            PamPlugin5PushinbrPamNativeHealth
-            PamPlugin6PushinbrPamNativeIntents
-            PamPlugin7PushinbrPamNativeLiveActivities
-            PamPlugin8PushinbrPamNativeMaps
-            PamPlugin9PushinbrPamNativeMedia
-            PamPlugin11PushinbrPamNativeNfc
-            PamPlugin12PushinbrPamNativePayments
-            PamPlugin13PushinbrPamNativeRealtime
-            PamPlugin14PushinbrPamNativeScanner
-            PamPlugin15PushinbrPamNativeShareExtension
-            PamPlugin16PushinbrPamNativeSubscriptions
-            PamPlugin17PushinbrPamNativeVideo
-            PamPlugin18PushinbrPamNativeWidgets
-            PamPlugin19PushinbrPamNativeCamera
-            PamPlugin20PushinbrPamNativeCanvas
-            PamPlugin21PushinbrPamNativeGpu
-            PamPlugin22PushinbrPamNative3d
-            PamPlugin23PushinbrPamNativeImage
-            PamPlugin24PushinbrPamNativeAudio
-            PamPlugin25PushinbrPamNativeCalls
-            PamPlugin26PushinbrPamNativeWebrtc
-            PamPlugin27PushinbrPamNativeObservability
-            PamPlugin28PushinbrPamNativeSvg
-          )
-          for index in "${!repos[@]}"; do
-            source="${RUNNER_TEMP}/${repos[$index]}/ios/Sources"
-            test -d "${source}"
-            target="${root}/${targets[$index]}"
-            mkdir -p "${target}"
-            cp -R "${source}/." "${target}/"
-          done
-          cp -R \
-            "${RUNNER_TEMP}/pam-native-intents/ios/Shared/." \
-            "${root}/PamPlugin6PushinbrPamNativeIntents/"
-          cp -R \
-            "${RUNNER_TEMP}/pam-native-live-activities/ios/Shared/." \
-            "${root}/PamPlugin7PushinbrPamNativeLiveActivities/"
-          mkdir -p \
-            "${root}/PamExtensionIntents" \
-            "${root}/PamExtensionLiveActivities" \
-            "${root}/PamExtensionShare" \
-            "${root}/PamExtensionWidgets"
-          cp -R "${RUNNER_TEMP}/pam-native-intents/ios/IntentExtension/." "${root}/PamExtensionIntents/"
-          cp -R "${RUNNER_TEMP}/pam-native-intents/ios/Shared/." "${root}/PamExtensionIntents/"
-          cp -R "${RUNNER_TEMP}/pam-native-live-activities/ios/LiveActivityExtension/." "${root}/PamExtensionLiveActivities/"
-          cp -R "${RUNNER_TEMP}/pam-native-live-activities/ios/Shared/." "${root}/PamExtensionLiveActivities/"
-          cp -R "${RUNNER_TEMP}/pam-native-share-extension/ios/ShareExtension/." "${root}/PamExtensionShare/"
-          cp -R "${RUNNER_TEMP}/pam-native-widgets/ios/WidgetExtension/." "${root}/PamExtensionWidgets/"
+          PAM_NATIVE_HOME: ${{ github.workspace }}
+        run: php packages/native/bin/pam-native plugin:harness certification/ecosystem
       - name: Resolve exact vendor SDKs
-        working-directory: certification/ios-ecosystem
+        working-directory: certification/ecosystem/.pam-native/harness/ios
         run: swift package resolve
       - name: Build every plugin for the iOS Simulator
-        working-directory: certification/ios-ecosystem
+        working-directory: certification/ecosystem/.pam-native/harness/ios
         run: >-
           xcodebuild
-          -scheme PamNativePlugins
+          -scheme PamNativeHarness
           -destination 'generic/platform=iOS Simulator'
           CODE_SIGNING_ALLOWED=NO
           build
