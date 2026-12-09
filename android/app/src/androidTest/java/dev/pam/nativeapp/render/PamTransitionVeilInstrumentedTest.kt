@@ -21,6 +21,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.pam.nativeapp.PamTestActivity
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -161,11 +162,25 @@ class PamTransitionVeilInstrumentedTest {
             navigation.durationMs = DURATION_MS
             navigation.navigate(++revision)
         }
-        awaitCondition("the route below fades itself") { routes[0].alpha < 1f }
-        main {
-            assertNull(navigation.veiledRoute())
-            assertEquals(View.LAYER_TYPE_HARDWARE, routes[0].layerType)
+        // Read the veil and the layer in the main-thread task that sees the
+        // route below fading: a 300 ms transition can end, and drop its
+        // layer, before a second task runs. The state names which it was.
+        var veiled = true
+        var layer = -1
+        var state = ""
+        awaitCondition("the route below fades itself") {
+            val below = routes[0]
+            val fading = below.alpha < 1f
+            if (fading) {
+                veiled = navigation.veiledRoute() != null
+                layer = below.layerType
+                state = "alpha ${below.alpha}, transition running ${navigation.transitionAnimator()?.isRunning == true}, " +
+                    "ends ${transitionEnds.get()}"
+            }
+            fading
         }
+        assertFalse("no veil over an unknown backdrop ($state)", veiled)
+        assertEquals("the route below fades in a hardware layer ($state)", View.LAYER_TYPE_HARDWARE, layer)
         awaitEnds(1)
         main { assertAtRest() }
     }
