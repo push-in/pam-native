@@ -136,9 +136,9 @@
         {
             "repository": "pam-native-feature-flags",
             "package": "pushinbr/pam-native-feature-flags",
-            "version": "0.3.1",
-            "tag": "v0.3.1",
-            "commit": "3d44a4bcb23d0b0d338ad06eeb13c6faad7eb032",
+            "version": "0.4.0",
+            "tag": "v0.4.0",
+            "commit": "4f7a4a424dbdc50c21d17ade645b5a304f38a6cd",
             "android": true,
             "ios": true,
             "prCi": false

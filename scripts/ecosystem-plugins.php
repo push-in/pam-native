@@ -38,6 +38,13 @@ $composerPath = $root . '/certification/ecosystem/composer.json';
 $lockPath = $root . '/certification/ecosystem/composer.lock';
 $check = in_array('--check', array_slice($argv, 1), true);
 
+/** Status code of the last request made through the http:// stream wrapper. */
+function response_status(): int
+{
+    $headers = http_get_last_response_headers();
+    return isset($headers[0]) && preg_match('/\s(\d{3})\s/', $headers[0], $m) === 1 ? (int) $m[1] : 0;
+}
+
 /** @return array<mixed> */
 function fetch_json(string $url, bool $optional = false): ?array
 {
@@ -46,8 +53,9 @@ function fetch_json(string $url, bool $optional = false): ?array
         'timeout' => 30,
         'ignore_errors' => true,
     ]]);
+    http_clear_last_response_headers();
     $body = @file_get_contents($url, false, $context);
-    $status = isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m) === 1 ? (int) $m[1] : 0;
+    $status = response_status();
     if ($body === false || $status !== 200) {
         if ($optional && $status === 404) {
             return null;
@@ -66,8 +74,9 @@ function fetch_json(string $url, bool $optional = false): ?array
 function fetch_text(string $url): ?string
 {
     $context = stream_context_create(['http' => ['header' => "User-Agent: pam-native-ecosystem-plugins\r\n", 'timeout' => 30, 'ignore_errors' => true]]);
+    http_clear_last_response_headers();
     $body = @file_get_contents($url, false, $context);
-    $status = isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m) === 1 ? (int) $m[1] : 0;
+    $status = response_status();
     return $body !== false && $status === 200 ? $body : null;
 }
 
