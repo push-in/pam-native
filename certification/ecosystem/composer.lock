@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "77b9f952215fec5c18ab7b0aeba98d73",
+    "content-hash": "4e5fe10eb4334b760457cedbc203cd56",
     "packages": [
         {
             "name": "pushinbr/pam-native",
@@ -483,6 +483,60 @@
                 "source": "https://github.com/push-in/pam-native-3d/tree/v0.1.1"
             },
             "time": "2026-12-08T21:30:21+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-age-range",
+            "version": "v0.1.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-age-range.git",
+                "reference": "f0600ba85b239acfc5ca073937dae525cf88e162"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-age-range/zipball/f0600ba85b239acfc5ca073937dae525cf88e162",
+                "reference": "f0600ba85b239acfc5ca073937dae525cf88e162",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^1.55"
+            },
+            "require-dev": {
+                "phpstan/phpstan": "^2.1",
+                "pushinbr/pam-native-plugin-kit": "^0.5.1",
+                "pushinbr/pam-native-testing": "^0.4.1"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\AgeRange\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "The app store's age range in PHP for PAM Native: Google Play Age Signals on Android, Declared Age Range on iOS 26+.",
+            "homepage": "https://github.com/push-in/pam-native-age-range",
+            "keywords": [
+                "age-range",
+                "age-signals",
+                "declared-age-range",
+                "eca-digital",
+                "pam",
+                "pam-native"
+            ],
+            "support": {
+                "issues": "https://github.com/push-in/pam-native-age-range/issues",
+                "source": "https://github.com/push-in/pam-native-age-range"
+            },
+            "time": "2026-12-09T11:45:40+00:00"
         },
         {
             "name": "pushinbr/pam-native-analytics",

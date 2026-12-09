@@ -14,6 +14,16 @@
             "prCi": false
         },
         {
+            "repository": "pam-native-age-range",
+            "package": "pushinbr/pam-native-age-range",
+            "version": "0.1.0",
+            "tag": "v0.1.0",
+            "commit": "f0600ba85b239acfc5ca073937dae525cf88e162",
+            "android": true,
+            "ios": true,
+            "prCi": true
+        },
+        {
             "repository": "pam-native-analytics",
             "package": "pushinbr/pam-native-analytics",
             "version": "0.1.1",
