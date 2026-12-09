@@ -226,7 +226,7 @@ jobs:
           disable-animations: true
           script: |
             if [ "${{ matrix.page-size }}" = "16" ]; then test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = 16384; fi
-            if [ "${{ matrix.page-size }}" = "16" ]; then PAM_HOME="$GITHUB_WORKSPACE" scripts/android-php-runtime-test.sh packages/native/tests/device/integer_runtime.php packages/native/tests/device/mbstring_runtime.php packages/native/tests/device/crypto_runtime.php; fi
+            for id in $(jq -r '.channels[]' runtime/catalog.json); do PAM_HOME="$GITHUB_WORKSPACE" PAM_RUNTIME_ID="$id" scripts/android-php-runtime-test.sh packages/native/tests/device/runtime_identity.php packages/native/tests/device/integer_runtime.php packages/native/tests/device/mbstring_runtime.php packages/native/tests/device/crypto_runtime.php || exit 1; done
             if [ "${{ matrix.page-size }}" = "16" ]; then php packages/native/bin/pam-native android:page-size android/app/build/outputs/apk/debug/app-debug.apk; fi
             if [ "${{ matrix.page-size }}" = "16" ]; then scripts/ci-android-launch-check.sh android/app/build/outputs/apk/debug/app-debug.apk dev.pam.nativeapp.debug; fi
             if [ "${{ matrix.page-size }}" = "4" ]; then scripts/ci-ime-ready.sh; fi
