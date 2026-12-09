@@ -226,6 +226,72 @@ jobs:
         if: always()
         run: scripts/cleanup-build-artifacts.sh
 
+  android-large-screen:
+    # Google Play requires Tier 3 of the adaptive app quality guidelines on
+    # foldables from April 2027. The phone entries above run every contract;
+    # these run the configuration ones (rotation, tablet display, fold, split
+    # screen, kept state) on a foldable and on a tablet. The artifact name
+    # stays out of pam-native-*, which the release's publish job downloads.
+    name: Android API 36 ${{ matrix.profile }} configuration contracts
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        profile:
+          - pixel_fold
+          - pixel_tablet
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@v4
+      - name: Install Android build dependencies
+        run: scripts/ci-sdkmanager.sh "platforms;android-36" "ndk;27.1.12297006" "cmake;3.22.1"
+      - uses: actions/download-artifact@v8
+        with:
+          name: pam-native-android-prerequisites
+          path: dist
+      - name: Restore native prerequisites
+        run: tar -xzf dist/pam-native-android-prerequisites.tar.gz
+      - name: Route Maven Central through Google's mirror
+        run: scripts/ci-gradle-mirror.sh
+      - name: Resolve instrumentation dependencies before the emulator boots
+        run: scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest --dry-run
+      - name: Enable KVM
+        run: |
+          sudo usermod -aG kvm "$USER"
+          sudo chmod 666 /dev/kvm
+      - name: Run the configuration contracts
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: ${{ matrix.profile }}
+          disable-animations: true
+          script: |
+            scripts/ci-ime-ready.sh
+            scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.pam.nativeapp.PamActivityConfigurationChangeInstrumentedTest,dev.pam.nativeapp.render.PamConfigurationRemountStateInstrumentedTest
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ci-android-api-36-${{ matrix.profile }}-tests
+          path: |
+            android/app/build/reports/androidTests/connected/
+            android/app/build/outputs/androidTest-results/connected/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove regenerable build artifacts
+        if: always()
+        run: scripts/cleanup-build-artifacts.sh
+
   ios:
     name: Swift and UIKit contracts
     runs-on: macos-26
