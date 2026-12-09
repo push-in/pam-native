@@ -167,6 +167,11 @@ jobs:
           - api-level: 35
             target: google_apis_ps16k
             page-size: 16
+          # Temporary control (board #89): the same API level with 4 KB pages,
+          # to tell 16 KB failures from API 35 ones. Remove before merging.
+          - api-level: 35
+            target: google_apis
+            page-size: 4
     steps:
       - uses: actions/checkout@v7
         with:
