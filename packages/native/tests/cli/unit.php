@@ -446,6 +446,25 @@ $assert(str_contains($doctor, 'every plugin is pinned by name and exact version'
 $write($root . '/composer.lock', '{"packages":[{"name":"community/example","version":"1.2.4"}]}');
 $doctor = $quiet(static fn () => Inspect::pluginDoctor($root));
 $assert(str_contains($doctor, 'community/example installed 1.2.3 but lock pins 1.2.4'), 'lock mismatch');
+
+// doctor: a PHP runtime that is not installed yet does not block, because
+// pam mobile build (and doctor --fix) download it before compiling (#157).
+$runtimeRoot = $temporary('doctor-runtime');
+foreach (['lib/libphp.a', 'include/php/main/php.h', 'include/php/sapi/embed/php_embed.h'] as $file) {
+    $write($runtimeRoot . '/arm64-v8a/' . $file, '');
+}
+$installLater = null;
+$rows = $quiet(static function () use ($runtimeRoot, &$installLater): void {
+    $installLater = Inspect::androidRuntimeRows($runtimeRoot, '8.5.13');
+});
+$assert($installLater === ['armeabi-v7a', 'x86', 'x86_64'], 'doctor lists the ABIs whose runtime the build installs: ' . json_encode($installLater));
+$assert(
+    str_contains($rows, '[ok] PHP 8.5.13 runtime (arm64-v8a)')
+        && str_contains($rows, '[auto] PHP 8.5.13 runtime (x86_64)')
+        && !str_contains($rows, '[missing]'),
+    'doctor shows a runtime the build installs as [auto], not [missing]: ' . $rows,
+);
+$remove($runtimeRoot);
 $findings = Audit::findings($loaded);
 $has = static fn (string $rule, string $resource, int $severity): bool => array_filter($findings, static fn (array $finding): bool => $finding['rule'] === $rule
     && $finding['resource'] === $resource && $finding['severityCode'] === $severity) !== [];

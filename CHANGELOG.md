@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `pam mobile doctor` no longer fails a new project only because the Android
+  PHP runtime is not installed yet: `pam mobile build` (and
+  `pam mobile doctor --fix`) download it, verified, before they compile. The
+  doctor shows it as `[auto] PHP <version> runtime (<abi>)  installed by pam
+  mobile build`, says how to install it now, and exits 0 when nothing else is
+  missing. A missing JDK, SDK, NDK, platform, CMake or ADB still fails it.
 - CLI: `pam-native plugin:harness [plugin or project]` builds plugins without
   an application, on the SDK that Composer installed. It writes a Gradle build
   with the SDK's `plugin-api` and the plugin module that applications get
