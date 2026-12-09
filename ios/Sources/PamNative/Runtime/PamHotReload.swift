@@ -118,7 +118,19 @@ final class PamHotReloadClient {
         case longPoll(Bool)
         /// A `/reloaded` report is handed to the session.
         case report(URL)
+        /// Attempt `attempt` of that report finished: `failure` is nil when
+        /// the dev server answered, else the transport error (domain code).
+        case reportAttempt(Int, failure: String?)
     }
+
+    /// `/reloaded` is one short POST, but it goes out right after a reload,
+    /// when the device is busiest: with a 2 s limit and a single attempt, a
+    /// loaded device (a CI simulator took 3.9 s to open the long poll) or a
+    /// dev server restarting lost it, and the terminal never printed the
+    /// reload time. Each attempt may take `reportTimeout`; a transport error
+    /// with no answer retries after 0.5 s, then 1 s.
+    static let reportAttempts = 3
+    static let reportTimeout: TimeInterval = 5
 
     private let baseURL: URL
     private let store: PamHotReloadStore
@@ -196,10 +208,29 @@ final class PamHotReloadClient {
                  "bytes": "\(report.bytes)", "files": "\(report.files)"]
             ))
             request.httpMethod = "POST"
-            request.timeoutInterval = 2
+            request.timeoutInterval = Self.reportTimeout
             if let url = request.url { self.onActivity?(.report(url)) }
-            self.session.dataTask(with: request).resume()
+            self.sendReport(request, attempt: 1)
         }
+    }
+
+    /// Runs on `reportQueue`; the session answers on its own queue.
+    private func sendReport(_ request: URLRequest, attempt: Int) {
+        guard !isClosed else { return }
+        session.dataTask(with: request) { [weak self] _, response, error in
+            guard let self else { return }
+            let failure = error.map { error -> String in
+                let error = error as NSError
+                return "\(error.domain) \(error.code)"
+            }
+            self.onActivity?(.reportAttempt(attempt, failure: failure))
+            // An answer, even an error status, means the server has the
+            // report: only a transport error with no answer is sent again.
+            guard error != nil, response == nil, attempt < Self.reportAttempts, !self.isClosed else { return }
+            self.reportQueue.asyncAfter(deadline: .now() + 0.5 * Double(attempt)) { [weak self] in
+                self?.sendReport(request, attempt: attempt + 1)
+            }
+        }.resume()
     }
 
     /// The reload `version` the next `reportReloaded` describes.

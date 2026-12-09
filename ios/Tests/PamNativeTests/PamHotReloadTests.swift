@@ -130,7 +130,7 @@ final class PamHotReloadClientReportTests: XCTestCase {
                 switch event {
                 case .longPoll(true): parked.fulfill()
                 case .report: handed.fulfill()
-                case .longPoll(false): break
+                case .longPoll(false), .reportAttempt: break
                 }
             }
         )
@@ -172,8 +172,14 @@ final class PamHotReloadClientReportTests: XCTestCase {
         let deliveredAt = DispatchTime.now().uptimeNanoseconds
         lock.lock()
         let target = reports.first
+        let attempts = activity.compactMap { event -> String? in
+            guard case let .reportAttempt(attempt, failure) = event else { return nil }
+            return "\(attempt): \(failure ?? "answered")"
+        }
         lock.unlock()
-        guard let target else { return XCTFail("the dev server received no /reloaded report") }
+        // CI logs every attempt: a transport error names what held the report back.
+        print("[PamHotReload] /reloaded attempts: \(attempts.isEmpty ? "none finished" : attempts.joined(separator: ", "))")
+        guard let target else { return XCTFail("the dev server received no /reloaded report; attempts: \(attempts)") }
         let received = URLComponents(string: target)
         XCTAssertEqual(received?.path, "/reloaded")
         XCTAssertEqual(Self.fields(received), query, "the server received another report: \(target)")
@@ -181,6 +187,70 @@ final class PamHotReloadClientReportTests: XCTestCase {
             format: "[PamHotReload] /reloaded reached the dev server %.1f ms after the reload",
             Double(deliveredAt - parkedAt) / 1_000_000
         ))
+    }
+
+    func testAReportTheDevServerMissedIsSentAgain() throws {
+        // Nothing listens for the first attempt (a dev server restarting). The
+        // server starts when that attempt has failed, before the client
+        // schedules the retry (by order, not by time), and the retry reaches it.
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pam-hot-reload-retry-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let port = try ParkedStatusServer.unusedPort()
+        let delivered = expectation(description: "retried report reached the server")
+        let lock = NSLock()
+        var attempts: [(Int, String?)] = []
+        var reports: [String] = []
+        var startError: Error?
+        let server = ParkedStatusServer { target in
+            guard target.hasPrefix("/reloaded") else { return }
+            lock.lock()
+            reports.append(target)
+            let first = reports.count == 1
+            lock.unlock()
+            if first { delivered.fulfill() }
+        }
+        defer { server.stop() }
+        let client = PamHotReloadClient(
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
+            destination: destination,
+            initialEntryPath: nil,
+            onReload: { _ in },
+            onError: { _ in },
+            onActivity: { event in
+                guard case let .reportAttempt(attempt, failure) = event else { return }
+                lock.lock()
+                attempts.append((attempt, failure))
+                lock.unlock()
+                guard attempt == 1, failure != nil else { return }
+                do {
+                    _ = try server.start(port: port)
+                } catch {
+                    lock.lock()
+                    startError = error
+                    lock.unlock()
+                }
+            }
+        )
+        defer { client.close() }
+
+        client.expectReport(version: "def456", files: 2, bytes: 64)
+        client.reportReloaded(durationNanos: 9_000_000, failed: false)
+        wait(for: [delivered], timeout: 60)
+
+        lock.lock()
+        let seen = attempts
+        let received = reports
+        let failedStart = startError
+        lock.unlock()
+        XCTAssertNil(failedStart, "the server could not take the port back")
+        XCTAssertEqual(seen.first?.0, 1)
+        XCTAssertNotNil(seen.first?.1, "the first attempt found no server: \(seen)")
+        XCTAssertEqual(received.count, 1, "\(received)")
+        let query = Self.fields(URLComponents(string: received.first ?? ""))
+        XCTAssertEqual(query["version"], "def456")
+        XCTAssertEqual(query["ms"], "9")
+        print("[PamHotReload] retried /reloaded after: \(seen.first?.1 ?? "nothing")")
     }
 
     private static func fields(_ components: URLComponents?) -> [String: String] {
@@ -203,13 +273,35 @@ private final class ParkedStatusServer: @unchecked Sendable {
         self.onRequest = onRequest
     }
 
-    func start() throws -> UInt16 {
+    /// A loopback port nothing listens on: bound, named and closed again.
+    static func unusedPort() throws -> UInt16 {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw POSIXError(.EIO) }
+        defer { close(fd) }
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = 0
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, length) }
+        }
+        let named = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        guard bound == 0, named == 0 else { throw POSIXError(.EADDRNOTAVAIL) }
+        return UInt16(bigEndian: address.sin_port)
+    }
+
+    func start(port: UInt16 = 0) throws -> UInt16 {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw POSIXError(.EIO) }
+        var reuse: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         let bound = withUnsafePointer(to: &address) {

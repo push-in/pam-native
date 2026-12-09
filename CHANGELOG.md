@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- iOS hot reload: the device's `/reloaded` report to `pam dev` (the "screen
+  updated in N ms" line) is no longer lost when the dev server misses it. It
+  had a 2 s limit and one attempt; each attempt now has 5 s, and a transport
+  error with no answer is retried twice (after 0.5 s and 1 s), so a loaded
+  device or a dev server that is restarting still gets the reload time.
+
 ## 1.55.1 - 2026-12-09
 
 - **Security:** the Android PHP runtimes move to PHP 8.5.13 and 8.4.28, the
