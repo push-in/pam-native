@@ -132,6 +132,11 @@ final class PamMediaView: UIView {
     private var autoplayReleaseGeneration: UInt64 = 0
     /// A withdrawn autoplay grant keeps the paused player this long (scrolling back resumes at once).
     static var autoplayReleaseDelay: TimeInterval = 1.5
+    /// Runs the release of a withdrawn player after the delay. Tests take the
+    /// work and run it themselves, so a busy main thread cannot decide when it comes.
+    static var scheduleAutoplayReleaseWork: (PamMediaView, TimeInterval, @escaping () -> Void) -> Void = { _, delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
     /// Last positions of visible-autoplay sources (bounded, main thread).
     private static var autoplayPositions: [String: Double] = [:]
     private static var autoplayPositionOrder: [String] = []
@@ -1364,7 +1369,7 @@ final class PamMediaView: UIView {
 
     private func scheduleAutoplayRelease() {
         let generation = autoplayReleaseGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.autoplayReleaseDelay) { [weak self] in
+        Self.scheduleAutoplayReleaseWork(self, Self.autoplayReleaseDelay) { [weak self] in
             guard let self, self.autoplayReleaseGeneration == generation, !self.autoplayGrant,
                   self.autoplayFraction > 0 else { return }
             self.releaseForAutoplay()

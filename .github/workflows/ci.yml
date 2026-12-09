@@ -277,6 +277,27 @@ jobs:
             -resultBundlePath "${RUNNER_TEMP}/PamNative.xcresult" \
             CODE_SIGNING_ALLOWED=NO \
             test
+      # The three tests that used to fail on the runner's timing (board #178)
+      # prove their case by order, explicit frames and scheduled work: 20 runs
+      # in a row.
+      - name: Timing-sensitive tests, 20 runs in a row
+        working-directory: ios
+        run: |
+          udid=$(
+            xcrun simctl list devices available |
+              awk -F '[()]' '/iPhone/ { print $2; exit }'
+          )
+          test -n "${udid}"
+          xcodebuild \
+            -scheme PamNative \
+            -destination "platform=iOS Simulator,id=${udid}" \
+            -only-testing:PamNativeTests/PamHotReloadClientReportTests/testReloadReportIsSentWhileTheLongPollIsParked \
+            -only-testing:PamNativeTests/PamVisibleAutoplayTests/testAPlayerInAGlidingPagerWaitsForTheGlideToEnd \
+            -only-testing:PamNativeTests/PamVisibleAutoplayTests/testAPlayerIsCreatedOnlyWithItsGrantAndReleasedAfterTheWithdrawal \
+            -test-iterations 20 \
+            -run-tests-until-failure \
+            CODE_SIGNING_ALLOWED=NO \
+            test
       - uses: actions/upload-artifact@v7
         if: always()
         with:
