@@ -28,6 +28,18 @@ final class PluginPlans
     /** `generate_plugin_projects`: one Gradle library per plugin with Android payload. */
     public static function generateAndroidProjects(Project $project, string $workspace): void
     {
+        self::writeAndroidProjects($project->plugins, $workspace);
+    }
+
+    /**
+     * `<workspace>/pam-plugins/plugin-N` and `<workspace>/pam-plugins.properties`,
+     * which the host's settings.gradle.kts (and the plugin harness) include.
+     *
+     * @param list<Plugin> $plugins
+     * @return list<array{0: string, 1: string, 2: Plugin}> Gradle path, directory and plugin of each module
+     */
+    public static function writeAndroidProjects(array $plugins, string $workspace): array
+    {
         $directory = Fs::join($workspace, 'pam-plugins');
         if (file_exists($directory)) {
             $error = Fs::removeDirAll($directory);
@@ -39,7 +51,7 @@ final class PluginPlans
         if ($error !== null) {
             throw new Failure('cannot create generated plugin projects ' . Fs::display($directory) . ': ' . $error);
         }
-        $plugins = array_values(array_filter($project->plugins, static fn (Plugin $plugin): bool => self::hasAndroidPayload($plugin->manifest)));
+        $plugins = array_values(array_filter($plugins, static fn (Plugin $plugin): bool => self::hasAndroidPayload($plugin->manifest)));
         $repositories = [];
         foreach ($plugins as $plugin) {
             foreach ($plugin->manifest['android']['repositories'] as $repository) {
@@ -49,6 +61,7 @@ final class PluginPlans
         $repositories = array_map('strval', array_keys($repositories));
         sort($repositories, SORT_STRING);
         $properties = 'plugin.count=' . count($plugins) . "\nrepository.count=" . count($repositories) . "\n";
+        $modules = [];
         foreach ($repositories as $index => $repository) {
             $properties .= 'repository.' . $index . '=' . self::propertyValue($repository) . "\n";
         }
@@ -65,8 +78,11 @@ final class PluginPlans
             Fs::writeAtomic(Fs::join($moduleDirectory, 'build.gradle.kts'), self::buildScript($plugin, $namespace, $generatedManifest));
             $properties .= "plugin.{$index}.module=" . self::propertyValue($module) . "\nplugin.{$index}.dir=" . self::propertyValue(Rust::lossy($moduleDirectory))
                 . "\nplugin.{$index}.package=" . self::propertyValue($plugin->package) . "\n";
+            $modules[] = [$module, $moduleDirectory, $plugin];
         }
         Fs::writeAtomic(Fs::join($workspace, 'pam-plugins.properties'), $properties);
+
+        return $modules;
     }
 
     public static function hasAndroidPayload(array $manifest): bool
@@ -288,7 +304,30 @@ final class PluginPlans
     /** `.pam-native/ios/PamNativePlugins`: the Swift package of the iOS plugin targets. */
     public static function writeIosPackage(Project $project, string $nativeHome): void
     {
-        $packageRoot = Fs::join($project->root, '.pam-native/ios/PamNativePlugins');
+        $firebaseConfig = null;
+        foreach (['.pam/GoogleService-Info.plist', 'GoogleService-Info.plist'] as $candidate) {
+            if (is_file(Fs::join($project->root, $candidate))) {
+                $firebaseConfig = Fs::join($project->root, $candidate);
+                break;
+            }
+        }
+        self::writeIosPackageAt(
+            $project->plugins,
+            Fs::join($project->root, '.pam-native/ios/PamNativePlugins'),
+            $project->manifest['ios']['minimum_version'],
+            $nativeHome,
+            $firebaseConfig,
+        );
+    }
+
+    /**
+     * The `PamNativePlugins` Swift package at `$packageRoot`, on the PamNative
+     * package of `$nativeHome`.
+     *
+     * @param list<Plugin> $plugins
+     */
+    public static function writeIosPackageAt(array $plugins, string $packageRoot, string $minimumVersion, string $nativeHome, ?string $firebaseConfig): void
+    {
         if (file_exists($packageRoot)) {
             $error = Fs::removeDirAll($packageRoot);
             if ($error !== null) {
@@ -299,14 +338,7 @@ final class PluginPlans
         if ($error !== null) {
             throw new Failure('cannot create generated iOS package: ' . $error);
         }
-        $plugins = array_values(array_filter($project->plugins, static fn (Plugin $plugin): bool => self::hasIosPayload($plugin->manifest)));
-        $firebaseConfig = null;
-        foreach (['.pam/GoogleService-Info.plist', 'GoogleService-Info.plist'] as $candidate) {
-            if (is_file(Fs::join($project->root, $candidate))) {
-                $firebaseConfig = Fs::join($project->root, $candidate);
-                break;
-            }
-        }
+        $plugins = array_values(array_filter($plugins, static fn (Plugin $plugin): bool => self::hasIosPayload($plugin->manifest)));
         /** @var array<string, array> $dependenciesByUrl */
         $dependenciesByUrl = [];
         $targetNames = [];
@@ -411,7 +443,7 @@ final class PluginPlans
         Fs::writeAtomic(
             Fs::join($packageRoot, 'Package.swift'),
             "// swift-tools-version: 5.9\n\nimport PackageDescription\n\nlet package = Package(\n    name: \"PamNativePlugins\",\n    platforms: [.iOS("
-            . self::swiftString($project->manifest['ios']['minimum_version']) . "), .tvOS(\"15.0\")],\n    products: [.library(name: \"PamNativePlugins\", targets: [\"PamNativePlugins\"])],\n"
+            . self::swiftString($minimumVersion) . "), .tvOS(\"15.0\")],\n    products: [.library(name: \"PamNativePlugins\", targets: [\"PamNativePlugins\"])],\n"
             . "    dependencies: [\n        .package(path: " . self::swiftString(Rust::lossy(Fs::join($nativeHome, 'ios'))) . '),'
             . ($external === [] ? '' : "\n        " . implode(",\n        ", $external) . ',')
             . "\n    ],\n    targets: [\n" . $targets . "    ]\n)\n",
