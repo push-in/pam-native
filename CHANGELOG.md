@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- iOS: `ios.firebaseMessaging: false` in `pam-native.json` keeps push on raw
+  APNs tokens (`PushProvider::Apns`) while `GoogleService-Info.plist` still
+  configures Firebase for the SDKs plugins link, such as Analytics. `ios:prepare`
+  then links only `FirebaseCore` and compiles `PamFirebaseCore` (it configures
+  the default Firebase app before PHP starts) instead of `FirebaseMessaging`
+  and `PamFirebaseMessaging`, and the host entitlements carry
+  `aps-environment` only when a plugin declares it, as without the plist. Apps
+  whose server sends through APNs (or an APNs relay) can collect Analytics on
+  iOS without moving push to FCM. The default stays `true`.
 - Package: the Composer dist drops from 24.8 MiB to 4.7 MiB (45.8 MiB to
   15.1 MiB unpacked), so every new application and every plugin CI downloads
   a fifth of it. A 19 MiB debug APK of `examples/tv` was committed by mistake

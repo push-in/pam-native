@@ -116,6 +116,7 @@ final class Schema
                 ['orientations', 'orientations', T::vec(self::orientation()), []],
                 ['developmentRegion', 'development_region', T::option(T::string()), null],
                 ['localizations', 'localizations', self::strings(), []],
+                ['firebaseMessaging', 'firebase_messaging', T::bool(), true],
             ]), self::E],
             ['web', 'web', T::struct('WebOptions', [
                 ['icon', 'icon', T::option(T::path()), null],

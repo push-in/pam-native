@@ -410,6 +410,11 @@ $written['android'] = ['debugFirebase' => false];
 $write($root . '/pam-native.json', json_encode($written));
 $loaded = Project::load($root);
 $assert($loaded->manifest['android']['debug_firebase'] === false && $loaded->debugApplicationId() === 'app.pam.generated.debug', 'debugFirebase false');
+$assert($loaded->manifest['ios']['firebase_messaging'] === true, 'iOS Firebase Messaging is on by default');
+$written['ios'] = ['firebaseMessaging' => false];
+$write($root . '/pam-native.json', json_encode($written));
+$assert(Project::load($root)->manifest['ios']['firebase_messaging'] === false, 'ios.firebaseMessaging false');
+unset($written['ios']);
 $written['android'] = ['debugApplicationIdSuffix' => '.bad-suffix'];
 $write($root . '/pam-native.json', json_encode($written));
 $assert($fails(static fn () => Project::load($root)) !== null, 'invalid debug suffix');
@@ -714,6 +719,29 @@ $entitlements = new JsonObject();
 $assert(!AppleHost::applyPushEntitlement($entitlements, false) && $entitlements->pairs === [], 'no push entitlement without Firebase');
 $entitlements = JsonObject::sorted([['aps-environment', 'development']]);
 $assert(AppleHost::applyPushEntitlement($entitlements, false) && $entitlements->get('aps-environment') === '$(PAM_APS_ENVIRONMENT)', 'a plugin aps-environment follows the build configuration');
+// GoogleService-Info.plist turns on Firebase Messaging; `ios.firebaseMessaging:
+// false` links only FirebaseCore and configures Firebase without the FCM token bridge.
+$firebaseRoot = $temporary('ios-firebase');
+$write($firebaseRoot . '/GoogleService-Info.plist', "<plist>firebase</plist>\n");
+foreach ([true, false] as $messaging) {
+    PluginPlans::writeIosPackageAt([], $firebaseRoot . '/package', '15.0', dirname(__DIR__, 4), $firebaseRoot . '/GoogleService-Info.plist', $messaging);
+    $sources = $firebaseRoot . '/package/Sources/PamNativePlugins';
+    $package = (string) file_get_contents($firebaseRoot . '/package/Package.swift');
+    $registry = (string) file_get_contents($sources . '/PamNativePlugins.swift');
+    $products = '.product(name: "FirebaseCore", package: "firebase-ios-sdk")' . ($messaging ? ', .product(name: "FirebaseMessaging", package: "firebase-ios-sdk")' : '');
+    $bridge = $messaging ? 'PamFirebaseMessaging' : 'PamFirebaseCore';
+    $other = $messaging ? 'PamFirebaseCore' : 'PamFirebaseMessaging';
+    $assert(str_contains($package, 'dependencies: [.product(name: "PamNative", package: "ios"), ' . $products . '],')
+        && str_contains($package, 'resources: [.copy("GoogleService-Info.plist")],')
+        && str_contains($package, '.package(url: "https://github.com/firebase/firebase-ios-sdk.git", exact: "12.17.0"),')
+        && is_file($sources . '/GoogleService-Info.plist') && is_file($sources . '/' . $bridge . '.swift') && !file_exists($sources . '/' . $other . '.swift')
+        && str_contains($registry, $bridge . ".install()\n        return ") && !str_contains($registry, $other . '.install()'),
+        $messaging ? 'GoogleService-Info.plist compiles the FCM token bridge' : 'firebaseMessaging false only configures Firebase');
+}
+$coreBridge = (string) file_get_contents(dirname(__DIR__, 4) . '/ios/Firebase/PamFirebaseCore.swift');
+$assert(str_contains($coreBridge, 'FirebaseApp.configure(options: options)') && !str_contains($coreBridge, 'import FirebaseMessaging')
+    && !str_contains($coreBridge, 'PamPushNotifications.tokenProvider'), 'the core bridge leaves push on APNs');
+$remove($firebaseRoot);
 $rule = AppleHost::activationRule([['mime' => 'text/plain', 'multiple' => false], ['mime' => 'image/*', 'multiple' => true]]);
 $assert($rule instanceof JsonObject && $rule->keys() === ['NSExtensionActivationSupportsImageWithMaxCount', 'NSExtensionActivationSupportsText', 'NSExtensionActivationSupportsWebURLWithMaxCount']
     && $rule->get('NSExtensionActivationSupportsImageWithMaxCount') === 32 && $rule->get('NSExtensionActivationSupportsWebURLWithMaxCount') === 1, 'share activation dictionary');

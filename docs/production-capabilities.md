@@ -258,6 +258,12 @@ plist the raw APNs token is reported with `PushProvider::Apns`. The plist's
 `BUNDLE_ID` must equal `applicationId` (prepare warns otherwise), and the
 Firebase project needs an APNs key for that bundle.
 
+When the server sends iOS pushes through APNs, not FCM, set
+`"firebaseMessaging": false` under `ios`. The plist still configures Firebase
+before PHP starts (`PamFirebaseCore`, `FirebaseCore` only) for the SDKs plugins
+link, such as Analytics, but Firebase Messaging is not compiled and
+`register()` keeps answering the raw APNs token with `PushProvider::Apns`.
+
 Whenever Firebase is enabled or a plugin declares `aps-environment`, the host
 entitlements carry `aps-environment = $(PAM_APS_ENVIRONMENT)`: `development`
 in Debug and `production` in Release (archives, TestFlight, App Store).
