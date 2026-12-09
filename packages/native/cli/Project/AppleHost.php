@@ -1234,7 +1234,7 @@ final class AppleHost
     }
 
     /** `copy_ios_extension_sources`: no symlinks, property lists or entitlements. */
-    private static function copyExtensionSources(string $source, string $destination): void
+    public static function copyExtensionSources(string $source, string $destination): void
     {
         $names = Fs::readDir($source, $error);
         if ($names === null) {
