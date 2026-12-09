@@ -531,9 +531,15 @@ class PamConfigurationRemountStateInstrumentedTest {
             val (width, height) = physical.destructured
             displayChanged = true
             shell("wm size ${width}x${height.toInt() / 2}")
+            val resized = waitFor { activity.resources.configuration.screenHeightDp != before }
             assertTrue(
-                "the new window size never reached the activity (${before}dp high)",
-                waitFor { activity.resources.configuration.screenHeightDp != before },
+                if (resized) {
+                    ""
+                } else {
+                    "the new window size never reached the activity (${before}dp high): " +
+                        DeviceScreen.describe(instrumentation, activity)
+                },
+                resized,
             )
             assertFalse("the activity is updated in place", activity.isDestroyed)
             instrumentation.waitForIdleSync()
@@ -595,9 +601,15 @@ class PamConfigurationRemountStateInstrumentedTest {
                 displayChanged = true
                 shell("wm size $TABLET_SIZE")
                 shell("wm density $TABLET_DENSITY")
+                val widened = waitFor { activity.resources.configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP }
                 assertTrue(
-                    "the tablet display never reached the activity (sw${activity.resources.configuration.smallestScreenWidthDp}dp)",
-                    waitFor { activity.resources.configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP },
+                    if (widened) {
+                        ""
+                    } else {
+                        "the tablet display never reached the activity (sw${activity.resources.configuration.smallestScreenWidthDp}dp): " +
+                            DeviceScreen.describe(instrumentation, activity)
+                    },
+                    widened,
                 )
             }
             if (fontScale != null) applyFontScale(fontScale)
