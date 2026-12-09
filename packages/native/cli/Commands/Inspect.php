@@ -58,23 +58,43 @@ final class Inspect
         $adb = $sdk !== null && is_file(Fs::join($sdk, 'platform-tools/adb'));
         $healthy = $healthy && $adb;
         Tools::check('ADB', $adb, 'Android platform-tools');
-        foreach (Runtime::ABIS as [$abi]) {
-            $ready = Runtime::readyAt($runtime->root, $abi);
-            $healthy = $healthy && $ready;
-            Tools::check(
-                'PHP ' . $runtime->release['php_version'] . ' runtime (' . $abi . ')',
-                $ready,
-                Fs::display(Fs::join($runtime->root, $abi)),
-            );
-        }
+        $phpVersion = (string) $runtime->release['php_version'];
+        $installLater = self::androidRuntimeRows($runtime->root, $phpVersion);
         $engine = self::engineCheck($nativeHome, 'compiled by CMake with the app');
         $healthy = $healthy && $engine;
+        if ($installLater !== []) {
+            echo "\nThe PHP " . $phpVersion . ' runtime for ' . implode(', ', $installLater)
+                . " is not installed yet: `pam mobile build` installs it, or run `pam mobile doctor --fix` to install it now.\n";
+        }
         if (!$healthy) {
             throw new Failure('Pam Native doctor found blocking Android requirements');
         }
         echo "\nPam Native is ready to build Android applications.\n";
 
         return 0;
+    }
+
+    /**
+     * One row per Android ABI for the PHP runtime. A missing runtime does not
+     * block: `pam mobile build` (and `doctor --fix`) download it, verified,
+     * before they compile. Returns the ABIs still to install.
+     *
+     * @return list<string>
+     */
+    public static function androidRuntimeRows(string $runtimeRoot, string $phpVersion): array
+    {
+        $missing = [];
+        foreach (Runtime::ABIS as [$abi]) {
+            $label = 'PHP ' . $phpVersion . ' runtime (' . $abi . ')';
+            if (Runtime::readyAt($runtimeRoot, $abi)) {
+                Tools::check($label, true, Fs::display(Fs::join($runtimeRoot, $abi)));
+                continue;
+            }
+            Tools::auto($label, 'installed by pam mobile build');
+            $missing[] = $abi;
+        }
+
+        return $missing;
     }
 
     /** `android_sdk`: ANDROID_HOME, ANDROID_SDK_ROOT, then ~/Android/Sdk. */

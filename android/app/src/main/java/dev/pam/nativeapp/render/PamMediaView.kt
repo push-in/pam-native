@@ -1463,6 +1463,17 @@ internal class PamMediaView(
         }
     }
 
+    /**
+     * Where the clip is, for a remount: the playing position, or where the
+     * player resumes when it prepares (a decoder freed in the background or
+     * under a covering route keeps its position there).
+     */
+    internal val remountPositionMs: Int
+        get() = if (prepared) currentPosition else (startPositionSeconds() * 1_000).toInt()
+
+    /** Whether it means to play (autoPlay or a native play request), whatever the visibility gate decides. */
+    internal val playIntent: Boolean get() = playback.wantsPlay
+
     override fun isPlaying(): Boolean =
         prepared && (exo?.isPlaying ?: (preparedPlayer?.isPlaying == true))
 

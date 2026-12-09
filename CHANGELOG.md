@@ -11,6 +11,15 @@
   `register()` still gets the APNs token. Apps
   whose server sends through APNs (or an APNs relay) can collect Analytics on
   iOS without moving push to FCM. The default stays `true`.
+
+## 1.55.1 - 2026-12-09
+
+- **Security:** the Android PHP runtimes move to PHP 8.5.13 and 8.4.28, the
+  PHP security releases of 2026-11-19 (they were 8.5.12 and 8.4.27). An
+  application takes the runtime of the PAM release that builds it, so run
+  `pam self-update` (PAM 2.2.30 or later) and build it again. This package's
+  CI, certification and release builds now use the runtimes of PAM 2.2.30
+  instead of PAM 2.2.21's.
 - Package: the Composer dist drops from 24.8 MiB to 4.7 MiB (45.8 MiB to
   15.1 MiB unpacked), so every new application and every plugin CI downloads
   a fifth of it. A 19 MiB debug APK of `examples/tv` was committed by mistake
@@ -36,6 +45,45 @@
   generated `PamNativePlugins` Swift package with the app extension sources
   (`PamNativeHarness`). See "Build and test a plugin on its own" in
   `docs/plugins.md`.
+- `pam format`, `pam format --check` and `pam lint` work in a new PAM Native
+  project. Without a path, `pam-native-format` checks the project's own
+  sources in the order `pam format` uses for every other project: `sources`
+  in `pam.json`, the PSR-4 directories of `composer.json`, then `src/` or
+  `app/`, never `vendor/`. It used to print its usage and exit 2, because
+  `pam` hands a package's formatter only the arguments the user typed.
+  A project created by `pam` 2.2.29 or older from the `native-ui` template (any
+  starter) or the `product` template has a `src/Hello.pam` the formatter
+  changes, so its first `pam lint` reports `Needs formatting: src/Hello.pam`:
+  run `pam format` once. Newer `pam` releases format it when they create the
+  project.
+- `pam release --check` runs the release gates (Native doctor and plugin
+  certification) and stops before signing and packaging. It used to stop
+  with `unknown release option --check`. `certify` refuses `--check`.
+- `pam mobile doctor` no longer fails a new project only because the Android
+  PHP runtime is not installed yet: `pam mobile build` (and
+  `pam mobile doctor --fix`) download it, verified, before they compile. The
+  doctor shows it as `[auto] PHP <version> runtime (<abi>)  installed by pam
+  mobile build`, says how to install it now, and exits 0 when nothing else is
+  missing. A missing JDK, SDK, NDK, platform, CMake or ADB still fails it.
+- Android, 16 KB page size: `pam mobile build --release` and `pam mobile package`
+  (the `package` step of `pam release`) check every native library of the APK
+  and App Bundle they build, the app's own and those of plugins and their
+  dependencies, and stop the release when a 64-bit library cannot load on a
+  16 KB page-size device: a LOAD segment aligned below 16 KB, writable data in
+  the range a 16 KB device makes read-only after GNU_RELRO, or an uncompressed
+  library at a zip offset that is not a multiple of 16 KB. Google Play refuses
+  app updates without 16 KB support. Debug builds print a warning instead.
+- `pam mobile android:page-size <apk|aab|so>...` prints that verdict for each
+  library and exits 1 when one fails.
+- `libpam_native_android.so` also links with `-z common-page-size=16384`, so
+  its RELRO ends on a 16 KB boundary; `scripts/android-php-runtime-test.sh`
+  links its device runner with the same flags.
+- Android media: a density, font scale, locale or layout direction change
+  no longer sends a video or audio clip back to its start, paused. The
+  remount puts the rebuilt view at the clip's position, playing or paused as
+  it was, also when the app was stopped for the change; a `currentTime` that
+  PHP sends with the re-render still wins (Google Play's Tier 3,
+  T-Config_State).
 
 ## 1.55.0 - 2026-12-05
 
@@ -62,8 +110,9 @@ No Rust anywhere in Pam Native: the engine is C, the developer CLI is PHP.
 Migration: no API, wire or protocol changes, and the engine ABI
 (`native/pam_native_engine.h`) is unchanged. Run `ios:prepare` (or `pam dev`)
 again so the iOS host picks up the C engine; Android rebuilds it from source.
-Projects no longer need a Rust toolchain. Requires `pam` 3.0.0 or later, which
-reads `Protocol::SDK_VERSION` for local `PAM_NATIVE_PACKAGE_PATH` checkouts.
+Projects no longer need a Rust toolchain. Requires `pam` 2.2.29 or later, which
+reads `Protocol::SDK_VERSION` for local `PAM_NATIVE_PACKAGE_PATH` checkouts
+(this runtime was first tagged `pam` 3.0.0; that tag is withdrawn).
 
 ## 1.54.17 - 2026-12-02
 
