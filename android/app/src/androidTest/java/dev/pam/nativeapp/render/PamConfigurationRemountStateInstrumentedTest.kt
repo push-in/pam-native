@@ -1,7 +1,9 @@
 package dev.pam.nativeapp.render
 
 import android.app.LocaleManager
+import android.app.UiAutomation
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
 import android.os.SystemClock
@@ -12,6 +14,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.pam.nativeapp.PamActivity
 import dev.pam.nativeapp.PamTestActivity
 import dev.pam.nativeapp.protocol.EventKind
 import dev.pam.nativeapp.protocol.Frame
@@ -25,9 +28,11 @@ import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -44,12 +49,47 @@ import kotlin.math.abs
  * The configuration really changes (system font scale; per-app locale on
  * Android 13+); the replayed tree is what the engine emits for it: every row
  * re-measured taller (font) or with new text lengths (locale).
+ *
+ * Google Play's large-screen bar (Tier 3, from April 2027) adds a rotation,
+ * which only lays the views out again, and a display that becomes a tablet's
+ * (`wm size` and `wm density`), whose density change rebuilds them. Media
+ * keeps its place across a rotation, paused or playing.
  */
 @RunWith(AndroidJUnit4::class)
 class PamConfigurationRemountStateInstrumentedTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private var localeChanged = false
+    private var rotated = false
+    private var displayChanged = false
+
+    @After
+    fun restoreDisplay() {
+        if (rotated) {
+            instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+            instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+        }
+        if (displayChanged) {
+            shell("wm density reset")
+            shell("wm size reset")
+        }
+        if (rotated || displayChanged) {
+            val natural = naturalConfiguration
+            val until = SystemClock.uptimeMillis() + 10_000
+            while (SystemClock.uptimeMillis() < until) {
+                val now = context.resources.configuration
+                if (natural == null ||
+                    now.orientation == natural.orientation &&
+                    now.smallestScreenWidthDp == natural.smallestScreenWidthDp &&
+                    now.densityDpi == natural.densityDpi
+                ) {
+                    break
+                }
+                SystemClock.sleep(50)
+            }
+            instrumentation.waitForIdleSync()
+        }
+    }
 
     @After
     fun restoreLocaleAndKeyboard() {
@@ -182,6 +222,52 @@ class PamConfigurationRemountStateInstrumentedTest {
     }
 
     @Test
+    fun aVirtualizedListKeepsItsTopRowWhenTheDeviceRotates() = withSurface(::listTree) { surface ->
+        surface.scrollBy(rowsTop(40, 1f) + rowHeight(40, 1f) * 0.3f)
+        val before = surface.topRow()
+        surface.rotate()
+        surface.assertTopRow(before)
+    }
+
+    @Test
+    fun aVirtualizedListKeepsItsTopRowWhenTheDisplayBecomesATablet() = withSurface(::listTree) { surface ->
+        surface.scrollBy(rowsTop(40, 1f) + rowHeight(40, 1f) * 0.3f)
+        val before = surface.topRow()
+        surface.remount(tablet = true)
+        surface.assertTopRow(before)
+    }
+
+    @Test
+    fun aVirtualizedListKeepsItsTopRowWhenARotationIsFollowedByATabletDisplay() = withSurface(::listTree) { surface ->
+        // Tier 3 also asks for combinations: one change applied over another.
+        surface.scrollBy(rowsTop(40, 1f) + rowHeight(40, 1f) * 0.3f)
+        val before = surface.topRow()
+        surface.rotate()
+        surface.assertTopRow(before)
+        surface.remount(tablet = true)
+        surface.assertTopRow(before)
+    }
+
+    @Test
+    fun pausedMediaKeepsItsPositionWhenTheDeviceRotates() = withSurface(::mediaTree) { surface ->
+        val before = surface.playThenPause()
+        val view = main { surface.media() }
+        surface.rotate()
+        main { assertSame("a rotation lays the media out again, it does not rebuild it", view, surface.media()) }
+        surface.assertPausedAt(before)
+    }
+
+    @Test
+    fun playingMediaPlaysOnWhenTheDeviceRotates() = withSurface(::slowMediaTree) { surface ->
+        // T-Config_State: playback resumes where it left off.
+        val before = surface.playPast(SLOW_MEDIA_START_MS)
+        val view = main { surface.media() }
+        surface.rotate()
+        main { assertSame("a rotation lays the media out again, it does not rebuild it", view, surface.media()) }
+        surface.assertPlaysOnFrom(before)
+    }
+
+    @Test
     fun aRemountWithoutViewStateStartsAtTheTop() = withSurface(::listTree) { surface ->
         // What PamRuntime does after App::reload(): a cold start's mount.
         surface.scrollBy(rowsTop(40, 1f))
@@ -198,7 +284,11 @@ class PamConfigurationRemountStateInstrumentedTest {
     }
 
     @Test
-    fun aFocusedInputKeepsFocusSelectionAndKeyboardWithoutBlurEvents() {
+    fun aFocusedInputKeepsFocusSelectionAndKeyboardWithoutBlurEvents() =
+        focusedInputSurvives(rebuilt = true) { it.remount(fontScale = 1.3f) }
+
+    /** [rebuilt]: the change remounts the surface, so the input is a new view. */
+    private fun focusedInputSurvives(rebuilt: Boolean, change: (Surface) -> Unit) {
         val events = Collections.synchronizedList(ArrayList<Pair<Long, Int>>())
         withSurface(::inputTree, events) { surface ->
             lateinit var before: EditText
@@ -217,14 +307,18 @@ class PamConfigurationRemountStateInstrumentedTest {
             val imeShown = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 waitFor(3_000) { imeVisible(before) }
             events.clear()
-            surface.remount(fontScale = 1.3f)
+            change(surface)
             lateinit var after: EditText
-            awaitTrue("the rebuilt input takes the focus back") {
+            awaitTrue("the input has the focus after the change") {
                 after = surface.renderer.viewForNode(INPUT_ID) as EditText
                 after.isFocused
             }
             main {
-                assertNotSame("the input was rebuilt", before, after)
+                if (rebuilt) {
+                    assertNotSame("the input was rebuilt", before, after)
+                } else {
+                    assertSame("the change lays the input out again, it does not rebuild it", before, after)
+                }
                 assertEquals("selection start", 2, after.selectionStart)
                 assertEquals("selection end", 7, after.selectionEnd)
             }
@@ -347,8 +441,91 @@ class PamConfigurationRemountStateInstrumentedTest {
             )
         }
 
+        /** A real rotation: PamActivity lays its views out again, with no remount. */
+        fun rotate() {
+            val before = activity.resources.configuration.orientation
+            rotated = true
+            // A quarter turn from the display's rotation, not from the
+            // orientation: rotation 0 is portrait on a phone but landscape on
+            // a tablet.
+            @Suppress("DEPRECATION")
+            val rotation = main { activity.windowManager.defaultDisplay.rotation }
+            instrumentation.uiAutomation.setRotation(
+                if (rotation == android.view.Surface.ROTATION_0 || rotation == android.view.Surface.ROTATION_180) {
+                    UiAutomation.ROTATION_FREEZE_90
+                } else {
+                    UiAutomation.ROTATION_FREEZE_0
+                },
+            )
+            assertTrue(
+                "the rotation never reached the activity (orientation $before)",
+                waitFor { activity.resources.configuration.orientation != before },
+            )
+            assertFalse("the activity is updated in place", activity.isDestroyed)
+            instrumentation.waitForIdleSync()
+            waitFrames(4)
+        }
+
+        /** Main thread. */
+        fun media(): PamMediaView = renderer.viewForNode(MEDIA_ID) as PamMediaView
+
+        /** As a user would: play from the native controls, then pause past 1 s. */
+        fun playThenPause(): Int {
+            awaitTrue("the clip is prepared") { media().duration > 0 }
+            main { media().start() }
+            awaitTrue("the clip plays past 1 s") { media().currentPosition >= 1_000 }
+            main { media().pause() }
+            awaitTrue("the clip is paused") { !media().isPlaying }
+            waitFrames(2)
+            return main { media().currentPosition }
+        }
+
+        fun assertPausedAt(position: Int) {
+            awaitTrue("the clip is prepared again") { media().duration > 0 }
+            waitFrames(8)
+            main {
+                val now = media().currentPosition
+                assertTrue(
+                    "the paused clip must stay at $position ms, not $now ms",
+                    abs(now - position) <= MEDIA_TOLERANCE_MS,
+                )
+                assertFalse("the paused clip must stay paused", media().isPlaying)
+            }
+        }
+
+        /** Plays from the native controls until the clip is past [position] ms; returns where it is. */
+        fun playPast(position: Int): Int {
+            awaitTrue("the clip is prepared") { media().duration > 0 }
+            main { media().start() }
+            awaitTrue("the clip plays past $position ms") { media().currentPosition >= position }
+            return main { media().currentPosition }
+        }
+
+        /** Still playing after the change, from where it was: neither stopped nor restarted. */
+        fun assertPlaysOnFrom(position: Int) {
+            val playing = waitFor { media().isPlaying }
+            waitFrames(2)
+            main {
+                val now = media().currentPosition
+                assertTrue("the clip must keep playing: it stopped at $now ms (it played at $position ms)", playing)
+                assertTrue(
+                    "the clip must play on from $position ms, not restart: it is at $now ms",
+                    now >= position - MEDIA_TOLERANCE_MS,
+                )
+            }
+        }
+
         /** Applies a real configuration change, then replays the tree the engine emits for it. */
-        fun remount(fontScale: Float? = null, locale: Boolean = false) {
+        fun remount(fontScale: Float? = null, locale: Boolean = false, tablet: Boolean = false) {
+            if (tablet) {
+                displayChanged = true
+                shell("wm size $TABLET_SIZE")
+                shell("wm density $TABLET_DENSITY")
+                assertTrue(
+                    "the tablet display never reached the activity (sw${activity.resources.configuration.smallestScreenWidthDp}dp)",
+                    waitFor { activity.resources.configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP },
+                )
+            }
             if (fontScale != null) applyFontScale(fontScale)
             if (locale && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 localeChanged = true
@@ -385,8 +562,15 @@ class PamConfigurationRemountStateInstrumentedTest {
         try {
             main {
                 renderer = PamRenderer(activity, activity.host) { id, kind, _ -> events?.add(id to kind) }
-                // As PamActivity.onConfigurationChanged: before the restarted IME can blur the input.
-                activity.onConfigurationApplied = { renderer.prepareConfigurationRemount() }
+                if (naturalConfiguration == null) naturalConfiguration = Configuration(activity.resources.configuration)
+                var applied = Configuration(activity.resources.configuration)
+                // As PamActivity.onConfigurationChanged: only the changes that
+                // remount the surface, before the restarted IME can blur the input.
+                activity.onConfigurationApplied = { configuration ->
+                    val changes = applied.diff(configuration)
+                    applied = Configuration(configuration)
+                    if (PamActivity.requiresSurfaceRemount(changes)) renderer.prepareConfigurationRemount()
+                }
                 renderer.commit(listOf(tree(1f, false)))
             }
             instrumentation.waitForIdleSync()
@@ -527,6 +711,46 @@ class PamConfigurationRemountStateInstrumentedTest {
         Mutation.SetRoot(SCREEN_ID),
     )
 
+    /** A 2 s clip, not autoplaying: the test plays and pauses it as a user would. */
+    @Suppress("UNUSED_PARAMETER")
+    private fun mediaTree(scale: Float, locale: Boolean): List<Mutation> = listOf(
+        Mutation.Create(spec(SCREEN_ID, 0, 0, NodeKind.SCREEN)),
+        Mutation.Create(
+            spec(
+                MEDIA_ID,
+                SCREEN_ID,
+                0,
+                NodeKind.MEDIA,
+                mapOf(
+                    PropKey.MEDIA_SOURCE to PropValue.Text(clip().toURI().toString()),
+                    PropKey.MEDIA_MUTED to PropValue.Flag(true),
+                ),
+            ),
+        ),
+        Mutation.Layout(SCREEN_ID, Frame(0f, 0f, VIEWPORT_WIDTH, VIEWPORT_HEIGHT)),
+        Mutation.Layout(MEDIA_ID, Frame(0f, 0f, VIEWPORT_WIDTH, VIEWPORT_WIDTH * 9f / 16f)),
+        Mutation.SetRoot(SCREEN_ID),
+    )
+
+    /** The 2 s clip at a quarter speed: 8 s of playback, room for a change while it plays. */
+    private fun slowMediaTree(scale: Float, locale: Boolean): List<Mutation> = mediaTree(scale, locale).map { mutation ->
+        if (mutation is Mutation.Create && mutation.node.id == MEDIA_ID) {
+            Mutation.Create(
+                mutation.node.copy(properties = mutation.node.properties + (PropKey.MEDIA_PLAYBACK_RATE to PropValue.Decimal(0.25))),
+            )
+        } else {
+            mutation
+        }
+    }
+
+    private fun clip(): File = File(context.cacheDir, "pam-remount-red-blue.mp4").also { file ->
+        if (!file.isFile) {
+            instrumentation.context.assets.open("pam-video/red-blue.mp4").use { input ->
+                file.outputStream().use(input::copyTo)
+            }
+        }
+    }
+
     /** Main thread. */
     private fun imeVisible(view: View): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
@@ -575,6 +799,9 @@ class PamConfigurationRemountStateInstrumentedTest {
     companion object {
         /** The system font scale before the class raised it ("null" when unset). */
         private var originalFontScale: String? = null
+
+        /** The device's own configuration, which a rotation or display test puts back. */
+        private var naturalConfiguration: Configuration? = null
 
         /**
          * Leaves the device as found before the next test class runs: the
@@ -625,6 +852,7 @@ class PamConfigurationRemountStateInstrumentedTest {
         private const val SCROLLER_ID = 2L
         private const val CONTENT_ID = 3L
         private const val INPUT_ID = 4L
+        private const val MEDIA_ID = 5L
         private const val ROW_BASE = 100L
         private const val TEXT_BASE = 1_000L
         private const val ROWS = 80
@@ -632,5 +860,12 @@ class PamConfigurationRemountStateInstrumentedTest {
         private const val VIEWPORT_WIDTH = 320f
         private const val VIEWPORT_HEIGHT = 420f
         private const val TOLERANCE_PX = 3f
+        private const val MEDIA_TOLERANCE_MS = 150
+        private const val SLOW_MEDIA_START_MS = 600
+
+        /** A 10-inch tablet: 1600x2560 px at 320 dpi is 800x1280 dp. */
+        private const val TABLET_SIZE = "1600x2560"
+        private const val TABLET_DENSITY = 320
+        private const val TABLET_SMALLEST_WIDTH_DP = 600
     }
 }
