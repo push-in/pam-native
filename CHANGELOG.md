@@ -41,6 +41,12 @@
 - `pam release --check` runs the release gates (Native doctor and plugin
   certification) and stops before signing and packaging. It used to stop
   with `unknown release option --check`. `certify` refuses `--check`.
+- `pam mobile doctor` no longer fails a new project only because the Android
+  PHP runtime is not installed yet: `pam mobile build` (and
+  `pam mobile doctor --fix`) download it, verified, before they compile. The
+  doctor shows it as `[auto] PHP <version> runtime (<abi>)  installed by pam
+  mobile build`, says how to install it now, and exits 0 when nothing else is
+  missing. A missing JDK, SDK, NDK, platform, CMake or ADB still fails it.
 
 ## 1.55.0 - 2026-12-05
 

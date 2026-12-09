@@ -51,6 +51,15 @@ final class Tools
         echo '[' . ($okay ? 'ok' : 'missing') . '] ' . Rust::padRight($label, 28) . ' ' . $first . "\n";
     }
 
+    /**
+     * `[auto] label  detail`: not there yet, but the build installs it, so it
+     * does not block (the PHP runtime that `pam mobile build` downloads).
+     */
+    public static function auto(string $label, string $detail): void
+    {
+        echo '[auto] ' . Rust::padRight($label, 28) . ' ' . $detail . "\n";
+    }
+
     /** `java -version` output to its major version. */
     public static function javaMajorVersion(string $output): ?int
     {
