@@ -11,14 +11,18 @@ on:
       - ios/**
       - ios-host/**
       - packages/native/**
-      # The PHP CLI (bin/ and cli/), its tests and the PHP benchmarks never
-      # reach the app on the simulator, and both engines are built with the
-      # same CLI: a pull request that only changes them would hold three macOS
-      # runners for up to an hour to measure the same engines.
+      # The PHP CLI (bin/ and cli/), its tests and the PHP benchmarks do not
+      # change the engines this benchmark compares: a pull request that only
+      # changes them would hold three macOS runners for up to an hour to
+      # measure the same engines.
       - '!packages/native/bin/**'
       - '!packages/native/cli/**'
       - '!packages/native/tests/**'
       - '!packages/native/benchmarks/**'
+      # Except the code that generates the iOS app project: on pull requests,
+      # only this workflow builds an app with `ios:prepare` and xcodebuild.
+      - packages/native/cli/Commands/Apple.php
+      - packages/native/cli/Project/Apple*.php
       - examples/showcase/**
       - scripts/build-ios-engine.sh
       - scripts/ios-scroll-bench.sh
