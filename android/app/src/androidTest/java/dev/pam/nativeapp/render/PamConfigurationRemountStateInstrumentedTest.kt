@@ -445,8 +445,17 @@ class PamConfigurationRemountStateInstrumentedTest {
         fun rotate() {
             val before = activity.resources.configuration.orientation
             rotated = true
+            // A quarter turn from the display's rotation, not from the
+            // orientation: rotation 0 is portrait on a phone but landscape on
+            // a tablet.
+            @Suppress("DEPRECATION")
+            val rotation = main { activity.windowManager.defaultDisplay.rotation }
             instrumentation.uiAutomation.setRotation(
-                if (before == Configuration.ORIENTATION_PORTRAIT) UiAutomation.ROTATION_FREEZE_90 else UiAutomation.ROTATION_FREEZE_0,
+                if (rotation == android.view.Surface.ROTATION_0 || rotation == android.view.Surface.ROTATION_180) {
+                    UiAutomation.ROTATION_FREEZE_90
+                } else {
+                    UiAutomation.ROTATION_FREEZE_0
+                },
             )
             assertTrue(
                 "the rotation never reached the activity (orientation $before)",
