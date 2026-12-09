@@ -11,7 +11,8 @@ use Pam\Native\Cli\Project\Runtime;
 use Pam\Native\Cli\Support\Rust;
 
 /**
- * `release` (doctor, plugin certification, then the signed packages) and
+ * `release` (doctor, plugin certification, then the signed packages),
+ * `release --check` (the same gates, without signing or packaging) and
  * `production:certify` / `certify` (doctor, plugin certification, the
  * security audit, typed contracts and a release build). iOS needs macOS
  * with Xcode; `--platform all` is the default there.
@@ -22,11 +23,16 @@ final class Release
     public const string IOS = 'ios';
     public const string ALL = 'all';
 
-    /** `[project] [--platform android|ios|all]`. @return array{project: string, platform: string} */
+    /**
+     * `[project] [--platform android|ios|all] [--check]`; only `release` takes `--check`.
+     *
+     * @return array{project: string, platform: string, check: bool}
+     */
     public static function parse(array $arguments): array
     {
         $project = '.';
         $positional = false;
+        $check = false;
         $platform = PHP_OS_FAMILY === 'Darwin' ? self::ALL : self::ANDROID;
         $arguments = array_values($arguments);
         for ($index = 0; $index < count($arguments); $index++) {
@@ -38,6 +44,10 @@ final class Release
                     throw new Failure('--platform requires android, ios, or all');
                 }
                 $platform = $value;
+            } elseif ($text === '--check') {
+                // `pam release --check` hands its flag to the package that
+                // owns `release`: run every gate, create nothing.
+                $check = true;
             } elseif (str_starts_with($text, '-')) {
                 throw new Failure('unknown release option ' . $text);
             } elseif (!$positional) {
@@ -48,7 +58,7 @@ final class Release
             }
         }
 
-        return ['project' => $project, 'platform' => $platform];
+        return ['project' => $project, 'platform' => $platform, 'check' => $check];
     }
 
     public static function release(array $options): int
@@ -58,6 +68,11 @@ final class Release
         }
         if (Inspect::pluginDoctor($options['project']) !== 0) {
             throw new Failure('release stopped because plugin certification failed');
+        }
+        if ($options['check'] ?? false) {
+            echo "Release checks passed; no package was created.\n";
+
+            return 0;
         }
         $android = ['project' => $options['project'], 'abis' => Runtime::ABIS, 'release' => true];
 
@@ -77,6 +92,9 @@ final class Release
 
     public static function certify(array $options): int
     {
+        if ($options['check'] ?? false) {
+            throw new Failure('unknown certify option --check');
+        }
         $project = Project::load($options['project']);
         echo 'PAM Native production certification: ' . $project->manifest['name'] . "\n";
         if (Inspect::doctor($options['project']) !== 0) {

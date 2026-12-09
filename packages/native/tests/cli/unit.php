@@ -988,9 +988,70 @@ unlink($scannerRoot . '/src/A.php');
 unlink($scannerRoot . '/index.php');
 rmdir($scannerRoot . '/src');
 rmdir($scannerRoot);
-$assert(Release::parse([]) === ['project' => '.', 'platform' => PHP_OS_FAMILY === 'Darwin' ? 'all' : 'android'] && Release::parse(['app', '--platform', 'ios'])['platform'] === 'ios', 'release options');
+$assert(Release::parse([]) === ['project' => '.', 'platform' => PHP_OS_FAMILY === 'Darwin' ? 'all' : 'android', 'check' => false] && Release::parse(['app', '--platform', 'ios'])['platform'] === 'ios', 'release options');
 $assert($fails(static fn () => Release::parse(['--platform'])) === '--platform requires android, ios, or all' && $fails(static fn () => Release::parse(['-x'])) === 'unknown release option -x'
     && $fails(static fn () => Release::parse(['a', 'b'])) === 'release accepts at most one project directory', 'release option errors');
+
+// release_check_runs_the_gates_without_packaging: `pam release --check` hands
+// `--check` to the package that owns `release`; it used to stop with
+// "unknown release option --check" in every PAM Native project.
+$assert(Release::parse(['--check']) === ['project' => '.', 'platform' => PHP_OS_FAMILY === 'Darwin' ? 'all' : 'android', 'check' => true]
+    && Release::parse(['app', '--platform', 'android', '--check']) === ['project' => 'app', 'platform' => 'android', 'check' => true], 'release --check');
+$assert($fails(static fn () => Release::certify(['project' => '.', 'platform' => 'android', 'check' => true])) === 'unknown certify option --check', 'certify rejects --check');
+
+// format_without_paths_checks_the_project_sources: `pam format` and `pam lint`
+// call an overriding package formatter with the user's arguments only, so
+// `pam-native-format --check` without a path must find the sources itself,
+// in the order of `Quality::defaultSources()` in push-in/pam.
+require_once dirname(__DIR__, 2) . '/src/Tooling/FormatSources.php';
+$sources = $temporary('format-sources');
+mkdir($sources . '/src');
+mkdir($sources . '/tests');
+mkdir($sources . '/vendor/acme/lib', 0755, true);
+$write($sources . '/composer.json', json_encode([
+    'autoload' => ['psr-4' => ['App\\' => 'src/', 'Gone\\' => 'missing/', 'Vendor\\' => 'vendor/acme/lib', 'Out\\' => '../outside']],
+    'autoload-dev' => ['psr-4' => ['Tests\\' => ['tests', 'src']]],
+]));
+$assert(Pam\Native\Tooling\FormatSources::forProject($sources) === ['src', 'tests'], 'format sources: existing PSR-4 directories, without vendor, missing or outside paths');
+$write($sources . '/pam.json', json_encode(['sources' => ['ui/', '/etc', 'a/../b', 7, 'ui']]));
+$assert(Pam\Native\Tooling\FormatSources::forProject($sources) === ['ui'], 'format sources: pam.json sources win, relative paths only');
+$write($sources . '/pam.json', json_encode(['sources' => []]));
+unlink($sources . '/composer.json');
+$assert(Pam\Native\Tooling\FormatSources::forProject($sources) === ['src'], 'format sources: src/ when nothing is declared');
+$remove($sources . '/src');
+$remove($sources . '/tests');
+$assert(Pam\Native\Tooling\FormatSources::forProject($sources) === [], 'format sources: none');
+$remove($sources);
+
+$formatter = dirname(__DIR__, 2) . '/bin/pam-native-format';
+$runFormatter = static function (string $directory, string ...$arguments) use ($formatter): array {
+    $process = proc_open([PHP_BINARY, $formatter, ...$arguments], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $directory);
+    $output = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+
+    return [proc_close($process), $output];
+};
+$unformatted = "<?php\ndeclare(strict_types=1);\nfinal class Hello {}\n?>\n<template language=\"2\"><Column   class=\"card\"><Text>Hi</Text></Column></template>\n";
+$app = $temporary('format-app');
+$write($app . '/composer.json', json_encode(['autoload' => ['psr-4' => ['App\\' => 'src/']]]));
+$write($app . '/src/Hello.pam', $unformatted);
+$write($app . '/vendor/acme/ui/src/Theirs.pam', $unformatted);
+[$status, $output] = $runFormatter($app, '--check');
+$assert($status === 1 && str_contains($output, 'Needs formatting: src/Hello.pam') && !str_contains($output, 'Usage'), 'pam-native-format --check without paths checks src/ and fails on an unformatted component');
+[$status, $output] = $runFormatter($app);
+[$checkStatus, $checkOutput] = $runFormatter($app, '--check');
+$assert($status === 0 && str_contains($output, 'Formatted: src/Hello.pam') && $checkStatus === 0 && str_contains($checkOutput, 'PAM components checked: 1; changed: 0.'), 'pam-native-format without paths formats the project sources');
+$assert(file_get_contents($app . '/vendor/acme/ui/src/Theirs.pam') === $unformatted, 'pam-native-format without paths leaves vendor alone');
+$write($app . '/composer.json', json_encode(['autoload' => ['psr-4' => ['App\\' => '']]]));
+[$status, $output] = $runFormatter($app);
+$assert($status === 0 && str_contains($output, 'PAM components checked: 1;') && file_get_contents($app . '/vendor/acme/ui/src/Theirs.pam') === $unformatted, 'a PSR-4 path at the project root skips vendor');
+$remove($app . '/src');
+$remove($app . '/vendor');
+unlink($app . '/composer.json');
+[$status, $output] = $runFormatter($app, '--check');
+$assert($status === 0 && str_contains($output, 'PAM components checked: 0; changed: 0.'), 'pam-native-format --check passes in a project without sources');
+[$status, $output] = $runFormatter($app, '--check', 'missing');
+$assert($status === 2 && str_contains($output, 'Path does not exist: missing'), 'explicit paths are still checked as given');
+$remove($app);
 
 // ios_host_bundles_a_privacy_manifest_for_the_runtime_apis: App Store Connect
 // rejects binaries that call required-reason APIs without a privacy manifest

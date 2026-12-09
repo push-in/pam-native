@@ -29,6 +29,7 @@ if (!$loaded) {
     });
 }
 
+use Pam\Native\Tooling\FormatSources;
 use Pam\Native\Tooling\PamFormatter;
 
 $check = false;
@@ -59,9 +60,18 @@ if ($stdin && $paths !== []) {
     fwrite(STDERR, "--stdin cannot be combined with file paths\n");
     exit(2);
 }
+// Without paths, check the project's own sources, as `pam format` and
+// `pam lint` do for every other project: they hand an overriding package
+// formatter only the arguments the user typed.
+$defaulted = false;
 if (!$stdin && $paths === []) {
-    fwrite(STDERR, "Usage: pam-native-format [--check] <file-or-directory> [...]\n       pam-native-format --stdin [--filename Component.pam]\n");
-    exit(2);
+    $paths = FormatSources::forProject((string) getcwd());
+    $defaulted = true;
+    if ($paths === []) {
+        fwrite(STDOUT, "No source directory found (pam.json sources, composer.json PSR-4, src/ or app/).\n");
+        fwrite(STDOUT, "PAM components checked: 0; changed: 0.\n");
+        exit(0);
+    }
 }
 
 if ($stdin) {
@@ -92,9 +102,18 @@ foreach ($paths as $path) {
         fwrite(STDERR, "Path does not exist: {$path}\n");
         exit(2);
     }
-    $iterator = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS),
-    );
+    $directory = new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS);
+    if ($defaulted) {
+        // A default source can be the project root (a PSR-4 path of ""):
+        // never rewrite dependencies or hidden tool directories.
+        $directory = new RecursiveCallbackFilterIterator(
+            $directory,
+            static fn (SplFileInfo $entry): bool => !$entry->isDir()
+                || !in_array($entry->getFilename(), ['vendor', 'node_modules'], true)
+                    && !str_starts_with($entry->getFilename(), '.'),
+        );
+    }
+    $iterator = new RecursiveIteratorIterator($directory);
     foreach ($iterator as $file) {
         if ($file->isFile() && (
             str_ends_with($file->getFilename(), '.pam.php')
