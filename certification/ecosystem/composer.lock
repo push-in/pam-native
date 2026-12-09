@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "e208b84304165d8b9a7f7bfaae5c24f0",
+    "content-hash": "ae4735ac6a304b85ebd7c1a1a59caf23",
     "packages": [
         {
             "name": "pushinbr/pam-native",

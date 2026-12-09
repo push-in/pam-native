@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /*
  * Pure parts of scripts/ecosystem-plugins.php: what a plugin builds, the
- * Android certification's requirements and the rendered list.
+ * certification's requirements and lock, and the rendered list.
  */
 
 /**
@@ -21,17 +21,17 @@ function ecosystemPluginPlatforms(array $manifest): array
 }
 
 /**
- * The require section of the Android certification: PHP, the core at $coreConstraint and
- * every plugin with Android sources at its newest release (caret constraint).
+ * The require section of the certification application: PHP, the core at $coreConstraint
+ * and every plugin with Android or iOS sources at its newest release (caret constraint).
  *
- * @param list<array{package: string, version: string, android: bool}> $plugins
+ * @param list<array{package: string, version: string, android: bool, ios: bool}> $plugins
  * @return array<string, string>
  */
-function ecosystemAndroidRequirements(string $php, string $coreConstraint, array $plugins): array
+function ecosystemRequirements(string $php, string $coreConstraint, array $plugins): array
 {
     $require = ['php' => $php, 'pushinbr/pam-native' => $coreConstraint];
     foreach ($plugins as $plugin) {
-        if ($plugin['android']) {
+        if ($plugin['android'] || $plugin['ios']) {
             $require[$plugin['package']] = '^' . $plugin['version'];
         }
     }
@@ -58,12 +58,12 @@ function ecosystemPluginList(string $source, array $plugins): string
 }
 
 /**
- * What the Android certification's composer.lock gets wrong against the list: every plugin
- * with Android sources locked at the listed release commit, no other pam-native plugin, and
- * the core at a release of $coreMajor.
+ * What the certification's composer.lock gets wrong against the list: every plugin with
+ * Android or iOS sources locked at the listed release commit, no other pam-native plugin,
+ * and the core at a release of $coreMajor.
  *
  * @param array<mixed> $lock
- * @param list<array{package: string, tag: string, commit: string, android: bool}> $plugins
+ * @param list<array{package: string, tag: string, commit: string, android: bool, ios: bool}> $plugins
  * @return list<string>
  */
 function ecosystemLockMismatches(array $lock, array $plugins, int $coreMajor): array
@@ -74,7 +74,7 @@ function ecosystemLockMismatches(array $lock, array $plugins, int $coreMajor): a
     }
     $mismatches = [];
     foreach ($plugins as $plugin) {
-        if (!$plugin['android']) {
+        if (!$plugin['android'] && !$plugin['ios']) {
             continue;
         }
         [$version, $commit] = $locked[$plugin['package']] ?? ['', ''];
@@ -90,7 +90,7 @@ function ecosystemLockMismatches(array $lock, array $plugins, int $coreMajor): a
     }
     foreach (array_keys($locked) as $name) {
         if (str_starts_with($name, 'pushinbr/pam-native-')) {
-            $mismatches[] = "{$name} is locked but has no Android sources in the list";
+            $mismatches[] = "{$name} is locked but has no native sources in the list";
         }
     }
 

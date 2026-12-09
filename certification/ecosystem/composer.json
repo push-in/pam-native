@@ -1,6 +1,6 @@
 {
-    "name": "pushinbr/pam-native-android-certification",
-    "description": "Public aggregate Android build for the official PAM Native plugins.",
+    "name": "pushinbr/pam-native-ecosystem-certification",
+    "description": "Public aggregate Android and iOS build of the official PAM Native plugins.",
     "type": "project",
     "license": "Apache-2.0",
     "require": {

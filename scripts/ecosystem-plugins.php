@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 /*
  * The one list of official plugins that the Android and iOS ecosystem
- * certifications build: certification/plugins.json.
+ * certifications build: certification/plugins.json, and the certification
+ * application that installs them (certification/ecosystem).
  *
  * Source of truth: the ecosystem inventory of push-in/pam
  * (config/ecosystem-packages.json, the catalog of scripts/ecosystem-compatibility.py).
@@ -15,12 +16,12 @@ declare(strict_types=1);
  * (ADR 0005 of the team board).
  *
  *   php scripts/ecosystem-plugins.php           rewrite plugins.json and the
- *                                               Android certification's requirements
+ *                                               certification's requirements
  *   php scripts/ecosystem-plugins.php --check   fail when either differs, or when the
  *                                               certification's composer.lock does not
  *                                               lock exactly those releases
  *
- * After a rewrite, refresh the lock: composer update --working-dir=certification/android-ecosystem
+ * After a rewrite, refresh the lock: composer update --working-dir=certification/ecosystem
  */
 
 require __DIR__ . '/lib/ecosystem-plugins.php';
@@ -33,8 +34,8 @@ const NOT_PLUGINS = ['pam-native-php'];
 
 $root = dirname(__DIR__);
 $listPath = $root . '/certification/plugins.json';
-$composerPath = $root . '/certification/android-ecosystem/composer.json';
-$lockPath = $root . '/certification/android-ecosystem/composer.lock';
+$composerPath = $root . '/certification/ecosystem/composer.json';
+$lockPath = $root . '/certification/ecosystem/composer.lock';
 $check = in_array('--check', array_slice($argv, 1), true);
 
 /** @return array<mixed> */
@@ -102,7 +103,7 @@ $list = ecosystemPluginList(INVENTORY, $plugins);
 $plugins = json_decode($list, true)['plugins'];
 
 $composer = json_decode((string) file_get_contents($composerPath), true);
-$composer['require'] = ecosystemAndroidRequirements((string) ($composer['require']['php'] ?? '^8.5'), CORE_CONSTRAINT, $plugins);
+$composer['require'] = ecosystemRequirements((string) ($composer['require']['php'] ?? '^8.5'), CORE_CONSTRAINT, $plugins);
 $composerJson = json_encode($composer, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
 
 $android = count(array_filter($plugins, static fn (array $p): bool => $p['android']));
@@ -113,19 +114,19 @@ if ($check) {
         $stale[] = 'certification/plugins.json';
     }
     if ((string) file_get_contents($composerPath) !== $composerJson) {
-        $stale[] = 'certification/android-ecosystem/composer.json';
+        $stale[] = 'certification/ecosystem/composer.json';
     }
     if ($stale !== []) {
-        fwrite(STDERR, implode(' and ', $stale) . " differ from the inventory and the latest releases; run php scripts/ecosystem-plugins.php and composer update --working-dir=certification/android-ecosystem\n");
+        fwrite(STDERR, implode(' and ', $stale) . " differ from the inventory and the latest releases; run php scripts/ecosystem-plugins.php and composer update --working-dir=certification/ecosystem\n");
         exit(1);
     }
     $lock = json_decode((string) @file_get_contents($lockPath), true);
     $mismatches = ecosystemLockMismatches(is_array($lock) ? $lock : [], $plugins, CORE_MAJOR);
     if ($mismatches !== []) {
-        fwrite(STDERR, "certification/android-ecosystem/composer.lock does not lock the listed releases; run composer update --working-dir=certification/android-ecosystem\n  " . implode("\n  ", $mismatches) . "\n");
+        fwrite(STDERR, "certification/ecosystem/composer.lock does not lock the listed releases; run composer update --working-dir=certification/ecosystem\n  " . implode("\n  ", $mismatches) . "\n");
         exit(1);
     }
-    echo "plugins.json and the Android certification's lock match the inventory: " . count($plugins) . " plugins, {$android} with Android sources, {$ios} with iOS sources.\n";
+    echo "plugins.json and the certification's lock match the inventory: " . count($plugins) . " plugins, {$android} with Android sources, {$ios} with iOS sources.\n";
     exit(0);
 }
 file_put_contents($listPath, $list);

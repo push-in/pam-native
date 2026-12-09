@@ -28,27 +28,29 @@ $check('a PHP-only package', ecosystemPluginPlatforms(['php' => ['autoload' => '
 $check('a malformed manifest', ecosystemPluginPlatforms(['android' => 'yes', 'ios' => ['sourceDirs' => 'ios']]), ['android' => false, 'ios' => false]);
 
 $plugins = [
-    ['repository' => 'pam-native-webrtc', 'package' => 'pushinbr/pam-native-webrtc', 'version' => '0.3.4', 'android' => true],
-    ['repository' => 'pam-native-charts', 'package' => 'pushinbr/pam-native-charts', 'version' => '0.2.2', 'android' => false],
-    ['repository' => 'pam-native-auth', 'package' => 'pushinbr/pam-native-auth', 'version' => '0.5.0', 'android' => true],
+    ['repository' => 'pam-native-webrtc', 'package' => 'pushinbr/pam-native-webrtc', 'version' => '0.3.4', 'android' => true, 'ios' => true],
+    ['repository' => 'pam-native-charts', 'package' => 'pushinbr/pam-native-charts', 'version' => '0.2.2', 'android' => false, 'ios' => false],
+    ['repository' => 'pam-native-auth', 'package' => 'pushinbr/pam-native-auth', 'version' => '0.5.0', 'android' => true, 'ios' => false],
+    ['repository' => 'pam-native-widgets', 'package' => 'pushinbr/pam-native-widgets', 'version' => '0.2.1', 'android' => false, 'ios' => true],
 ];
-$check('requirements', ecosystemAndroidRequirements('^8.5', '^1.0', $plugins), [
+$check('requirements', ecosystemRequirements('^8.5', '^1.0', $plugins), [
     'php' => '^8.5',
     'pushinbr/pam-native' => '^1.0',
     'pushinbr/pam-native-webrtc' => '^0.3.4',
     'pushinbr/pam-native-auth' => '^0.5.0',
+    'pushinbr/pam-native-widgets' => '^0.2.1',
 ]);
 
 $list = ecosystemPluginList('inventory.json', $plugins);
 $check('the list is sorted by repository', array_column(json_decode($list, true)['plugins'], 'repository'), [
-    'pam-native-auth', 'pam-native-charts', 'pam-native-webrtc',
+    'pam-native-auth', 'pam-native-charts', 'pam-native-webrtc', 'pam-native-widgets',
 ]);
 $check('the list does not depend on input order', ecosystemPluginList('inventory.json', array_reverse($plugins)), $list);
 $check('the list ends with a newline', str_ends_with($list, "}\n"), true);
 
 $listed = [
-    ['package' => 'pushinbr/pam-native-auth', 'tag' => 'v0.5.0', 'commit' => 'aaa', 'android' => true],
-    ['package' => 'pushinbr/pam-native-charts', 'tag' => 'v0.2.2', 'commit' => 'bbb', 'android' => false],
+    ['package' => 'pushinbr/pam-native-auth', 'tag' => 'v0.5.0', 'commit' => 'aaa', 'android' => true, 'ios' => true],
+    ['package' => 'pushinbr/pam-native-charts', 'tag' => 'v0.2.2', 'commit' => 'bbb', 'android' => false, 'ios' => false],
 ];
 $lock = static fn (array $packages): array => ['packages' => array_map(
     static fn (array $package): array => ['name' => $package[0], 'version' => $package[1], 'source' => ['reference' => $package[2]]],
@@ -66,7 +68,7 @@ $check('a stale lock', ecosystemLockMismatches($lock([
 ]), $listed, 1), [
     'pushinbr/pam-native-auth is locked at v0.2.0 (eee), the list has v0.5.0 (aaa)',
     'pushinbr/pam-native is locked at v0.8.0, not a 1.x release',
-    'pushinbr/pam-native-charts is locked but has no Android sources in the list',
+    'pushinbr/pam-native-charts is locked but has no native sources in the list',
 ]);
 $check('a lock without the plugin or the core', ecosystemLockMismatches(['packages' => []], $listed, 1), [
     'pushinbr/pam-native-auth is locked at nothing, the list has v0.5.0 (aaa)',
