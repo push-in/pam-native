@@ -5,7 +5,10 @@ import android.app.Activity
 import android.app.Application
 import android.app.LocaleManager
 import android.app.UiAutomation
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -261,6 +264,34 @@ class PamActivityConfigurationChangeInstrumentedTest {
         assertFillsTheWindow(first)
         if (!running) return
         assertEquals(ErrorOverlay.State.HIDDEN, onMain { first.errors.state })
+    }
+
+    @Test
+    fun theInstalledManifestHandlesEveryLargeScreenAndKeyboardChangeInPlace() {
+        // Tier 3 also asks that a switch between a physical and a virtual
+        // keyboard does not relaunch the app. No shell command plugs a
+        // keyboard into the emulator, so this checks what the platform acts
+        // on: the merged manifest of the installed app. A change it declares
+        // reaches onConfigurationChanged instead of recreating the Activity.
+        val component = ComponentName(context, PamActivity::class.java)
+        val declared = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getActivityInfo(component, PackageManager.ComponentInfoFlags.of(0)).configChanges
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getActivityInfo(component, 0).configChanges
+        }
+        val required = mapOf(
+            "orientation" to ActivityInfo.CONFIG_ORIENTATION,
+            "screenSize" to ActivityInfo.CONFIG_SCREEN_SIZE,
+            "smallestScreenSize" to ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE,
+            "screenLayout" to ActivityInfo.CONFIG_SCREEN_LAYOUT,
+            "density" to ActivityInfo.CONFIG_DENSITY,
+            "keyboard" to ActivityInfo.CONFIG_KEYBOARD,
+            "keyboardHidden" to ActivityInfo.CONFIG_KEYBOARD_HIDDEN,
+            "navigation" to ActivityInfo.CONFIG_NAVIGATION,
+        )
+        val missing = required.filterValues { declared and it == 0 }.keys
+        assertTrue("PamActivity must declare $missing in android:configChanges", missing.isEmpty())
     }
 
     /** Device state names to identifiers, from `cmd device_state print-states`; empty before Android 12. */
