@@ -6,6 +6,7 @@ namespace Pam\Native\Cli\Project;
 
 use Pam\Native\Cli\Failure;
 use Pam\Native\Cli\Support\Fs;
+use Pam\Native\Cli\Support\Rust;
 
 /**
  * 16 KB page-size check of the native libraries of an APK, an App Bundle or a
@@ -24,7 +25,9 @@ use Pam\Native\Cli\Support\Fs;
  *   APKs, so only their ELF segments are checked.
  *
  * Only headers are read: a stored library's program headers come straight
- * from the archive, a compressed one is inflated up to them.
+ * from the archive, a compressed one is inflated up to them. Archives may come
+ * from anywhere (`android:page-size`): entry names are printed with control
+ * characters escaped, and inflating stops after the program headers.
  */
 final class PageAlignment
 {
@@ -38,6 +41,11 @@ final class PageAlignment
     private const int PF_W = 2;
     private const array ABIS_32 = ['armeabi-v7a', 'x86'];
     private const int MAX_HEADERS = 1 << 20;
+    /**
+     * Compressed bytes per inflate call. Deflate expands at most about 1032:1,
+     * so one call yields a few MB at most, even for a crafted entry.
+     */
+    private const int INFLATE_CHUNK = 4096;
 
     /**
      * The program headers of an ELF image (enough bytes to reach them).
@@ -164,7 +172,7 @@ final class PageAlignment
             if (self::readAt($file, 0, 4) === "\x7fELF") {
                 $headers = self::readAt($file, 0, self::headersEnd(self::readAt($file, 0, 64)));
 
-                return [self::report((string) Fs::fileName($path), null, $headers, null)];
+                return [self::report(self::printable((string) Fs::fileName($path)), null, $headers, null)];
             }
             $entries = self::entries($file, $path);
             // An App Bundle keeps each module's libraries under <module>/lib/<abi>/.
@@ -172,15 +180,18 @@ final class PageAlignment
             $pattern = $bundle ? '#^[^/]+/lib/([^/]+)/[^/]+\.so$#D' : '#^lib/([^/]+)/[^/]+\.so$#D';
             $reports = [];
             foreach ($entries as $name => $entry) {
+                // A numeric entry name ("0") comes back as an int key.
+                $name = (string) $name;
                 if (preg_match($pattern, $name, $match) !== 1) {
                     continue;
                 }
-                [$headers, $dataOffset] = self::headers($file, $path, $name, $entry);
+                $library = self::printable($name);
+                [$headers, $dataOffset] = self::headers($file, $path, $library, $entry);
                 $zipNote = null;
                 if (!$bundle && $entry['method'] === 0 && $dataOffset % self::PAGE !== 0) {
                     $zipNote = sprintf('stored uncompressed at zip offset 0x%x, not on a 16 KB boundary (zipalign -P 16)', $dataOffset);
                 }
-                $reports[] = self::report($name, $match[1], $headers, $zipNote);
+                $reports[] = self::report($library, $match[1], $headers, $zipNote);
             }
         } finally {
             fclose($file);
@@ -330,6 +341,7 @@ final class PageAlignment
      * offset of its data in the archive.
      *
      * @param resource $archive
+     * @param string $name the entry's printable name, for messages
      * @param array{method: int, compressed: int, size: int, local: int} $entry
      * @return array{0: string, 1: int}
      */
@@ -360,7 +372,11 @@ final class PageAlignment
         $read = 0;
         $needed = 64;
         while (strlen($output) < $needed && $read < $entry['compressed']) {
-            $chunk = self::readAt($archive, $dataOffset + $read, min(1 << 16, $entry['compressed'] - $read));
+            $chunk = self::readAt($archive, $dataOffset + $read, min(self::INFLATE_CHUNK, $entry['compressed'] - $read));
+            if ($chunk === '') {
+                throw new Failure(Fs::display($path) . ': ' . $name . ' is truncated (the zip directory promises '
+                    . $entry['compressed'] . ' compressed bytes, the archive ends after ' . $read . ')');
+            }
             $read += strlen($chunk);
             $inflated = @inflate_add($inflater, $chunk, $read >= $entry['compressed'] ? ZLIB_FINISH : ZLIB_SYNC_FLUSH);
             if ($inflated === false) {
@@ -408,6 +424,21 @@ final class PageAlignment
         }
 
         return $bytes;
+    }
+
+    /**
+     * A name from an archive as printed: invalid UTF-8 becomes U+FFFD, and C0,
+     * DEL and C1 control characters are escaped (`\u{1b}`), so an entry name
+     * cannot move the cursor or rewrite the lines printed before it.
+     */
+    private static function printable(string $name): string
+    {
+        return (string) preg_replace_callback(
+            '/[\x{0}-\x{1f}\x{7f}-\x{9f}]/u',
+            // U+0000-U+009F is one byte, or 0xC2 and the code point's byte.
+            static fn (array $match): string => sprintf('\\u{%x}', ord($match[0][strlen($match[0]) - 1])),
+            Rust::lossy($name),
+        );
     }
 
     private static function size(int $bytes): string

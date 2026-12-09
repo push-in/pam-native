@@ -78,11 +78,21 @@ final class AndroidBuild
     /**
      * The 16 KB page-size check of a built APK or App Bundle (see
      * PageAlignment): a release that ships a library 16 KB devices cannot
-     * load stops here, a debug build only reports it.
+     * load stops here, a debug build only reports it, as it reports an
+     * archive the check cannot read.
      */
     public static function verifyPageAlignment(string $artifact, bool $release): void
     {
-        $failures = PageAlignment::check($artifact);
+        try {
+            $failures = PageAlignment::check($artifact);
+        } catch (Failure $failure) {
+            if ($release) {
+                throw $failure;
+            }
+            echo 'warning: 16 KB page size not checked: ' . $failure->getMessage() . "\n";
+
+            return;
+        }
         if ($failures === []) {
             return;
         }
@@ -93,7 +103,11 @@ final class AndroidBuild
         echo 'warning: ' . $message . "\n";
     }
 
-    /** `android:page-size <apk|aab|so>...`: every native library and its verdict; exits 1 when one fails. */
+    /**
+     * `android:page-size <apk|aab|so>...`: every native library and its verdict; exits 1 when one fails.
+     *
+     * @param list<string> $arguments
+     */
     public static function pageSize(array $arguments): int
     {
         if ($arguments === []) {

@@ -1114,6 +1114,57 @@ $assert($fails(static fn () => AndroidBuild::pageSize([])) === 'android:page-siz
 $write($pageRoot . '/notes.txt', 'not a zip');
 $assert(str_contains((string) $fails(static fn () => PageAlignment::inspect($pageRoot . '/notes.txt')), 'notes.txt is not a zip archive (APK or App Bundle)'), '16 KB page size rejects other files');
 $assert(str_contains((string) $fails(static fn () => PageAlignment::inspect($pageRoot . '/missing.apk')), 'missing.apk: no such file'), '16 KB page size: missing file');
+$output = $quiet(static fn () => AndroidBuild::verifyPageAlignment($pageRoot . '/notes.txt', false));
+$assert(str_contains($output, 'warning: 16 KB page size not checked: ') && str_contains($output, 'notes.txt is not a zip archive'), 'a debug build warns when the check cannot read its APK: ' . $output);
+$assert(str_contains((string) $fails(static fn () => AndroidBuild::verifyPageAlignment($pageRoot . '/notes.txt', true)), 'notes.txt is not a zip archive'), 'a release stops when the check cannot read its APK');
+
+// android:page-size reads archives from anywhere: an entry name cannot drive
+// the terminal (C0, DEL and C1 controls are escaped, invalid UTF-8 replaced).
+$write($pageRoot . '/names.apk', unit_zip([
+    ['lib/x86_64/lib' . "\x1b[2K\r" . 'ok' . "\xc2\x9b" . '.so', $fourKb, 0, 0x4000],
+    ['lib/arm64-v8a/lib' . "\xff" . '.so', $good, 0, 0x4000],
+]));
+$output = $quiet(static function () use ($pageRoot, &$failuresFound): void {
+    $failuresFound = PageAlignment::check($pageRoot . '/names.apk', true);
+});
+$assert(!str_contains($output, "\x1b") && !str_contains($output, "\r") && !str_contains($output, "\xc2\x9b") && preg_match('//u', $output) === 1
+    && str_contains($output, '16 KB page size: lib/x86_64/lib\u{1b}[2K\u{d}ok\u{9b}.so fail (') && str_contains($output, "16 KB page size: lib/arm64-v8a/lib\u{fffd}.so ok (")
+    && count($failuresFound) === 1 && str_starts_with($failuresFound[0], 'lib/x86_64/lib\u{1b}[2K\u{d}ok\u{9b}.so: '), '16 KB page size escapes entry names: ' . json_encode($output, JSON_INVALID_UTF8_SUBSTITUTE));
+$write($pageRoot . '/method.apk', unit_zip([['lib/x86_64/lib' . "\x1b[1m" . '.so', $good, 12, 0]]));
+$message = (string) $fails(static fn () => PageAlignment::inspect($pageRoot . '/method.apk'));
+$assert(str_contains($message, 'lib/x86_64/lib\u{1b}[1m.so uses zip compression method 12') && !str_contains($message, "\x1b"), '16 KB page size escapes entry names in errors: ' . json_encode($message));
+$write($pageRoot . '/numeric.apk', unit_zip([['0', 'zero', 8, 0], ['lib/arm64-v8a/libpam.so', $good, 0, 0x4000]]));
+try {
+    $names = array_column(PageAlignment::inspect($pageRoot . '/numeric.apk'), 'library');
+} catch (Throwable $error) {
+    $names = [$error::class . ': ' . $error->getMessage()];
+}
+$assert($names === ['lib/arm64-v8a/libpam.so'], '16 KB page size reads archives with numeric entry names: ' . implode(', ', $names));
+
+// The zip directory promises more compressed bytes than the archive holds
+// (directory first, the entry last, cut inside a stored deflate block): the
+// check stops at the end of the file. The time limit turns a regression into
+// a failure instead of a hang.
+$cut = 'lib/x86_64/libcut.so';
+$stored = "\x00\xff\xff\x00\x00" . '0123456789';
+$directory = pack('VvvvvvvVVVvvvvvVV', 0x02014b50, 20, 20, 0, 8, 0, 0, 0, 0x7fffffff, 0x7fffffff, strlen($cut), 0, 0, 0, 0, 0, 46 + strlen($cut) + 22) . $cut;
+$write($pageRoot . '/cut.apk', $directory . pack('VvvvvVVv', 0x06054b50, 0, 0, 1, 1, strlen($directory), 0, 0)
+    . pack('VvvvvvVVVvv', 0x04034b50, 20, 0, 8, 0, 0, 0, strlen($stored), 0, strlen($cut), 0) . $cut . $stored);
+set_time_limit(20);
+$message = (string) $fails(static fn () => PageAlignment::inspect($pageRoot . '/cut.apk'));
+set_time_limit(0);
+$assert(str_contains($message, 'lib/x86_64/libcut.so is truncated (the zip directory promises 2147483647 compressed bytes, the archive ends after 15)'), '16 KB page size stops at the end of a truncated entry: ' . $message);
+
+// A compressed library is inflated in small steps up to its program headers:
+// an entry that expands about 1000:1 costs a few MB, not its full size.
+$padded = $good . str_repeat("\0", 24 << 20);
+$write($pageRoot . '/inflate.apk', unit_zip([['lib/arm64-v8a/libpadded.so', $padded, 8, 0]]));
+unset($padded);
+memory_reset_peak_usage();
+$baseline = memory_get_usage();
+$reports = PageAlignment::inspect($pageRoot . '/inflate.apk');
+$peak = memory_get_peak_usage() - $baseline;
+$assert(($reports[0]['status'] ?? null) === PageAlignment::OK && $peak < (16 << 20), '16 KB page size inflates only up to the program headers: ' . $peak . ' bytes at peak');
 $remove($pageRoot);
 
 /** A PNG signature and IHDR of the given width. */
