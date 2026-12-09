@@ -40,7 +40,7 @@
         "pushinbr/pam-native-svg": "^0.1.1",
         "pushinbr/pam-native-toast": "^0.1.2",
         "pushinbr/pam-native-video": "^0.4.1",
-        "pushinbr/pam-native-webrtc": "^0.3.4",
+        "pushinbr/pam-native-webrtc": "^0.4.0",
         "pushinbr/pam-native-webview": "^0.2.0",
         "pushinbr/pam-native-widgets": "^0.2.1"
     },

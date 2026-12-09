@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "7713388fb36f66bd4f80f4aefea4be65",
+    "content-hash": "77b9f952215fec5c18ab7b0aeba98d73",
     "packages": [
         {
             "name": "pushinbr/pam-native",
@@ -1987,16 +1987,16 @@
         },
         {
             "name": "pushinbr/pam-native-webrtc",
-            "version": "v0.3.4",
+            "version": "v0.4.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-webrtc.git",
-                "reference": "fb03238c578dc0374550a25bcf27bcd4c4a51cce"
+                "reference": "5407c90cc9cf845f613664a44b1a8ffb9bc59e15"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-webrtc/zipball/fb03238c578dc0374550a25bcf27bcd4c4a51cce",
-                "reference": "fb03238c578dc0374550a25bcf27bcd4c4a51cce",
+                "url": "https://api.github.com/repos/push-in/pam-native-webrtc/zipball/5407c90cc9cf845f613664a44b1a8ffb9bc59e15",
+                "reference": "5407c90cc9cf845f613664a44b1a8ffb9bc59e15",
                 "shasum": ""
             },
             "require": {
@@ -2022,6 +2022,7 @@
                 "Apache-2.0"
             ],
             "description": "Native WebRTC peer connections, GPU video rendering and call audio routing for PAM Native.",
+            "homepage": "https://pamphp.com/native/plugin-catalog/",
             "keywords": [
                 "WebRTC",
                 "android",
@@ -2031,10 +2032,11 @@
                 "voice-call"
             ],
             "support": {
+                "docs": "https://pamphp.com/native/plugin-catalog/",
                 "issues": "https://github.com/push-in/pam-native-webrtc/issues",
-                "source": "https://github.com/push-in/pam-native-webrtc/tree/v0.3.4"
+                "source": "https://github.com/push-in/pam-native-webrtc/tree/v0.4.0"
             },
-            "time": "2026-11-19T00:22:25+00:00"
+            "time": "2026-12-09T08:07:58+00:00"
         },
         {
             "name": "pushinbr/pam-native-webview",
