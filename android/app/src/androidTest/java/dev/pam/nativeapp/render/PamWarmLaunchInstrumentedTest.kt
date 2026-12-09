@@ -97,7 +97,9 @@ class PamWarmLaunchInstrumentedTest {
 
     @Test
     fun pressStartsTheWarmPushOnTheNextFrameAndItsCommitAdoptsIt() {
+        var pressedAt = 0L
         main {
+            pressedAt = SystemClock.uptimeMillis()
             press.performClick()
             assertTrue("the press starts the push without a commit", navigation.isLaunchingWarm())
             assertEquals(View.VISIBLE, warm.visibility)
@@ -108,7 +110,12 @@ class PamWarmLaunchInstrumentedTest {
         var beforeCommit = 0f
         main {
             beforeCommit = warm.translationX
-            assertTrue("the warm route is moving in: $beforeCommit", beforeCommit < WIDTH && beforeCommit > 0f)
+            // The time says whether two frames outlasted the push or it jumped.
+            val elapsed = SystemClock.uptimeMillis() - pressedAt
+            assertTrue(
+                "the warm route is moving in: $beforeCommit, $elapsed ms after the press",
+                beforeCommit < WIDTH && beforeCommit > 0f,
+            )
             assertTrue("the route below dims under a veil", navigation.veiledRoute() === current)
             assertEquals("no layer for the route below", View.LAYER_TYPE_NONE, current.layerType)
             assertEquals(1f, current.alpha)

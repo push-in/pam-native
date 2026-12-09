@@ -51,6 +51,7 @@ class PamTransitionVeilInstrumentedTest {
     private lateinit var navigation: PamNavigationHost
     private val routes = ArrayList<View>()
     private val transitionEnds = AtomicInteger()
+    private var lastEndAt = 0L
     private var revision = 0L
 
     @Before
@@ -72,7 +73,10 @@ class PamTransitionVeilInstrumentedTest {
                 edgeWidth = 24f,
                 threshold = 0.35f,
                 onPop = null,
-                onTransitionEnd = { transitionEnds.incrementAndGet() },
+                onTransitionEnd = {
+                    lastEndAt = SystemClock.uptimeMillis()
+                    transitionEnds.incrementAndGet()
+                },
                 onGestureStart = null,
                 onGestureEnd = null,
                 onGestureCancel = null,
@@ -153,13 +157,16 @@ class PamTransitionVeilInstrumentedTest {
     fun anUnknownBackdropKeepsTheLayer() {
         // Every frame of the push, sampled before it draws (as the pop test
         // above): two polls of the main thread raced the 300 ms transition,
-        // and the trace says what the frames showed when an image differs.
+        // and the trace says what the frames showed, and when, when an
+        // image differs.
         val frames = ArrayList<String>()
         var fading = 0
         var veiled = 0
         var unlayered = 0
+        var navigatedAt = 0L
         val sample = ViewTreeObserver.OnPreDrawListener {
-            if (navigation.transitionAnimator() != null) {
+            val animator = navigation.transitionAnimator()
+            if (animator != null) {
                 val below = routes[0]
                 if (navigation.veiledRoute() != null) veiled++
                 if (below.alpha < 1f) {
@@ -167,7 +174,9 @@ class PamTransitionVeilInstrumentedTest {
                     if (below.layerType != View.LAYER_TYPE_HARDWARE) unlayered++
                 }
                 if (frames.size < MAX_TRACE) {
-                    frames += "alpha %.2f layer %d veil %s %.2f x %.0f".format(
+                    frames += "+%d ms play %d alpha %.2f layer %d veil %s %.2f x %.0f".format(
+                        SystemClock.uptimeMillis() - navigatedAt,
+                        animator.currentPlayTime,
                         below.alpha,
                         below.layerType,
                         navigation.veiledRoute() != null,
@@ -188,12 +197,14 @@ class PamTransitionVeilInstrumentedTest {
             route(1, Color.WHITE)
             navigation.transition = TRANSITION_SLIDE_FROM_RIGHT
             navigation.durationMs = DURATION_MS
+            navigatedAt = SystemClock.uptimeMillis()
             navigation.navigate(++revision)
         }
         awaitEnds(1)
         main {
             navigation.viewTreeObserver.removeOnPreDrawListener(sample)
-            val trace = "animator scale ${ValueAnimator.getDurationScale()}, ${frames.size} frames: " + frames.joinToString("; ")
+            val trace = "animator scale ${ValueAnimator.getDurationScale()}, ended +${lastEndAt - navigatedAt} ms, " +
+                "${frames.size} frames: " + frames.joinToString("; ")
             assertTrue("sampled the push in flight: $trace", frames.isNotEmpty())
             assertEquals("no veil over an unknown backdrop: $trace", 0, veiled)
             assertTrue("the route below fades itself: $trace", fading > 0)

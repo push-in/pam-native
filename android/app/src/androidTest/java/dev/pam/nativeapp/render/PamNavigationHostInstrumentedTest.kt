@@ -1032,12 +1032,16 @@ class PamNavigationHostInstrumentedTest {
                 activity.host.addView(source)
             }
             awaitFrames(instrumentation, 2)
+            // What the show request met, for a failure: a window without
+            // focus yet or an editor the IMM does not serve drops it.
+            var request = ""
             onMain(instrumentation) {
                 assertTrue(input.requestFocus())
-                (activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
-                    .showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                val imm = checkNotNull(activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java))
+                val shown = imm.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                request = "window focus ${input.hasWindowFocus()}, served ${imm.isActive(input)}, showSoftInput $shown"
             }
-            awaitCondition(instrumentation, "IME must actually be visible before retiring the route") {
+            awaitCondition(instrumentation, "IME must actually be visible before retiring the route ($request)") {
                 input.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
             }
             onMain(instrumentation) {
