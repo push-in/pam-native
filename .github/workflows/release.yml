@@ -18,13 +18,13 @@ permissions:
   contents: read
 
 env:
-  PAM_RUNTIME_RELEASE_TAG: v2.2.21
+  PAM_RUNTIME_RELEASE_TAG: v2.2.30
   PAM_RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
   # pam release of the community first run (the entrypoint and its
   # community-experience-gate.sh). Empty: the latest push-in/pam release and
   # pam main. It must read Protocol::SDK_VERSION from PAM_NATIVE_PACKAGE_PATH
   # (pam v2.2.29 and later).
-  PAM_CLI_RELEASE: v2.2.29
+  PAM_CLI_RELEASE: v2.2.30
 
 defaults:
   run:

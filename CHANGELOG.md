@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.55.1 - 2026-12-09
 
+- **Security:** the Android PHP runtimes move to PHP 8.5.13 and 8.4.28, the
+  PHP security releases of 2026-11-19 (they were 8.5.12 and 8.4.27). An
+  application takes the runtime of the PAM release that builds it, so run
+  `pam self-update` (PAM 2.2.30 or later) and build it again. This package's
+  CI, certification and release builds now use the runtimes of PAM 2.2.30
+  instead of PAM 2.2.21's.
 - Package: the Composer dist drops from 24.8 MiB to 4.7 MiB (45.8 MiB to
   15.1 MiB unpacked), so every new application and every plugin CI downloads
   a fifth of it. A 19 MiB debug APK of `examples/tv` was committed by mistake

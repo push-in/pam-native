@@ -71,8 +71,8 @@ jobs:
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
       - name: Install verified PAM CLI release
         env:
-          # The 2.2.x line; v2.2.29 once its tag is out. Never 3.x.
-          PAM_VERSION: v2.2.28
+          # The 2.2.x line. Never 3.x.
+          PAM_VERSION: v2.2.30
         run: |
           curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
             https://github.com/push-in/pam/releases/download/${PAM_VERSION}/install.sh | sh
