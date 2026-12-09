@@ -166,19 +166,19 @@ class PackageBudgetGateTests(unittest.TestCase):
         self.assertEqual(workflow.count("dist/*.package-budget.json"), 3)
         self.assertLess(
             workflow.index("Enforce the iOS package budget"),
-            workflow.index("actions/attest-build-provenance@v4"),
+            workflow.index("actions/attest-build-provenance@"),
         )
         publish = workflow.split("  publish:\n", 1)[1]
-        self.assertIn("actions/checkout@v7", publish)
+        self.assertIn("uses: actions/checkout@", publish)
         self.assertIn("Reverify downloaded package budget evidence", publish)
         self.assertEqual(publish.count(".package-budget.json\""), 3)
         self.assertLess(
-            publish.index("actions/download-artifact@v8"),
+            publish.index("actions/download-artifact@"),
             publish.index("Reverify downloaded package budget evidence"),
         )
         self.assertLess(
             publish.index("Reverify downloaded package budget evidence"),
-            publish.index("softprops/action-gh-release@v3"),
+            publish.index("softprops/action-gh-release@"),
         )
 
 

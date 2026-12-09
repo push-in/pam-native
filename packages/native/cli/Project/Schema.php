@@ -287,10 +287,10 @@ final class Schema
         ]);
     }
 
-    /** Composer's `vendor/composer/installed.json` (an object or the legacy list). */
-    public static function composerInstalled(): array
+    /** A package of `installed.json`, or a package's own `composer.json`. */
+    public static function composerPackage(): array
     {
-        $package = T::struct('ComposerPackage', [
+        return T::struct('ComposerPackage', [
             ['name', 'name', T::string(), self::R],
             ['version', 'version', T::string(), ''],
             ['install-path', 'install_path', T::option(T::path()), null],
@@ -301,6 +301,12 @@ final class Schema
                 ], false)), self::R],
             ], false), self::E],
         ], false);
+    }
+
+    /** Composer's `vendor/composer/installed.json` (an object or the legacy list). */
+    public static function composerInstalled(): array
+    {
+        $package = self::composerPackage();
 
         return T::untagged('ComposerInstalled', [
             T::struct('Object', [['packages', 'packages', T::vec($package), self::R]], false),

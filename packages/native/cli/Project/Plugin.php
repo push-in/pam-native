@@ -141,42 +141,7 @@ final class Plugin
             if (!Fs::startsWith($packageRoot, $vendor)) {
                 throw new Failure('Composer package ' . $name . ' install path escapes the project vendor directory');
             }
-            $descriptor = Fs::canonicalize(Fs::join($packageRoot, $descriptorPath), $error);
-            if ($descriptor === null) {
-                throw new Failure('cannot resolve Pam Native plugin descriptor for ' . $name . ': ' . $error);
-            }
-            if (!Fs::startsWith($descriptor, $packageRoot)) {
-                throw new Failure('Pam Native plugin descriptor for ' . $name . ' escapes its Composer package');
-            }
-            $descriptorSize = @filesize($descriptor);
-            if ($descriptorSize === false) {
-                throw new Failure('cannot inspect ' . Fs::display($descriptor) . ': ' . Fs::errorText($descriptor));
-            }
-            if (!is_file($descriptor) || $descriptorSize > self::MANIFEST_MAX_BYTES) {
-                throw new Failure('Pam Native plugin descriptor for ' . $name . ' must be a file no larger than 1 MiB');
-            }
-            $bytes = Fs::read($descriptor, $error);
-            if ($bytes === null) {
-                throw new Failure('cannot read ' . Fs::display($descriptor) . ': ' . $error);
-            }
-            try {
-                $manifest = Deserializer::fromSlice($bytes, Schema::plugin());
-            } catch (JsonError $error) {
-                throw new Failure('invalid ' . Fs::display($descriptor) . ': ' . $error->getMessage());
-            }
-            self::validateManifest($name, $packageRoot, $manifest, $app, $current, $currentText);
-            $coupled = [];
-            foreach ($package['require'] as [$dependency]) {
-                if (str_starts_with($dependency, 'pushinbr/pam-native-') && $dependency !== 'pushinbr/pam-native') {
-                    $coupled[] = $dependency;
-                }
-            }
-            if ($coupled !== []) {
-                throw new Failure('plugin ' . $name . ' depends on sibling PAM Native plugins: ' . implode(', ', $coupled)
-                    . '; depend only on pushinbr/pam-native and negotiate public capabilities instead');
-            }
-            $idlDigest = $manifest['idl'] === null ? null : self::digestIdl($name, $packageRoot, $manifest['idl']);
-            $plugins[] = new self($name, $package['version'], $packageRoot, $descriptor, hash('sha256', $bytes), $idlDigest, $manifest);
+            $plugins[] = self::load($package, $packageRoot, $descriptorPath, $app, $current, $currentText);
         }
         // Rust's sort_by is stable, like usort since PHP 8.0.
         usort($plugins, static fn (self $left, self $right): int => strcmp($left->package, $right->package));
@@ -184,6 +149,95 @@ final class Plugin
         self::validateConfig($app, $plugins);
 
         return $plugins;
+    }
+
+    /**
+     * The plugin that a package root ships: its own `composer.json` and
+     * descriptor, checked against the pushinbr/pam-native release Composer
+     * installed in that package (this SDK when nothing is installed there).
+     */
+    public static function fromPackage(string $path): self
+    {
+        $root = Fs::canonicalize($path, $error);
+        if ($root === null || !is_dir($root)) {
+            throw new Failure('cannot resolve plugin package ' . Fs::display($path) . ($error === null ? '' : ': ' . $error));
+        }
+        $composerPath = Fs::join($root, 'composer.json');
+        $contents = Fs::readToString($composerPath, $error);
+        if ($contents === null) {
+            throw new Failure('cannot read ' . Fs::display($composerPath) . ': ' . $error);
+        }
+        try {
+            $package = Deserializer::fromStr($contents, Schema::composerPackage());
+        } catch (JsonError $error) {
+            throw new Failure('invalid ' . Fs::display($composerPath) . ': ' . $error->getMessage());
+        }
+        $descriptorPath = $package['extra']['pam_native']['plugin'] ?? null;
+        if ($descriptorPath === null) {
+            throw new Failure(Fs::display($composerPath) . ' declares no Pam Native plugin; set extra.pam-native.plugin to its descriptor');
+        }
+        if (!Validate::composerPackage($package['name'])) {
+            throw new Failure('Pam Native plugin package name ' . Rust::debug($package['name']) . ' is invalid');
+        }
+        $invalid = Validate::relativePath($descriptorPath);
+        if ($invalid !== null) {
+            throw new Failure($invalid);
+        }
+        $currentText = is_file(Fs::join($root, 'vendor/composer/installed.json')) ? self::installedPamNativeVersion($root) : Protocol::SDK_VERSION;
+        $plugin = self::load($package, $root, $descriptorPath, null, self::installedReleaseVersion($currentText), $currentText);
+        self::validateBindings(['modules' => [], 'views' => []], [$plugin]);
+
+        return $plugin;
+    }
+
+    /**
+     * Reads, parses and validates the descriptor of a Composer package.
+     *
+     * @param array $package a ComposerPackage (Schema::composerPackage)
+     * @param array|null $app the application manifest; null checks the plugin on its own
+     */
+    private static function load(array $package, string $packageRoot, string $descriptorPath, ?array $app, array $current, string $currentText): self
+    {
+        $name = $package['name'];
+        $descriptor = Fs::canonicalize(Fs::join($packageRoot, $descriptorPath), $error);
+        if ($descriptor === null) {
+            throw new Failure('cannot resolve Pam Native plugin descriptor for ' . $name . ': ' . $error);
+        }
+        if (!Fs::startsWith($descriptor, $packageRoot)) {
+            throw new Failure('Pam Native plugin descriptor for ' . $name . ' escapes its Composer package');
+        }
+        $descriptorSize = @filesize($descriptor);
+        if ($descriptorSize === false) {
+            throw new Failure('cannot inspect ' . Fs::display($descriptor) . ': ' . Fs::errorText($descriptor));
+        }
+        if (!is_file($descriptor) || $descriptorSize > self::MANIFEST_MAX_BYTES) {
+            throw new Failure('Pam Native plugin descriptor for ' . $name . ' must be a file no larger than 1 MiB');
+        }
+        $bytes = Fs::read($descriptor, $error);
+        if ($bytes === null) {
+            throw new Failure('cannot read ' . Fs::display($descriptor) . ': ' . $error);
+        }
+        try {
+            $manifest = Deserializer::fromSlice($bytes, Schema::plugin());
+        } catch (JsonError $error) {
+            throw new Failure('invalid ' . Fs::display($descriptor) . ': ' . $error->getMessage());
+        }
+        // A plugin checked on its own (`plugin:harness`) targets its own platform minimums.
+        $app ??= ['android' => ['min_sdk' => $manifest['android']['min_sdk']], 'ios' => ['minimum_version' => $manifest['ios']['minimum_version']]];
+        self::validateManifest($name, $packageRoot, $manifest, $app, $current, $currentText);
+        $coupled = [];
+        foreach ($package['require'] as [$dependency]) {
+            if (str_starts_with($dependency, 'pushinbr/pam-native-') && $dependency !== 'pushinbr/pam-native') {
+                $coupled[] = $dependency;
+            }
+        }
+        if ($coupled !== []) {
+            throw new Failure('plugin ' . $name . ' depends on sibling PAM Native plugins: ' . implode(', ', $coupled)
+                . '; depend only on pushinbr/pam-native and negotiate public capabilities instead');
+        }
+        $idlDigest = $manifest['idl'] === null ? null : self::digestIdl($name, $packageRoot, $manifest['idl']);
+
+        return new self($name, $package['version'], $packageRoot, $descriptor, hash('sha256', $bytes), $idlDigest, $manifest);
     }
 
     private static function digestIdl(string $package, string $root, string $path): string

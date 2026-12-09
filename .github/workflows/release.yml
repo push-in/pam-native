@@ -11,10 +11,11 @@ on:
     tags:
       - "v*"
 
+# Read-only by default. Only the jobs that attest a build get OIDC and
+# attestations, and only publish may write the release: the starters, Gradle,
+# Composer and the emulator run with a read-only token and no OIDC.
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 env:
   PAM_RUNTIME_RELEASE_TAG: v2.2.21
@@ -34,10 +35,11 @@ jobs:
     name: Resolve immutable release tag
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.PAM_RELEASE_TAG }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Validate immutable tag authority
         run: |
           [[ "${PAM_RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -75,10 +77,17 @@ jobs:
     name: Package iOS renderer
     needs: release-ref
     runs-on: macos-26
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.PAM_RELEASE_TAG }}
+          persist-credentials: false
       - name: Build Swift package for iOS
         working-directory: ios
         run: >-
@@ -129,13 +138,14 @@ jobs:
           python3 benchmarks/package/gate.py
           --artifact "1=dist/pam-native-ios-${PAM_RELEASE_TAG#v}.zip"
           --verify-report "dist/pam-native-ios-${PAM_RELEASE_TAG#v}.package-budget.json"
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/*.zip
             dist/*.package-budget.json
             dist/*.reproducibility.json
-      - uses: actions/upload-artifact@v7
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pam-native-ios
           path: dist/pam-native-ios-*
@@ -149,16 +159,22 @@ jobs:
     name: Package Android renderer and plugin API
     needs: release-ref
     runs-on: ubuntu-24.04
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.PAM_RELEASE_TAG }}
-      - uses: actions/setup-java@v5
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - name: Route Maven Central through Google's mirror
         run: scripts/ci-gradle-mirror.sh
       - name: Build renderer, engine, and plugin API
@@ -246,14 +262,15 @@ jobs:
           --artifact "2=dist/pam-native-android-renderer-${PAM_RELEASE_TAG#v}.tar.gz"
           --artifact "3=dist/pam-native-android-plugin-api-${PAM_RELEASE_TAG#v}.aar"
           --verify-report "dist/pam-native-android-${PAM_RELEASE_TAG#v}.package-budget.json"
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/*.aar
             dist/*.tar.gz
             dist/*.package-budget.json
             dist/*.reproducibility.json
-      - uses: actions/upload-artifact@v7
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pam-native-android
           path: dist/pam-native-android-*
@@ -267,10 +284,17 @@ jobs:
     name: Package PHP SDK
     needs: release-ref
     runs-on: ubuntu-24.04
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.PAM_RELEASE_TAG }}
+          persist-credentials: false
       - name: Create reproducible SDK archive
         run: |
           version=${PAM_RELEASE_TAG#v}
@@ -311,13 +335,14 @@ jobs:
           python3 benchmarks/package/gate.py
           --artifact "4=dist/pam-native-php-${PAM_RELEASE_TAG#v}.tar.gz"
           --verify-report "dist/pam-native-php-${PAM_RELEASE_TAG#v}.package-budget.json"
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/*.tar.gz
             dist/*.package-budget.json
             dist/*.reproducibility.json
-      - uses: actions/upload-artifact@v7
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pam-native-php
           path: dist/pam-native-php-*
@@ -333,21 +358,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.PAM_RELEASE_TAG }}
-      - uses: actions/checkout@v7
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: push-in/pam
           ref: ${{ env.PAM_CLI_RELEASE || 'main' }}
           path: pam-cli
           persist-credentials: false
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v4
-      - uses: shivammathur/setup-php@v2
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.5'
           coverage: none
@@ -387,7 +413,7 @@ jobs:
           printf 'PAM_HOME=%s\n' "${pam_home}" >>"${GITHUB_ENV}"
           printf 'PAM_NATIVE_PACKAGE_PATH=%s\n' "${candidate_package}" >>"${GITHUB_ENV}"
       - name: Prove every documented pam init and pam dev journey
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           PAM_NATIVE_PACKAGE_PATH: ${{ env.PAM_NATIVE_PACKAGE_PATH }}
           PAM_HOME: ${{ env.PAM_HOME }}
@@ -415,7 +441,7 @@ jobs:
           done
       - name: Keep the community starter logs of a failed journey
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pam-native-community-gate-logs
           path: |
@@ -439,15 +465,39 @@ jobs:
       - ecosystem-ios
       - community-first-run
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.PAM_RELEASE_TAG }}
-      - uses: actions/download-artifact@v8
+          persist-credentials: false
+      # Download by ID, never by name: any job of this run can upload an
+      # artifact, including one named like a release artifact, and
+      # upload-artifact's overwrite replaces an artifact under a new ID. The
+      # IDs come from the jobs that built and attested each archive (#229).
+      - name: The release artifacts are the ones the packaging jobs uploaded
+        env:
+          IOS_ARTIFACT_ID: ${{ needs.ios.outputs.artifact-id }}
+          ANDROID_ARTIFACT_ID: ${{ needs.android.outputs.artifact-id }}
+          PHP_ARTIFACT_ID: ${{ needs.php-sdk.outputs.artifact-id }}
+          EVIDENCE_ARTIFACT_ID: ${{ needs.source-contracts.outputs.accessibility-evidence-artifact-id }}
+        run: |
+          for id in "${IOS_ARTIFACT_ID}" "${ANDROID_ARTIFACT_ID}" "${PHP_ARTIFACT_ID}" "${EVIDENCE_ARTIFACT_ID}"; do
+            case "${id}" in
+              ''|*[!0-9]*) echo "::error::a packaging job did not report the ID of its artifact"; exit 1 ;;
+            esac
+          done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: pam-native-*
+          artifact-ids: ${{ needs.ios.outputs.artifact-id }},${{ needs.android.outputs.artifact-id }},${{ needs.php-sdk.outputs.artifact-id }},${{ needs.source-contracts.outputs.accessibility-evidence-artifact-id }}
           path: dist
           merge-multiple: true
+      - name: Every checksum matches its archive
+        working-directory: dist
+        run: sha256sum --check --strict -- *.sha256
       - name: Remove CI-only prerequisite payloads
         run: rm -f dist/Info.plist dist/pam-native-android-prerequisites.tar.gz
       - name: Reverify downloaded package budget evidence
@@ -477,7 +527,7 @@ jobs:
             --artifact "4=dist/pam-native-php-${version}.tar.gz" \
             --verify-report "dist/pam-native-php-${version}.reproducibility.json"
       - name: Attest cross-platform accessibility evidence
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/pam-native-accessibility-evidence.json
       - name: Generate SPDX 2.3 software bill of materials
@@ -492,11 +542,15 @@ jobs:
             --output "${sbom}"
           echo "path=${sbom}" >> "$GITHUB_OUTPUT"
       - name: Attest software bill of materials
-        uses: actions/attest-sbom@v4
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
           subject-path: dist/pam-native-php-*.tar.gz
           sbom-path: ${{ steps.sbom.outputs.path }}
-      - uses: softprops/action-gh-release@v3
+      # dist/ merges every pam-native-* artifact: attach only the release
+      # assets of this version, never a report an artifact carries at its top.
+      - name: Attach exactly the release assets
+        run: python3 scripts/release-assets.py dist "${PAM_RELEASE_TAG#v}"
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ env.PAM_RELEASE_TAG }}
           files: dist/*
