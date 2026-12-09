@@ -287,6 +287,14 @@ class PamConfigurationRemountStateInstrumentedTest {
     fun aFocusedInputKeepsFocusSelectionAndKeyboardWithoutBlurEvents() =
         focusedInputSurvives(rebuilt = true) { it.remount(fontScale = 1.3f) }
 
+    @Test
+    fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDeviceRotates() =
+        focusedInputSurvives(rebuilt = false) { it.rotate() }
+
+    @Test
+    fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDisplayBecomesATablet() =
+        focusedInputSurvives(rebuilt = true) { it.remount(tablet = true) }
+
     /** [rebuilt]: the change remounts the surface, so the input is a new view. */
     private fun focusedInputSurvives(rebuilt: Boolean, change: (Surface) -> Unit) {
         val events = Collections.synchronizedList(ArrayList<Pair<Long, Int>>())
@@ -555,12 +563,17 @@ class PamConfigurationRemountStateInstrumentedTest {
                 renderer = PamRenderer(activity, activity.host) { id, kind, _ -> events?.add(id to kind) }
                 if (naturalConfiguration == null) naturalConfiguration = Configuration(activity.resources.configuration)
                 var applied = Configuration(activity.resources.configuration)
-                // As PamActivity.onConfigurationChanged: only the changes that
-                // remount the surface, before the restarted IME can blur the input.
+                // As PamActivity.onConfigurationChanged: a change that remounts
+                // the surface, or one that keeps the views (rotation, window
+                // size), before the IME hiding for it can blur the input.
                 activity.onConfigurationApplied = { configuration ->
                     val changes = applied.diff(configuration)
                     applied = Configuration(configuration)
-                    if (PamActivity.requiresSurfaceRemount(changes)) renderer.prepareConfigurationRemount()
+                    if (PamActivity.requiresSurfaceRemount(changes)) {
+                        renderer.prepareConfigurationRemount()
+                    } else if (changes != 0) {
+                        renderer.holdFocusAcrossConfigurationChange()
+                    }
                 }
                 renderer.commit(listOf(tree(1f, false)))
             }

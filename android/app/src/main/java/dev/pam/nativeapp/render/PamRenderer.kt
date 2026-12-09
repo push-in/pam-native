@@ -2025,6 +2025,30 @@ class PamRenderer(
     }
 
     /**
+     * A configuration change that keeps the mounted views arrived: rotation,
+     * window size or screen layout (a split screen, a fold, a tablet-sized
+     * display). Font scale, density, locale and direction remount instead
+     * ([prepareConfigurationRemount]). On Android 11+ the IME hides for a
+     * moment while the window reconfigures, which is not the user closing
+     * it: the focused input is held as for a remount, for
+     * [CONFIGURATION_FOCUS_HOLD_MS], and keeps its focus, selection and
+     * keyboard. If the IME hid before the change reached the Activity, the
+     * input it blurred takes them back, and PHP sees that blur, then the
+     * focus.
+     */
+    fun holdFocusAcrossConfigurationChange() {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val focus = focusedInputState(HashMap(), HashMap()) ?: inputBlurredByImeRestart() ?: return
+        (host as? PamRootHost)?.holdInputFocus = true
+        main.removeCallbacks(releaseConfigurationFocus)
+        main.postDelayed(releaseConfigurationFocus, CONFIGURATION_FOCUS_HOLD_MS)
+        // Still focused: the hold keeps it so. Blurred already: refocus it.
+        if (focus.silent) return
+        val input = views[focus.focusedInput] as? PamEditText ?: return
+        restoreRemountFocus(focus.focusedInput, input, focus, SystemClock.uptimeMillis() + AUTO_FOCUS_DEADLINE_MS, delay = 0L)
+    }
+
+    /**
      * The IME, restarted by the same configuration change, may hide before
      * the change reaches the Activity: the root host then already blurred
      * the input (and PHP saw onBlur). That input is taken back too, with the
@@ -2232,11 +2256,13 @@ class PamRenderer(
     /**
      * Retried until the rebuilt input can take focus (a Modal's dialog is
      * still being shown), bounded by [deadline]. Main-handler posts, not the
-     * view's: a view that never attaches must still end the handoff.
+     * view's: a view that never attaches must still end the handoff. A
+     * silent state ends with its handoff; an input the IME blurred
+     * ([RemountViewState.silent] false) is refocused in view of PHP.
      */
     private fun restoreRemountFocus(id: Long, input: PamEditText, state: RemountViewState, deadline: Long, delay: Long) {
         main.postDelayed({
-            if (destroyed || views[id] !== input || remountFocusHandoff != id) {
+            if (destroyed || views[id] !== input || (state.silent && remountFocusHandoff != id)) {
                 if (remountFocusHandoff == id) remountFocusHandoff = 0L
                 return@postDelayed
             }
@@ -12954,7 +12980,12 @@ class PamRenderer(
         const val MAX_VIRTUAL_DEPTH = 512
         /** Wrapper levels a remount scroll anchor descends through. */
         const val REMOUNT_ANCHOR_DEPTH = 16
-        /** How long a configuration change holds the focused input (after its remount, or without one). */
+        /**
+         * How long a configuration change holds the focused input (after its
+         * remount, or from a change that keeps the views): the IME hides for
+         * a moment while the window reconfigures, and a real close inside
+         * this window would not blur the input.
+         */
         const val CONFIGURATION_FOCUS_HOLD_MS = 2_000L
         /** How recent a blur on a hidden IME counts as the configuration change's IME restart. */
         const val IME_RESTART_BLUR_MS = 1_000L

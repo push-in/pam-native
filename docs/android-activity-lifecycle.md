@@ -44,7 +44,7 @@ applied in place.
 
 | Value | What PamActivity does in `onConfigurationChanged` |
 | --- | --- |
-| `orientation`, `screenSize`, `smallestScreenSize`, `screenLayout` | Engine relayout with the new window size, safe area and a `dimensions` event (deviceType follows `smallestScreenWidthDp`). |
+| `orientation`, `screenSize`, `smallestScreenSize`, `screenLayout` | Engine relayout with the new window size, safe area and a `dimensions` event (deviceType follows `smallestScreenWidthDp`). A focused input keeps its focus, selection and keyboard (see [The focused input across a rotation or a resize](#the-focused-input-across-a-rotation-or-a-resize)). |
 | `keyboard`, `keyboardHidden`, `navigation` | Same relayout/`dimensions` event; `inputMode` is recomputed from the new configuration. |
 | `uiMode` | Window background and system bars restyled, `dimensions` event with the new appearance (see [appearance.md](appearance.md)). |
 | `fontScale` | Cached engine text measurements are dropped, the engine relayouts with the new effective text scale (`PamTextScale`), PHP receives the new `fontScale`, then the mounted views are rebuilt from the retained tree so every text size is applied again. |
@@ -91,6 +91,19 @@ the rebuilt ones:
 
 Not kept: a fling in progress (it stops) and state inside views that are not
 mounted when the remount runs (a nested list in an off-screen cell).
+
+### The focused input across a rotation or a resize
+
+A rotation or a new window size (split screen, a fold, a tablet-sized display)
+keeps the mounted views, so the focused input stays the same view. On Android
+11 and later the IME still hides for a moment while the window reconfigures,
+and the root host would take that for the user closing the keyboard and blur
+the input. Every such change holds that blur as a remount does: until 2 s after
+the change, a hidden keyboard does not blur the focused input, which keeps its
+selection, and the keyboard comes back. If the IME hid before the change
+reached the Activity, the input it blurred gets its focus, selection and
+keyboard back, and PHP sees that blur, then the focus. Closing the keyboard
+yourself (back or a gesture) still blurs the input.
 
 ### Recreated Activity
 

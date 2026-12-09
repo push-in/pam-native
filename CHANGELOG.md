@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Android 11+: rotating the device or resizing the window (split screen, a
+  fold, a tablet-sized display) with the keyboard open no longer blurs the
+  focused input. The IME hides for a moment while the window reconfigures, and
+  the root host took that for the user closing the keyboard: the input lost
+  its focus and the keyboard did not come back. Such changes now hold that
+  blur for 2 s, as a font-scale or locale change already did; an input
+  blurred before the change reached the Activity is refocused, with its
+  selection and keyboard. Closing the keyboard yourself still blurs the input.
 - CLI: `pam-native plugin:harness [plugin or project]` builds plugins without
   an application, on the SDK that Composer installed. It writes a Gradle build
   with the SDK's `plugin-api` and the plugin module that applications get
