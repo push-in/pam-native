@@ -238,6 +238,17 @@ class PamConfigurationRemountStateInstrumentedTest {
     }
 
     @Test
+    fun aVirtualizedListKeepsItsTopRowWhenARotationIsFollowedByATabletDisplay() = withSurface(::listTree) { surface ->
+        // Tier 3 also asks for combinations: one change applied over another.
+        surface.scrollBy(rowsTop(40, 1f) + rowHeight(40, 1f) * 0.3f)
+        val before = surface.topRow()
+        surface.rotate()
+        surface.assertTopRow(before)
+        surface.remount(tablet = true)
+        surface.assertTopRow(before)
+    }
+
+    @Test
     fun pausedMediaKeepsItsPositionWhenTheDeviceRotates() = withSurface(::mediaTree) { surface ->
         val before = surface.playThenPause()
         val view = main { surface.media() }

@@ -17,6 +17,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
@@ -50,6 +51,7 @@ class PamActivityConfigurationChangeInstrumentedTest {
     private var displayChanged = false
     private var deviceStateChanged = false
     private var naturalConfiguration: Configuration? = null
+    private var adjacentActivity: Activity? = null
     private val callbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityCreated(activity: Activity, state: Bundle?) {
             if (activity is PamActivity) synchronized(created) { created += activity }
@@ -86,10 +88,11 @@ class PamActivityConfigurationChangeInstrumentedTest {
             shell("wm size reset")
         }
         if (deviceStateChanged) shell("cmd device_state state reset")
+        adjacentActivity?.let { adjacent -> instrumentation.runOnMainSync { if (!adjacent.isFinishing) adjacent.finishAndRemoveTask() } }
         activity?.let { launched ->
             // Later classes need a fullscreen task: leave split screen, or at
             // least go home, which ends the split on Android 12 and later.
-            if (onMain { launched.isInMultiWindowMode }) {
+            if (!waitFor(5_000) { !launched.isInMultiWindowMode }) {
                 instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
                 if (!waitFor(5_000) { !launched.isInMultiWindowMode }) {
                     instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
@@ -175,17 +178,7 @@ class PamActivityConfigurationChangeInstrumentedTest {
     fun rotationKeepsTheActivityAndFillsTheWindow() {
         val first = activity!!
         val running = first.firstFrameUptimeMillis > 0
-        val before = onMain { first.resources.configuration.orientation }
-        rotated = true
-        instrumentation.uiAutomation.setRotation(
-            if (before == Configuration.ORIENTATION_PORTRAIT) UiAutomation.ROTATION_FREEZE_90 else UiAutomation.ROTATION_FREEZE_0,
-        )
-
-        assertTrue(
-            "the rotation never reached the Activity (orientation $before)",
-            waitFor { first.resources.configuration.orientation != before },
-        )
-        instrumentation.waitForIdleSync()
+        rotate(first)
         assertNotRecreated(first)
         assertFillsTheWindow(first)
         if (!running) return
@@ -200,17 +193,25 @@ class PamActivityConfigurationChangeInstrumentedTest {
         val first = activity!!
         val running = first.firstFrameUptimeMillis > 0
         val remountsBefore = onMain { first.configurationRemounts }
-        displayChanged = true
-        shell("wm size $TABLET_SIZE")
-        shell("wm density $TABLET_DENSITY")
-
-        val reached = waitFor { first.resources.configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP }
-        assertTrue("the tablet display never reached the Activity: ${onMain { describeWindow(first) }}", reached)
-        instrumentation.waitForIdleSync()
+        becomeATablet(first)
         assertNotRecreated(first)
         assertFillsTheWindow(first)
         if (!running) return
         assertTrue("a density change must remount the surface", waitFor { first.configurationRemounts > remountsBefore })
+        assertEquals(ErrorOverlay.State.HIDDEN, onMain { first.errors.state })
+    }
+
+    @Test
+    fun aRotationThenATabletDisplayKeepTheActivityAndFillTheWindow() {
+        // Tier 3 also asks for combinations: one change applied over another.
+        val first = activity!!
+        val running = first.firstFrameUptimeMillis > 0
+        rotate(first)
+        assertFillsTheWindow(first)
+        becomeATablet(first)
+        assertNotRecreated(first)
+        assertFillsTheWindow(first)
+        if (!running) return
         assertEquals(ErrorOverlay.State.HIDDEN, onMain { first.errors.state })
     }
 
@@ -243,18 +244,31 @@ class PamActivityConfigurationChangeInstrumentedTest {
     }
 
     @Test
-    fun splitScreenKeepsTheActivityAndFillsItsWindow() {
-        assumeTrue("split screen from the accessibility action needs Android 7", Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+    fun splitScreenKeepsTheActivityResumedAndFillingItsWindow() {
+        assumeTrue("split screen needs Android 7", Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
         val first = activity!!
         val running = first.firstFrameUptimeMillis > 0
-        instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
-        val entered = waitFor(5_000) { first.isInMultiWindowMode }
-        assumeTrue("this image does not enter split screen without a user: ${onMain { describeWindow(first) }}", entered)
+        val adjacent = enterSplitScreen(first)
+        assumeTrue(
+            "this image does not enter split screen without a user: ${onMain { describeWindow(first) }}",
+            waitFor(5_000) { first.isInMultiWindowMode },
+        )
         instrumentation.waitForIdleSync()
         assertNotRecreated(first)
         assertFillsItsWindow(first)
+        if (adjacent != null) {
+            // Multi-resume (Android 10+): the other window has the focus and
+            // PamActivity stays resumed, so PHP and its media keep running.
+            assertTrue("the adjacent window never took the focus", waitFor { adjacent.hasWindowFocus() })
+            SystemClock.sleep(500)
+            assertEquals(
+                "PamActivity must stay resumed next to the focused window",
+                Lifecycle.State.RESUMED,
+                onMain { first.lifecycle.currentState },
+            )
+        }
 
-        instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+        leaveSplitScreen(adjacent)
         assertTrue(
             "the Activity never left split screen: ${onMain { describeWindow(first) }}",
             waitFor { !first.isInMultiWindowMode },
@@ -292,6 +306,68 @@ class PamActivityConfigurationChangeInstrumentedTest {
         )
         val missing = required.filterValues { declared and it == 0 }.keys
         assertTrue("PamActivity must declare $missing in android:configChanges", missing.isEmpty())
+    }
+
+    /** Turns the display a quarter turn (portrait to landscape, or back). */
+    private fun rotate(activity: PamActivity) {
+        val before = onMain { activity.resources.configuration.orientation }
+        rotated = true
+        instrumentation.uiAutomation.setRotation(
+            if (before == Configuration.ORIENTATION_PORTRAIT) UiAutomation.ROTATION_FREEZE_90 else UiAutomation.ROTATION_FREEZE_0,
+        )
+        assertTrue(
+            "the rotation never reached the Activity (orientation $before)",
+            waitFor { activity.resources.configuration.orientation != before },
+        )
+        instrumentation.waitForIdleSync()
+    }
+
+    /** Gives the display a 10-inch tablet's size and density. */
+    private fun becomeATablet(activity: PamActivity) {
+        displayChanged = true
+        shell("wm size $TABLET_SIZE")
+        shell("wm density $TABLET_DENSITY")
+        val reached = waitFor { activity.resources.configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP }
+        assertTrue("the tablet display never reached the Activity: ${onMain { describeWindow(activity) }}", reached)
+        instrumentation.waitForIdleSync()
+    }
+
+    /**
+     * Android 12L and later: a window launched adjacent from a full-screen
+     * app splits the screen with it, and that window takes the focus
+     * (returned). Before 12L, launch adjacent needs a split screen already,
+     * so the accessibility action splits it (null: no adjacent window).
+     */
+    private fun enterSplitScreen(first: PamActivity): Activity? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S_V2) {
+            instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+            return null
+        }
+        val monitor = instrumentation.addMonitor(CapabilityTestActivity::class.java.name, null, false)
+        try {
+            instrumentation.runOnMainSync {
+                first.startActivity(
+                    Intent(first, CapabilityTestActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_MULTIPLE_TASK,
+                    ),
+                )
+            }
+            return requireNotNull(instrumentation.waitForMonitorWithTimeout(monitor, 10_000)) {
+                "the adjacent activity never started"
+            }.also { adjacentActivity = it }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    /** Closing the adjacent window ends the split; without one, the accessibility action does. */
+    private fun leaveSplitScreen(adjacent: Activity?) {
+        if (adjacent == null) {
+            instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+        } else {
+            instrumentation.runOnMainSync { adjacent.finishAndRemoveTask() }
+        }
     }
 
     /** Device state names to identifiers, from `cmd device_state print-states`; empty before Android 12. */
