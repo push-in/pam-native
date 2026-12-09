@@ -12,8 +12,8 @@ declare(strict_types=1);
  * For every Native package there, the newest release on Packagist and the
  * pam-native.plugin.json of that release say what is built: `android` when the
  * manifest has Android sources, `ios` when it has iOS sources. `prCi` records
- * whether the plugin's repository runs its Android unit tests on pull requests
- * (ADR 0005 of the team board).
+ * whether the plugin's repository builds its Android code on pull requests
+ * (`ci.yml` or `android.yml` on its default branch; ADR 0005 of the team board).
  *
  *   php scripts/ecosystem-plugins.php           rewrite plugins.json and the
  *                                               certification's requirements
@@ -87,7 +87,10 @@ foreach ($inventory['packages'] ?? [] as $package) {
     }
     $commit = (string) $latest['source']['reference'];
     $manifest = fetch_json("https://raw.githubusercontent.com/push-in/{$repository}/{$commit}/pam-native.plugin.json", true) ?? [];
-    $workflow = fetch_text("https://raw.githubusercontent.com/push-in/{$repository}/main/.github/workflows/ci.yml");
+    $workflows = array_map(
+        static fn (string $file): string => (string) fetch_text("https://raw.githubusercontent.com/push-in/{$repository}/main/.github/workflows/{$file}"),
+        ['ci.yml', 'android.yml'],
+    );
     $plugins[] = [
         'repository' => $repository,
         'package' => $name,
@@ -95,7 +98,7 @@ foreach ($inventory['packages'] ?? [] as $package) {
         'tag' => (string) $latest['version'],
         'commit' => $commit,
         ...ecosystemPluginPlatforms($manifest),
-        'prCi' => $workflow !== null && str_contains($workflow, 'testDebugUnitTest'),
+        'prCi' => array_filter($workflows, ecosystemWorkflowBuildsAndroid(...)) !== [],
     ];
 }
 

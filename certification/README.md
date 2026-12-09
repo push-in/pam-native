@@ -9,7 +9,8 @@ application installs today, against the candidate core of this checkout.
   `scripts/ecosystem-compatibility.py`): for each Native package, the newest
   release on Packagist, its commit, whether that release has Android and iOS
   sources (`sourceDirs` in its `pam-native.plugin.json`), and whether the
-  plugin repository runs its Android unit tests on pull requests (`prCi`).
+  plugin repository builds its Android code on pull requests (`prCi`: its
+  `ci.yml` or `android.yml` runs a Gradle task on it).
 - `ecosystem/` is an application that requires `pushinbr/pam-native` `^1.0`
   and every plugin with native sources at its newest release. Both platforms
   install its `composer.lock`:

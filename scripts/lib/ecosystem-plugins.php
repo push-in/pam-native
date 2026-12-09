@@ -21,6 +21,21 @@ function ecosystemPluginPlatforms(array $manifest): array
 }
 
 /**
+ * Whether a GitHub Actions workflow of a plugin repository builds the plugin's Android code
+ * on pull requests: it runs on `pull_request` and runs a Gradle task on the Android sources,
+ * directly or through a reusable workflow of push-in/pam-native.
+ */
+function ecosystemWorkflowBuildsAndroid(string $workflow): bool
+{
+    if (preg_match('/^\s*pull_request\s*:|^on:\s*\[[^\]]*\bpull_request\b/m', $workflow) !== 1) {
+        return false;
+    }
+
+    return preg_match('/\b(assembleDebug|compileDebugKotlin|testDebugUnitTest|lintDebug|harnessAssemble|harnessTest|harnessLint)\b/', $workflow) === 1
+        || str_contains($workflow, 'push-in/pam-native/.github/workflows/');
+}
+
+/**
  * The require section of the certification application: PHP, the core at $coreConstraint
  * and every plugin with Android or iOS sources at its newest release (caret constraint).
  *

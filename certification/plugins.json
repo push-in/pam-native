@@ -161,7 +161,7 @@
             "commit": "6f326b24085e0bdd358248e83cf2a85e721bb215",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-health",
@@ -321,7 +321,7 @@
             "commit": "75196cb7bf7e65208809cff1d3b815c41c9ae5f9",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-sensors",
