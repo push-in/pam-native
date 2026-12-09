@@ -4,347 +4,400 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "1a606ac12c21c65f6670d5f4eaf318fe",
+    "content-hash": "e208b84304165d8b9a7f7bfaae5c24f0",
     "packages": [
         {
             "name": "pushinbr/pam-native",
-            "version": "v0.8.0",
+            "version": "v1.55.0",
             "source": {
                 "type": "git",
-                "url": "https://github.com/push-in/pam-native-php.git",
-                "reference": "19c8bd57064c62d776dd6e3a672b56c36405ce66"
+                "url": "https://github.com/push-in/pam-native.git",
+                "reference": "e5b6a2da310d95e4770fe0e0b98f62a59088bde8"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-php/zipball/19c8bd57064c62d776dd6e3a672b56c36405ce66",
-                "reference": "19c8bd57064c62d776dd6e3a672b56c36405ce66",
+                "url": "https://api.github.com/repos/push-in/pam-native/zipball/e5b6a2da310d95e4770fe0e0b98f62a59088bde8",
+                "reference": "e5b6a2da310d95e4770fe0e0b98f62a59088bde8",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5"
             },
+            "suggest": {
+                "pushinbr/pam-native-audio": "Voice recorder (moved out of the core in 1.46: Pam\\Native\\Audio\\AudioRecorder) and the headless audio player.",
+                "pushinbr/pam-native-auth": "Biometric authentication.",
+                "pushinbr/pam-native-contacts": "Device contacts and the SMS composer (moved out of the core in 1.46: Pam\\Native\\Contacts\\Contacts, Sms).",
+                "pushinbr/pam-native-drawer": "Optional drawer navigation and native drawer host.",
+                "pushinbr/pam-native-location": "Device location (moved out of the core in 1.46: Pam\\Native\\Location\\Location).",
+                "pushinbr/pam-native-media": "Media library, system capture and view capture.",
+                "pushinbr/pam-native-notifications": "Native notifications and push rendering.",
+                "pushinbr/pam-native-sensors": "Motion sensors (moved out of the core in 1.46: Pam\\Native\\Sensors\\Sensors).",
+                "pushinbr/pam-native-share-extension": "Incoming shared content.",
+                "pushinbr/pam-native-toast": "Styled in-app toasts and variants.",
+                "pushinbr/pam-native-webview": "Hardened native embedded web pages."
+            },
             "bin": [
-                "bin/pam-native",
-                "bin/pam-native-contracts",
-                "bin/pam-native-format",
-                "bin/pam-native-language-server",
-                "bin/pam-native-optimize",
-                "bin/pam-native-routes"
+                "packages/native/bin/pam-native",
+                "packages/native/bin/pam-native-contracts",
+                "packages/native/bin/pam-native-format",
+                "packages/native/bin/pam-native-language-server",
+                "packages/native/bin/pam-native-optimize",
+                "packages/native/bin/pam-native-routes",
+                "packages/native/bin/pam-native-style"
             ],
             "type": "library",
             "extra": {
                 "pam": {
                     "commands": {
                         "dev": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "dev"
                             ],
                             "description": "Start PAM Native development"
                         },
                         "run": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "run"
                             ],
                             "description": "Run the PAM Native application"
                         },
                         "logs": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "logs"
                             ],
                             "description": "Inspect PAM Native application logs"
                         },
                         "sign": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "sign"
                             ],
                             "description": "Validate PAM Native release signing"
                         },
                         "audit": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "audit"
                             ],
                             "description": "Audit native capabilities and platform authority"
                         },
                         "build": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "build"
                             ],
                             "description": "Build the PAM Native application"
                         },
+                        "style": {
+                            "script": "packages/native/bin/pam-native-style",
+                            "description": "Inspect, explain and generate PAM Native styles"
+                        },
                         "doctor": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "doctor"
                             ],
                             "description": "Diagnose the PAM Native project"
                         },
                         "format": {
-                            "script": "bin/pam-native-format",
+                            "script": "packages/native/bin/pam-native-format",
                             "description": "Format PAM Native components"
                         },
                         "mobile": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "description": "Legacy alias for PAM Native tooling"
                         },
                         "native": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "description": "Build, run and diagnose PAM Native applications"
                         },
                         "codegen": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "codegen"
                             ],
                             "description": "Generate native bindings"
                         },
                         "devices": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "devices"
                             ],
                             "description": "List native development targets"
                         },
                         "ios:dev": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "ios:dev"
                             ],
                             "description": "Start PAM Native iOS development"
                         },
                         "ios:run": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "ios:run"
                             ],
                             "description": "Run the PAM Native iOS application"
                         },
                         "package": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "package"
                             ],
                             "description": "Package the PAM Native application"
                         },
                         "prepare": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "prepare"
                             ],
                             "description": "Prepare the PAM Native Android host"
                         },
                         "profile": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "profile"
                             ],
                             "description": "Profile the PAM Native application"
                         },
                         "release": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "release"
                             ],
                             "description": "Certify, sign and package a PAM Native release"
                         },
                         "devtools": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "devtools"
                             ],
                             "description": "Open PAM Native development tools"
                         },
                         "ios:logs": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "ios:logs"
                             ],
                             "description": "Stream PAM Native iOS logs"
                         },
                         "ios:sign": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "ios:sign"
                             ],
                             "description": "Inspect PAM Native iOS signing"
                         },
+                        "tvos:run": {
+                            "bin": "packages/native/bin/pam-native",
+                            "arguments": [
+                                "tvos:run"
+                            ],
+                            "description": "Build, install and start the PAM Native app on the booted Apple TV Simulator"
+                        },
                         "benchmark": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "benchmark"
                             ],
                             "description": "Benchmark the PAM Native application"
                         },
                         "contracts": {
-                            "script": "bin/pam-native-contracts",
+                            "script": "packages/native/bin/pam-native-contracts",
                             "description": "Generate typed PHP, Kotlin and Swift contracts"
                         },
                         "ios:build": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "ios:build"
                             ],
                             "description": "Build the PAM Native iOS application"
                         },
                         "ios:doctor": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "ios:doctor"
                             ],
                             "description": "Diagnose the PAM Native iOS host"
                         },
                         "screenshot": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "screenshot"
                             ],
                             "description": "Capture a native device screenshot"
                         },
+                        "tvos:build": {
+                            "bin": "packages/native/bin/pam-native",
+                            "arguments": [
+                                "tvos:build"
+                            ],
+                            "description": "Build the PAM Native Apple TV (tvOS) application"
+                        },
                         "diagnostics": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "diagnostics"
                             ],
                             "description": "Capture PAM Native diagnostics"
                         },
                         "ios:devices": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "ios:devices"
                             ],
                             "description": "List iOS development targets"
                         },
                         "ios:package": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "ios:package"
                             ],
                             "description": "Package the PAM Native iOS application"
                         },
                         "ios:prepare": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "ios:prepare"
                             ],
                             "description": "Prepare the PAM Native iOS host"
                         },
                         "make:screen": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "make:screen"
                             ],
                             "description": "Generate a PAM Native screen"
                         },
                         "plugin:list": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "plugin:list"
                             ],
                             "description": "List installed PAM Native plugins"
                         },
                         "runtime:use": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "runtime:use"
                             ],
                             "description": "Select a native runtime"
                         },
                         "ios:devtools": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "ios:devtools"
                             ],
                             "description": "Open PAM Native iOS development tools"
                         },
+                        "make:feature": {
+                            "bin": "packages/native/bin/pam-native",
+                            "arguments": [
+                                "make:feature"
+                            ],
+                            "description": "Generate a modular PAM Native feature"
+                        },
                         "runtime:info": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "runtime:info"
                             ],
                             "description": "Inspect the selected native runtime"
                         },
                         "runtime:list": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "runtime:list"
                             ],
                             "description": "List installed native runtimes"
                         },
+                        "tvos:prepare": {
+                            "bin": "packages/native/bin/pam-native",
+                            "arguments": [
+                                "tvos:prepare"
+                            ],
+                            "description": "Prepare the PAM Native Apple TV (tvOS) project"
+                        },
                         "native:format": {
-                            "script": "bin/pam-native-format",
+                            "script": "packages/native/bin/pam-native-format",
                             "description": "Format PAM Native components"
                         },
                         "native:routes": {
-                            "script": "bin/pam-native-routes",
+                            "script": "packages/native/bin/pam-native-routes",
                             "description": "Inspect PAM Native routes"
                         },
                         "plugin:doctor": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "plugin:doctor"
                             ],
                             "description": "Diagnose installed PAM Native plugins"
                         },
                         "ios:screenshot": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "ios:screenshot"
                             ],
                             "description": "Capture an iOS screenshot"
                         },
                         "make:component": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "make:component"
                             ],
                             "description": "Generate a PAM Native component"
                         },
                         "runtime:update": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "runtime:update"
                             ],
                             "description": "Update the selected native runtime"
                         },
                         "ios:diagnostics": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "ios:diagnostics"
                             ],
                             "description": "Capture PAM Native iOS diagnostics"
                         },
                         "native:optimize": {
-                            "script": "bin/pam-native-optimize",
+                            "script": "packages/native/bin/pam-native-optimize",
                             "description": "Optimize a PAM Native application"
                         },
                         "runtime:install": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "runtime:install"
                             ],
                             "description": "Install the selected native runtime"
                         },
                         "make:native-view": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "make:native-view"
                             ],
                             "description": "Generate a PAM Native platform view"
                         },
+                        "production:certify": {
+                            "bin": "packages/native/bin/pam-native",
+                            "arguments": [
+                                "production:certify"
+                            ],
+                            "description": "Run strict PAM Native production certification"
+                        },
                         "android:diagnostics": {
-                            "bin": "bin/pam-native",
+                            "bin": "packages/native/bin/pam-native",
                             "arguments": [
                                 "android:diagnostics"
                             ],
                             "description": "Capture Android diagnostics"
                         },
                         "native:language-server": {
-                            "script": "bin/pam-native-language-server",
+                            "script": "packages/native/bin/pam-native-language-server",
                             "description": "Start the PAM Native language server"
                         }
                     }
@@ -357,8 +410,14 @@
                 }
             },
             "autoload": {
+                "files": [
+                    "packages/native/src/Polyfill/mbstring_functions.php",
+                    "packages/native/src/Routing/functions.php",
+                    "packages/native/src/functions.php",
+                    "packages/native/src/Testing/functions.php"
+                ],
                 "psr-4": {
-                    "Pam\\Native\\": "src/"
+                    "Pam\\Native\\": "packages/native/src/"
                 }
             },
             "notification-url": "https://packagist.org/downloads/",
@@ -366,7 +425,7 @@
                 "Apache-2.0"
             ],
             "description": "Build fast native Android and iOS applications with PHP and PAM.",
-            "homepage": "https://github.com/push-in/pam-native",
+            "homepage": "https://pamphp.com/native/overview/",
             "keywords": [
                 "android",
                 "mobile",
@@ -375,28 +434,29 @@
                 "php"
             ],
             "support": {
+                "docs": "https://pamphp.com/native/overview/",
                 "issues": "https://github.com/push-in/pam-native/issues",
                 "source": "https://github.com/push-in/pam-native"
             },
-            "time": "2026-08-23T16:32:04+00:00"
+            "time": "2026-12-05T17:42:11+00:00"
         },
         {
             "name": "pushinbr/pam-native-3d",
-            "version": "v0.1.0",
+            "version": "v0.1.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-3d.git",
-                "reference": "b55d3cf5abdea571c56cd2e33c04823315e922ab"
+                "reference": "d5195b79237ea4ca2ccfbd7e6de14ca1ef0012f7"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-3d/zipball/b55d3cf5abdea571c56cd2e33c04823315e922ab",
-                "reference": "b55d3cf5abdea571c56cd2e33c04823315e922ab",
+                "url": "https://api.github.com/repos/push-in/pam-native-3d/zipball/d5195b79237ea4ca2ccfbd7e6de14ca1ef0012f7",
+                "reference": "d5195b79237ea4ca2ccfbd7e6de14ca1ef0012f7",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
             },
             "require-dev": {
                 "phpstan/phpstan": "^2.1",
@@ -420,27 +480,129 @@
             "description": "Native Filament and RealityKit real-time 3D scenes for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-3d/issues",
-                "source": "https://github.com/push-in/pam-native-3d/tree/v0.1.0"
+                "source": "https://github.com/push-in/pam-native-3d/tree/v0.1.1"
             },
-            "time": "2026-08-23T19:28:23+00:00"
+            "time": "2026-12-08T21:30:21+00:00"
         },
         {
-            "name": "pushinbr/pam-native-auth",
-            "version": "v0.2.0",
+            "name": "pushinbr/pam-native-analytics",
+            "version": "v0.1.1",
             "source": {
                 "type": "git",
-                "url": "https://github.com/push-in/pam-native-auth.git",
-                "reference": "55f8b8919a09673f29a9607b54dc3f216f84f331"
+                "url": "https://github.com/push-in/pam-native-analytics.git",
+                "reference": "a0b61a51a9f7df0868c58baff43e777eef8358a9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-auth/zipball/55f8b8919a09673f29a9607b54dc3f216f84f331",
-                "reference": "55f8b8919a09673f29a9607b54dc3f216f84f331",
+                "url": "https://api.github.com/repos/push-in/pam-native-analytics/zipball/a0b61a51a9f7df0868c58baff43e777eef8358a9",
+                "reference": "a0b61a51a9f7df0868c58baff43e777eef8358a9",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^1.53.1"
+            },
+            "require-dev": {
+                "pushinbr/pam-native-testing": "^0.2.0"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\Analytics\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Privacy-safe product analytics (Firebase Analytics without advertising identifiers) for PAM Native.",
+            "keywords": [
+                "analytics",
+                "firebase",
+                "pam-native",
+                "privacy"
+            ],
+            "support": {
+                "issues": "https://github.com/push-in/pam-native-analytics/issues",
+                "source": "https://github.com/push-in/pam-native-analytics/tree/v0.1.1"
+            },
+            "time": "2026-11-18T01:13:07+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-audio",
+            "version": "v0.4.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-audio.git",
+                "reference": "960903e0925fc9c4b29a76d1cc60a5e62761ca0e"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-audio/zipball/960903e0925fc9c4b29a76d1cc60a5e62761ca0e",
+                "reference": "960903e0925fc9c4b29a76d1cc60a5e62761ca0e",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^1.53.1"
+            },
+            "require-dev": {
+                "pushinbr/pam-native-testing": "^0.2.1"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\Audio\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Native audio for PAM Native: headless player (queues, playback rate, audio focus, caching, proximity earpiece routing) and the voice recorder.",
+            "keywords": [
+                "android",
+                "audio",
+                "avplayer",
+                "exoplayer",
+                "ios",
+                "pam-native",
+                "player",
+                "voice-notes"
+            ],
+            "support": {
+                "issues": "https://github.com/push-in/pam-native-audio/issues",
+                "source": "https://github.com/push-in/pam-native-audio/tree/v0.4.1"
+            },
+            "time": "2026-11-24T03:19:07+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-auth",
+            "version": "v0.5.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-auth.git",
+                "reference": "04b430877b55c83b8675a9bc734eb290069bc34e"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-auth/zipball/04b430877b55c83b8675a9bc734eb290069bc34e",
+                "reference": "04b430877b55c83b8675a9bc734eb290069bc34e",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^1.53.1"
             },
             "type": "pam-native-plugin",
             "extra": {
@@ -458,32 +620,37 @@
                 "Apache-2.0"
             ],
             "description": "Secure sessions, encrypted credential vaults and OAuth 2.1/PKCE primitives for PAM Native.",
+            "homepage": "https://pamphp.com/packages/native-auth/",
             "support": {
+                "docs": "https://pamphp.com/packages/native-auth/",
                 "issues": "https://github.com/push-in/pam-native-auth/issues",
-                "source": "https://github.com/push-in/pam-native-auth/tree/v0.2.0"
+                "source": "https://github.com/push-in/pam-native-auth/tree/v0.5.0"
             },
-            "time": "2026-08-23T18:02:25+00:00"
+            "time": "2026-12-08T15:29:26+00:00"
         },
         {
             "name": "pushinbr/pam-native-background-transfer",
-            "version": "v0.2.0",
+            "version": "v0.5.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-background-transfer.git",
-                "reference": "e4e3c03096354e709301466ee7cf4a4fc2687f2e"
+                "reference": "54a33f7cf702bbed48cdf2f98f334b398993f257"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-background-transfer/zipball/e4e3c03096354e709301466ee7cf4a4fc2687f2e",
-                "reference": "e4e3c03096354e709301466ee7cf4a4fc2687f2e",
+                "url": "https://api.github.com/repos/push-in/pam-native-background-transfer/zipball/54a33f7cf702bbed48cdf2f98f334b398993f257",
+                "reference": "54a33f7cf702bbed48cdf2f98f334b398993f257",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^1.53.1"
             },
             "require-dev": {
                 "pushinbr/pam-native-testing": "^0.2.0"
+            },
+            "suggest": {
+                "pushinbr/pam-native-media": "^0.4 to transcode videos before upload with ->transcode(VideoPreset::...)"
             },
             "type": "pam-native-plugin",
             "extra": {
@@ -500,30 +667,30 @@
             "license": [
                 "Apache-2.0"
             ],
-            "description": "Durable background uploads and downloads for PAM Native.",
+            "description": "Durable background uploads, downloads and request chains for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-background-transfer/issues",
-                "source": "https://github.com/push-in/pam-native-background-transfer/tree/v0.2.0"
+                "source": "https://github.com/push-in/pam-native-background-transfer/tree/v0.5.0"
             },
-            "time": "2026-08-23T18:12:43+00:00"
+            "time": "2026-11-19T00:22:10+00:00"
         },
         {
             "name": "pushinbr/pam-native-bluetooth",
-            "version": "v0.2.0",
+            "version": "v0.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-bluetooth.git",
-                "reference": "21e0581e990218daa6332548f91fb2827491bf89"
+                "reference": "d50ca28b63a373f6c304887ced0a1a401beda64a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-bluetooth/zipball/21e0581e990218daa6332548f91fb2827491bf89",
-                "reference": "21e0581e990218daa6332548f91fb2827491bf89",
+                "url": "https://api.github.com/repos/push-in/pam-native-bluetooth/zipball/d50ca28b63a373f6c304887ced0a1a401beda64a",
+                "reference": "d50ca28b63a373f6c304887ced0a1a401beda64a",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
             },
             "type": "pam-native-plugin",
             "extra": {
@@ -543,27 +710,81 @@
             "description": "Lifecycle-safe Bluetooth LE scanning, GATT and notifications for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-bluetooth/issues",
-                "source": "https://github.com/push-in/pam-native-bluetooth/tree/v0.2.0"
+                "source": "https://github.com/push-in/pam-native-bluetooth/tree/v0.2.1"
             },
-            "time": "2026-08-23T18:02:29+00:00"
+            "time": "2026-12-08T21:30:32+00:00"
         },
         {
-            "name": "pushinbr/pam-native-camera",
-            "version": "v0.1.1",
+            "name": "pushinbr/pam-native-calls",
+            "version": "v0.2.4",
             "source": {
                 "type": "git",
-                "url": "https://github.com/push-in/pam-native-camera.git",
-                "reference": "3a3da84c994457895164049798458374aaf49de6"
+                "url": "https://github.com/push-in/pam-native-calls.git",
+                "reference": "4a83a91d98adec013c9a393d34649e853037bc9b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-camera/zipball/3a3da84c994457895164049798458374aaf49de6",
-                "reference": "3a3da84c994457895164049798458374aaf49de6",
+                "url": "https://api.github.com/repos/push-in/pam-native-calls/zipball/4a83a91d98adec013c9a393d34649e853037bc9b",
+                "reference": "4a83a91d98adec013c9a393d34649e853037bc9b",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^1.53.1"
+            },
+            "require-dev": {
+                "pushinbr/pam-native-testing": "^0.2.1"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\Calls\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "System call surfaces for PAM Native: CallStyle incoming and ongoing notifications, lock-screen call UI, call actions and push-driven ringing.",
+            "keywords": [
+                "android",
+                "callkit",
+                "calls",
+                "callstyle",
+                "ios",
+                "pam-native",
+                "push",
+                "pushkit",
+                "voip"
+            ],
+            "support": {
+                "issues": "https://github.com/push-in/pam-native-calls/issues",
+                "source": "https://github.com/push-in/pam-native-calls/tree/v0.2.4"
+            },
+            "time": "2026-11-19T00:22:54+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-camera",
+            "version": "v0.1.2",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-camera.git",
+                "reference": "d2020cf169c39d5faf7043d75c91e2fbf16b8e3f"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-camera/zipball/d2020cf169c39d5faf7043d75c91e2fbf16b8e3f",
+                "reference": "d2020cf169c39d5faf7043d75c91e2fbf16b8e3f",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
             },
             "require-dev": {
                 "phpstan/phpstan": "^2.1",
@@ -585,29 +806,31 @@
                 "Apache-2.0"
             ],
             "description": "Professional zero-copy camera, capture and native frame processors for PAM Native.",
+            "homepage": "https://pamphp.com/packages/native-camera/",
             "support": {
+                "docs": "https://pamphp.com/packages/native-camera/",
                 "issues": "https://github.com/push-in/pam-native-camera/issues",
-                "source": "https://github.com/push-in/pam-native-camera/tree/v0.1.1"
+                "source": "https://github.com/push-in/pam-native-camera/tree/v0.1.2"
             },
-            "time": "2026-08-23T18:46:12+00:00"
+            "time": "2026-12-08T21:31:18+00:00"
         },
         {
             "name": "pushinbr/pam-native-canvas",
-            "version": "v0.1.0",
+            "version": "v0.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-canvas.git",
-                "reference": "b6dea0a4c35f941fb2345382d9df0bf916f93c94"
+                "reference": "8b4a60b7ff6bc5b185b8ffd8b8f53809e02d1758"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-canvas/zipball/b6dea0a4c35f941fb2345382d9df0bf916f93c94",
-                "reference": "b6dea0a4c35f941fb2345382d9df0bf916f93c94",
+                "url": "https://api.github.com/repos/push-in/pam-native-canvas/zipball/8b4a60b7ff6bc5b185b8ffd8b8f53809e02d1758",
+                "reference": "8b4a60b7ff6bc5b185b8ffd8b8f53809e02d1758",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
             },
             "require-dev": {
                 "phpstan/phpstan": "^2.1",
@@ -629,29 +852,131 @@
                 "Apache-2.0"
             ],
             "description": "Retained-mode native 2D canvas for PAM Native.",
+            "homepage": "https://github.com/push-in/pam-native-canvas",
+            "keywords": [
+                "2d",
+                "android",
+                "canvas",
+                "charts",
+                "graphics",
+                "ios",
+                "native",
+                "pam",
+                "php"
+            ],
             "support": {
+                "docs": "https://push-in.github.io/pam-docs/packages/native-canvas/",
                 "issues": "https://github.com/push-in/pam-native-canvas/issues",
-                "source": "https://github.com/push-in/pam-native-canvas/tree/v0.1.0"
+                "source": "https://github.com/push-in/pam-native-canvas"
             },
-            "time": "2026-08-23T19:08:37+00:00"
+            "time": "2026-10-06T03:15:18+00:00"
         },
         {
-            "name": "pushinbr/pam-native-feature-flags",
-            "version": "v0.2.0",
+            "name": "pushinbr/pam-native-contacts",
+            "version": "v0.1.2",
             "source": {
                 "type": "git",
-                "url": "https://github.com/push-in/pam-native-feature-flags.git",
-                "reference": "d24ced8639f4a7339a918fffc7ee147fe0a56e22"
+                "url": "https://github.com/push-in/pam-native-contacts.git",
+                "reference": "28142cc2b71e865d5cdd871de44e08af5d3e9378"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-feature-flags/zipball/d24ced8639f4a7339a918fffc7ee147fe0a56e22",
-                "reference": "d24ced8639f4a7339a918fffc7ee147fe0a56e22",
+                "url": "https://api.github.com/repos/push-in/pam-native-contacts/zipball/28142cc2b71e865d5cdd871de44e08af5d3e9378",
+                "reference": "28142cc2b71e865d5cdd871de44e08af5d3e9378",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^1.53.1"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\Contacts\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Device contacts and the SMS composer for PAM Native: paged contact reads, the new contact form and prefilled SMS.",
+            "keywords": [
+                "android",
+                "contacts",
+                "ios",
+                "pam",
+                "pam-native",
+                "php",
+                "sms"
+            ],
+            "support": {
+                "issues": "https://github.com/push-in/pam-native-contacts/issues",
+                "source": "https://github.com/push-in/pam-native-contacts/tree/v0.1.2"
+            },
+            "time": "2026-11-19T03:58:36+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-drawer",
+            "version": "v0.1.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-drawer.git",
+                "reference": "e5d902ba8aa843bc835c9be7d2fae28e905a2aa7"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-drawer/zipball/e5d902ba8aa843bc835c9be7d2fae28e905a2aa7",
+                "reference": "e5d902ba8aa843bc835c9be7d2fae28e905a2aa7",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^1.46.6"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\Drawer\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Optional native drawer for PAM Native.",
+            "support": {
+                "issues": "https://github.com/push-in/pam-native-drawer/issues",
+                "source": "https://github.com/push-in/pam-native-drawer/tree/v0.1.1"
+            },
+            "time": "2026-11-08T18:50:42+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-feature-flags",
+            "version": "v0.3.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-feature-flags.git",
+                "reference": "3d44a4bcb23d0b0d338ad06eeb13c6faad7eb032"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-feature-flags/zipball/3d44a4bcb23d0b0d338ad06eeb13c6faad7eb032",
+                "reference": "3d44a4bcb23d0b0d338ad06eeb13c6faad7eb032",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
             },
             "require-dev": {
                 "pushinbr/pam-native-testing": "^0.2.0"
@@ -672,15 +997,17 @@
                 "Apache-2.0"
             ],
             "description": "Typed targeting, deterministic rollouts and offline feature-flag snapshots for PAM Native.",
+            "homepage": "https://pamphp.com/packages/native-feature-flags/",
             "support": {
+                "docs": "https://pamphp.com/packages/native-feature-flags/",
                 "issues": "https://github.com/push-in/pam-native-feature-flags/issues",
-                "source": "https://github.com/push-in/pam-native-feature-flags/tree/v0.2.0"
+                "source": "https://github.com/push-in/pam-native-feature-flags/tree/v0.3.1"
             },
-            "time": "2026-08-23T18:12:44+00:00"
+            "time": "2026-12-08T21:31:29+00:00"
         },
         {
             "name": "pushinbr/pam-native-firebase",
-            "version": "v0.2.1",
+            "version": "v0.2.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-firebase.git",
@@ -717,27 +1044,27 @@
             "description": "Production Firebase Analytics, Remote Config, Messaging, Crashlytics and multi-app integration for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-firebase/issues",
-                "source": "https://github.com/push-in/pam-native-firebase/tree/v0.2.1"
+                "source": "https://github.com/push-in/pam-native-firebase/tree/v0.2.2"
             },
             "time": "2026-08-25T17:06:42+00:00"
         },
         {
             "name": "pushinbr/pam-native-gpu",
-            "version": "v0.1.0",
+            "version": "v0.1.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-gpu.git",
-                "reference": "0ef89c17ed125ccf7335751322450d9a90ca6410"
+                "reference": "6f326b24085e0bdd358248e83cf2a85e721bb215"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-gpu/zipball/0ef89c17ed125ccf7335751322450d9a90ca6410",
-                "reference": "0ef89c17ed125ccf7335751322450d9a90ca6410",
+                "url": "https://api.github.com/repos/push-in/pam-native-gpu/zipball/6f326b24085e0bdd358248e83cf2a85e721bb215",
+                "reference": "6f326b24085e0bdd358248e83cf2a85e721bb215",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
             },
             "require-dev": {
                 "phpstan/phpstan": "^2.1",
@@ -761,9 +1088,9 @@
             "description": "Native Metal and OpenGL ES GPU surfaces for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-gpu/issues",
-                "source": "https://github.com/push-in/pam-native-gpu/tree/v0.1.0"
+                "source": "https://github.com/push-in/pam-native-gpu/tree/v0.1.1"
             },
-            "time": "2026-08-23T19:02:18+00:00"
+            "time": "2026-12-09T03:57:10+00:00"
         },
         {
             "name": "pushinbr/pam-native-health",
@@ -807,21 +1134,21 @@
         },
         {
             "name": "pushinbr/pam-native-image",
-            "version": "v0.1.3",
+            "version": "v0.1.5",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-image.git",
-                "reference": "0bcbd1fc77ffb06733fb758a8f4e444d75565e60"
+                "reference": "ce4cd64cd0da9ee7d1eb42fd37d64e8c16cb47a1"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-image/zipball/0bcbd1fc77ffb06733fb758a8f4e444d75565e60",
-                "reference": "0bcbd1fc77ffb06733fb758a8f4e444d75565e60",
+                "url": "https://api.github.com/repos/push-in/pam-native-image/zipball/ce4cd64cd0da9ee7d1eb42fd37d64e8c16cb47a1",
+                "reference": "ce4cd64cd0da9ee7d1eb42fd37d64e8c16cb47a1",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
             },
             "require-dev": {
                 "phpstan/phpstan": "^2.1"
@@ -844,9 +1171,9 @@
             "description": "High-performance cached native image loading for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-image/issues",
-                "source": "https://github.com/push-in/pam-native-image/tree/v0.1.3"
+                "source": "https://github.com/push-in/pam-native-image/tree/v0.1.5"
             },
-            "time": "2026-08-24T13:34:19+00:00"
+            "time": "2026-08-25T21:34:40+00:00"
         },
         {
             "name": "pushinbr/pam-native-intents",
@@ -929,22 +1256,126 @@
             "time": "2026-08-25T19:31:45+00:00"
         },
         {
-            "name": "pushinbr/pam-native-maps",
-            "version": "v0.2.0",
+            "name": "pushinbr/pam-native-location",
+            "version": "v0.1.1",
             "source": {
                 "type": "git",
-                "url": "https://github.com/push-in/pam-native-maps.git",
-                "reference": "e2a65f29d809e13bf77e1216df49e2e5aac39fe9"
+                "url": "https://github.com/push-in/pam-native-location.git",
+                "reference": "d393c771a7360ba007621e6c50a2769ce27a7c55"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-maps/zipball/e2a65f29d809e13bf77e1216df49e2e5aac39fe9",
-                "reference": "e2a65f29d809e13bf77e1216df49e2e5aac39fe9",
+                "url": "https://api.github.com/repos/push-in/pam-native-location/zipball/d393c771a7360ba007621e6c50a2769ce27a7c55",
+                "reference": "d393c771a7360ba007621e6c50a2769ce27a7c55",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^1.53.1"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\Location\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Device location for PAM Native: current and last known position, watches, and the location services switch.",
+            "keywords": [
+                "android",
+                "gps",
+                "ios",
+                "location",
+                "pam",
+                "pam-native",
+                "php"
+            ],
+            "support": {
+                "issues": "https://github.com/push-in/pam-native-location/issues",
+                "source": "https://github.com/push-in/pam-native-location/tree/v0.1.1"
+            },
+            "time": "2026-11-18T01:13:07+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-lottie",
+            "version": "v0.1.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-lottie.git",
+                "reference": "d10137f80ab6d51db446fd1c20bccef362bef0e3"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-lottie/zipball/d10137f80ab6d51db446fd1c20bccef362bef0e3",
+                "reference": "d10137f80ab6d51db446fd1c20bccef362bef0e3",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^1.53.1"
+            },
+            "require-dev": {
+                "pushinbr/pam-native-plugin-kit": "^0.2.0"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\Lottie\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Native Lottie animations for PAM Native: lottie-android and lottie-ios behind one host view, paused off-screen, with a bounded composition cache.",
+            "homepage": "https://github.com/push-in/pam-native-lottie",
+            "keywords": [
+                "android",
+                "animation",
+                "bodymovin",
+                "ios",
+                "lottie",
+                "native",
+                "pam",
+                "php"
+            ],
+            "support": {
+                "docs": "https://github.com/push-in/pam-native-lottie/blob/main/docs/lottie.md",
+                "issues": "https://github.com/push-in/pam-native-lottie/issues",
+                "source": "https://github.com/push-in/pam-native-lottie"
+            },
+            "time": "2026-11-18T01:13:07+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-maps",
+            "version": "v0.2.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-maps.git",
+                "reference": "6cab73ef4c488517dddaaa6e33d3ade134fd7d5e"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-maps/zipball/6cab73ef4c488517dddaaa6e33d3ade134fd7d5e",
+                "reference": "6cab73ef4c488517dddaaa6e33d3ade134fd7d5e",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
             },
             "type": "pam-native-plugin",
             "extra": {
@@ -964,27 +1395,27 @@
             "description": "Declarative native maps, cameras, markers and overlays for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-maps/issues",
-                "source": "https://github.com/push-in/pam-native-maps/tree/v0.2.0"
+                "source": "https://github.com/push-in/pam-native-maps/tree/v0.2.1"
             },
-            "time": "2026-08-23T18:02:40+00:00"
+            "time": "2026-12-08T21:29:01+00:00"
         },
         {
             "name": "pushinbr/pam-native-media",
-            "version": "v0.3.1",
+            "version": "v0.7.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-media.git",
-                "reference": "aa3cf50035f4e36b9418bc5cea52588291c9b6eb"
+                "reference": "a60441c5e2430617c32a8ebde6960a893daff36e"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-media/zipball/aa3cf50035f4e36b9418bc5cea52588291c9b6eb",
-                "reference": "aa3cf50035f4e36b9418bc5cea52588291c9b6eb",
+                "url": "https://api.github.com/repos/push-in/pam-native-media/zipball/a60441c5e2430617c32a8ebde6960a893daff36e",
+                "reference": "a60441c5e2430617c32a8ebde6960a893daff36e",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
+                "pushinbr/pam-native": "^1.53.1"
             },
             "require-dev": {
                 "pushinbr/pam-native-testing": "^0.2.0"
@@ -1004,30 +1435,30 @@
             "license": [
                 "Apache-2.0"
             ],
-            "description": "Native media inspection, thumbnails and embedded camera capture for PAM Native.",
+            "description": "Native media inspection, image processing, video transcoding, thumbnails and embedded camera capture for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-media/issues",
-                "source": "https://github.com/push-in/pam-native-media/tree/v0.3.1"
+                "source": "https://github.com/push-in/pam-native-media/tree/v0.7.4"
             },
-            "time": "2026-08-25T19:31:47+00:00"
+            "time": "2026-11-18T01:13:07+00:00"
         },
         {
             "name": "pushinbr/pam-native-nfc",
-            "version": "v0.2.0",
+            "version": "v0.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-nfc.git",
-                "reference": "fe9ec73cd1272ced3d6c8b92b8d7fcac5d7c509d"
+                "reference": "b110fa7f10605b12c1fdf5cab7e989fc40ff308d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-nfc/zipball/fe9ec73cd1272ced3d6c8b92b8d7fcac5d7c509d",
-                "reference": "fe9ec73cd1272ced3d6c8b92b8d7fcac5d7c509d",
+                "url": "https://api.github.com/repos/push-in/pam-native-nfc/zipball/b110fa7f10605b12c1fdf5cab7e989fc40ff308d",
+                "reference": "b110fa7f10605b12c1fdf5cab7e989fc40ff308d",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
             },
             "type": "pam-native-plugin",
             "extra": {
@@ -1047,27 +1478,129 @@
             "description": "Lifecycle-safe NDEF reading and writing for PAM Native on Android and iOS.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-nfc/issues",
-                "source": "https://github.com/push-in/pam-native-nfc/tree/v0.2.0"
+                "source": "https://github.com/push-in/pam-native-nfc/tree/v0.2.1"
             },
-            "time": "2026-08-23T18:02:43+00:00"
+            "time": "2026-12-08T21:30:44+00:00"
         },
         {
-            "name": "pushinbr/pam-native-payments",
-            "version": "v0.2.0",
+            "name": "pushinbr/pam-native-notifications",
+            "version": "v0.1.15",
             "source": {
                 "type": "git",
-                "url": "https://github.com/push-in/pam-native-payments.git",
-                "reference": "25a58a66c50d4c00e5a4ad626f15b0930c2785a9"
+                "url": "https://github.com/push-in/pam-native-notifications.git",
+                "reference": "3ae369b311343bc45983fe7732732091abb008bf"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-payments/zipball/25a58a66c50d4c00e5a4ad626f15b0930c2785a9",
-                "reference": "25a58a66c50d4c00e5a4ad626f15b0930c2785a9",
+                "url": "https://api.github.com/repos/push-in/pam-native-notifications/zipball/3ae369b311343bc45983fe7732732091abb008bf",
+                "reference": "3ae369b311343bc45983fe7732732091abb008bf",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^1.54.16"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\Notifications\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Optional native notifications, conversation actions and push rendering for PAM Native.",
+            "homepage": "https://pamphp.com/native/notifications/",
+            "keywords": [
+                "android",
+                "ios",
+                "notifications",
+                "pam",
+                "pam-native",
+                "php"
+            ],
+            "support": {
+                "docs": "https://pamphp.com/native/notifications/",
+                "issues": "https://github.com/push-in/pam-native-notifications/issues",
+                "source": "https://github.com/push-in/pam-native-notifications/tree/v0.1.15"
+            },
+            "time": "2026-12-09T00:40:21+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-observability",
+            "version": "v0.5.5",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-observability.git",
+                "reference": "98314c8a5a4eb9dce738ece0c8518191a06a73b5"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-observability/zipball/98314c8a5a4eb9dce738ece0c8518191a06a73b5",
+                "reference": "98314c8a5a4eb9dce738ece0c8518191a06a73b5",
+                "shasum": ""
+            },
+            "require": {
+                "ext-json": "*",
+                "php": "^8.5",
+                "pushinbr/pam-native": "^1.53.1"
+            },
+            "require-dev": {
+                "phpstan/phpstan": "^2.1",
+                "pushinbr/pam-native-testing": "^0.2.0"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\Observability\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Vendor-neutral telemetry and a native Sentry exporter (crashes, ANRs, NDK, PHP errors) for PAM Native.",
+            "keywords": [
+                "crash-reporting",
+                "observability",
+                "opentelemetry",
+                "pam-native",
+                "sentry"
+            ],
+            "support": {
+                "issues": "https://github.com/push-in/pam-native-observability/issues",
+                "source": "https://github.com/push-in/pam-native-observability/tree/v0.5.5"
+            },
+            "time": "2026-11-18T04:37:54+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-payments",
+            "version": "v0.2.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-payments.git",
+                "reference": "87c97719bb5cc2cb2c03ac7894f7dee79da3d32e"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-payments/zipball/87c97719bb5cc2cb2c03ac7894f7dee79da3d32e",
+                "reference": "87c97719bb5cc2cb2c03ac7894f7dee79da3d32e",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
             },
             "type": "pam-native-plugin",
             "extra": {
@@ -1087,27 +1620,27 @@
             "description": "PCI-conscious Stripe PaymentSheet payments for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-payments/issues",
-                "source": "https://github.com/push-in/pam-native-payments/tree/v0.2.0"
+                "source": "https://github.com/push-in/pam-native-payments/tree/v0.2.1"
             },
-            "time": "2026-08-23T18:02:46+00:00"
+            "time": "2026-12-08T21:30:55+00:00"
         },
         {
             "name": "pushinbr/pam-native-realtime",
-            "version": "v0.2.0",
+            "version": "v0.4.3",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-realtime.git",
-                "reference": "2727b1dd64f898f04ceede3dcb557b84eee35aac"
+                "reference": "4d2facb255aa16d20dceea8c5599e384328707b7"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-realtime/zipball/2727b1dd64f898f04ceede3dcb557b84eee35aac",
-                "reference": "2727b1dd64f898f04ceede3dcb557b84eee35aac",
+                "url": "https://api.github.com/repos/push-in/pam-native-realtime/zipball/4d2facb255aa16d20dceea8c5599e384328707b7",
+                "reference": "4d2facb255aa16d20dceea8c5599e384328707b7",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^1.53.1"
             },
             "require-dev": {
                 "pushinbr/pam-native-testing": "^0.2.0"
@@ -1127,30 +1660,38 @@
             "license": [
                 "Apache-2.0"
             ],
-            "description": "Persistent native WebSocket connections with bounded event queues for PAM Native.",
+            "description": "Laravel Echo style Pusher/Reverb channels and persistent native WebSockets for PAM Native.",
+            "keywords": [
+                "laravel-echo",
+                "pam-native",
+                "pusher",
+                "realtime",
+                "reverb",
+                "websocket"
+            ],
             "support": {
                 "issues": "https://github.com/push-in/pam-native-realtime/issues",
-                "source": "https://github.com/push-in/pam-native-realtime/tree/v0.2.0"
+                "source": "https://github.com/push-in/pam-native-realtime/tree/v0.4.3"
             },
-            "time": "2026-08-23T18:12:49+00:00"
+            "time": "2026-11-19T00:22:18+00:00"
         },
         {
             "name": "pushinbr/pam-native-scanner",
-            "version": "v0.2.0",
+            "version": "v0.5.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-scanner.git",
-                "reference": "1789bf3cbc22bd1ad63d11878e494a86c87a995d"
+                "reference": "75196cb7bf7e65208809cff1d3b815c41c9ae5f9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-scanner/zipball/1789bf3cbc22bd1ad63d11878e494a86c87a995d",
-                "reference": "1789bf3cbc22bd1ad63d11878e494a86c87a995d",
+                "url": "https://api.github.com/repos/push-in/pam-native-scanner/zipball/75196cb7bf7e65208809cff1d3b815c41c9ae5f9",
+                "reference": "75196cb7bf7e65208809cff1d3b815c41c9ae5f9",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^1.53"
             },
             "type": "pam-native-plugin",
             "extra": {
@@ -1170,27 +1711,76 @@
             "description": "Real-time QR and barcode scanning with native camera previews for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-scanner/issues",
-                "source": "https://github.com/push-in/pam-native-scanner/tree/v0.2.0"
+                "source": "https://github.com/push-in/pam-native-scanner/tree/v0.5.1"
             },
-            "time": "2026-08-23T18:02:49+00:00"
+            "time": "2026-11-18T01:13:08+00:00"
         },
         {
-            "name": "pushinbr/pam-native-share-extension",
-            "version": "v0.2.1",
+            "name": "pushinbr/pam-native-sensors",
+            "version": "v0.1.0",
             "source": {
                 "type": "git",
-                "url": "https://github.com/push-in/pam-native-share-extension.git",
-                "reference": "0e0bd470f7a0895d8850b3b852f70c684d201501"
+                "url": "https://github.com/push-in/pam-native-sensors.git",
+                "reference": "28f12aa31ce041a95a1f0c7ea9eb28947f50fb2d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-share-extension/zipball/0e0bd470f7a0895d8850b3b852f70c684d201501",
-                "reference": "0e0bd470f7a0895d8850b3b852f70c684d201501",
+                "url": "https://api.github.com/repos/push-in/pam-native-sensors/zipball/28f12aa31ce041a95a1f0c7ea9eb28947f50fb2d",
+                "reference": "28f12aa31ce041a95a1f0c7ea9eb28947f50fb2d",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
+                "pushinbr/pam-native": "^1.46"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\Sensors\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Motion sensors for PAM Native: one-shot reads and throttled watches of the accelerometer, gyroscope, magnetometer and rotation vector.",
+            "keywords": [
+                "android",
+                "ios",
+                "motion",
+                "pam",
+                "pam-native",
+                "php",
+                "sensors"
+            ],
+            "support": {
+                "issues": "https://github.com/push-in/pam-native-sensors/issues",
+                "source": "https://github.com/push-in/pam-native-sensors/tree/v0.1.0"
+            },
+            "time": "2026-10-28T15:44:16+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-share-extension",
+            "version": "v0.5.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-share-extension.git",
+                "reference": "d0c5d805d3705161ab49c698368bf5c7adb26b34"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-share-extension/zipball/d0c5d805d3705161ab49c698368bf5c7adb26b34",
+                "reference": "d0c5d805d3705161ab49c698368bf5c7adb26b34",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^1.53.1"
             },
             "type": "pam-native-plugin",
             "extra": {
@@ -1210,27 +1800,27 @@
             "description": "Receive text, URLs and files through native Android shares and an iOS Share Extension.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-share-extension/issues",
-                "source": "https://github.com/push-in/pam-native-share-extension/tree/v0.2.1"
+                "source": "https://github.com/push-in/pam-native-share-extension/tree/v0.5.0"
             },
-            "time": "2026-08-25T19:32:04+00:00"
+            "time": "2026-11-19T00:22:33+00:00"
         },
         {
             "name": "pushinbr/pam-native-subscriptions",
-            "version": "v0.2.0",
+            "version": "v0.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-subscriptions.git",
-                "reference": "cb970b9c62d5c8a199c2ba24b49242d4130f266b"
+                "reference": "fa10b248a356a9c0442b9fb07d00e0fd29d9ab19"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-subscriptions/zipball/cb970b9c62d5c8a199c2ba24b49242d4130f266b",
-                "reference": "cb970b9c62d5c8a199c2ba24b49242d4130f266b",
+                "url": "https://api.github.com/repos/push-in/pam-native-subscriptions/zipball/fa10b248a356a9c0442b9fb07d00e0fd29d9ab19",
+                "reference": "fa10b248a356a9c0442b9fb07d00e0fd29d9ab19",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8.0"
+                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
             },
             "type": "pam-native-plugin",
             "extra": {
@@ -1250,9 +1840,106 @@
             "description": "StoreKit 2 and Google Play Billing subscriptions for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-subscriptions/issues",
-                "source": "https://github.com/push-in/pam-native-subscriptions/tree/v0.2.0"
+                "source": "https://github.com/push-in/pam-native-subscriptions/tree/v0.2.1"
             },
-            "time": "2026-08-23T18:02:52+00:00"
+            "time": "2026-12-08T21:31:06+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-svg",
+            "version": "v0.1.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-svg.git",
+                "reference": "989643636411a0c261a2cfc8853b6a4a276fc826"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-svg/zipball/989643636411a0c261a2cfc8853b6a4a276fc826",
+                "reference": "989643636411a0c261a2cfc8853b6a4a276fc826",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^1.53.1"
+            },
+            "require-dev": {
+                "pushinbr/pam-native-plugin-kit": "^0.2.0"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\Svg\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Native SVG for PAM Native: retained vector nodes, gradients, dashes and render-thread animations on Android Canvas and Core Animation.",
+            "homepage": "https://github.com/push-in/pam-native-svg",
+            "keywords": [
+                "android",
+                "animation",
+                "icons",
+                "ios",
+                "native",
+                "pam",
+                "php",
+                "progress",
+                "svg",
+                "vector"
+            ],
+            "support": {
+                "docs": "https://github.com/push-in/pam-native-svg/blob/main/docs/svg.md",
+                "issues": "https://github.com/push-in/pam-native-svg/issues",
+                "source": "https://github.com/push-in/pam-native-svg"
+            },
+            "time": "2026-11-18T01:13:08+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-toast",
+            "version": "v0.1.2",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-toast.git",
+                "reference": "a66f2da31e19dff69d680fa065951b3425d14f96"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-toast/zipball/a66f2da31e19dff69d680fa065951b3425d14f96",
+                "reference": "a66f2da31e19dff69d680fa065951b3425d14f96",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^1.53.1"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\Toast\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Optional native toast for PAM Native.",
+            "support": {
+                "issues": "https://github.com/push-in/pam-native-toast/issues",
+                "source": "https://github.com/push-in/pam-native-toast/tree/v0.1.2"
+            },
+            "time": "2026-11-18T01:13:08+00:00"
         },
         {
             "name": "pushinbr/pam-native-video",
@@ -1296,8 +1983,106 @@
                 "issues": "https://github.com/push-in/pam-native-video/issues",
                 "source": "https://github.com/push-in/pam-native-video/tree/v0.4.1"
             },
-            "time": "2026-11-11T23:52:04+00:00",
-            "published-time": "2026-11-11T23:55:34+00:00"
+            "time": "2026-11-11T23:52:04+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-webrtc",
+            "version": "v0.3.4",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-webrtc.git",
+                "reference": "fb03238c578dc0374550a25bcf27bcd4c4a51cce"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-webrtc/zipball/fb03238c578dc0374550a25bcf27bcd4c4a51cce",
+                "reference": "fb03238c578dc0374550a25bcf27bcd4c4a51cce",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^1.53.1"
+            },
+            "require-dev": {
+                "pushinbr/pam-native-testing": "^0.2.1"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\WebRtc\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Native WebRTC peer connections, GPU video rendering and call audio routing for PAM Native.",
+            "keywords": [
+                "WebRTC",
+                "android",
+                "ios",
+                "pam-native",
+                "video-call",
+                "voice-call"
+            ],
+            "support": {
+                "issues": "https://github.com/push-in/pam-native-webrtc/issues",
+                "source": "https://github.com/push-in/pam-native-webrtc/tree/v0.3.4"
+            },
+            "time": "2026-11-19T00:22:25+00:00"
+        },
+        {
+            "name": "pushinbr/pam-native-webview",
+            "version": "v0.2.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/push-in/pam-native-webview.git",
+                "reference": "6080cbff091bfa48b982675cc9f4f9578b79b0c7"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/push-in/pam-native-webview/zipball/6080cbff091bfa48b982675cc9f4f9578b79b0c7",
+                "reference": "6080cbff091bfa48b982675cc9f4f9578b79b0c7",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.5",
+                "pushinbr/pam-native": "^1.53.1"
+            },
+            "type": "pam-native-plugin",
+            "extra": {
+                "pam-native": {
+                    "plugin": "pam-native.plugin.json"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pam\\Native\\WebView\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Optional hardened native WebView for PAM Native.",
+            "keywords": [
+                "android",
+                "ios",
+                "pam",
+                "pam-native",
+                "php",
+                "webview"
+            ],
+            "support": {
+                "issues": "https://github.com/push-in/pam-native-webview/issues",
+                "source": "https://github.com/push-in/pam-native-webview/tree/v0.2.0"
+            },
+            "time": "2026-11-19T00:22:01+00:00"
         },
         {
             "name": "pushinbr/pam-native-widgets",
@@ -1350,5 +2135,5 @@
         "php": "^8.5"
     },
     "platform-dev": {},
-    "plugin-api-version": "2.11.0"
+    "plugin-api-version": "2.9.0"
 }

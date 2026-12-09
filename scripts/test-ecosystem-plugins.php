@@ -1,0 +1,79 @@
+<?php
+
+declare(strict_types=1);
+
+// The pure parts of scripts/ecosystem-plugins.php, without network access.
+// Run: php scripts/test-ecosystem-plugins.php
+require __DIR__ . '/lib/ecosystem-plugins.php';
+
+$failures = 0;
+$checks = 0;
+$check = static function (string $label, mixed $actual, mixed $expected) use (&$failures, &$checks): void {
+    $checks++;
+    if ($actual !== $expected) {
+        fwrite(STDERR, "FAIL {$label}: expected " . json_encode($expected) . ', got ' . json_encode($actual) . "\n");
+        $failures++;
+    }
+};
+
+$check('both platforms', ecosystemPluginPlatforms([
+    'android' => ['namespace' => 'com.example', 'sourceDirs' => ['android/src/main/kotlin']],
+    'ios' => ['sourceDirs' => ['ios/Sources']],
+]), ['android' => true, 'ios' => true]);
+$check('a platform without sources does not count', ecosystemPluginPlatforms([
+    'android' => ['dependencies' => ['androidx.core:core:1.13.1'], 'sourceDirs' => []],
+    'ios' => ['frameworks' => ['UIKit']],
+]), ['android' => false, 'ios' => false]);
+$check('a PHP-only package', ecosystemPluginPlatforms(['php' => ['autoload' => 'src']]), ['android' => false, 'ios' => false]);
+$check('a malformed manifest', ecosystemPluginPlatforms(['android' => 'yes', 'ios' => ['sourceDirs' => 'ios']]), ['android' => false, 'ios' => false]);
+
+$plugins = [
+    ['repository' => 'pam-native-webrtc', 'package' => 'pushinbr/pam-native-webrtc', 'version' => '0.3.4', 'android' => true],
+    ['repository' => 'pam-native-charts', 'package' => 'pushinbr/pam-native-charts', 'version' => '0.2.2', 'android' => false],
+    ['repository' => 'pam-native-auth', 'package' => 'pushinbr/pam-native-auth', 'version' => '0.5.0', 'android' => true],
+];
+$check('requirements', ecosystemAndroidRequirements('^8.5', '^1.0', $plugins), [
+    'php' => '^8.5',
+    'pushinbr/pam-native' => '^1.0',
+    'pushinbr/pam-native-webrtc' => '^0.3.4',
+    'pushinbr/pam-native-auth' => '^0.5.0',
+]);
+
+$list = ecosystemPluginList('inventory.json', $plugins);
+$check('the list is sorted by repository', array_column(json_decode($list, true)['plugins'], 'repository'), [
+    'pam-native-auth', 'pam-native-charts', 'pam-native-webrtc',
+]);
+$check('the list does not depend on input order', ecosystemPluginList('inventory.json', array_reverse($plugins)), $list);
+$check('the list ends with a newline', str_ends_with($list, "}\n"), true);
+
+$listed = [
+    ['package' => 'pushinbr/pam-native-auth', 'tag' => 'v0.5.0', 'commit' => 'aaa', 'android' => true],
+    ['package' => 'pushinbr/pam-native-charts', 'tag' => 'v0.2.2', 'commit' => 'bbb', 'android' => false],
+];
+$lock = static fn (array $packages): array => ['packages' => array_map(
+    static fn (array $package): array => ['name' => $package[0], 'version' => $package[1], 'source' => ['reference' => $package[2]]],
+    $packages,
+)];
+$check('a lock of the listed releases', ecosystemLockMismatches($lock([
+    ['pushinbr/pam-native', 'v1.55.0', 'ccc'],
+    ['pushinbr/pam-native-auth', 'v0.5.0', 'aaa'],
+    ['symfony/polyfill-mbstring', 'v1.33.0', 'ddd'],
+]), $listed, 1), []);
+$check('a stale lock', ecosystemLockMismatches($lock([
+    ['pushinbr/pam-native', 'v0.8.0', 'ccc'],
+    ['pushinbr/pam-native-auth', 'v0.2.0', 'eee'],
+    ['pushinbr/pam-native-charts', 'v0.2.2', 'bbb'],
+]), $listed, 1), [
+    'pushinbr/pam-native-auth is locked at v0.2.0 (eee), the list has v0.5.0 (aaa)',
+    'pushinbr/pam-native is locked at v0.8.0, not a 1.x release',
+    'pushinbr/pam-native-charts is locked but has no Android sources in the list',
+]);
+$check('a lock without the plugin or the core', ecosystemLockMismatches(['packages' => []], $listed, 1), [
+    'pushinbr/pam-native-auth is locked at nothing, the list has v0.5.0 (aaa)',
+    'pushinbr/pam-native is locked at nothing, not a 1.x release',
+]);
+
+if ($failures > 0) {
+    exit(1);
+}
+echo "ecosystem plugins: {$checks} checks\n";
