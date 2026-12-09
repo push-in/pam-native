@@ -2091,7 +2091,9 @@ class PamRenderer(
                 id,
                 input.selectionStart,
                 input.selectionEnd,
-                remountImeVisible(input),
+                // A previous change of the same burst (a size, then a density)
+                // may have hidden it under the hold: it was open for the user.
+                remountImeVisible(input) || (host as? PamRootHost)?.imeHiddenUnderHold == true,
             )
         }
         return null
@@ -2297,6 +2299,7 @@ class PamRenderer(
             host.descendantFocusability = remountSavedFocusability
         }
         unobserveFocus(host)
+        (host as? PamRootHost)?.takeIf { it.onImeHiddenUnderHold === heldImeHideListener }?.onImeHiddenUnderHold = null
         check(Looper.myLooper() == Looper.getMainLooper())
         onNativeChildVisibility = null
         onSurfaceKeyboardInset = null
@@ -7975,8 +7978,24 @@ class PamRenderer(
         host.findFocus()?.let { focused -> PamFocus.updateRing(focused, PamFocus.isFocusStop(focused)) }
     }
 
+    private val heldImeHideListener: () -> Unit = { askKeyboardBackAfterHeldHide() }
+
     init {
         observeFocus(host)
+        (host as? PamRootHost)?.onImeHiddenUnderHold = heldImeHideListener
+    }
+
+    /**
+     * A configuration change hid the IME while the focused input was held
+     * (rotation, window size, remount): the input keeps the focus, and the
+     * keyboard is asked back until it shows, as for an auto-focused input.
+     * A remount rebuilding the input asks again for the new one
+     * ([finishRemount]); this request stops when the old one goes.
+     */
+    private fun askKeyboardBackAfterHeldHide() {
+        val input = (host.findFocus() as? PamEditText) ?: return
+        if (!input.showSoftInputOnFocus) return
+        showAutoFocusKeyboard(input, SystemClock.uptimeMillis() + AUTO_FOCUS_DEADLINE_MS, retry = false)
     }
 
     /** Follows focus in [root]'s window (the activity, a Modal's dialog). */
@@ -12984,7 +13003,11 @@ class PamRenderer(
          * How long a configuration change holds the focused input (after its
          * remount, or from a change that keeps the views): the IME hides for
          * a moment while the window reconfigures, and a real close inside
-         * this window would not blur the input.
+         * this window would not blur the input. Measured on API 36 (`pixel_6`,
+         * CI run 48300186051, ime-timings-*.txt of the focus tests): the IME
+         * hid 10 to 14 ms after a rotation or a size change and was back
+         * within 331 ms of a size change followed by a density change. Two
+         * seconds is six times that, for slower devices.
          */
         const val CONFIGURATION_FOCUS_HOLD_MS = 2_000L
         /** How recent a blur on a hidden IME counts as the configuration change's IME restart. */
