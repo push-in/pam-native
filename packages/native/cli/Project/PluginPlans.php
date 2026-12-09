@@ -348,17 +348,20 @@ final class PluginPlans
         $viewEntries = [];
         foreach ($plugins as $index => $plugin) {
             $manifest = $plugin->manifest;
+            // Registry entries name each class through its target: two plugins
+            // may declare public classes with the same name (camera and media
+            // both ship a CameraViewFactory).
             $target = self::swiftTargetName($index, $plugin->package);
             $targetNames[] = $target;
             $imports .= 'import ' . $target . "\n";
             foreach ($manifest['modules'] as $binding) {
                 if ($binding['ios_class'] !== null) {
-                    $moduleEntries[] = '            ' . self::swiftString($binding['name']) . ': ' . self::swiftClassReference($binding['ios_class']) . '(),';
+                    $moduleEntries[] = '            ' . self::swiftString($binding['name']) . ': ' . $target . '.' . self::swiftClassReference($binding['ios_class']) . '(),';
                 }
             }
             foreach ($manifest['views'] as $binding) {
                 if ($binding['ios_class'] !== null) {
-                    $viewEntries[] = '            ' . self::swiftString($binding['name']) . ': ' . self::swiftClassReference($binding['ios_class']) . '(),';
+                    $viewEntries[] = '            ' . self::swiftString($binding['name']) . ': ' . $target . '.' . self::swiftClassReference($binding['ios_class']) . '(),';
                 }
             }
             $targetRoot = Fs::join(Fs::join($packageRoot, 'Sources'), $target);
