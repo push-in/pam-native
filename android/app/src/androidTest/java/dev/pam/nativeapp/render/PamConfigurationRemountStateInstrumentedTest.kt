@@ -53,7 +53,7 @@ import kotlin.math.abs
  * Google Play's large-screen bar (Tier 3, from April 2027) adds a rotation,
  * which only lays the views out again, and a display that becomes a tablet's
  * (`wm size` and `wm density`), whose density change rebuilds them. Media
- * keeps its place across a rotation, paused or playing.
+ * keeps its place across all of them, paused or playing.
  */
 @RunWith(AndroidJUnit4::class)
 class PamConfigurationRemountStateInstrumentedTest {
@@ -264,6 +264,53 @@ class PamConfigurationRemountStateInstrumentedTest {
         val view = main { surface.media() }
         surface.rotate()
         main { assertSame("a rotation lays the media out again, it does not rebuild it", view, surface.media()) }
+        surface.assertPlaysOnFrom(before)
+    }
+
+    // A density, font scale or locale change remounts the surface and so
+    // rebuilds the media view: it must come back where it was, paused or
+    // playing. (Before Android 13 the locale cases remount without the
+    // locale change, which exercises the same rebuild.)
+
+    @Test
+    fun pausedMediaKeepsItsPositionWhenTheDisplayBecomesATablet() = withSurface(::mediaTree) { surface ->
+        val before = surface.playThenPause()
+        surface.remount(tablet = true)
+        surface.assertPausedAt(before)
+    }
+
+    @Test
+    fun playingMediaPlaysOnWhenTheDisplayBecomesATablet() = withSurface(::slowMediaTree) { surface ->
+        val before = surface.playPast(SLOW_MEDIA_START_MS)
+        surface.remount(tablet = true)
+        surface.assertPlaysOnFrom(before)
+    }
+
+    @Test
+    fun pausedMediaKeepsItsPositionWhenTheFontScaleGrows() = withSurface(::mediaTree) { surface ->
+        val before = surface.playThenPause()
+        surface.remount(fontScale = 1.3f)
+        surface.assertPausedAt(before)
+    }
+
+    @Test
+    fun playingMediaPlaysOnWhenTheFontScaleGrows() = withSurface(::slowMediaTree) { surface ->
+        val before = surface.playPast(SLOW_MEDIA_START_MS)
+        surface.remount(fontScale = 1.3f)
+        surface.assertPlaysOnFrom(before)
+    }
+
+    @Test
+    fun pausedMediaKeepsItsPositionWhenTheLocaleChanges() = withSurface(::mediaTree) { surface ->
+        val before = surface.playThenPause()
+        surface.remount(locale = true)
+        surface.assertPausedAt(before)
+    }
+
+    @Test
+    fun playingMediaPlaysOnWhenTheLocaleChanges() = withSurface(::slowMediaTree) { surface ->
+        val before = surface.playPast(SLOW_MEDIA_START_MS)
+        surface.remount(locale = true)
         surface.assertPlaysOnFrom(before)
     }
 
