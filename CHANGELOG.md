@@ -24,6 +24,15 @@
 - `pam release --check` runs the release gates (Native doctor and plugin
   certification) and stops before signing and packaging. It used to stop
   with `unknown release option --check`. `certify` refuses `--check`.
+- Release: the publish job attaches exactly the release assets of the
+  version. `scripts/release-assets.py` fails it on any other top-level file
+  in `dist/`, where the release artifacts are merged, and on a missing
+  asset, so a test report at the top of an artifact can never become a
+  release asset outside the checksums, attestations and SBOM. It downloads the
+  release artifacts by the IDs the packaging jobs reported, not by name, so an
+  artifact another job of the run uploads, or overwrites, under a release
+  artifact's name never reaches the release, and it checks every `.sha256`
+  against its archive before attaching.
 - CLI: `pam-native plugin:harness [plugin or project]` builds plugins without
   an application, on the SDK that Composer installed. It writes a Gradle build
   with the SDK's `plugin-api` and the plugin module that applications get
