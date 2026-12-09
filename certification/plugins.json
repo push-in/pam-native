@@ -1,0 +1,457 @@
+{
+    "schemaVersion": 1,
+    "source": "https://raw.githubusercontent.com/push-in/pam/main/config/ecosystem-packages.json",
+    "generator": "scripts/ecosystem-plugins.php",
+    "plugins": [
+        {
+            "repository": "pam-native-3d",
+            "package": "pushinbr/pam-native-3d",
+            "version": "0.1.1",
+            "tag": "v0.1.1",
+            "commit": "d5195b79237ea4ca2ccfbd7e6de14ca1ef0012f7",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-analytics",
+            "package": "pushinbr/pam-native-analytics",
+            "version": "0.1.1",
+            "tag": "v0.1.1",
+            "commit": "a0b61a51a9f7df0868c58baff43e777eef8358a9",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-audio",
+            "package": "pushinbr/pam-native-audio",
+            "version": "0.4.1",
+            "tag": "v0.4.1",
+            "commit": "960903e0925fc9c4b29a76d1cc60a5e62761ca0e",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-auth",
+            "package": "pushinbr/pam-native-auth",
+            "version": "0.5.0",
+            "tag": "v0.5.0",
+            "commit": "04b430877b55c83b8675a9bc734eb290069bc34e",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-background-transfer",
+            "package": "pushinbr/pam-native-background-transfer",
+            "version": "0.5.0",
+            "tag": "v0.5.0",
+            "commit": "54a33f7cf702bbed48cdf2f98f334b398993f257",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-bluetooth",
+            "package": "pushinbr/pam-native-bluetooth",
+            "version": "0.2.1",
+            "tag": "v0.2.1",
+            "commit": "d50ca28b63a373f6c304887ced0a1a401beda64a",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-calls",
+            "package": "pushinbr/pam-native-calls",
+            "version": "0.2.4",
+            "tag": "v0.2.4",
+            "commit": "4a83a91d98adec013c9a393d34649e853037bc9b",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-camera",
+            "package": "pushinbr/pam-native-camera",
+            "version": "0.1.2",
+            "tag": "v0.1.2",
+            "commit": "d2020cf169c39d5faf7043d75c91e2fbf16b8e3f",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-canvas",
+            "package": "pushinbr/pam-native-canvas",
+            "version": "0.2.1",
+            "tag": "v0.2.1",
+            "commit": "8b4a60b7ff6bc5b185b8ffd8b8f53809e02d1758",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-charts",
+            "package": "pushinbr/pam-native-charts",
+            "version": "0.2.2",
+            "tag": "v0.2.2",
+            "commit": "7164be3d0d77f6f853287720be8cd3983d578230",
+            "android": false,
+            "ios": false,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-contacts",
+            "package": "pushinbr/pam-native-contacts",
+            "version": "0.1.2",
+            "tag": "v0.1.2",
+            "commit": "28142cc2b71e865d5cdd871de44e08af5d3e9378",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-devtools",
+            "package": "pushinbr/pam-native-devtools",
+            "version": "0.3.3",
+            "tag": "v0.3.3",
+            "commit": "b9b5f897a6be5362587bddd664864acdedf67b83",
+            "android": false,
+            "ios": false,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-drawer",
+            "package": "pushinbr/pam-native-drawer",
+            "version": "0.1.1",
+            "tag": "v0.1.1",
+            "commit": "e5d902ba8aa843bc835c9be7d2fae28e905a2aa7",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-feature-flags",
+            "package": "pushinbr/pam-native-feature-flags",
+            "version": "0.4.0",
+            "tag": "v0.4.0",
+            "commit": "4f7a4a424dbdc50c21d17ade645b5a304f38a6cd",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-firebase",
+            "package": "pushinbr/pam-native-firebase",
+            "version": "0.2.2",
+            "tag": "v0.2.2",
+            "commit": "1b1ccb63c7d071535c933f783facb63b14a5cc34",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-gpu",
+            "package": "pushinbr/pam-native-gpu",
+            "version": "0.1.1",
+            "tag": "v0.1.1",
+            "commit": "6f326b24085e0bdd358248e83cf2a85e721bb215",
+            "android": true,
+            "ios": true,
+            "prCi": true
+        },
+        {
+            "repository": "pam-native-health",
+            "package": "pushinbr/pam-native-health",
+            "version": "0.2.1",
+            "tag": "v0.2.1",
+            "commit": "733616e6fca526d2f37cffc4aaa54159628956be",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-i18n",
+            "package": "pushinbr/pam-native-i18n",
+            "version": "0.1.2",
+            "tag": "v0.1.2",
+            "commit": "e043274195cac45b3dcb4cb972e3893b39e50bb6",
+            "android": false,
+            "ios": false,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-image",
+            "package": "pushinbr/pam-native-image",
+            "version": "0.1.5",
+            "tag": "v0.1.5",
+            "commit": "ce4cd64cd0da9ee7d1eb42fd37d64e8c16cb47a1",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-intents",
+            "package": "pushinbr/pam-native-intents",
+            "version": "0.2.1",
+            "tag": "v0.2.1",
+            "commit": "6024fdb793e5e6616f7c8b0796c65d710cf0ebaa",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-live-activities",
+            "package": "pushinbr/pam-native-live-activities",
+            "version": "0.2.1",
+            "tag": "v0.2.1",
+            "commit": "6458c5cf41861d23b69359de0baba56c6027e612",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-location",
+            "package": "pushinbr/pam-native-location",
+            "version": "0.1.1",
+            "tag": "v0.1.1",
+            "commit": "d393c771a7360ba007621e6c50a2769ce27a7c55",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-lottie",
+            "package": "pushinbr/pam-native-lottie",
+            "version": "0.1.1",
+            "tag": "v0.1.1",
+            "commit": "d10137f80ab6d51db446fd1c20bccef362bef0e3",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-maps",
+            "package": "pushinbr/pam-native-maps",
+            "version": "0.2.1",
+            "tag": "v0.2.1",
+            "commit": "6cab73ef4c488517dddaaa6e33d3ade134fd7d5e",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-media",
+            "package": "pushinbr/pam-native-media",
+            "version": "0.7.4",
+            "tag": "v0.7.4",
+            "commit": "a60441c5e2430617c32a8ebde6960a893daff36e",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-nfc",
+            "package": "pushinbr/pam-native-nfc",
+            "version": "0.2.1",
+            "tag": "v0.2.1",
+            "commit": "b110fa7f10605b12c1fdf5cab7e989fc40ff308d",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-nitro",
+            "package": "pushinbr/pam-native-nitro",
+            "version": "0.5.5",
+            "tag": "v0.5.5",
+            "commit": "5f7f3c6827592a028d23e2515a07d3670ffce033",
+            "android": false,
+            "ios": false,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-notifications",
+            "package": "pushinbr/pam-native-notifications",
+            "version": "0.1.15",
+            "tag": "v0.1.15",
+            "commit": "3ae369b311343bc45983fe7732732091abb008bf",
+            "android": true,
+            "ios": true,
+            "prCi": true
+        },
+        {
+            "repository": "pam-native-observability",
+            "package": "pushinbr/pam-native-observability",
+            "version": "0.5.5",
+            "tag": "v0.5.5",
+            "commit": "98314c8a5a4eb9dce738ece0c8518191a06a73b5",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-payments",
+            "package": "pushinbr/pam-native-payments",
+            "version": "0.2.1",
+            "tag": "v0.2.1",
+            "commit": "87c97719bb5cc2cb2c03ac7894f7dee79da3d32e",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-realtime",
+            "package": "pushinbr/pam-native-realtime",
+            "version": "0.4.3",
+            "tag": "v0.4.3",
+            "commit": "4d2facb255aa16d20dceea8c5599e384328707b7",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-scanner",
+            "package": "pushinbr/pam-native-scanner",
+            "version": "0.5.1",
+            "tag": "v0.5.1",
+            "commit": "75196cb7bf7e65208809cff1d3b815c41c9ae5f9",
+            "android": true,
+            "ios": true,
+            "prCi": true
+        },
+        {
+            "repository": "pam-native-sensors",
+            "package": "pushinbr/pam-native-sensors",
+            "version": "0.1.0",
+            "tag": "v0.1.0",
+            "commit": "28f12aa31ce041a95a1f0c7ea9eb28947f50fb2d",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-share-extension",
+            "package": "pushinbr/pam-native-share-extension",
+            "version": "0.5.0",
+            "tag": "v0.5.0",
+            "commit": "d0c5d805d3705161ab49c698368bf5c7adb26b34",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-subscriptions",
+            "package": "pushinbr/pam-native-subscriptions",
+            "version": "0.2.1",
+            "tag": "v0.2.1",
+            "commit": "fa10b248a356a9c0442b9fb07d00e0fd29d9ab19",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-svg",
+            "package": "pushinbr/pam-native-svg",
+            "version": "0.1.1",
+            "tag": "v0.1.1",
+            "commit": "989643636411a0c261a2cfc8853b6a4a276fc826",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-sync",
+            "package": "pushinbr/pam-native-sync",
+            "version": "0.2.2",
+            "tag": "v0.2.2",
+            "commit": "a418f905fd6fa22a8c46e4275334433e3ebe067c",
+            "android": false,
+            "ios": false,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-testing",
+            "package": "pushinbr/pam-native-testing",
+            "version": "0.4.1",
+            "tag": "v0.4.1",
+            "commit": "3eaf1f39f75c1b940cd7cf6814be8e131bc6ec18",
+            "android": false,
+            "ios": false,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-toast",
+            "package": "pushinbr/pam-native-toast",
+            "version": "0.1.2",
+            "tag": "v0.1.2",
+            "commit": "a66f2da31e19dff69d680fa065951b3425d14f96",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-ui",
+            "package": "pushinbr/pam-native-ui",
+            "version": "2.2.1",
+            "tag": "v2.2.1",
+            "commit": "40e101b83b839c4054a72deed50338164a065a20",
+            "android": false,
+            "ios": false,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-video",
+            "package": "pushinbr/pam-native-video",
+            "version": "0.4.1",
+            "tag": "v0.4.1",
+            "commit": "0d6d1522d41375ac3441702f5cf010b4cfd2ed17",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-web",
+            "package": "pushinbr/pam-native-web",
+            "version": "1.49.0",
+            "tag": "v1.49.0",
+            "commit": "7af117ad65d1d906550b4beb3af55202ffef8121",
+            "android": false,
+            "ios": false,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-webrtc",
+            "package": "pushinbr/pam-native-webrtc",
+            "version": "0.4.0",
+            "tag": "v0.4.0",
+            "commit": "5407c90cc9cf845f613664a44b1a8ffb9bc59e15",
+            "android": true,
+            "ios": true,
+            "prCi": true
+        },
+        {
+            "repository": "pam-native-webview",
+            "package": "pushinbr/pam-native-webview",
+            "version": "0.2.0",
+            "tag": "v0.2.0",
+            "commit": "6080cbff091bfa48b982675cc9f4f9578b79b0c7",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        },
+        {
+            "repository": "pam-native-widgets",
+            "package": "pushinbr/pam-native-widgets",
+            "version": "0.2.1",
+            "tag": "v0.2.1",
+            "commit": "9acb893820faf977a92023ea0dda16aeb6e0de9a",
+            "android": true,
+            "ios": true,
+            "prCi": false
+        }
+    ]
+}

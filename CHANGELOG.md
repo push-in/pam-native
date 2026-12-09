@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Package: the Composer dist drops from 24.8 MiB to 4.7 MiB (45.8 MiB to
+  15.1 MiB unpacked), so every new application and every plugin CI downloads
+  a fifth of it. A 19 MiB debug APK of `examples/tv` was committed by mistake
+  and is no longer tracked, and `.gitattributes` leaves `examples/`,
+  `docs/assets/`, `engine/tests/`, `certification/`, `.github/` and `.claude/`
+  out of the archive; the CLI and the native builds read none of them.
+  `scripts/test-composer-dist.php` keeps the archive under 8 MiB and every
+  file in it under 2 MiB.
 - `pam mobile doctor` no longer fails a new project only because the Android
   PHP runtime is not installed yet: `pam mobile build` (and
   `pam mobile doctor --fix`) download it, verified, before they compile. The
