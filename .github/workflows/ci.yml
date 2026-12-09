@@ -6,6 +6,10 @@ on:
       checkout_ref:
         required: false
         type: string
+    outputs:
+      accessibility-evidence-artifact-id:
+        description: ID of the pam-native-accessibility-evidence artifact (release.yml downloads it by ID).
+        value: ${{ jobs.accessibility-evidence.outputs.artifact-id }}
   workflow_dispatch:
   push:
     branches:
@@ -278,6 +282,8 @@ jobs:
       - ios
     runs-on: macos-26
     timeout-minutes: 10
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -312,7 +318,8 @@ jobs:
             --ios evidence/ios-tests.json \
             --revision "$GITHUB_SHA" \
             --verify-report evidence/pam-native-accessibility-evidence.json
-      - uses: actions/upload-artifact@v7
+      - id: upload
+        uses: actions/upload-artifact@v7
         with:
           name: pam-native-accessibility-evidence
           path: evidence/pam-native-accessibility-evidence.json
