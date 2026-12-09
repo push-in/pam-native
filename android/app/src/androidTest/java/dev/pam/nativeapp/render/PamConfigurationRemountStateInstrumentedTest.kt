@@ -62,6 +62,8 @@ class PamConfigurationRemountStateInstrumentedTest {
     private var localeChanged = false
     private var rotated = false
     private var displayChanged = false
+    /** Uptime of each configuration change the test surface applied (main thread). */
+    private val configurationChanges = Collections.synchronizedList(ArrayList<Long>())
 
     @After
     fun restoreDisplay() {
@@ -289,16 +291,23 @@ class PamConfigurationRemountStateInstrumentedTest {
 
     @Test
     fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDeviceRotates() =
-        focusedInputSurvives(rebuilt = false) { it.rotate() }
+        focusedInputSurvives(rebuilt = false, timings = "rotation") { it.rotate() }
 
     @Test
     fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDisplayBecomesATablet() =
-        focusedInputSurvives(rebuilt = true) { it.remount(tablet = true) }
+        focusedInputSurvives(rebuilt = true, timings = "tablet") { it.remount(tablet = true) }
 
-    /** [rebuilt]: the change remounts the surface, so the input is a new view. */
-    private fun focusedInputSurvives(rebuilt: Boolean, change: (Surface) -> Unit) {
+    /**
+     * [rebuilt]: the change remounts the surface, so the input is a new view.
+     * [timings]: name of the file (in the test's additional output) where
+     * the IME's hide and return are written, in ms after the configuration
+     * change: what PamRenderer.CONFIGURATION_FOCUS_HOLD_MS must cover.
+     */
+    private fun focusedInputSurvives(rebuilt: Boolean, timings: String? = null, change: (Surface) -> Unit) {
         val events = Collections.synchronizedList(ArrayList<Pair<Long, Int>>())
+        val imeInsets = Collections.synchronizedList(ArrayList<Pair<Long, Int>>())
         withSurface(::inputTree, events) { surface ->
+            main { surface.activity.host.onImeInsetChanged = { inset -> imeInsets.add(SystemClock.uptimeMillis() to inset) } }
             lateinit var before: EditText
             main {
                 before = surface.renderer.viewForNode(INPUT_ID) as EditText
@@ -315,6 +324,8 @@ class PamConfigurationRemountStateInstrumentedTest {
             val imeShown = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 waitFor(3_000) { imeVisible(before) }
             events.clear()
+            imeInsets.clear()
+            configurationChanges.clear()
             change(surface)
             lateinit var after: EditText
             awaitTrue("the input has the focus after the change") {
@@ -332,6 +343,7 @@ class PamConfigurationRemountStateInstrumentedTest {
             }
             if (imeShown) awaitTrue("the keyboard is open again") { imeVisible(after) }
             SystemClock.sleep(200)
+            if (timings != null) writeImeTimings(timings, imeInsets)
             val focusEvents = synchronized(events) {
                 events.filter { it.first == INPUT_ID && (it.second == EventKind.BLUR.value || it.second == EventKind.FOCUS.value) }
             }
@@ -347,6 +359,25 @@ class PamConfigurationRemountStateInstrumentedTest {
             main { (context.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(after.windowToken, 0) }
             if (imeShown) awaitTrue("the keyboard is down again") { !imeVisible(after) }
         }
+    }
+
+    /**
+     * One line per IME inset change after the first configuration change:
+     * `+<ms> <inset px>` (0 is hidden), into the additional test output CI
+     * keeps (connected_android_test_additional_output).
+     */
+    private fun writeImeTimings(name: String, insets: List<Pair<Long, Int>>) {
+        val changedAt = synchronized(configurationChanges) { configurationChanges.firstOrNull() } ?: return
+        val lines = synchronized(insets) { insets.map { (at, inset) -> "+${at - changedAt} $inset" } }
+        val directory = listOfNotNull(
+            InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.takeIf { it.isNotBlank() }?.let(::File),
+            File(context.cacheDir, "renderer-evidence"),
+        ).first { it.isDirectory || it.mkdirs() }
+        File(directory, "ime-timings-$name-api${Build.VERSION.SDK_INT}.txt").writeText(
+            "configuration changes at +0" +
+                synchronized(configurationChanges) { configurationChanges.drop(1).joinToString("") { ", +${it - changedAt}" } } +
+                "\n" + lines.joinToString("\n") + "\n",
+        )
     }
 
     private class TopRow(val id: Long, val fraction: Float) {
@@ -567,6 +598,7 @@ class PamConfigurationRemountStateInstrumentedTest {
                 // the surface, or one that keeps the views (rotation, window
                 // size), before the IME hiding for it can blur the input.
                 activity.onConfigurationApplied = { configuration ->
+                    configurationChanges.add(SystemClock.uptimeMillis())
                     val changes = applied.diff(configuration)
                     applied = Configuration(configuration)
                     if (PamActivity.requiresSurfaceRemount(changes)) {
