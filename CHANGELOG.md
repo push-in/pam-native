@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- `pam format`, `pam format --check` and `pam lint` work in a new PAM Native
+  project. Without a path, `pam-native-format` checks the project's own
+  sources in the order `pam format` uses for every other project: `sources`
+  in `pam.json`, the PSR-4 directories of `composer.json`, then `src/` or
+  `app/`, never `vendor/`. It used to print its usage and exit 2, because
+  `pam` hands a package's formatter only the arguments the user typed.
+- `pam release --check` runs the release gates (Native doctor and plugin
+  certification) and stops before signing and packaging. It used to stop
+  with `unknown release option --check`. `certify` refuses `--check`.
+
 ## 1.55.0 - 2026-12-05
 
 No Rust anywhere in Pam Native: the engine is C, the developer CLI is PHP.
