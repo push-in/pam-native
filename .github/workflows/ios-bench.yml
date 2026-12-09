@@ -11,10 +11,19 @@ on:
       - ios/**
       - ios-host/**
       - packages/native/**
+      # The PHP CLI (bin/ and cli/), its tests and the PHP benchmarks never
+      # reach the app on the simulator, and both engines are built with the
+      # same CLI: a pull request that only changes them would hold three macOS
+      # runners for up to an hour to measure the same engines.
+      - '!packages/native/bin/**'
+      - '!packages/native/cli/**'
+      - '!packages/native/tests/**'
+      - '!packages/native/benchmarks/**'
       - examples/showcase/**
       - scripts/build-ios-engine.sh
       - scripts/ios-scroll-bench.sh
       - .github/workflows/ios-bench.yml
+      - '!**/*.md'
   workflow_dispatch:
     inputs:
       rounds:
