@@ -24,6 +24,8 @@ pam release --platform android
 pam release --platform ios
 # macOS only; produces both platform packages:
 pam release --platform all
+# The same gates, without signing or packaging:
+pam release --check
 ```
 
 The repository release workflow also supports a manual rerun against an
@@ -33,7 +35,8 @@ to its commit before every artifact job checks out and builds that exact tree.
 This recovery path never moves a tag or accepts a non-semver ref.
 
 The command runs Native doctor and plugin certification before validating
-signing and producing checksummed release artifacts. It never creates signing
+signing and producing checksummed release artifacts. With `--check` it stops
+after those two gates: nothing is signed and nothing is written to `dist`. It never creates signing
 credentials or uploads to a store. CI/store adapters consume the resulting
 `dist` metadata and retain rollout authority.
 
