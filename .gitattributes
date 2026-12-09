@@ -1,0 +1,9 @@
+# Left out of the Composer dist (the GitHub archive of a tag): an application
+# installs pushinbr/pam-native for its CLI, Android and iOS hosts and engine
+# sources, never for these. scripts/test-composer-dist.php checks the result.
+/.claude export-ignore
+/.github export-ignore
+/certification export-ignore
+/docs/assets export-ignore
+/engine/tests export-ignore
+/examples export-ignore
