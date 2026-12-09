@@ -116,6 +116,48 @@ engine to call back into PHP mid-layout and is intentionally not offered.
 - iOS deployment target from `pam-native.json` (`__PAM_IOS_MINIMUM__`);
   newer APIs behind `if #available` with a fallback.
 
+## Large screens, foldables and Google Play
+
+From April 2027, Google Play stops publishing and updating apps that miss
+Tier 3 of the [adaptive app quality guidelines](https://developer.android.com/docs/quality-guidelines/adaptive-app-quality/tier-3)
+on foldables ([announcement](https://developer.android.com/blog/posts/google-play-adaptive-quality-standards)).
+Most of Tier 3 is the host's job. Where PAM Native's Android host stands:
+
+- **Full screen.** `PamActivity` handles rotation, resizing, folding and
+  density changes in place (see
+  [android-activity-lifecycle.md](android-activity-lifecycle.md)), so it is
+  never relaunched for them, and its window is as large as the display
+  allows: no letterbox, no size compatibility mode.
+- **Kept state.** A rotation or a resize lays the same views out again, so
+  scroll positions, typed text and playing media stay as they are. A
+  density, font scale or locale change rebuilds the views;
+  [android-activity-lifecycle.md](android-activity-lifecycle.md) lists the
+  state that the rebuild keeps.
+- **Multi-window and multi-resume.** In split screen the Activity fills its
+  part of the display. From Android 10 it stays resumed while the other app
+  has the focus, so PHP and video keep running; before Android 10 the
+  system pauses the app without the focus.
+- **Keyboards.** Plugging or unplugging a keyboard is a declared
+  configuration change, not a relaunch.
+
+The instrumented contracts behind these points
+(`PamActivityConfigurationChangeInstrumentedTest`,
+`PamConfigurationRemountStateInstrumentedTest`) run on phone, foldable and
+tablet emulators in CI.
+
+What stays with the app:
+
+- **Layouts for every width.** Android 16 ignores
+  `android.orientations` on screens at least 600 dp wide (`targetSdk` 36),
+  so a portrait-only app also runs in landscape on tablets and unfolded
+  foldables. Use the window size classes above rather than the device type.
+- **Plugins with a camera or other native views** follow their own
+  documentation for rotation.
+- **Test on a foldable and a tablet emulator** (Android Studio's "Foldable"
+  and "Pixel Tablet" profiles, API 31 or later): rotate, fold and unfold,
+  enter split screen, and check that every screen keeps its scroll position,
+  typed text and playback.
+
 ## Checklist for screens
 1. No fixed width >= 200 or height >= 120 on layout containers; use flex,
    `%`, `aspect-ratio`, window fractions with `clamp()`.
