@@ -229,7 +229,7 @@ jobs:
         with:
           name: pam-native-android-api-${{ matrix.api-level }}${{ matrix.page-size == 16 && '-16k' || '' }}-tests
           path: |
-            android-launch-logcat.txt
+            android/app/build/outputs/launch-check/
             android/app/build/reports/androidTests/connected/
             android/app/build/outputs/androidTest-results/connected/
             android/app/build/outputs/connected_android_test_additional_output/

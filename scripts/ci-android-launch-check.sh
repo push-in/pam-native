@@ -6,12 +6,15 @@
 # UnsatisfiedLinkError) or a fatal signal. Lines of other processes do not
 # count: a system process of the image may crash without the app being at
 # fault. The emulator's whole log is kept in the log file (default
-# android-launch-logcat.txt) for the job's artifact.
+# android/app/build/outputs/launch-check/android-launch-logcat.txt) for the
+# job's artifact. It stays below android/: the release's publish job merges
+# every pam-native-* artifact into dist/ and attaches its top-level files.
 set -euo pipefail
 
 apk=$1
 package=$2
-log=${3:-android-launch-logcat.txt}
+log=${3:-android/app/build/outputs/launch-check/android-launch-logcat.txt}
+mkdir -p "$(dirname "${log}")"
 
 adb logcat -c
 adb install -r "${apk}" >/dev/null
