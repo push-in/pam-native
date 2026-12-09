@@ -290,31 +290,55 @@ final class PamVisibleAutoplayTests: XCTestCase {
         XCTAssertEqual(PamAutoplayPolicy.choose([player(0.9995, 0, threshold: 1)]), [true])
     }
 
+    /// The release of a withdrawn player is scheduled work: the test takes it
+    /// and runs it itself, as the main queue does after `autoplayReleaseDelay`.
+    /// Waiting for that timer let a busy simulator decide (a main thread held
+    /// by AVFoundation for 3 s failed "released after the delay"), and nothing
+    /// in between turns the run loop.
     func testAPlayerIsCreatedOnlyWithItsGrantAndReleasedAfterTheWithdrawal() throws {
+        let video = try PamMediaParityTests.makeVideo()
         let window = pamTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
         defer { window.isHidden = true }
         window.isHidden = false
         let media = PamMediaView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+        // Only this view's releases: views of earlier tests may still be in the registry.
+        var releases: [(delay: TimeInterval, work: () -> Void)] = []
+        let previousScheduler = PamMediaView.scheduleAutoplayReleaseWork
+        PamMediaView.scheduleAutoplayReleaseWork = { [weak media] view, delay, work in
+            if view === media {
+                releases.append((delay, work))
+            } else {
+                previousScheduler(view, delay, work)
+            }
+        }
+        defer { PamMediaView.scheduleAutoplayReleaseWork = previousScheduler }
         window.addSubview(media)
         media.setAutoPlay(true)
         media.setAutoPlayVisible(0.5)
-        media.setSource(try PamMediaParityTests.makeVideo().absoluteString)
+        media.setSource(video.absoluteString)
         XCTAssertFalse(media.hasPlayer, "no player before the policy grants playback")
         PamMediaVisibility.evaluateNow()
         XCTAssertTrue(media.autoplayGranted)
         XCTAssertTrue(media.hasPlayer, "granted: prepared")
-        // Scrolled away: withdrawn, released after the delay.
-        let previousDelay = PamMediaView.autoplayReleaseDelay
-        PamMediaView.autoplayReleaseDelay = 0.05
-        defer { PamMediaView.autoplayReleaseDelay = previousDelay }
+        // Scrolled away: withdrawn and paused at once; one release waits for the delay.
         media.frame.origin.y = 900
         PamMediaVisibility.evaluateNow()
         XCTAssertFalse(media.autoplayGranted)
         XCTAssertTrue(media.hasPlayer, "a short withdrawal keeps the paused player")
-        let deadline = Date().addingTimeInterval(3)
-        while media.hasPlayer, Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        }
+        XCTAssertEqual(releases.count, 1, "one release scheduled by the withdrawal")
+        XCTAssertEqual(releases.first?.delay ?? -1, PamMediaView.autoplayReleaseDelay, accuracy: 0.000_1)
+        // Back on screen before the delay ran out: the pending release keeps the player.
+        media.frame.origin.y = 0
+        PamMediaVisibility.evaluateNow()
+        XCTAssertTrue(media.autoplayGranted)
+        releases.removeFirst().work()
+        XCTAssertTrue(media.hasPlayer, "a grant that came back cancels the pending release")
+        // Scrolled away again, and the delay runs out: released.
+        media.frame.origin.y = 900
+        PamMediaVisibility.evaluateNow()
+        XCTAssertFalse(media.autoplayGranted)
+        XCTAssertEqual(releases.count, 1, "the new withdrawal schedules its own release")
+        releases.removeFirst().work()
         XCTAssertFalse(media.hasPlayer, "released after the delay")
         media.removeFromSuperview()
     }
