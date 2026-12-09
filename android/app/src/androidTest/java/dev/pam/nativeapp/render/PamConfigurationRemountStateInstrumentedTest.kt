@@ -265,6 +265,23 @@ class PamConfigurationRemountStateInstrumentedTest {
     }
 
     @Test
+    fun playingMediaPlaysOnWhenTheDeviceRotates() = withSurface(::slowMediaTree) { surface ->
+        // T-Config_State: playback resumes where it left off.
+        val before = surface.playPast(SLOW_MEDIA_START_MS)
+        val view = main { surface.media() }
+        surface.rotate()
+        main { assertSame("a rotation lays the media out again, it does not rebuild it", view, surface.media()) }
+        surface.assertPlaysOnFrom(before)
+    }
+
+    @Test
+    fun playingMediaPlaysOnWhenTheDisplayBecomesATablet() = withSurface(::slowMediaTree) { surface ->
+        val before = surface.playPast(SLOW_MEDIA_START_MS)
+        surface.remount(tablet = true)
+        surface.assertPlaysOnFrom(before)
+    }
+
+    @Test
     fun aRemountWithoutViewStateStartsAtTheTop() = withSurface(::listTree) { surface ->
         // What PamRuntime does after App::reload(): a cold start's mount.
         surface.scrollBy(rowsTop(40, 1f))
@@ -489,6 +506,28 @@ class PamConfigurationRemountStateInstrumentedTest {
             }
         }
 
+        /** Plays from the native controls until the clip is past [position] ms; returns where it is. */
+        fun playPast(position: Int): Int {
+            awaitTrue("the clip is prepared") { media().duration > 0 }
+            main { media().start() }
+            awaitTrue("the clip plays past $position ms") { media().currentPosition >= position }
+            return main { media().currentPosition }
+        }
+
+        /** Still playing after the change, from where it was: neither stopped nor restarted. */
+        fun assertPlaysOnFrom(position: Int) {
+            val playing = waitFor { media().isPlaying }
+            waitFrames(2)
+            main {
+                val now = media().currentPosition
+                assertTrue("the clip must keep playing: it stopped at $now ms (it played at $position ms)", playing)
+                assertTrue(
+                    "the clip must play on from $position ms, not restart: it is at $now ms",
+                    now >= position - MEDIA_TOLERANCE_MS,
+                )
+            }
+        }
+
         /** Applies a real configuration change, then replays the tree the engine emits for it. */
         fun remount(fontScale: Float? = null, locale: Boolean = false, tablet: Boolean = false) {
             if (tablet) {
@@ -706,6 +745,17 @@ class PamConfigurationRemountStateInstrumentedTest {
         Mutation.SetRoot(SCREEN_ID),
     )
 
+    /** The 2 s clip at a quarter speed: 8 s of playback, room for a change while it plays. */
+    private fun slowMediaTree(scale: Float, locale: Boolean): List<Mutation> = mediaTree(scale, locale).map { mutation ->
+        if (mutation is Mutation.Create && mutation.node.id == MEDIA_ID) {
+            Mutation.Create(
+                mutation.node.copy(properties = mutation.node.properties + (PropKey.MEDIA_PLAYBACK_RATE to PropValue.Decimal(0.25))),
+            )
+        } else {
+            mutation
+        }
+    }
+
     private fun clip(): File = File(context.cacheDir, "pam-remount-red-blue.mp4").also { file ->
         if (!file.isFile) {
             instrumentation.context.assets.open("pam-video/red-blue.mp4").use { input ->
@@ -824,6 +874,7 @@ class PamConfigurationRemountStateInstrumentedTest {
         private const val VIEWPORT_HEIGHT = 420f
         private const val TOLERANCE_PX = 3f
         private const val MEDIA_TOLERANCE_MS = 150
+        private const val SLOW_MEDIA_START_MS = 600
 
         /** A 10-inch tablet: 1600x2560 px at 320 dpi is 800x1280 dp. */
         private const val TABLET_SIZE = "1600x2560"
