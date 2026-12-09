@@ -315,6 +315,16 @@ class PamConfigurationRemountStateInstrumentedTest {
     }
 
     @Test
+    fun playingMediaPlaysOnWhenTheFontScaleChangesWhileTheAppIsAway() = withSurface(::slowMediaTree) { surface ->
+        // The usual way to a new font scale: the user leaves for the system
+        // settings, the stopped app frees the clip's decoder, and the remount
+        // finds the player released. Back in the app, the clip plays on.
+        val before = surface.playPast(SLOW_MEDIA_START_MS)
+        surface.awayWhile { surface.remount(fontScale = 1.3f) }
+        surface.assertPlaysOnFrom(before)
+    }
+
+    @Test
     fun aCurrentTimeSentWithTheRemountWinsOverTheSavedPosition() = withSurface(::seekingMediaTree) { surface ->
         // PHP owns currentTime: a new value in the replayed tree is where the
         // clip goes, not the position the old view had.
@@ -559,6 +569,24 @@ class PamConfigurationRemountStateInstrumentedTest {
                     "the clip must play on from $position ms, not restart: it is at $now ms",
                     now >= position - MEDIA_TOLERANCE_MS,
                 )
+            }
+        }
+
+        /**
+         * The app paused and stopped, as when the user opens the system
+         * settings (media decoders are freed), while [change] runs; then
+         * resumed.
+         */
+        fun awayWhile(change: () -> Unit) {
+            main {
+                renderer.onHostPause()
+                renderer.onHostBackground()
+            }
+            try {
+                awaitTrue("the stopped app frees the clip's decoder") { media().releasedForBackground && !media().isPlaying }
+                change()
+            } finally {
+                main { renderer.onHostResume() }
             }
         }
 
