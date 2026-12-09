@@ -1036,6 +1036,33 @@ $assert(str_contains((string) (PageAlignment::analyse(unit_elf64($pageCases['old
 $assert(PageAlignment::analyse("\x7fELF") === null && PageAlignment::analyse(str_repeat("\0", 64)) === null, '16 KB page size: not an ELF image');
 $assert(PageAlignment::analyse(substr(unit_elf64($pageCases['doc example 3: no GNU_RELRO'][0]), 0, 100)) === null, '16 KB page size: truncated program headers');
 $assert((PageAlignment::analyse(unit_elf32([[$pageLoad, 5, 0x0, 0x680, 0x1000]]))['is64'] ?? null) === false, '16 KB page size reads ELF32');
+// No library maps at or above 2^63: a u64 there reads as a negative int, and
+// a segment ending past PHP_INT_MAX made the sums floats (a TypeError in
+// intdiv(), a wrong verdict with a warning). Such headers fail, quietly.
+foreach ([
+    'RELRO ending just below PHP_INT_MAX' => [[$pageLoad, 6, 0x7fffffffffff0000, 0x8000, 0x4000], [$pageRelro, 4, 0x7fffffffffff0000, 0xfff0, 1]],
+    'RELRO ending past 2^63' => [[$pageLoad, 6, 0x7fffffffffff0000, 0x10000, 0x4000], [$pageRelro, 4, 0x7fffffffffff0000, 0x10010, 1]],
+    'LOAD at 2^63' => [[$pageLoad, 6, PHP_INT_MIN, 0x8000, 0x4000], [$pageRelro, 4, PHP_INT_MIN, 0x2010, 1]],
+    'LOAD alignment of 2^63' => [[$pageLoad, 5, 0x0, 0x680, PHP_INT_MIN]],
+] as $name => $segments) {
+    $warnings = [];
+    set_error_handler(static function (int $level, string $message) use (&$warnings): bool {
+        $warnings[] = $message;
+
+        return true;
+    });
+    try {
+        $verdict = PageAlignment::analyse(unit_elf64($segments));
+    } catch (Throwable $error) {
+        $verdict = $error::class . ': ' . $error->getMessage();
+    } finally {
+        restore_error_handler();
+    }
+    $assert(
+        is_array($verdict) && $verdict['status'] === PageAlignment::FAIL && str_contains($verdict['note'], 'malformed program headers') && $warnings === [],
+        "16 KB page size, {$name}: " . json_encode([$verdict, $warnings]),
+    );
+}
 
 $pageRoot = $temporary('page-size');
 $good = unit_elf64($pageCases['doc example 4: RELRO fills its LOAD'][0]);
