@@ -520,7 +520,10 @@ final class AppleHost
         $info->set('CFBundleDisplayName', $manifest['name']);
         $info->set('CFBundleName', $manifest['name']);
         $firebase = self::firebaseConfig($project->root);
-        $hasEntitlements = self::applyPushEntitlement($entitlements, $firebase !== null) || $hasEntitlements;
+        // Without Firebase Messaging, push is the plain APNs path: the entitlement
+        // comes only from a plugin that declares `aps-environment`.
+        $firebaseMessaging = $firebase !== null && $manifest['ios']['firebase_messaging'];
+        $hasEntitlements = self::applyPushEntitlement($entitlements, $firebaseMessaging) || $hasEntitlements;
         if ($firebase !== null) {
             self::warnFirebaseBundle($firebase, $applicationId);
             // PamAppDelegate owns notifications; Firebase gets the APNs token
@@ -708,7 +711,7 @@ final class AppleHost
         $bundle = $value instanceof JsonObject ? $value->get('BUNDLE_ID') : null;
         if (is_string($bundle) && $bundle !== $applicationId) {
             fwrite(STDERR, 'warning: ' . Fs::display($config) . ' is for ' . $bundle . ', but applicationId is ' . $applicationId
-                . '; FCM pushes will not reach this app until Firebase has an iOS app for ' . $applicationId . "\n");
+                . '; Firebase (FCM pushes, Analytics) will not match this app until Firebase has an iOS app for ' . $applicationId . "\n");
         }
     }
 
