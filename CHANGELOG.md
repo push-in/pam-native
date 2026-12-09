@@ -2,11 +2,23 @@
 
 ## Unreleased
 
+- Package: the Composer dist drops from 24.8 MiB to 4.7 MiB (45.8 MiB to
+  15.1 MiB unpacked), so every new application and every plugin CI downloads
+  a fifth of it. A 19 MiB debug APK of `examples/tv` was committed by mistake
+  and is no longer tracked, and `.gitattributes` leaves `examples/`,
+  `docs/assets/`, `engine/tests/`, `certification/`, `.github/` and `.claude/`
+  out of the archive; the CLI and the native builds read none of them.
+  `scripts/test-composer-dist.php` keeps the archive under 8 MiB and every
+  file in it under 2 MiB.
 - Release: the publish job attaches exactly the release assets of the
   version. `scripts/release-assets.py` fails it on any other top-level file
-  in `dist/`, where every `pam-native-*` artifact is merged, and on a missing
+  in `dist/`, where the release artifacts are merged, and on a missing
   asset, so a test report at the top of an artifact can never become a
-  release asset outside the checksums, attestations and SBOM.
+  release asset outside the checksums, attestations and SBOM. It downloads the
+  release artifacts by the IDs the packaging jobs reported, not by name, so an
+  artifact another job of the run uploads, or overwrites, under a release
+  artifact's name never reaches the release, and it checks every `.sha256`
+  against its archive before attaching.
 - CLI: `pam-native plugin:harness [plugin or project]` builds plugins without
   an application, on the SDK that Composer installed. It writes a Gradle build
   with the SDK's `plugin-api` and the plugin module that applications get

@@ -71,6 +71,7 @@ jobs:
           php packages/native/tests/cli/unit.php
           phpstan analyse --configuration=packages/native/phpstan-singularity.neon --no-progress
           php scripts/test-release-workflows.php
+          php scripts/test-composer-dist.php
           php scripts/test-hot-reload-evidence.php
           python3 -m unittest scripts/test_accessibility_evidence.py
           python3 -m unittest scripts/test_protocol_parity.py
