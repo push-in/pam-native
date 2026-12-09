@@ -37,8 +37,12 @@ table, see the [capability cookbook](examples.md).
 
 ## Web and media
 
-`WebView` accepts a URL or inline HTML, custom user agent, injected JavaScript,
-DOM storage and a safe `PamNative.postMessage(value)` bridge. `MediaPlayer`
+`WebView` (plugin `pushinbr/pam-native-webview`) accepts a URL or inline HTML,
+custom user agent, injected JavaScript, DOM storage and a
+`PamNative.postMessage(value)` bridge. From the plugin's 0.3.0, only the page's
+main frame posts, from a host of `allowedHosts`, and `onMessage` receives the
+origin of the page that posted; still treat each message as untrusted input.
+`MediaPlayer`
 uses `TextureView`/`MediaPlayer` on Android and `AVPlayerViewController` on iOS,
 with controls, autoplay, looping, mute, volume, seek, rate and progress events.
 When `thumbnail` is set, Android keeps that poster visible until the first
