@@ -165,6 +165,12 @@ jobs:
         api-level:
           - 26
           - 36
+        include:
+          # Android 11 (board #294): the configuration and keyboard contracts
+          # only, for the order of the IME and the configuration change
+          # (ime-timings-*-api30.txt in the artifact).
+          - api-level: 30
+            only: dev.pam.nativeapp.render.PamConfigurationRemountStateInstrumentedTest,dev.pam.nativeapp.render.PamKeyboardInstrumentedTest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -208,7 +214,7 @@ jobs:
           disable-animations: true
           script: |
             scripts/ci-ime-ready.sh
-            scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest
+            scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest ${{ matrix.only && format('-Pandroid.testInstrumentationRunnerArguments.class={0}', matrix.only) || '' }}
             if [ "${{ matrix.api-level }}" = "36" ]; then composer install --working-dir=examples/showcase --no-interaction --prefer-dist --no-progress; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then PAM_HOME="$GITHUB_WORKSPACE" PAM_NATIVE_HOME="$GITHUB_WORKSPACE" php packages/native/bin/pam-native prepare examples/showcase; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then ./examples/showcase/.pam-native/android/gradlew -p examples/showcase/.pam-native/android -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR :macrobenchmark:connectedBenchmarkAndroidTest; fi
