@@ -11,6 +11,7 @@ use Pam\Native\Cli\Json\JsonObject;
 use Pam\Native\Cli\Json\Type;
 use Pam\Native\Cli\Project\Engine;
 use Pam\Native\Cli\Project\Plugin;
+use Pam\Native\Cli\Project\PluginHarness;
 use Pam\Native\Cli\Project\Project;
 use Pam\Native\Cli\Project\Runtime;
 use Pam\Native\Cli\Project\Tools;
@@ -319,6 +320,33 @@ final class Inspect
                 . ($provider === null ? '' : ' · provider ' . $provider) . "\n";
             echo '  ' . Fs::display($plugin->descriptor) . "\n";
         }
+
+        return 0;
+    }
+
+    /**
+     * `plugin:harness [path]`: the Android and iOS harness of a plugin package
+     * (its own descriptor) or of an application (its installed plugins).
+     */
+    public static function pluginHarness(string $path): int
+    {
+        $nativeHome = Runtime::nativeHome();
+        if (is_file(Fs::join($path, Project::MANIFEST_NAME))) {
+            $project = Project::load($path);
+            [$root, $plugins, $iosMinimum, $subject, $ownTests] = [$project->root, $project->plugins, $project->manifest['ios']['minimum_version'], $project->manifest['name'], false];
+        } else {
+            $plugin = Plugin::fromPackage($path);
+            [$root, $plugins, $iosMinimum, $subject, $ownTests] = [$plugin->root, [$plugin], $plugin->manifest['ios']['minimum_version'], $plugin->package, true];
+        }
+        $modules = PluginHarness::write($plugins, $root, $iosMinimum, $nativeHome, $ownTests);
+        $installed = is_file(Fs::join($root, 'vendor/composer/installed.json')) ? Plugin::installedPamNativeVersion($root) : 'not installed by Composer';
+        $directory = Fs::join($root, PluginHarness::DIRECTORY);
+        echo 'Pam Native plugin harness for ' . $subject . "\n";
+        echo '  SDK: ' . Fs::display($nativeHome) . ' (pushinbr/pam-native ' . $installed . ")\n";
+        echo '  Android: ' . ($modules === [] ? 'no plugin has an Android payload' : implode(', ', $modules)) . "\n";
+        echo '    ' . Fs::display(Fs::join($nativeHome, 'android/gradlew')) . ' -p ' . Fs::display(Fs::join($directory, 'android')) . " harnessAssemble harnessTest harnessLint\n";
+        echo "  iOS (macOS):\n";
+        echo '    cd ' . Fs::display(Fs::join($directory, PluginHarness::IOS_DIRECTORY)) . " && xcodebuild -scheme PamNativeHarness -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build\n";
 
         return 0;
     }

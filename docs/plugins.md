@@ -532,6 +532,60 @@ inside `onReceive`. This event does not imply that a user is signed in. Declare
 the manifest receiver rather than relying only on a receiver registered after
 the UI starts.
 
+## Build and test a plugin on its own
+
+A plugin repository compiles its native code without an application:
+
+```bash
+composer install
+vendor/bin/pam-native plugin:harness
+vendor/pushinbr/pam-native/android/gradlew -p .pam-native/harness/android \
+    harnessAssemble harnessTest harnessLint
+
+# macOS
+cd .pam-native/harness/PamNativeHarness && xcodebuild -scheme PamNativeHarness \
+    -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
+
+`plugin:harness` reads the package's `composer.json` and
+`pam-native.plugin.json`, validates the descriptor as `prepare` validates
+installed plugins, and writes `.pam-native/harness/`:
+
+- `android/`: a Gradle build with the SDK's `plugin-api` and the module that
+  the CLI generates for applications (`:pam-plugin-0`): same namespace,
+  `minSdk`, sources, resources, Maven dependencies and lint options
+  (`abortOnError`, `warningsAsErrors`). A debug manifest declares the
+  plugin's `android.permissions`, which applications get in their manifest,
+  so lint checks calls against them. `harnessAssemble`, `harnessTest` and
+  `harnessLint` run `assembleDebug`, `testDebugUnitTest` and `lintDebug` on
+  the plugin module.
+- `PamNativeHarness/`: the `PamNativePlugins` Swift package that
+  `ios:prepare` generates, on the SDK's `PamNative` package, and the
+  `PamNativeHarness` package, which also compiles the sources of each app
+  extension.
+
+Through `vendor/bin/pam-native`, the harness builds against the
+`pushinbr/pam-native` release that Composer installed in the package. Set
+`PAM_NATIVE_HOME` to build against another SDK directory.
+
+JVM unit tests live in `android/src/test/kotlin` (or `java`, with
+`resources`) and run with JUnit 4. Test-only dependencies and options go in
+`android/harness.gradle.kts`, which the harness appends to the module script:
+
+```kotlin
+android {
+    testOptions.unitTests.isReturnDefaultValues = true
+}
+
+dependencies {
+    testImplementation("org.json:json:20250517")
+}
+```
+
+Add `.pam-native/` to the package's `.gitignore`. `plugin:harness
+path/to/app` builds the plugins an application installed in the same way,
+without their tests and harness scripts.
+
 ## Compatibility policy
 
 - Descriptor version, wire protocol, statuses, and operation kinds are
@@ -545,7 +599,8 @@ the UI starts.
 PAM deliberately does not execute arbitrary package-provided Gradle scripts.
 The declared integration surface covers source, View/Compose AARs, Maven
 dependencies, resources, assets, manifests, JNI, and R8 while keeping builds
-auditable.
+auditable. `android/harness.gradle.kts` is no exception: only `plugin:harness`
+reads it, and only on the package's own checkout.
 
 
 ### Core extraction, wave two (1.46)

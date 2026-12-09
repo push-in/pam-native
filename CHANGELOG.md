@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- CLI: `pam-native plugin:harness [plugin or project]` builds plugins without
+  an application, on the SDK that Composer installed. It writes a Gradle build
+  with the SDK's `plugin-api` and the plugin module that applications get
+  (`harnessAssemble`, `harnessTest`, `harnessLint`), plus the plugin's JVM
+  tests and `android/harness.gradle.kts` on the plugin's own checkout, and the
+  generated `PamNativePlugins` Swift package with the app extension sources
+  (`PamNativeHarness`). See "Build and test a plugin on its own" in
+  `docs/plugins.md`.
+
 ## 1.55.0 - 2026-12-05
 
 No Rust anywhere in Pam Native: the engine is C, the developer CLI is PHP.

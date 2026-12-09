@@ -36,6 +36,7 @@ use Pam\Native\Cli\Project\BundlePaths;
 use Pam\Native\Cli\Project\Engine;
 use Pam\Native\Cli\Project\HostPhp;
 use Pam\Native\Cli\Project\Plugin;
+use Pam\Native\Cli\Project\PluginHarness;
 use Pam\Native\Cli\Project\PluginPlans;
 use Pam\Native\Cli\Project\Project;
 use Pam\Native\Cli\Project\Routes;
@@ -1010,6 +1011,141 @@ foreach ([
     '300000000000000000000002 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000003, 100000000000000000000008, 100000000000000000000009);',
 ] as $expected) {
     $assert(str_contains($pbx, $expected), "privacy manifest in the Xcode project: {$expected}");
+}
+
+// plugin:harness builds a plugin with the module the app hosts generate, on
+// the SDK at PAM_NATIVE_HOME, plus the plugin's JVM tests and app extensions.
+$harnessRoot = $temporary('plugin-harness');
+$harnessSdk = dirname(__DIR__, 4);
+$harnessPlugin = $harnessRoot . '/plugin';
+$harnessComposer = ['name' => 'pam-community/harness-plugin', 'type' => 'pam-native-plugin', 'require' => ['pushinbr/pam-native' => '^1.0'], 'extra' => ['pam-native' => ['plugin' => 'pam-native.plugin.json']]];
+$harnessManifest = [
+    'version' => 1,
+    'protocol' => 1,
+    'pamNative' => ['minimum' => '1.0.0', 'maximumExclusive' => '2.0.0'],
+    'android' => ['namespace' => 'dev.pam.harness', 'minSdk' => 26, 'permissions' => ['android.permission.CAMERA'], 'sourceDirs' => ['android/src/main/kotlin'], 'repositories' => ['https://maven.example.test/releases'], 'dependencies' => ['androidx.core:core-ktx:1.17.0']],
+    'ios' => [
+        'minimumVersion' => '17.0',
+        'sourceDirs' => ['ios/Sources'],
+        'swiftPackages' => [['url' => 'https://github.com/example/Kit.git', 'requirement' => ['kind' => 1, 'value' => '1.2.3'], 'products' => ['Kit']]],
+        'frameworks' => ['UIKit'],
+        'extensions' => [['kind' => 2, 'name' => 'PamHarnessWidget', 'bundleSuffix' => 'widget', 'sourceDirs' => ['ios/WidgetExtension', 'ios/Shared'], 'infoPlist' => 'ios/WidgetExtension/Info.plist']],
+    ],
+    'modules' => [['name' => 'harness.echo', 'class' => 'dev.pam.harness.EchoModule', 'iosClass' => 'EchoModule']],
+    'views' => [],
+];
+$write($harnessPlugin . '/composer.json', json_encode($harnessComposer, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+$write($harnessPlugin . '/pam-native.plugin.json', json_encode($harnessManifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+$write($harnessPlugin . '/android/src/main/kotlin/dev/pam/harness/EchoModule.kt', "package dev.pam.harness\n");
+$write($harnessPlugin . '/android/src/test/kotlin/dev/pam/harness/EchoModuleTest.kt', "package dev.pam.harness\n");
+$write($harnessPlugin . '/android/harness.gradle.kts', "android {\n    testOptions.unitTests.isReturnDefaultValues = true\n}\n\n");
+$write($harnessPlugin . '/ios/Sources/EchoModule.swift', "public final class EchoModule {}\n");
+$write($harnessPlugin . '/ios/WidgetExtension/Widget.swift', "struct HarnessWidget {}\n");
+$write($harnessPlugin . '/ios/WidgetExtension/Info.plist', "<plist/>\n");
+$write($harnessPlugin . '/ios/Shared/Shared.swift', "struct Shared {}\n");
+try {
+    $plugin = Plugin::fromPackage($harnessPlugin);
+    $assert($plugin->package === 'pam-community/harness-plugin' && $plugin->root === realpath($harnessPlugin), 'a plugin package loads its own descriptor');
+    $harness = $harnessPlugin . '/' . PluginHarness::DIRECTORY;
+    $write($harness . '/android/stale.txt', "old\n");
+    $assert(PluginHarness::write([$plugin], $plugin->root, '17.0', $harnessSdk, true) === [':pam-plugin-0'], 'the harness has one module per plugin with an Android payload');
+    $assert(!file_exists($harness . '/android/stale.txt'), 'the harness is rewritten from scratch');
+    $module = (string) file_get_contents($harness . '/android/pam-plugins/plugin-0/build.gradle.kts');
+    $assert(file_get_contents($harness . '/android/pam-plugins/plugin-0/src/debug/AndroidManifest.xml') === "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        . "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <uses-permission android:name=\"android.permission.CAMERA\" />\n</manifest>\n", 'lint sees the plugin permissions in a debug manifest');
+    PluginPlans::writeAndroidProjects([$plugin], $harness . '/android');
+    $appModule = (string) file_get_contents($harness . '/android/pam-plugins/plugin-0/build.gradle.kts');
+    $tests = substr($module, strlen($appModule));
+    $assert(str_starts_with($module, $appModule) && str_contains($appModule, 'implementation("androidx.core:core-ktx:1.17.0")'), 'the module is the one app hosts generate');
+    $assert(str_contains($tests, 'kotlin.directories.add("' . $plugin->root . '/android/src/test/kotlin")') && !str_contains($tests, 'src/test/java')
+        && str_contains($tests, 'testImplementation("' . PluginHarness::JUNIT . '")')
+        && str_ends_with($tests, "\n// android/harness.gradle.kts of pam-community/harness-plugin\nandroid {\n    testOptions.unitTests.isReturnDefaultValues = true\n}\n"), 'the module adds the plugin tests and its harness script');
+    $debugManifest = realpath($harness) . '/android/pam-plugins/plugin-0/src/debug/AndroidManifest.xml';
+    $assert(str_contains($tests, "getByName(\"debug\") {\n            manifest.srcFile(\"{$debugManifest}\")"), 'the debug variant declares the permissions the app gets');
+
+    $settings = (string) file_get_contents($harness . '/android/settings.gradle.kts');
+    $assert(str_contains($settings, 'project(":plugin-api").projectDir = file("' . $harnessSdk . '/android/plugin-api")')
+        && str_contains($settings, 'url = uri("https://maven.example.test/releases")')
+        && str_contains($settings, 'project(":pam-plugin-0").projectDir = file("' . realpath($harness) . '/android/pam-plugins/plugin-0")'), 'settings use the SDK plugin-api and the plugin repositories');
+    $build = (string) file_get_contents($harness . '/android/build.gradle.kts');
+    $assert(str_starts_with($build, rtrim((string) file_get_contents($harnessSdk . '/android/build.gradle.kts')))
+        && str_contains($build, "tasks.register(\"harnessTest\") {\n    group = \"verification\"\n    description = \"Runs every plugin's JVM unit tests.\"\n    dependsOn(\":pam-plugin-0:testDebugUnitTest\")\n}")
+        && str_contains($build, 'layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("subprojects/$name"))'), 'the root build is the SDK one plus the harness tasks');
+    $assert(file_get_contents($harness . '/android/gradle.properties') === file_get_contents($harnessSdk . '/android/gradle.properties'), 'the harness uses the SDK Gradle properties');
+    $iosPlugins = (string) file_get_contents($harness . '/' . PluginHarness::IOS_DIRECTORY . '/PamNativePlugins/Package.swift');
+    $assert(str_contains($iosPlugins, '.package(path: "' . $harnessSdk . '/ios"),') && str_contains($iosPlugins, '.package(url: "https://github.com/example/Kit.git", exact: "1.2.3"),')
+        && str_contains($iosPlugins, 'platforms: [.iOS("17.0"), .tvOS("15.0")]') && is_file($harness . '/' . PluginHarness::IOS_DIRECTORY . '/PamNativePlugins/Sources/PamPlugin0PamCommunityHarnessPlugin/EchoModule.swift'), 'the iOS plugin package is the one app hosts generate');
+    $iosHarness = (string) file_get_contents($harness . '/' . PluginHarness::IOS_DIRECTORY . '/Package.swift');
+    $assert(str_contains($iosHarness, ".target(\n            name: \"PamHarnessWidget\",\n            path: \"Sources/PamHarnessWidget\"\n        ),")
+        && str_contains($iosHarness, 'dependencies: [.product(name: "PamNativePlugins", package: "PamNativePlugins"), "PamHarnessWidget"],')
+        && str_contains($iosHarness, 'platforms: [.iOS("17.0")]'), 'the iOS harness compiles the app extensions beside the plugins');
+    $assert(is_file($harness . '/' . PluginHarness::IOS_DIRECTORY . '/Sources/PamHarnessWidget/Widget.swift') && is_file($harness . '/' . PluginHarness::IOS_DIRECTORY . '/Sources/PamHarnessWidget/Shared.swift')
+        && !file_exists($harness . '/' . PluginHarness::IOS_DIRECTORY . '/Sources/PamHarnessWidget/Info.plist'), 'extension targets get their sources without property lists');
+    // SwiftPM names a local package after its directory: two local packages
+    // with one name resolve to one, and a root in `harness/ios` turned the
+    // plugins' dependency on the SDK's `ios` package into a cycle (#144).
+    $iosRoot = (string) realpath($harness . '/' . PluginHarness::IOS_DIRECTORY);
+    $swiftPackages = [strtolower(basename($iosRoot)) => $iosRoot];
+    $distinctPackages = $iosRoot !== '';
+    foreach ([$iosRoot => $iosHarness, $iosRoot . '/PamNativePlugins' => $iosPlugins] as $packageDirectory => $packageManifest) {
+        preg_match_all('/\.package\(path: "([^"]+)"\)/', $packageManifest, $packagePaths);
+        foreach ($packagePaths[1] as $packagePath) {
+            $resolved = realpath(str_starts_with($packagePath, '/') ? $packagePath : $packageDirectory . '/' . $packagePath);
+            $identity = strtolower(basename($packagePath));
+            $distinctPackages = $distinctPackages && $resolved !== false && ($swiftPackages[$identity] ?? $resolved) === $resolved;
+            $swiftPackages[$identity] = (string) $resolved;
+        }
+    }
+    $assert($distinctPackages && count($swiftPackages) === 3, 'the iOS harness, its plugin package and the SDK package have distinct SwiftPM identities');
+    $assert($fails(static fn () => PluginHarness::writeIos([$plugin, $plugin], $harnessRoot . '/twice', '17.0', $harnessSdk))
+        === 'plugin pam-community/harness-plugin declares the iOS extension PamHarnessWidget, which another target already uses', 'two extensions cannot share a target');
+
+    // An application's harness compiles what it installed, without the
+    // packages' build scripts or tests.
+    $harnessApp = $harnessRoot . '/app';
+    $write($harnessApp . '/pam-native.json', json_encode(['version' => 1, 'applicationId' => 'dev.pam.harness', 'name' => 'Harness App', 'entry' => 'index.php', 'ios' => ['minimumVersion' => '18.0']]));
+    $write($harnessApp . '/index.php', "<?php\n");
+    $write($harnessApp . '/vendor/autoload.php', "<?php\n");
+    $write($harnessApp . '/vendor/composer/installed.json', json_encode(['packages' => [
+        ['name' => 'pushinbr/pam-native', 'version' => 'v' . Protocol::SDK_VERSION, 'install-path' => '../pushinbr/pam-native'],
+        $harnessComposer + ['version' => 'v0.1.0', 'install-path' => '../pam-community/harness-plugin'],
+    ]]));
+    AndroidHost::copyTree($harnessPlugin, $harnessApp . '/vendor/pam-community/harness-plugin', ['.pam-native']);
+    $previousNativeHome = getenv('PAM_NATIVE_HOME');
+    putenv('PAM_NATIVE_HOME=' . $harnessSdk);
+    try {
+        $output = $quiet(static fn () => Inspect::pluginHarness($harnessPlugin));
+        $appOutput = $quiet(static fn () => Inspect::pluginHarness($harnessApp));
+    } finally {
+        putenv($previousNativeHome === false ? 'PAM_NATIVE_HOME' : 'PAM_NATIVE_HOME=' . $previousNativeHome);
+    }
+    $assert(str_starts_with($output, "Pam Native plugin harness for pam-community/harness-plugin\n  SDK: " . $harnessSdk . " (pushinbr/pam-native not installed by Composer)\n  Android: :pam-plugin-0\n")
+        && str_contains($output, ' -p ' . realpath($harness) . '/android harnessAssemble harnessTest harnessLint'), 'plugin:harness reports the SDK and the Gradle command');
+    $installedModule = (string) file_get_contents($harnessApp . '/.pam-native/harness/android/pam-plugins/plugin-0/build.gradle.kts');
+    $assert(str_starts_with($appOutput, "Pam Native plugin harness for Harness App\n  SDK: " . $harnessSdk . ' (pushinbr/pam-native v' . Protocol::SDK_VERSION . ")\n")
+        && str_contains($installedModule, 'getByName("debug")') && !str_contains($installedModule, 'src/test') && !str_contains($installedModule, 'harness.gradle.kts')
+        && !str_contains($installedModule, 'testImplementation'), 'an application harness runs no build script or test of its packages');
+
+    $remove($harnessPlugin . '/android/src/test');
+    $remove($harnessPlugin . '/android/harness.gradle.kts');
+    $withoutPermissions = $harnessManifest;
+    $withoutPermissions['android']['permissions'] = [];
+    $write($harnessPlugin . '/pam-native.plugin.json', json_encode($withoutPermissions));
+    PluginHarness::write([Plugin::fromPackage($harnessPlugin)], $plugin->root, '17.0', $harnessSdk, true);
+    $assert(file_get_contents($harness . '/android/pam-plugins/plugin-0/build.gradle.kts') === $appModule
+        && !file_exists($harness . '/android/pam-plugins/plugin-0/src/debug'), 'a plugin without permissions or JVM tests gets the app module unchanged');
+
+    $failing = static function (array $composer, array $manifest) use ($harnessPlugin, $write, $fails): ?string {
+        $write($harnessPlugin . '/composer.json', json_encode($composer));
+        $write($harnessPlugin . '/pam-native.plugin.json', json_encode($manifest));
+
+        return $fails(static fn () => Plugin::fromPackage($harnessPlugin));
+    };
+    $assert($failing(['name' => 'pam-community/harness-plugin'], $harnessManifest) === realpath($harnessPlugin) . '/composer.json declares no Pam Native plugin; set extra.pam-native.plugin to its descriptor', 'a package without a descriptor is not a plugin');
+    $assert($failing(['require' => ['pushinbr/pam-native-other' => '^1.0']] + $harnessComposer, $harnessManifest) === 'plugin pam-community/harness-plugin depends on sibling PAM Native plugins: pushinbr/pam-native-other; depend only on pushinbr/pam-native and negotiate public capabilities instead', 'a plugin package is held to the sibling rule');
+    $assert($failing($harnessComposer, ['pamNative' => ['minimum' => '9.0.0', 'maximumExclusive' => '10.0.0']] + $harnessManifest) === 'plugin pam-community/harness-plugin supports Pam Native 9.0.0 through 10.0.0, exclusive; installed SDK is ' . Protocol::SDK_VERSION, 'a plugin package is checked against the SDK');
+} finally {
+    $remove($harnessRoot);
 }
 
 /** A PNG signature and IHDR of the given width. */
