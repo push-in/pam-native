@@ -520,10 +520,9 @@ final class AppleHost
         $info->set('CFBundleDisplayName', $manifest['name']);
         $info->set('CFBundleName', $manifest['name']);
         $firebase = self::firebaseConfig($project->root);
-        // Without Firebase Messaging, push is the plain APNs path: the entitlement
-        // comes only from a plugin that declares `aps-environment`.
-        $firebaseMessaging = $firebase !== null && $manifest['ios']['firebase_messaging'];
-        $hasEntitlements = self::applyPushEntitlement($entitlements, $firebaseMessaging) || $hasEntitlements;
+        // The plist keeps `aps-environment` with or without Firebase Messaging:
+        // `firebaseMessaging: false` still registers for raw APNs tokens.
+        $hasEntitlements = self::applyPushEntitlement($entitlements, $firebase !== null) || $hasEntitlements;
         if ($firebase !== null) {
             self::warnFirebaseBundle($firebase, $applicationId);
             // PamAppDelegate owns notifications; Firebase gets the APNs token

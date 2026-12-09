@@ -742,6 +742,54 @@ $coreBridge = (string) file_get_contents(dirname(__DIR__, 4) . '/ios/Firebase/Pa
 $assert(str_contains($coreBridge, 'FirebaseApp.configure(options: options)') && !str_contains($coreBridge, 'import FirebaseMessaging')
     && !str_contains($coreBridge, 'PamPushNotifications.tokenProvider'), 'the core bridge leaves push on APNs');
 $remove($firebaseRoot);
+// merge_ios_app_metadata: iOS refuses APNs registration without `aps-environment`.
+// A plugin that declares it gives it to an app without GoogleService-Info.plist
+// (pam-native-notifications 0.2.0+), and the plist keeps it with or without
+// Firebase Messaging. Linux has no plutil: the parity harness stand-in replaces it.
+$pushRoot = $temporary('ios-push');
+$write($pushRoot . '/bin/plutil', "#!/bin/sh\nexec " . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/parity_plutil.php') . " \"\$@\"\n");
+chmod($pushRoot . '/bin/plutil', 0755);
+$pushPath = (string) getenv('PATH');
+putenv('PATH=' . $pushRoot . '/bin:' . $pushPath);
+$plistXml = static fn (string $key, string $value): string => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>{$key}</key>\n\t<string>{$value}</string>\n</dict>\n</plist>\n";
+$pushEntitlements = static function (bool $plugin, bool $plist, ?bool $messaging) use ($pushRoot, $project, $write, $remove, $plistXml): ?array {
+    $manifest = ['version' => 1, 'applicationId' => 'app.pam.push', 'name' => 'Push', 'entry' => 'index.php'] + ($messaging === null ? [] : ['ios' => ['firebaseMessaging' => $messaging]]);
+    $root = $project('ios-push-app', (string) json_encode($manifest));
+    $packages = [['name' => 'pushinbr/pam-native', 'version' => 'v' . Protocol::SDK_VERSION]];
+    if ($plugin) {
+        $packages[] = ['name' => 'acme/push', 'version' => '1.0.0', 'install-path' => '../acme/push', 'extra' => ['pam-native' => ['plugin' => 'pam-native.plugin.json']]];
+        $write($root . '/vendor/acme/push/pam-native.plugin.json', '{"version":1,"protocol":1,"pamNative":{"minimum":"1.0.0","maximumExclusive":"9.0.0"},"ios":{"entitlements":"ios/Push.entitlements"}}');
+        $write($root . '/vendor/acme/push/ios/Push.entitlements', $plistXml('aps-environment', 'development'));
+    }
+    $write($root . '/vendor/composer/installed.json', (string) json_encode(['packages' => $packages], JSON_UNESCAPED_SLASHES));
+    if ($plist) {
+        $write($root . '/.pam/GoogleService-Info.plist', $plistXml('BUNDLE_ID', 'app.pam.push'));
+    }
+    $workspace = $pushRoot . '/workspace';
+    $remove($workspace);
+    $write($workspace . '/App/Info.plist', (string) file_get_contents(dirname(__DIR__, 4) . '/ios-host/App/Info.plist'));
+    try {
+        $merge = new ReflectionMethod(AppleHost::class, 'mergeAppMetadata');
+        $has = $merge->invoke(null, Project::load($root), $workspace);
+        $path = $workspace . '/App/PamNativeApp.entitlements';
+
+        if (!$has || !is_file($path)) {
+            return $has || is_file($path) ? ['inconsistent' => true] : null;
+        }
+        $value = ApplePlist::read($path);
+
+        return $value instanceof JsonObject ? array_column($value->pairs, 1, 0) : ['not a dictionary' => true];
+    } finally {
+        $remove($root);
+    }
+};
+$aps = ['aps-environment' => '$(PAM_APS_ENVIRONMENT)'];
+$assert($pushEntitlements(true, false, null) === $aps, 'a plugin aps-environment reaches an app without GoogleService-Info.plist');
+$assert($pushEntitlements(false, false, null) === null, 'no plist and no plugin: no entitlements file');
+$assert($pushEntitlements(false, true, null) === $aps, 'GoogleService-Info.plist adds aps-environment');
+$assert($pushEntitlements(false, true, false) === $aps, 'firebaseMessaging false keeps aps-environment for raw APNs tokens');
+putenv('PATH=' . $pushPath);
+$remove($pushRoot);
 $rule = AppleHost::activationRule([['mime' => 'text/plain', 'multiple' => false], ['mime' => 'image/*', 'multiple' => true]]);
 $assert($rule instanceof JsonObject && $rule->keys() === ['NSExtensionActivationSupportsImageWithMaxCount', 'NSExtensionActivationSupportsText', 'NSExtensionActivationSupportsWebURLWithMaxCount']
     && $rule->get('NSExtensionActivationSupportsImageWithMaxCount') === 32 && $rule->get('NSExtensionActivationSupportsWebURLWithMaxCount') === 1, 'share activation dictionary');

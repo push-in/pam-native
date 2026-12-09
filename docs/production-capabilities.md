@@ -254,7 +254,9 @@ APNs device token to Firebase and answers `register()` with the **FCM token**
 and `PushProvider::Fcm`, so one FCM HTTP v1 sender reaches Android and iOS.
 Swizzling stays off (`FirebaseAppDelegateProxyEnabled` = NO); the PAM
 delegate keeps categories, inline reply, mark-as-read and buttons. Without the
-plist the raw APNs token is reported with `PushProvider::Apns`. The plist's
+plist the raw APNs token is reported with `PushProvider::Apns`; this needs
+`pushinbr/pam-native-notifications` 0.2.0 or newer, which declares
+`aps-environment` (iOS refuses APNs registration without it). The plist's
 `BUNDLE_ID` must equal `applicationId` (prepare warns otherwise), and the
 Firebase project needs an APNs key for that bundle.
 
@@ -262,7 +264,8 @@ When the server sends iOS pushes through APNs, not FCM, set
 `"firebaseMessaging": false` under `ios`. The plist still configures Firebase
 before PHP starts (`PamFirebaseCore`, `FirebaseCore` only) for the SDKs plugins
 link, such as Analytics, but Firebase Messaging is not compiled and
-`register()` keeps answering the raw APNs token with `PushProvider::Apns`.
+`register()` keeps answering the raw APNs token with `PushProvider::Apns`
+(the host entitlements keep `aps-environment`).
 
 Whenever Firebase is enabled or a plugin declares `aps-environment`, the host
 entitlements carry `aps-environment = $(PAM_APS_ENVIRONMENT)`: `development`

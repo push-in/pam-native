@@ -7,8 +7,8 @@
   configures Firebase for the SDKs plugins link, such as Analytics. `ios:prepare`
   then links only `FirebaseCore` and compiles `PamFirebaseCore` (it configures
   the default Firebase app before PHP starts) instead of `FirebaseMessaging`
-  and `PamFirebaseMessaging`, and the host entitlements carry
-  `aps-environment` only when a plugin declares it, as without the plist. Apps
+  and `PamFirebaseMessaging`. The host entitlements keep `aps-environment`, so
+  `register()` still gets the APNs token. Apps
   whose server sends through APNs (or an APNs relay) can collect Analytics on
   iOS without moving push to FCM. The default stays `true`.
 - Package: the Composer dist drops from 24.8 MiB to 4.7 MiB (45.8 MiB to
