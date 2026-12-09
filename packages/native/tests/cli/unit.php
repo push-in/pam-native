@@ -1081,6 +1081,8 @@ try {
         && str_contains($iosHarness, 'platforms: [.iOS("17.0")]'), 'the iOS harness compiles the app extensions beside the plugins');
     $assert(is_file($harness . '/ios/Sources/PamHarnessWidget/Widget.swift') && is_file($harness . '/ios/Sources/PamHarnessWidget/Shared.swift')
         && !file_exists($harness . '/ios/Sources/PamHarnessWidget/Info.plist'), 'extension targets get their sources without property lists');
+    $assert($fails(static fn () => PluginHarness::writeIos([$plugin, $plugin], $harnessRoot . '/twice', '17.0', $harnessSdk))
+        === 'plugin pam-community/harness-plugin declares the iOS extension PamHarnessWidget, which another target already uses', 'two extensions cannot share a target');
 
     // An application's harness compiles what it installed, without the
     // packages' build scripts or tests.

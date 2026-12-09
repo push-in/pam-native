@@ -125,6 +125,9 @@ final class PluginHarness
         foreach ($plugins as $plugin) {
             foreach ($plugin->manifest['ios']['extensions'] as $extension) {
                 $name = $extension['name'];
+                if (in_array($name, $names, true) || $name === 'PamNativeHarness') {
+                    throw new Failure('plugin ' . $plugin->package . ' declares the iOS extension ' . $name . ', which another target already uses');
+                }
                 $sources = Fs::join($directory, 'Sources/' . $name);
                 $error = Fs::makeDirAll($sources);
                 if ($error !== null) {
@@ -132,9 +135,6 @@ final class PluginHarness
                 }
                 foreach ($extension['source_dirs'] as $source) {
                     AppleHost::copyExtensionSources(PluginPlans::canonicalPath($plugin, $source), $sources);
-                }
-                if ($extension['source_dirs'] === []) {
-                    Fs::writeAtomic(Fs::join($sources, 'GeneratedExtension.swift'), 'enum ' . $name . "Extension {}\n");
                 }
                 foreach ($extension['resource_dirs'] as $resources) {
                     $error = Fs::makeDirAll(Fs::join($sources, 'Resources'));
