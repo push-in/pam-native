@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
 import android.os.SystemClock
+import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -332,15 +333,25 @@ class PamActivityConfigurationChangeInstrumentedTest {
     private fun rotate(activity: PamActivity) {
         val before = onMain { activity.resources.configuration.orientation }
         rotated = true
-        instrumentation.uiAutomation.setRotation(
-            if (before == Configuration.ORIENTATION_PORTRAIT) UiAutomation.ROTATION_FREEZE_90 else UiAutomation.ROTATION_FREEZE_0,
-        )
+        instrumentation.uiAutomation.setRotation(quarterTurnFrom(onMain { displayRotation(activity) }))
         assertTrue(
             "the rotation never reached the Activity (orientation $before)",
             waitFor { activity.resources.configuration.orientation != before },
         )
         instrumentation.waitForIdleSync()
     }
+
+    /**
+     * A quarter turn from the display's rotation, not from the orientation:
+     * rotation 0 is portrait on a phone but landscape on a tablet.
+     */
+    private fun quarterTurnFrom(rotation: Int): Int = when (rotation) {
+        Surface.ROTATION_0, Surface.ROTATION_180 -> UiAutomation.ROTATION_FREEZE_90
+        else -> UiAutomation.ROTATION_FREEZE_0
+    }
+
+    @Suppress("DEPRECATION")
+    private fun displayRotation(activity: PamActivity): Int = activity.windowManager.defaultDisplay.rotation
 
     /** Gives the display a 10-inch tablet's size and density. */
     private fun becomeATablet(activity: PamActivity) {
