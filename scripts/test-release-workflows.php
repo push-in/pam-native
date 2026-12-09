@@ -104,6 +104,16 @@ foreach (['release.yml' => $release, 'composer-package.yml' => $composerPackage]
 if (!str_contains($release, "find engine/include engine/src native/pam_native_engine.h -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16")) {
     fail('release.yml must fingerprint the C engine sources as the CLI does');
 }
+// publish merges every pam-native-* artifact into dist/ and attaches dist/*:
+// only the release assets of the version may be there when it does (#229).
+$attach = strpos($release, 'softprops/action-gh-release@');
+$check = strpos($release, 'python3 scripts/release-assets.py dist "${PAM_RELEASE_TAG#v}"');
+if ($check === false || $attach === false || $check > $attach) {
+    fail('release.yml must run scripts/release-assets.py on dist/ right before it attaches dist/*');
+}
+if (!str_contains($ci, "python3 -m unittest scripts/test_release_assets.py\n")) {
+    fail('ci.yml must run scripts/test_release_assets.py');
+}
 if (str_contains($ci, 'if [[')) {
     fail('ci.yml emulator scripts must remain POSIX sh compatible');
 }

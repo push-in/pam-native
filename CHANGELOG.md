@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Release: the publish job attaches exactly the release assets of the
+  version. `scripts/release-assets.py` fails it on any other top-level file
+  in `dist/`, where every `pam-native-*` artifact is merged, and on a missing
+  asset, so a test report at the top of an artifact can never become a
+  release asset outside the checksums, attestations and SBOM.
 - CLI: `pam-native plugin:harness [plugin or project]` builds plugins without
   an application, on the SDK that Composer installed. It writes a Gradle build
   with the SDK's `plugin-api` and the plugin module that applications get

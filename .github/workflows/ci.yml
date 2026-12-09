@@ -75,6 +75,7 @@ jobs:
           python3 -m unittest benchmarks/package/test_reproducibility.py
           python3 -m unittest scripts/test_deterministic_zip.py
           python3 -m unittest scripts/test_sbom.py
+          python3 -m unittest scripts/test_release_assets.py
           python3 -m unittest scripts/test_hot_reload_large_app.py
           python3 -m unittest scripts/test_php_bailout_guard.py
           python3 -m json.tool benchmarks/mobile/budgets.json >/dev/null

@@ -518,6 +518,10 @@ jobs:
         with:
           subject-path: dist/pam-native-php-*.tar.gz
           sbom-path: ${{ steps.sbom.outputs.path }}
+      # dist/ merges every pam-native-* artifact: attach only the release
+      # assets of this version, never a report an artifact carries at its top.
+      - name: Attach exactly the release assets
+        run: python3 scripts/release-assets.py dist "${PAM_RELEASE_TAG#v}"
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ env.PAM_RELEASE_TAG }}
