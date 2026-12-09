@@ -6,6 +6,10 @@ on:
       checkout_ref:
         required: false
         type: string
+    outputs:
+      accessibility-evidence-artifact-id:
+        description: ID of the pam-native-accessibility-evidence artifact (release.yml downloads it by ID).
+        value: ${{ jobs.accessibility-evidence.outputs.artifact-id }}
   workflow_dispatch:
   push:
     branches:
@@ -67,6 +71,7 @@ jobs:
           php packages/native/tests/cli/unit.php
           phpstan analyse --configuration=packages/native/phpstan-singularity.neon --no-progress
           php scripts/test-release-workflows.php
+          php scripts/test-composer-dist.php
           php scripts/test-hot-reload-evidence.php
           python3 -m unittest scripts/test_accessibility_evidence.py
           python3 -m unittest scripts/test_protocol_parity.py
@@ -75,6 +80,7 @@ jobs:
           python3 -m unittest benchmarks/package/test_reproducibility.py
           python3 -m unittest scripts/test_deterministic_zip.py
           python3 -m unittest scripts/test_sbom.py
+          python3 -m unittest scripts/test_release_assets.py
           python3 -m unittest scripts/test_hot_reload_large_app.py
           python3 -m unittest scripts/test_php_bailout_guard.py
           python3 -m json.tool benchmarks/mobile/budgets.json >/dev/null
@@ -343,6 +349,8 @@ jobs:
       - ios
     runs-on: macos-26
     timeout-minutes: 10
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -377,7 +385,8 @@ jobs:
             --ios evidence/ios-tests.json \
             --revision "$GITHUB_SHA" \
             --verify-report evidence/pam-native-accessibility-evidence.json
-      - uses: actions/upload-artifact@v7
+      - id: upload
+        uses: actions/upload-artifact@v7
         with:
           name: pam-native-accessibility-evidence
           path: evidence/pam-native-accessibility-evidence.json
