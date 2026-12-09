@@ -1972,7 +1972,16 @@ class PamRenderer(
         val imeVisible: Boolean,
         /** PHP still sees the input focused: the rebuild hides blur and refocus from it. */
         val silent: Boolean = true,
+        /** Media nodes' playback, by node id. */
+        val media: Map<Long, MediaRemountState> = emptyMap(),
     )
+
+    /**
+     * A media node's playback across a remount: where it was, whether it
+     * meant to play, and the `currentTime` PHP had set (a new one in the
+     * replayed tree wins over the saved position).
+     */
+    internal class MediaRemountState(val positionMs: Int, val playIntent: Boolean, val currentTime: PropValue?)
 
     private var remountViewState: RemountViewState? = null
     /** Scroll anchors a previous surface handed over, for this renderer's first remount. */
@@ -2085,12 +2094,29 @@ class PamRenderer(
             val list = views.valueAt(position) as? PamRecyclerList ?: continue
             list.captureConfigurationAnchor()?.let { lists[views.keyAt(position)] = it }
         }
+        val media = HashMap<Long, MediaRemountState>()
+        for (position in 0 until views.size()) {
+            val view = views.valueAt(position) as? PamMediaView ?: continue
+            val id = views.keyAt(position)
+            media[id] = MediaRemountState(view.remountPositionMs, view.playIntent, nodes[id]?.properties?.get(PropKey.MEDIA_CURRENT_TIME))
+        }
         // The state the configuration change found wins: the IME may have
         // hidden since (it restarts for the new configuration).
         configurationFocus?.takeIf { (views[it.focusedInput] as? EditText)?.isAttachedToWindow == true }?.let { focus ->
-            return RemountViewState(scrolls, lists, focus.focusedInput, focus.selectionStart, focus.selectionEnd, focus.imeVisible, focus.silent)
+            return RemountViewState(scrolls, lists, focus.focusedInput, focus.selectionStart, focus.selectionEnd, focus.imeVisible, focus.silent, media)
         }
-        return focusedInputState(scrolls, lists) ?: RemountViewState(scrolls, lists, 0L, -1, -1, false)
+        val focused = focusedInputState(scrolls, lists)
+            ?: return RemountViewState(scrolls, lists, 0L, -1, -1, false, media = media)
+        return RemountViewState(
+            focused.scrolls,
+            focused.lists,
+            focused.focusedInput,
+            focused.selectionStart,
+            focused.selectionEnd,
+            focused.imeVisible,
+            focused.silent,
+            media,
+        )
     }
 
     private fun remountImeVisible(input: View): Boolean =
@@ -2210,6 +2236,7 @@ class PamRenderer(
         val state = remountViewState
         remountViewState = null
         configurationFocus = null
+        state?.media?.forEach { (id, saved) -> restoreRemountMedia(id, saved) }
         if ((host as? PamRootHost)?.holdInputFocus == true) {
             // The restarted IME may still hide after the rebuild (and the
             // keyboard is asked back below): the hold outlives the remount.
@@ -2227,6 +2254,21 @@ class PamRenderer(
             return
         }
         restoreRemountFocus(id, input, state, SystemClock.uptimeMillis() + AUTO_FOCUS_DEADLINE_MS, delay = 0L)
+    }
+
+    /**
+     * A rebuilt media view goes back where the old one was: the same
+     * position, unless PHP sent a new `currentTime` in the replayed tree,
+     * and the same intent to play. A clip the user paused stays paused even
+     * when its node autoplays (the new view starts from autoPlay). Visibility
+     * autoplay still decides whether it actually plays.
+     */
+    private fun restoreRemountMedia(id: Long, saved: MediaRemountState) {
+        val media = views[id] as? PamMediaView ?: return
+        if (nodes[id]?.properties?.get(PropKey.MEDIA_CURRENT_TIME) == saved.currentTime) {
+            media.seek(saved.positionMs / 1_000.0)
+        }
+        if (saved.playIntent) media.start() else media.pause()
     }
 
     /**
