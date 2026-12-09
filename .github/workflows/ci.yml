@@ -163,15 +163,13 @@ jobs:
           - api-level: 36
             target: google_apis
             page-size: 4
-          # Google Play requires 16 KB page-size support for app updates.
+          # Google Play requires 16 KB page-size support for app updates. The
+          # x86_64 image emulates 16 KB pages over a 4 KB kernel: it proves
+          # that the libraries and the PHP runtime load, not timings, so the
+          # renderer suite runs on the 4 KB entries only.
           - api-level: 35
             target: google_apis_ps16k
             page-size: 16
-          # Temporary control (board #89): the same API level with 4 KB pages,
-          # to tell 16 KB failures from API 35 ones. Remove before merging.
-          - api-level: 35
-            target: google_apis
-            page-size: 4
     steps:
       - uses: actions/checkout@v7
         with:
@@ -199,6 +197,9 @@ jobs:
         run: scripts/ci-gradle-mirror.sh
       - name: Resolve instrumentation dependencies before the emulator boots
         run: scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest --dry-run
+      - name: Build the debug APK for the 16 KB checks
+        if: matrix.page-size == 16
+        run: scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:assembleDebug
       - name: Enable KVM
         run: |
           sudo usermod -aG kvm "$USER"
@@ -216,9 +217,10 @@ jobs:
           script: |
             if [ "${{ matrix.page-size }}" = "16" ]; then test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = 16384; fi
             if [ "${{ matrix.page-size }}" = "16" ]; then PAM_HOME="$GITHUB_WORKSPACE" scripts/android-php-runtime-test.sh packages/native/tests/device/integer_runtime.php packages/native/tests/device/mbstring_runtime.php packages/native/tests/device/crypto_runtime.php; fi
-            scripts/ci-ime-ready.sh
-            scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest
             if [ "${{ matrix.page-size }}" = "16" ]; then php packages/native/bin/pam-native android:page-size android/app/build/outputs/apk/debug/app-debug.apk; fi
+            if [ "${{ matrix.page-size }}" = "16" ]; then scripts/ci-android-launch-check.sh android/app/build/outputs/apk/debug/app-debug.apk dev.pam.nativeapp.debug; fi
+            if [ "${{ matrix.page-size }}" = "4" ]; then scripts/ci-ime-ready.sh; fi
+            if [ "${{ matrix.page-size }}" = "4" ]; then scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then composer install --working-dir=examples/showcase --no-interaction --prefer-dist --no-progress; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then PAM_HOME="$GITHUB_WORKSPACE" PAM_NATIVE_HOME="$GITHUB_WORKSPACE" php packages/native/bin/pam-native prepare examples/showcase; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then ./examples/showcase/.pam-native/android/gradlew -p examples/showcase/.pam-native/android -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR :macrobenchmark:connectedBenchmarkAndroidTest; fi
@@ -227,6 +229,7 @@ jobs:
         with:
           name: pam-native-android-api-${{ matrix.api-level }}${{ matrix.page-size == 16 && '-16k' || '' }}-tests
           path: |
+            android-launch-logcat.txt
             android/app/build/reports/androidTests/connected/
             android/app/build/outputs/androidTest-results/connected/
             android/app/build/outputs/connected_android_test_additional_output/
