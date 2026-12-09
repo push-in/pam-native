@@ -11,10 +11,11 @@ on:
     tags:
       - "v*"
 
+# Read-only by default. Only the jobs that attest a build get OIDC and
+# attestations, and only publish may write the release: the starters, Gradle,
+# Composer and the emulator run with a read-only token and no OIDC.
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 env:
   PAM_RUNTIME_RELEASE_TAG: v2.2.21
@@ -34,10 +35,11 @@ jobs:
     name: Resolve immutable release tag
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.PAM_RELEASE_TAG }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Validate immutable tag authority
         run: |
           [[ "${PAM_RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -75,10 +77,15 @@ jobs:
     name: Package iOS renderer
     needs: release-ref
     runs-on: macos-26
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.PAM_RELEASE_TAG }}
+          persist-credentials: false
       - name: Build Swift package for iOS
         working-directory: ios
         run: >-
@@ -149,16 +156,21 @@ jobs:
     name: Package Android renderer and plugin API
     needs: release-ref
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.PAM_RELEASE_TAG }}
-      - uses: actions/setup-java@v5
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - name: Route Maven Central through Google's mirror
         run: scripts/ci-gradle-mirror.sh
       - name: Build renderer, engine, and plugin API
@@ -267,10 +279,15 @@ jobs:
     name: Package PHP SDK
     needs: release-ref
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.PAM_RELEASE_TAG }}
+          persist-credentials: false
       - name: Create reproducible SDK archive
         run: |
           version=${PAM_RELEASE_TAG#v}
@@ -333,21 +350,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.PAM_RELEASE_TAG }}
-      - uses: actions/checkout@v7
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: push-in/pam
           ref: ${{ env.PAM_CLI_RELEASE || 'main' }}
           path: pam-cli
           persist-credentials: false
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v4
-      - uses: shivammathur/setup-php@v2
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.5'
           coverage: none
@@ -387,7 +405,7 @@ jobs:
           printf 'PAM_HOME=%s\n' "${pam_home}" >>"${GITHUB_ENV}"
           printf 'PAM_NATIVE_PACKAGE_PATH=%s\n' "${candidate_package}" >>"${GITHUB_ENV}"
       - name: Prove every documented pam init and pam dev journey
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           PAM_NATIVE_PACKAGE_PATH: ${{ env.PAM_NATIVE_PACKAGE_PATH }}
           PAM_HOME: ${{ env.PAM_HOME }}
@@ -439,10 +457,15 @@ jobs:
       - ecosystem-ios
       - community-first-run
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.PAM_RELEASE_TAG }}
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           pattern: pam-native-*
