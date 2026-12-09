@@ -104,6 +104,46 @@ foreach (['release.yml' => $release, 'composer-package.yml' => $composerPackage]
 if (!str_contains($release, "find engine/include engine/src native/pam_native_engine.h -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16")) {
     fail('release.yml must fingerprint the C engine sources as the CLI does');
 }
+// publish merges every pam-native-* artifact into dist/ and attaches dist/*:
+// only the release assets of the version may be there when it does (#229).
+$attach = strpos($release, 'softprops/action-gh-release@');
+$check = strpos($release, 'python3 scripts/release-assets.py dist "${PAM_RELEASE_TAG#v}"');
+if ($check === false || $attach === false || $check > $attach) {
+    fail('release.yml must run scripts/release-assets.py on dist/ right before it attaches dist/*');
+}
+// Nothing may run between the check and the upload (a step there could add a file).
+$nextStep = strpos($release, "\n      - ", $check);
+if ($nextStep === false || !str_starts_with(substr($release, $nextStep), "\n      - uses: softprops/action-gh-release@")) {
+    fail('the step right after scripts/release-assets.py must be the one that attaches dist/*');
+}
+// publish downloads the release artifacts by the IDs their packaging jobs
+// reported, never by name or pattern: any job of the run can upload an
+// artifact with a release artifact's name, or overwrite one (#229).
+if (preg_match('/^\s+pattern: pam-native-\*$/m', $release) === 1) {
+    fail('release.yml must not download pam-native-* by pattern; download the release artifacts by ID');
+}
+requireFragments($release, 'release.yml', [
+    "      artifact-id: \${{ steps.upload.outputs.artifact-id }}\n",
+    "          artifact-ids: \${{ needs.ios.outputs.artifact-id }},\${{ needs.android.outputs.artifact-id }},\${{ needs.php-sdk.outputs.artifact-id }},\${{ needs.source-contracts.outputs.accessibility-evidence-artifact-id }}\n",
+    "              ''|*[!0-9]*) echo \"::error::a packaging job did not report the ID of its artifact\"; exit 1 ;;\n",
+    "        run: sha256sum --check --strict -- *.sha256\n",
+]);
+if (substr_count($release, "      - id: upload\n        uses: actions/upload-artifact@") !== 3) {
+    fail('the iOS, Android and PHP packaging jobs must each expose the ID of the artifact they upload');
+}
+$guard = strpos($release, 'did not report the ID of its artifact');
+$download = strpos($release, 'artifact-ids: ');
+if ($guard === false || $download === false || $guard > $download) {
+    fail('release.yml must refuse empty artifact IDs before it downloads (an empty list downloads every artifact)');
+}
+requireFragments($ci, 'ci.yml', [
+    "      accessibility-evidence-artifact-id:\n",
+    "        value: \${{ jobs.accessibility-evidence.outputs.artifact-id }}\n",
+    "      artifact-id: \${{ steps.upload.outputs.artifact-id }}\n",
+]);
+if (!str_contains($ci, "python3 -m unittest scripts/test_release_assets.py\n")) {
+    fail('ci.yml must run scripts/test_release_assets.py');
+}
 if (str_contains($ci, 'if [[')) {
     fail('ci.yml emulator scripts must remain POSIX sh compatible');
 }
