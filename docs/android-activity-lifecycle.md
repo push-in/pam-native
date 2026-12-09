@@ -121,9 +121,11 @@ mounted views in place (Fast Refresh).
   `colorMode`, `touchscreen`: not applied in place yet. The text measurer and
   the views would disagree on bold text until a remount; they keep the
   platform behaviour.
-- Resource overlay / asset path changes (runtime resource overlays, an
-  installed split, a WebView update): they cannot be declared as
-  `configChanges` at all; Android always recreates the Activity.
+- Asset path changes (`assetsPaths`: a runtime resource overlay, an installed
+  split, a WebView update). Before Android 16 (API 36) no `configChanges` value
+  covers them, so Android always recreates the Activity. From API 36,
+  `assetsPaths` can be declared; PamActivity does not declare it, so it is
+  still recreated on these changes.
 
 `PamWebActivity` (the WebView fallback) keeps its own, shorter list.
 
