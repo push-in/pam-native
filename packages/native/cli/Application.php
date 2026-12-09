@@ -67,6 +67,7 @@ final class Application
             'sign' => Inspect::sign(self::projectOnly($arguments)),
             'plugin:list' => Inspect::pluginList(self::projectOnly($arguments)),
             'plugin:doctor' => Inspect::pluginDoctor(self::projectOnly($arguments)),
+            'plugin:harness' => Inspect::pluginHarness(self::projectOnly($arguments)),
             'runtime:list' => Inspect::runtimeList(self::projectOnly($arguments)),
             'runtime:info' => Inspect::runtimeInfo(self::projectOnly($arguments)),
             'make:screen' => Generators::screen(Generators::parse($arguments)),
