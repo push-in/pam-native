@@ -1,5 +1,6 @@
 package dev.pam.nativeapp.render
 
+import android.animation.ValueAnimator
 import android.app.Instrumentation
 import android.content.Intent
 import android.graphics.Bitmap
@@ -21,7 +22,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.pam.nativeapp.PamTestActivity
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -151,38 +151,55 @@ class PamTransitionVeilInstrumentedTest {
 
     @Test
     fun anUnknownBackdropKeepsTheLayer() {
+        // Every frame of the push, sampled before it draws (as the pop test
+        // above): two polls of the main thread raced the 300 ms transition,
+        // and the trace says what the frames showed when an image differs.
+        val frames = ArrayList<String>()
+        var fading = 0
+        var veiled = 0
+        var unlayered = 0
+        val sample = ViewTreeObserver.OnPreDrawListener {
+            if (navigation.transitionAnimator() != null) {
+                val below = routes[0]
+                if (navigation.veiledRoute() != null) veiled++
+                if (below.alpha < 1f) {
+                    fading++
+                    if (below.layerType != View.LAYER_TYPE_HARDWARE) unlayered++
+                }
+                if (frames.size < MAX_TRACE) {
+                    frames += "alpha %.2f layer %d veil %s %.2f x %.0f".format(
+                        below.alpha,
+                        below.layerType,
+                        navigation.veiledRoute() != null,
+                        navigation.veilAmount(),
+                        routes[1].translationX,
+                    )
+                }
+            }
+            true
+        }
         main {
             // A gradient paints the host's box: not one known color.
             navigation.background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(BACKDROP, Color.BLACK),
             )
+            navigation.viewTreeObserver.addOnPreDrawListener(sample)
             route(1, Color.WHITE)
             navigation.transition = TRANSITION_SLIDE_FROM_RIGHT
             navigation.durationMs = DURATION_MS
             navigation.navigate(++revision)
         }
-        // Read the veil and the layer in the main-thread task that sees the
-        // route below fading: a 300 ms transition can end, and drop its
-        // layer, before a second task runs. The state names which it was.
-        var veiled = true
-        var layer = -1
-        var state = ""
-        awaitCondition("the route below fades itself") {
-            val below = routes[0]
-            val fading = below.alpha < 1f
-            if (fading) {
-                veiled = navigation.veiledRoute() != null
-                layer = below.layerType
-                state = "alpha ${below.alpha}, transition running ${navigation.transitionAnimator()?.isRunning == true}, " +
-                    "ends ${transitionEnds.get()}"
-            }
-            fading
-        }
-        assertFalse("no veil over an unknown backdrop ($state)", veiled)
-        assertEquals("the route below fades in a hardware layer ($state)", View.LAYER_TYPE_HARDWARE, layer)
         awaitEnds(1)
-        main { assertAtRest() }
+        main {
+            navigation.viewTreeObserver.removeOnPreDrawListener(sample)
+            val trace = "animator scale ${ValueAnimator.getDurationScale()}, ${frames.size} frames: " + frames.joinToString("; ")
+            assertTrue("sampled the push in flight: $trace", frames.isNotEmpty())
+            assertEquals("no veil over an unknown backdrop: $trace", 0, veiled)
+            assertTrue("the route below fades itself: $trace", fading > 0)
+            assertEquals("the route below fades in a hardware layer: $trace", 0, unlayered)
+            assertAtRest()
+        }
     }
 
     @Test
@@ -518,6 +535,7 @@ class PamTransitionVeilInstrumentedTest {
         const val BACKDROP = 0xFF101418.toInt()
         const val ROUTE_COLOR = 0xFFE8F0FE.toInt()
         const val DURATION_MS = 300L
+        const val MAX_TRACE = 40
         const val OPERATION_PUSH = 2
         const val OPERATION_POP = 3
         const val TRANSITION_SLIDE_FROM_RIGHT = 2
