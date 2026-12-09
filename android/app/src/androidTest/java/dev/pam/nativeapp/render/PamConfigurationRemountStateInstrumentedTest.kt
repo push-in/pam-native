@@ -270,7 +270,19 @@ class PamConfigurationRemountStateInstrumentedTest {
     }
 
     @Test
-    fun aFocusedInputKeepsFocusSelectionAndKeyboardWithoutBlurEvents() {
+    fun aFocusedInputKeepsFocusSelectionAndKeyboardWithoutBlurEvents() =
+        focusedInputSurvives(rebuilt = true) { it.remount(fontScale = 1.3f) }
+
+    @Test
+    fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDeviceRotates() =
+        focusedInputSurvives(rebuilt = false) { it.rotate() }
+
+    @Test
+    fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDisplayBecomesATablet() =
+        focusedInputSurvives(rebuilt = true) { it.remount(tablet = true) }
+
+    /** [rebuilt]: the change remounts the surface, so the input is a new view. */
+    private fun focusedInputSurvives(rebuilt: Boolean, change: (Surface) -> Unit) {
         val events = Collections.synchronizedList(ArrayList<Pair<Long, Int>>())
         withSurface(::inputTree, events) { surface ->
             lateinit var before: EditText
@@ -289,14 +301,18 @@ class PamConfigurationRemountStateInstrumentedTest {
             val imeShown = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 waitFor(3_000) { imeVisible(before) }
             events.clear()
-            surface.remount(fontScale = 1.3f)
+            change(surface)
             lateinit var after: EditText
-            awaitTrue("the rebuilt input takes the focus back") {
+            awaitTrue("the input has the focus after the change") {
                 after = surface.renderer.viewForNode(INPUT_ID) as EditText
                 after.isFocused
             }
             main {
-                assertNotSame("the input was rebuilt", before, after)
+                if (rebuilt) {
+                    assertNotSame("the input was rebuilt", before, after)
+                } else {
+                    assertSame("the change lays the input out again, it does not rebuild it", before, after)
+                }
                 assertEquals("selection start", 2, after.selectionStart)
                 assertEquals("selection end", 7, after.selectionEnd)
             }
