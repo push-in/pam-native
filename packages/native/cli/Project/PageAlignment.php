@@ -106,6 +106,21 @@ final class PageAlignment
         if ($parsed === null) {
             return null;
         }
+        foreach ($parsed['segments'] as $segment) {
+            if ($segment['type'] !== self::PT_LOAD && $segment['type'] !== self::PT_GNU_RELRO) {
+                continue;
+            }
+            // No library maps at or above 2^63, where a u64 reads as a
+            // negative int; this also keeps every sum below an int.
+            if ($segment['vaddr'] < 0 || $segment['memsz'] < 0 || $segment['align'] < 0
+                || $segment['vaddr'] > PHP_INT_MAX - self::PAGE - $segment['memsz']
+            ) {
+                return ['status' => self::FAIL, 'is64' => $parsed['is64'], 'note' => sprintf(
+                    'malformed program headers: a %s segment reaches 2^63',
+                    $segment['type'] === self::PT_LOAD ? 'LOAD' : 'GNU_RELRO',
+                )];
+            }
+        }
         $loads = array_values(array_filter($parsed['segments'], static fn (array $segment): bool => $segment['type'] === self::PT_LOAD));
         if ($loads === []) {
             return ['status' => self::FAIL, 'is64' => $parsed['is64'], 'note' => 'no PT_LOAD segment'];
