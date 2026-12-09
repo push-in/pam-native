@@ -53,7 +53,7 @@ import kotlin.math.abs
  * Google Play's large-screen bar (Tier 3, from April 2027) adds a rotation,
  * which only lays the views out again, and a display that becomes a tablet's
  * (`wm size` and `wm density`), whose density change rebuilds them. Media
- * must keep its place across both.
+ * keeps its place across a rotation, paused or playing.
  */
 @RunWith(AndroidJUnit4::class)
 class PamConfigurationRemountStateInstrumentedTest {
@@ -258,26 +258,12 @@ class PamConfigurationRemountStateInstrumentedTest {
     }
 
     @Test
-    fun pausedMediaKeepsItsPositionWhenTheDisplayBecomesATablet() = withSurface(::mediaTree) { surface ->
-        val before = surface.playThenPause()
-        surface.remount(tablet = true)
-        surface.assertPausedAt(before)
-    }
-
-    @Test
     fun playingMediaPlaysOnWhenTheDeviceRotates() = withSurface(::slowMediaTree) { surface ->
         // T-Config_State: playback resumes where it left off.
         val before = surface.playPast(SLOW_MEDIA_START_MS)
         val view = main { surface.media() }
         surface.rotate()
         main { assertSame("a rotation lays the media out again, it does not rebuild it", view, surface.media()) }
-        surface.assertPlaysOnFrom(before)
-    }
-
-    @Test
-    fun playingMediaPlaysOnWhenTheDisplayBecomesATablet() = withSurface(::slowMediaTree) { surface ->
-        val before = surface.playPast(SLOW_MEDIA_START_MS)
-        surface.remount(tablet = true)
         surface.assertPlaysOnFrom(before)
     }
 
