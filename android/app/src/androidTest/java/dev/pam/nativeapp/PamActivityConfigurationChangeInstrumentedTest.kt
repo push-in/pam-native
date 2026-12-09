@@ -54,6 +54,7 @@ class PamActivityConfigurationChangeInstrumentedTest {
     private var naturalConfiguration: Configuration? = null
     private var adjacentActivity: Activity? = null
     private var originalFoldBehavior: String? = null
+    private var originalDeviceState: Int? = null
     private val callbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityCreated(activity: Activity, state: Bundle?) {
             if (activity is PamActivity) synchronized(created) { created += activity }
@@ -68,6 +69,8 @@ class PamActivityConfigurationChangeInstrumentedTest {
 
     @Before
     fun launch() {
+        // A fold can leave the emulator asleep or locked: start every test on screen.
+        DeviceScreen.wakeAndUnlock(instrumentation)
         app.registerActivityLifecycleCallbacks(callbacks)
         activity = instrumentation.startActivitySync(
             Intent(context, PamActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -89,7 +92,12 @@ class PamActivityConfigurationChangeInstrumentedTest {
             shell("wm density reset")
             shell("wm size reset")
         }
-        if (deviceStateChanged) shell("cmd device_state state reset")
+        if (deviceStateChanged) {
+            shell("cmd device_state state reset")
+            // The next test needs the device unfolded again, awake and unlocked.
+            originalDeviceState?.let { original -> waitUntil { currentDeviceState() == original } }
+            DeviceScreen.wakeAndUnlock(instrumentation)
+        }
         originalFoldBehavior?.let { original ->
             shell(
                 if (original == "null" || original.isBlank()) {
@@ -141,9 +149,10 @@ class PamActivityConfigurationChangeInstrumentedTest {
         val target = if (first.resources.configuration.fontScale >= 1.3f) 1f else 1.3f
         shell("settings put system font_scale $target")
 
+        val scaled = waitFor { first.resources.configuration.fontScale == target }
         assertTrue(
-            "font scale $target never reached the Activity",
-            waitFor { first.resources.configuration.fontScale == target },
+            if (scaled) "" else "font scale $target never reached the Activity: ${DeviceScreen.describe(instrumentation, first)}",
+            scaled,
         )
         instrumentation.waitForIdleSync()
         assertNotRecreated(first)
@@ -170,9 +179,10 @@ class PamActivityConfigurationChangeInstrumentedTest {
         val remountsBefore = onMain { first.configurationRemounts }
         context.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags("ar")
 
+        val localized = waitFor { first.resources.configuration.locales[0].language == "ar" }
         assertTrue(
-            "the ar locale never reached the Activity",
-            waitFor { first.resources.configuration.locales[0].language == "ar" },
+            if (localized) "" else "the ar locale never reached the Activity: ${DeviceScreen.describe(instrumentation, first)}",
+            localized,
         )
         assertTrue(
             "the window must resolve RTL in place",
@@ -242,8 +252,9 @@ class PamActivityConfigurationChangeInstrumentedTest {
         originalFoldBehavior = shell("settings get system $FOLD_BEHAVIOR_SETTING").trim()
         shell("settings put system $FOLD_BEHAVIOR_SETTING $STAY_AWAKE_ON_FOLD")
         deviceStateChanged = true
+        originalDeviceState = currentDeviceState()
         // Each step must change the screen: start from the state the device is not in.
-        val steps = if (currentDeviceState() == folded) {
+        val steps = if (originalDeviceState == folded) {
             listOf("unfolded" to unfolded!!, "folded" to folded)
         } else {
             listOf("folded" to folded!!, "unfolded" to unfolded!!)
@@ -251,11 +262,17 @@ class PamActivityConfigurationChangeInstrumentedTest {
         for ((name, state) in steps) {
             val before = onMain { Configuration(first.resources.configuration) }
             shell("cmd device_state state $state")
+            // "Continue using apps on fold" may still sleep or lock the screen.
+            DeviceScreen.wakeAndUnlock(instrumentation)
             val changed = waitFor {
                 val now = first.resources.configuration
                 now.screenWidthDp != before.screenWidthDp || now.screenHeightDp != before.screenHeightDp
             }
-            assertTrue("the $name screen never reached the Activity: ${onMain { describeWindow(first) }}", changed)
+            assertTrue(
+                "the $name screen never reached the Activity: ${onMain { describeWindow(first) }}; " +
+                    DeviceScreen.describe(instrumentation, first),
+                changed,
+            )
             instrumentation.waitForIdleSync()
             assertNotRecreated(first)
             assertFillsTheWindow(first)
@@ -334,9 +351,10 @@ class PamActivityConfigurationChangeInstrumentedTest {
         val before = onMain { activity.resources.configuration.orientation }
         rotated = true
         instrumentation.uiAutomation.setRotation(quarterTurnFrom(onMain { displayRotation(activity) }))
+        val turned = waitFor { activity.resources.configuration.orientation != before }
         assertTrue(
-            "the rotation never reached the Activity (orientation $before)",
-            waitFor { activity.resources.configuration.orientation != before },
+            if (turned) "" else "the rotation never reached the Activity (orientation $before): ${DeviceScreen.describe(instrumentation, activity)}",
+            turned,
         )
         instrumentation.waitForIdleSync()
     }
@@ -489,6 +507,16 @@ class PamActivityConfigurationChangeInstrumentedTest {
         var result: Result<T>? = null
         instrumentation.runOnMainSync { result = runCatching(block) }
         return result!!.getOrThrow()
+    }
+
+    /** Test thread: for conditions that run shell commands. */
+    private fun waitUntil(timeoutMs: Long = 15_000, condition: () -> Boolean): Boolean {
+        val until = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < until) {
+            if (condition()) return true
+            SystemClock.sleep(100)
+        }
+        return false
     }
 
     private fun waitFor(timeoutMs: Long = 15_000, condition: () -> Boolean): Boolean {

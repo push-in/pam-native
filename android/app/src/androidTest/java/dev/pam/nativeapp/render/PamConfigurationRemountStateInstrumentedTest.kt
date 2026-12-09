@@ -14,6 +14,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.pam.nativeapp.DeviceScreen
 import dev.pam.nativeapp.PamActivity
 import dev.pam.nativeapp.PamTestActivity
 import dev.pam.nativeapp.protocol.EventKind
@@ -373,12 +374,16 @@ class PamConfigurationRemountStateInstrumentedTest {
         private fun topRowNow(): TopRow {
             val scroller = scroller()
             val origin = IntArray(2).also(scroller::getLocationInWindow)[1] + scroller.paddingTop
-            return (ROW_BASE until ROW_BASE + ROWS).firstNotNullOf { id ->
-                val view = rowView(id) ?: return@firstNotNullOf null
-                if (!view.isShown || view.height == 0) return@firstNotNullOf null
+            return (ROW_BASE until ROW_BASE + ROWS).firstNotNullOfOrNull { id ->
+                val view = rowView(id) ?: return@firstNotNullOfOrNull null
+                if (!view.isShown || view.height == 0) return@firstNotNullOfOrNull null
                 val top = IntArray(2).also(view::getLocationInWindow)[1] - origin
                 if (top <= 0 && top + view.height > 0) TopRow(id, -top.toFloat() / view.height) else null
-            }
+            } ?: throw AssertionError(
+                "no row of the list is at its top edge: scroller ${scroller.width}x${scroller.height} " +
+                    "shown ${scroller.isShown} attached ${scroller.isAttachedToWindow}, " +
+                    "window focus ${activity.hasWindowFocus()}",
+            )
         }
 
         fun assertTopRow(expected: TopRow) {
@@ -410,6 +415,7 @@ class PamConfigurationRemountStateInstrumentedTest {
                 renderer.close()
                 activity.finish()
             }
+            DeviceScreen.wakeAndUnlock(instrumentation)
             activity = instrumentation.startActivitySync(
                 Intent(context, PamTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             ) as PamTestActivity
@@ -435,9 +441,10 @@ class PamConfigurationRemountStateInstrumentedTest {
             if (activity.resources.configuration.fontScale != fontScale) {
                 shell("settings put system font_scale $fontScale")
             }
+            val scaled = waitFor { activity.resources.configuration.fontScale == fontScale }
             assertTrue(
-                "font scale $fontScale never reached the activity",
-                waitFor { activity.resources.configuration.fontScale == fontScale },
+                if (scaled) "" else "font scale $fontScale never reached the activity: ${DeviceScreen.describe(instrumentation, activity)}",
+                scaled,
             )
         }
 
@@ -457,9 +464,10 @@ class PamConfigurationRemountStateInstrumentedTest {
                     UiAutomation.ROTATION_FREEZE_0
                 },
             )
+            val turned = waitFor { activity.resources.configuration.orientation != before }
             assertTrue(
-                "the rotation never reached the activity (orientation $before)",
-                waitFor { activity.resources.configuration.orientation != before },
+                if (turned) "" else "the rotation never reached the activity (orientation $before): ${DeviceScreen.describe(instrumentation, activity)}",
+                turned,
             )
             assertFalse("the activity is updated in place", activity.isDestroyed)
             instrumentation.waitForIdleSync()
@@ -530,9 +538,10 @@ class PamConfigurationRemountStateInstrumentedTest {
             if (locale && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 localeChanged = true
                 context.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags("de")
+                val localized = waitFor { activity.resources.configuration.locales[0].language == "de" }
                 assertTrue(
-                    "the de locale never reached the activity",
-                    waitFor { activity.resources.configuration.locales[0].language == "de" },
+                    if (localized) "" else "the de locale never reached the activity: ${DeviceScreen.describe(instrumentation, activity)}",
+                    localized,
                 )
             }
             assertFalse("the activity is updated in place", activity.isDestroyed)
@@ -554,6 +563,8 @@ class PamConfigurationRemountStateInstrumentedTest {
         events: MutableList<Pair<Long, Int>>? = null,
         body: (Surface) -> Unit,
     ) {
+        // A fold in an earlier class can leave the emulator asleep or locked.
+        DeviceScreen.wakeAndUnlock(instrumentation)
         val activity = instrumentation.startActivitySync(
             Intent(context, PamTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as PamTestActivity
