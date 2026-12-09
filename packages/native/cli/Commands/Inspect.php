@@ -346,7 +346,7 @@ final class Inspect
         echo '  Android: ' . ($modules === [] ? 'no plugin has an Android payload' : implode(', ', $modules)) . "\n";
         echo '    ' . Fs::display(Fs::join($nativeHome, 'android/gradlew')) . ' -p ' . Fs::display(Fs::join($directory, 'android')) . " harnessAssemble harnessTest harnessLint\n";
         echo "  iOS (macOS):\n";
-        echo '    cd ' . Fs::display(Fs::join($directory, 'ios')) . " && xcodebuild -scheme PamNativeHarness -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build\n";
+        echo '    cd ' . Fs::display(Fs::join($directory, PluginHarness::IOS_DIRECTORY)) . " && xcodebuild -scheme PamNativeHarness -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build\n";
 
         return 0;
     }

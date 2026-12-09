@@ -543,7 +543,7 @@ vendor/pushinbr/pam-native/android/gradlew -p .pam-native/harness/android \
     harnessAssemble harnessTest harnessLint
 
 # macOS
-cd .pam-native/harness/ios && xcodebuild -scheme PamNativeHarness \
+cd .pam-native/harness/PamNativeHarness && xcodebuild -scheme PamNativeHarness \
     -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
@@ -559,9 +559,10 @@ installed plugins, and writes `.pam-native/harness/`:
   so lint checks calls against them. `harnessAssemble`, `harnessTest` and
   `harnessLint` run `assembleDebug`, `testDebugUnitTest` and `lintDebug` on
   the plugin module.
-- `ios/`: the `PamNativePlugins` Swift package that `ios:prepare` generates,
-  on the SDK's `PamNative` package, and `PamNativeHarness`, which also
-  compiles the sources of each app extension.
+- `PamNativeHarness/`: the `PamNativePlugins` Swift package that
+  `ios:prepare` generates, on the SDK's `PamNative` package, and the
+  `PamNativeHarness` package, which also compiles the sources of each app
+  extension.
 
 Through `vendor/bin/pam-native`, the harness builds against the
 `pushinbr/pam-native` release that Composer installed in the package. Set

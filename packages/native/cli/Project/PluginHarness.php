@@ -22,12 +22,20 @@ use Pam\Native\Cli\Support\Rust;
  *   optional `android/harness.gradle.kts`, appended to the module script
  *   (test-only dependencies and options; application builds never use it).
  *   The aggregate tasks are `harnessAssemble`, `harnessTest` and `harnessLint`.
- * - `ios/`: the generated `PamNativePlugins` package, and `PamNativeHarness`,
- *   which also compiles the sources of every app extension.
+ * - `PamNativeHarness/`: the generated `PamNativePlugins` package, and the
+ *   `PamNativeHarness` package, which also compiles the sources of every app
+ *   extension.
  */
 final class PluginHarness
 {
     public const string DIRECTORY = '.pam-native/harness';
+    /**
+     * The root Swift package. SwiftPM names a local package after its
+     * directory, and `PamNativePlugins` depends on the SDK's package in
+     * `<sdk>/ios`: a root directory also called `ios` takes that identity, and
+     * the plugins' dependency on `PamNative` becomes a cycle through the root.
+     */
+    public const string IOS_DIRECTORY = 'PamNativeHarness';
     public const string JUNIT = 'junit:junit:4.13.2';
     public const string ANDROID_HOOK = 'android/harness.gradle.kts';
     private const array TEST_SOURCES = ['java' => 'android/src/test/java', 'kotlin' => 'android/src/test/kotlin', 'resources' => 'android/src/test/resources'];
@@ -56,7 +64,7 @@ final class PluginHarness
             }
         }
         $modules = self::writeAndroid($plugins, Fs::join($directory, 'android'), $nativeHome, $ownTests);
-        self::writeIos($plugins, Fs::join($directory, 'ios'), $iosMinimumVersion, $nativeHome);
+        self::writeIos($plugins, Fs::join($directory, self::IOS_DIRECTORY), $iosMinimumVersion, $nativeHome);
 
         return $modules;
     }
@@ -125,6 +133,9 @@ final class PluginHarness
         foreach ($plugins as $plugin) {
             foreach ($plugin->manifest['ios']['extensions'] as $extension) {
                 $name = $extension['name'];
+                if (in_array($name, $names, true) || $name === 'PamNativeHarness') {
+                    throw new Failure('plugin ' . $plugin->package . ' declares the iOS extension ' . $name . ', which another target already uses');
+                }
                 $sources = Fs::join($directory, 'Sources/' . $name);
                 $error = Fs::makeDirAll($sources);
                 if ($error !== null) {
@@ -132,9 +143,6 @@ final class PluginHarness
                 }
                 foreach ($extension['source_dirs'] as $source) {
                     AppleHost::copyExtensionSources(PluginPlans::canonicalPath($plugin, $source), $sources);
-                }
-                if ($extension['source_dirs'] === []) {
-                    Fs::writeAtomic(Fs::join($sources, 'GeneratedExtension.swift'), 'enum ' . $name . "Extension {}\n");
                 }
                 foreach ($extension['resource_dirs'] as $resources) {
                     $error = Fs::makeDirAll(Fs::join($sources, 'Resources'));

@@ -1,0 +1,81 @@
+name: Plugin harness
+
+# `pam-native plugin:harness` on released plugins, against this checkout's
+# SDK: the generated Gradle build must compile and test them.
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/native/cli/**
+      - android/plugin-api/**
+      - android/build.gradle.kts
+      - android/gradle.properties
+      - android/gradle/**
+      - .github/workflows/plugin-harness.yml
+  pull_request:
+    paths:
+      - packages/native/cli/**
+      - android/plugin-api/**
+      - android/build.gradle.kts
+      - android/gradle.properties
+      - android/gradle/**
+      - .github/workflows/plugin-harness.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-harness-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  android:
+    name: Harness on pam-native-${{ matrix.plugin }} ${{ matrix.tag }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The commit of each release: a tag can move, and the plugin's own
+          # Gradle hook (harness.gradle.kts) runs in this job.
+          - plugin: gpu
+            tag: v0.1.1
+            commit: 6f326b24085e0bdd358248e83cf2a85e721bb215
+          - plugin: camera
+            tag: v0.1.2
+            commit: d2020cf169c39d5faf7043d75c91e2fbf16b8e3f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: push-in/pam-native-${{ matrix.plugin }}
+          ref: ${{ matrix.commit }}
+          path: plugin
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          coverage: none
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - name: Install the Android platform
+        run: scripts/ci-sdkmanager.sh "platforms;android-36"
+      - name: Route Maven Central through Google's mirror
+        run: scripts/ci-gradle-mirror.sh
+      - name: Generate the harness on this checkout's SDK
+        env:
+          PAM_NATIVE_HOME: ${{ github.workspace }}
+        run: php packages/native/bin/pam-native plugin:harness plugin
+      - name: Compile and test the plugin
+        run: scripts/ci-gradle-retry.sh ./android/gradlew -p plugin/.pam-native/harness/android --no-daemon --console=plain harnessAssemble harnessTest
+      # Both releases have open lint findings: report them, block once fixed.
+      - name: Lint the plugin
+        continue-on-error: true
+        run: ./android/gradlew -p plugin/.pam-native/harness/android --no-daemon --console=plain harnessLint

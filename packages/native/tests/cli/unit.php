@@ -1072,9 +1072,9 @@ try {
         && str_contains($build, "tasks.register(\"harnessTest\") {\n    group = \"verification\"\n    description = \"Runs every plugin's JVM unit tests.\"\n    dependsOn(\":pam-plugin-0:testDebugUnitTest\")\n}")
         && str_contains($build, 'layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("subprojects/$name"))'), 'the root build is the SDK one plus the harness tasks');
     $assert(file_get_contents($harness . '/android/gradle.properties') === file_get_contents($harnessSdk . '/android/gradle.properties'), 'the harness uses the SDK Gradle properties');
-    $iosPlugins = (string) file_get_contents($harness . '/ios/PamNativePlugins/Package.swift');
+    $iosPlugins = (string) file_get_contents($harness . '/' . PluginHarness::IOS_DIRECTORY . '/PamNativePlugins/Package.swift');
     $assert(str_contains($iosPlugins, '.package(path: "' . $harnessSdk . '/ios"),') && str_contains($iosPlugins, '.package(url: "https://github.com/example/Kit.git", exact: "1.2.3"),')
-        && str_contains($iosPlugins, 'platforms: [.iOS("17.0"), .tvOS("15.0")]') && is_file($harness . '/ios/PamNativePlugins/Sources/PamPlugin0PamCommunityHarnessPlugin/EchoModule.swift'), 'the iOS plugin package is the one app hosts generate');
+        && str_contains($iosPlugins, 'platforms: [.iOS("17.0"), .tvOS("15.0")]') && is_file($harness . '/' . PluginHarness::IOS_DIRECTORY . '/PamNativePlugins/Sources/PamPlugin0PamCommunityHarnessPlugin/EchoModule.swift'), 'the iOS plugin package is the one app hosts generate');
     // Two plugins may declare public classes with the same name (camera and
     // media both ship a CameraViewFactory): the registry names each class
     // through its plugin target, or Swift rejects the ambiguous reference.
@@ -1089,12 +1089,30 @@ try {
     $registry = (string) file_get_contents($harnessRoot . '/registry/Sources/PamNativePlugins/PamNativePlugins.swift');
     $assert(str_contains($registry, '"harness.echo": PamPlugin0PamCommunityHarnessPlugin.EchoModule(),')
         && str_contains($registry, '"harness.twin": PamPlugin1PamCommunityHarnessTwin.EchoModule(),'), 'the iOS registry names each class through its plugin target');
-    $iosHarness = (string) file_get_contents($harness . '/ios/Package.swift');
+    $iosHarness = (string) file_get_contents($harness . '/' . PluginHarness::IOS_DIRECTORY . '/Package.swift');
     $assert(str_contains($iosHarness, ".target(\n            name: \"PamHarnessWidget\",\n            path: \"Sources/PamHarnessWidget\"\n        ),")
         && str_contains($iosHarness, 'dependencies: [.product(name: "PamNativePlugins", package: "PamNativePlugins"), "PamHarnessWidget"],')
         && str_contains($iosHarness, 'platforms: [.iOS("17.0")]'), 'the iOS harness compiles the app extensions beside the plugins');
-    $assert(is_file($harness . '/ios/Sources/PamHarnessWidget/Widget.swift') && is_file($harness . '/ios/Sources/PamHarnessWidget/Shared.swift')
-        && !file_exists($harness . '/ios/Sources/PamHarnessWidget/Info.plist'), 'extension targets get their sources without property lists');
+    $assert(is_file($harness . '/' . PluginHarness::IOS_DIRECTORY . '/Sources/PamHarnessWidget/Widget.swift') && is_file($harness . '/' . PluginHarness::IOS_DIRECTORY . '/Sources/PamHarnessWidget/Shared.swift')
+        && !file_exists($harness . '/' . PluginHarness::IOS_DIRECTORY . '/Sources/PamHarnessWidget/Info.plist'), 'extension targets get their sources without property lists');
+    // SwiftPM names a local package after its directory: two local packages
+    // with one name resolve to one, and a root in `harness/ios` turned the
+    // plugins' dependency on the SDK's `ios` package into a cycle (#144).
+    $iosRoot = (string) realpath($harness . '/' . PluginHarness::IOS_DIRECTORY);
+    $swiftPackages = [strtolower(basename($iosRoot)) => $iosRoot];
+    $distinctPackages = $iosRoot !== '';
+    foreach ([$iosRoot => $iosHarness, $iosRoot . '/PamNativePlugins' => $iosPlugins] as $packageDirectory => $packageManifest) {
+        preg_match_all('/\.package\(path: "([^"]+)"\)/', $packageManifest, $packagePaths);
+        foreach ($packagePaths[1] as $packagePath) {
+            $resolved = realpath(str_starts_with($packagePath, '/') ? $packagePath : $packageDirectory . '/' . $packagePath);
+            $identity = strtolower(basename($packagePath));
+            $distinctPackages = $distinctPackages && $resolved !== false && ($swiftPackages[$identity] ?? $resolved) === $resolved;
+            $swiftPackages[$identity] = (string) $resolved;
+        }
+    }
+    $assert($distinctPackages && count($swiftPackages) === 3, 'the iOS harness, its plugin package and the SDK package have distinct SwiftPM identities');
+    $assert($fails(static fn () => PluginHarness::writeIos([$plugin, $plugin], $harnessRoot . '/twice', '17.0', $harnessSdk))
+        === 'plugin pam-community/harness-plugin declares the iOS extension PamHarnessWidget, which another target already uses', 'two extensions cannot share a target');
 
     // An application's harness compiles what it installed, without the
     // packages' build scripts or tests.
