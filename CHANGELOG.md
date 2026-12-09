@@ -47,6 +47,19 @@
   doctor shows it as `[auto] PHP <version> runtime (<abi>)  installed by pam
   mobile build`, says how to install it now, and exits 0 when nothing else is
   missing. A missing JDK, SDK, NDK, platform, CMake or ADB still fails it.
+- Android, 16 KB page size: `pam mobile build --release` and `pam mobile package`
+  (the `package` step of `pam release`) check every native library of the APK
+  and App Bundle they build, the app's own and those of plugins and their
+  dependencies, and stop the release when a 64-bit library cannot load on a
+  16 KB page-size device: a LOAD segment aligned below 16 KB, writable data in
+  the range a 16 KB device makes read-only after GNU_RELRO, or an uncompressed
+  library at a zip offset that is not a multiple of 16 KB. Google Play refuses
+  app updates without 16 KB support. Debug builds print a warning instead.
+- `pam mobile android:page-size <apk|aab|so>...` prints that verdict for each
+  library and exits 1 when one fails.
+- `libpam_native_android.so` also links with `-z common-page-size=16384`, so
+  its RELRO ends on a 16 KB boundary; `scripts/android-php-runtime-test.sh`
+  links its device runner with the same flags.
 
 ## 1.55.0 - 2026-12-05
 

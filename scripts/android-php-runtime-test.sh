@@ -64,7 +64,10 @@ includes=()
 for directory in "" /main /Zend /TSRM /sapi/embed; do
     includes+=("-I${runtime}/include/php${directory}")
 done
+# 16 KB LOAD alignment, as the app links it, so the runner also starts on
+# 16 KB page-size devices and emulators.
 "${clang}" -O2 -fPIE -pie -DHAVE_CONFIG_H "${includes[@]}" \
+    -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
     "${repository_root}/scripts/android-php-runtime-test/runner.c" \
     "${runtime}/lib/libphp.a" -lm -ldl -llog -o "${work}/pam-php"
 

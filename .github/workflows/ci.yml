@@ -155,16 +155,30 @@ jobs:
         run: scripts/cleanup-build-artifacts.sh
 
   android-instrumented:
-    name: Android API ${{ matrix.api-level }} renderer contracts
+    name: Android API ${{ matrix.api-level }}${{ matrix.page-size == 16 && ' (16 KB pages)' || '' }} renderer contracts
     needs: android
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        api-level:
-          - 26
-          - 36
+        include:
+          - api-level: 26
+            target: google_apis
+            page-size: 4
+          - api-level: 36
+            target: google_apis
+            page-size: 4
+          # Google Play requires 16 KB page-size support for app updates. The
+          # x86_64 image emulates 16 KB pages over a 4 KB kernel: it proves
+          # that the libraries and the PHP runtime load, not timings, so the
+          # renderer suite runs on the 4 KB entries only.
+          - api-level: 35
+            target: google_apis_ps16k
+            page-size: 16
+            # With the default RAM the 16 KB image ran out of memory right
+            # after boot: the low memory killer ended the foreground app.
+            ram-size: 4096M
     steps:
       - uses: actions/checkout@v7
         with:
@@ -176,7 +190,7 @@ jobs:
           cache: gradle
       - uses: android-actions/setup-android@v4
       - uses: shivammathur/setup-php@v2
-        if: matrix.api-level == 36
+        if: matrix.api-level == 36 || matrix.page-size == 16
         with:
           php-version: '8.5'
           tools: composer:v2
@@ -192,6 +206,9 @@ jobs:
         run: scripts/ci-gradle-mirror.sh
       - name: Resolve instrumentation dependencies before the emulator boots
         run: scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest --dry-run
+      - name: Build the debug APK for the 16 KB checks
+        if: matrix.page-size == 16
+        run: scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:assembleDebug
       - name: Enable KVM
         run: |
           sudo usermod -aG kvm "$USER"
@@ -203,20 +220,26 @@ jobs:
           arch: x86_64
           # google_apis ships a real soft keyboard: the IME contracts need it
           # (the AOSP default image failed every keyboard test).
-          target: google_apis
+          target: ${{ matrix.target }}
           profile: pixel_6
+          ram-size: ${{ matrix.ram-size }}
           disable-animations: true
           script: |
-            scripts/ci-ime-ready.sh
-            scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest
+            if [ "${{ matrix.page-size }}" = "16" ]; then test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = 16384; fi
+            if [ "${{ matrix.page-size }}" = "16" ]; then PAM_HOME="$GITHUB_WORKSPACE" scripts/android-php-runtime-test.sh packages/native/tests/device/integer_runtime.php packages/native/tests/device/mbstring_runtime.php packages/native/tests/device/crypto_runtime.php; fi
+            if [ "${{ matrix.page-size }}" = "16" ]; then php packages/native/bin/pam-native android:page-size android/app/build/outputs/apk/debug/app-debug.apk; fi
+            if [ "${{ matrix.page-size }}" = "16" ]; then scripts/ci-android-launch-check.sh android/app/build/outputs/apk/debug/app-debug.apk dev.pam.nativeapp.debug; fi
+            if [ "${{ matrix.page-size }}" = "4" ]; then scripts/ci-ime-ready.sh; fi
+            if [ "${{ matrix.page-size }}" = "4" ]; then scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then composer install --working-dir=examples/showcase --no-interaction --prefer-dist --no-progress; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then PAM_HOME="$GITHUB_WORKSPACE" PAM_NATIVE_HOME="$GITHUB_WORKSPACE" php packages/native/bin/pam-native prepare examples/showcase; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then ./examples/showcase/.pam-native/android/gradlew -p examples/showcase/.pam-native/android -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR :macrobenchmark:connectedBenchmarkAndroidTest; fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pam-native-android-api-${{ matrix.api-level }}-tests
+          name: pam-native-android-api-${{ matrix.api-level }}${{ matrix.page-size == 16 && '-16k' || '' }}-tests
           path: |
+            android/app/build/outputs/launch-check/
             android/app/build/reports/androidTests/connected/
             android/app/build/outputs/androidTest-results/connected/
             android/app/build/outputs/connected_android_test_additional_output/

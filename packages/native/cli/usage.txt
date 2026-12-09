@@ -1,6 +1,7 @@
 PAM Native commands:
   doctor, audit, dev, dev:serve, build, run, package, release, production:certify, sign
   devices, logs, screenshot, devtools, diagnostics
+  android:page-size <apk|aab|so>...
   prepare, codegen, benchmark, profile, safe-area-lint <frame>... [--insets l,t,r,b] [--viewport WxH] [--json] [--explicit-only]
   plugin:list, plugin:doctor, plugin:harness [plugin or project]
   update:bundle [project] [output]
