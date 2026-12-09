@@ -274,6 +274,21 @@ jobs:
         run: |
           sudo usermod -aG kvm "$USER"
           sudo chmod 666 /dev/kvm
+      - name: Create the AVD with the command-line tools from setup-android
+        # android-emulator-runner puts cmdline-tools/latest first on PATH, and
+        # the runner image's copy there (12.0) has no pixel_fold profile.
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          avdmanager="$(command -v avdmanager)"
+          tools="$(cd "$(dirname "$avdmanager")/.." && pwd -P)"
+          latest="$ANDROID_HOME/cmdline-tools/latest"
+          if [ "$tools" != "$(cd "$latest" 2>/dev/null && pwd -P)" ]; then
+            rm -rf "$latest"
+            ln -s "$tools" "$latest"
+          fi
+          "$latest/bin/avdmanager" list device -c > "$RUNNER_TEMP/avd-devices.txt"
+          grep -qx "$PROFILE" "$RUNNER_TEMP/avd-devices.txt" || { echo "::error::no $PROFILE hardware profile in $tools"; exit 1; }
       - name: Run the configuration contracts
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
