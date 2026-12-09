@@ -3,7 +3,9 @@ package dev.pam.nativeapp
 import android.app.Activity
 import android.app.Application
 import android.app.LocaleManager
+import android.app.UiAutomation
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
@@ -26,6 +28,11 @@ import org.junit.runner.RunWith
  * Font scale and locale changes are declared `configChanges`: the same
  * PamActivity (and so the same module registry and plugin state) applies them
  * in place, and a running app rebuilds its views with re-measured text.
+ *
+ * So are the changes of Google Play's large-screen quality bar (Tier 3 of the
+ * adaptive app quality guidelines, required from April 2027): a rotation, and
+ * a phone that becomes a tablet-sized display. The Activity stays, and its
+ * views cover the whole window, with no letterbox or size compatibility mode.
  */
 @RunWith(AndroidJUnit4::class)
 class PamActivityConfigurationChangeInstrumentedTest {
@@ -35,6 +42,9 @@ class PamActivityConfigurationChangeInstrumentedTest {
     private val created = mutableListOf<PamActivity>()
     private var activity: PamActivity? = null
     private var originalFontScale: String? = null
+    private var rotated = false
+    private var displayChanged = false
+    private var naturalConfiguration: Configuration? = null
     private val callbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityCreated(activity: Activity, state: Bundle?) {
             if (activity is PamActivity) synchronized(created) { created += activity }
@@ -57,10 +67,30 @@ class PamActivityConfigurationChangeInstrumentedTest {
         // Activity contract (no recreation) is checked.
         waitFor(10_000) { activity!!.firstFrameUptimeMillis > 0 }
         instrumentation.waitForIdleSync()
+        naturalConfiguration = onMain { Configuration(activity!!.resources.configuration) }
     }
 
     @After
     fun tearDown() {
+        if (rotated) {
+            instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_0)
+            instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_UNFREEZE)
+        }
+        if (displayChanged) {
+            shell("wm density reset")
+            shell("wm size reset")
+        }
+        if (rotated || displayChanged) {
+            // The next test finds the phone it expects.
+            val natural = naturalConfiguration!!
+            waitFor {
+                val now = activity!!.resources.configuration
+                now.orientation == natural.orientation &&
+                    now.smallestScreenWidthDp == natural.smallestScreenWidthDp &&
+                    now.densityDpi == natural.densityDpi
+            }
+            instrumentation.waitForIdleSync()
+        }
         originalFontScale?.let { original ->
             shell(if (original == "null" || original.isBlank()) "settings delete system font_scale" else "settings put system font_scale $original")
         }
@@ -125,6 +155,87 @@ class PamActivityConfigurationChangeInstrumentedTest {
         assertEquals(ErrorOverlay.State.HIDDEN, onMain { first.errors.state })
     }
 
+    @Test
+    fun rotationKeepsTheActivityAndFillsTheWindow() {
+        val first = activity!!
+        val running = first.firstFrameUptimeMillis > 0
+        val before = onMain { first.resources.configuration.orientation }
+        rotated = true
+        instrumentation.uiAutomation.setRotation(
+            if (before == Configuration.ORIENTATION_PORTRAIT) UiAutomation.ROTATION_FREEZE_90 else UiAutomation.ROTATION_FREEZE_0,
+        )
+
+        assertTrue(
+            "the rotation never reached the Activity (orientation $before)",
+            waitFor { first.resources.configuration.orientation != before },
+        )
+        instrumentation.waitForIdleSync()
+        assertNotRecreated(first)
+        assertFillsTheWindow(first)
+        if (!running) return
+        assertEquals(ErrorOverlay.State.HIDDEN, onMain { first.errors.state })
+    }
+
+    @Test
+    fun aTabletSizedDisplayKeepsTheActivityAndFillsTheWindow() {
+        // A 10-inch tablet's display on the phone: screenSize,
+        // smallestScreenSize, screenLayout and density change at once, and
+        // the density change remounts the surface.
+        val first = activity!!
+        val running = first.firstFrameUptimeMillis > 0
+        val remountsBefore = onMain { first.configurationRemounts }
+        displayChanged = true
+        shell("wm size $TABLET_SIZE")
+        shell("wm density $TABLET_DENSITY")
+
+        val reached = waitFor { first.resources.configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP }
+        assertTrue("the tablet display never reached the Activity: ${onMain { describeWindow(first) }}", reached)
+        instrumentation.waitForIdleSync()
+        assertNotRecreated(first)
+        assertFillsTheWindow(first)
+        if (!running) return
+        assertTrue("a density change must remount the surface", waitFor { first.configurationRemounts > remountsBefore })
+        assertEquals(ErrorOverlay.State.HIDDEN, onMain { first.errors.state })
+    }
+
+    /**
+     * Tier 3, "full screen": the root view covers the window, and the window
+     * is as large as the display allows (Android 11+), so the system neither
+     * letterboxed the Activity nor scaled it in a size compatibility mode.
+     */
+    private fun assertFillsTheWindow(activity: PamActivity) {
+        val filled = waitFor { fillsTheWindow(activity) }
+        assertTrue("the Activity must fill its window: ${onMain { describeWindow(activity) }}", filled)
+    }
+
+    /** Main thread. */
+    private fun fillsTheWindow(activity: PamActivity): Boolean {
+        val decor = activity.window.decorView
+        val root = activity.rootHost
+        if (!root.isLaidOut || root.width != decor.width || root.height != decor.height) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true
+        val current = activity.windowManager.currentWindowMetrics.bounds
+        val maximum = activity.windowManager.maximumWindowMetrics.bounds
+        return !activity.isInMultiWindowMode && current == maximum
+    }
+
+    /** Main thread. */
+    private fun describeWindow(activity: PamActivity): String {
+        val configuration = activity.resources.configuration
+        val decor = activity.window.decorView
+        val root = activity.rootHost
+        val metrics = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            " window ${activity.windowManager.currentWindowMetrics.bounds}" +
+                " max ${activity.windowManager.maximumWindowMetrics.bounds}"
+        } else {
+            ""
+        }
+        return "${configuration.screenWidthDp}x${configuration.screenHeightDp}dp" +
+            " sw${configuration.smallestScreenWidthDp}dp ${configuration.densityDpi}dpi" +
+            " orientation ${configuration.orientation} multiWindow ${activity.isInMultiWindowMode}" +
+            " decor ${decor.width}x${decor.height} root ${root.width}x${root.height}$metrics"
+    }
+
     private fun assertNotRecreated(first: PamActivity) {
         // Give a (wrong) relaunch time to show up before asserting it did not.
         SystemClock.sleep(500)
@@ -158,6 +269,13 @@ class PamActivityConfigurationChangeInstrumentedTest {
             SystemClock.sleep(50)
         }
         return false
+    }
+
+    private companion object {
+        /** A 10-inch tablet: 1600x2560 px at 320 dpi is 800x1280 dp. */
+        const val TABLET_SIZE = "1600x2560"
+        const val TABLET_DENSITY = 320
+        const val TABLET_SMALLEST_WIDTH_DP = 600
     }
 
     private fun shell(command: String): String =
