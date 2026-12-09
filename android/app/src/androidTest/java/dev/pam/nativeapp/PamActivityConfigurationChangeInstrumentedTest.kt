@@ -1,5 +1,6 @@
 package dev.pam.nativeapp
 
+import android.accessibilityservice.AccessibilityService
 import android.app.Activity
 import android.app.Application
 import android.app.LocaleManager
@@ -44,6 +45,7 @@ class PamActivityConfigurationChangeInstrumentedTest {
     private var originalFontScale: String? = null
     private var rotated = false
     private var displayChanged = false
+    private var deviceStateChanged = false
     private var naturalConfiguration: Configuration? = null
     private val callbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityCreated(activity: Activity, state: Bundle?) {
@@ -80,7 +82,18 @@ class PamActivityConfigurationChangeInstrumentedTest {
             shell("wm density reset")
             shell("wm size reset")
         }
-        if (rotated || displayChanged) {
+        if (deviceStateChanged) shell("cmd device_state state reset")
+        activity?.let { launched ->
+            // Later classes need a fullscreen task: leave split screen, or at
+            // least go home, which ends the split on Android 12 and later.
+            if (onMain { launched.isInMultiWindowMode }) {
+                instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+                if (!waitFor(5_000) { !launched.isInMultiWindowMode }) {
+                    instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                }
+            }
+        }
+        if (rotated || displayChanged || deviceStateChanged) {
             // The next test finds the phone it expects.
             val natural = naturalConfiguration!!
             waitFor {
@@ -196,6 +209,80 @@ class PamActivityConfigurationChangeInstrumentedTest {
         if (!running) return
         assertTrue("a density change must remount the surface", waitFor { first.configurationRemounts > remountsBefore })
         assertEquals(ErrorOverlay.State.HIDDEN, onMain { first.errors.state })
+    }
+
+    @Test
+    fun foldingAndUnfoldingKeepTheActivityAndFillTheWindow() {
+        // A foldable's states (`cmd device_state`, Android 12+): the folded
+        // outer screen and the unfolded inner one differ in size, and may
+        // differ in density, which remounts the surface.
+        val states = deviceStates()
+        val folded = states["CLOSED"] ?: states["FOLDED"]
+        val unfolded = states["OPENED"] ?: states["UNFOLDED"]
+        assumeTrue("not a foldable: device states $states", folded != null && unfolded != null)
+        val first = activity!!
+        val running = first.firstFrameUptimeMillis > 0
+        deviceStateChanged = true
+        for ((name, state) in listOf("folded" to folded!!, "unfolded" to unfolded!!)) {
+            val before = onMain { Configuration(first.resources.configuration) }
+            shell("cmd device_state state $state")
+            val changed = waitFor {
+                val now = first.resources.configuration
+                now.screenWidthDp != before.screenWidthDp || now.screenHeightDp != before.screenHeightDp
+            }
+            assertTrue("the $name screen never reached the Activity: ${onMain { describeWindow(first) }}", changed)
+            instrumentation.waitForIdleSync()
+            assertNotRecreated(first)
+            assertFillsTheWindow(first)
+        }
+        if (!running) return
+        assertEquals(ErrorOverlay.State.HIDDEN, onMain { first.errors.state })
+    }
+
+    @Test
+    fun splitScreenKeepsTheActivityAndFillsItsWindow() {
+        assumeTrue("split screen from the accessibility action needs Android 7", Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+        val first = activity!!
+        val running = first.firstFrameUptimeMillis > 0
+        instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+        val entered = waitFor(5_000) { first.isInMultiWindowMode }
+        assumeTrue("this image does not enter split screen without a user: ${onMain { describeWindow(first) }}", entered)
+        instrumentation.waitForIdleSync()
+        assertNotRecreated(first)
+        assertFillsItsWindow(first)
+
+        instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+        assertTrue(
+            "the Activity never left split screen: ${onMain { describeWindow(first) }}",
+            waitFor { !first.isInMultiWindowMode },
+        )
+        instrumentation.waitForIdleSync()
+        assertNotRecreated(first)
+        assertFillsTheWindow(first)
+        if (!running) return
+        assertEquals(ErrorOverlay.State.HIDDEN, onMain { first.errors.state })
+    }
+
+    /** Device state names to identifiers, from `cmd device_state print-states`; empty before Android 12. */
+    private fun deviceStates(): Map<String, Int> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return emptyMap()
+        return Regex("""identifier=(\d+), name='([A-Z_]+)'""")
+            .findAll(shell("cmd device_state print-states"))
+            .associate { match -> match.groupValues[2] to match.groupValues[1].toInt() }
+    }
+
+    /** In split screen: the root view covers its window, a part of the display. */
+    private fun assertFillsItsWindow(activity: PamActivity) {
+        val filled = waitFor {
+            val decor = activity.window.decorView
+            val root = activity.rootHost
+            root.isLaidOut && root.width == decor.width && root.height == decor.height &&
+                (
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                        activity.windowManager.currentWindowMetrics.bounds.let { it.width() == decor.width && it.height() == decor.height }
+                    )
+        }
+        assertTrue("the Activity must fill its split-screen window: ${onMain { describeWindow(activity) }}", filled)
     }
 
     /**
