@@ -91,11 +91,11 @@ class ReproducibilityEvidenceTests(unittest.TestCase):
         self.assertEqual(3, publish.count(".reproducibility.json\""))
         self.assertLess(
             publish.index("Reverify downloaded reproducibility evidence"),
-            publish.index("softprops/action-gh-release@v3"),
+            publish.index("softprops/action-gh-release@"),
         )
         self.assertLess(
-            publish.index("actions/attest-sbom@v4"),
-            publish.index("softprops/action-gh-release@v3"),
+            publish.index("actions/attest-sbom@"),
+            publish.index("softprops/action-gh-release@"),
         )
 
 
