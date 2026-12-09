@@ -62,7 +62,7 @@ function parity_apple_cases(Closure $add, Closure $layout, string $repository): 
     $features = parity_apple_manifest([
         'name' => 'Café Ação Ünïcødé',
         'ios' => [
-            'bundleIdentifier' => 'dev.pam.showcase.ios', 'urlSchemes' => ['pamshowcase', 'pam-demo'], 'associatedDomains' => ['applinks:pam.dev', 'applinks:*.pam.dev'],
+            'bundleIdentifier' => 'dev.pam.showcase.ios', 'urlSchemes' => ['pamshowcase', 'pam-demo'], 'associatedDomains' => ['applinks:example.com', 'applinks:*.example.com'],
             'usageDescriptions' => ['NSCameraUsageDescription' => 'Scan codes', 'NSMicrophoneUsageDescription' => 'Record notes'],
             'orientations' => ['portrait', 'landscapeLeft'], 'developmentRegion' => 'pt-BR', 'localizations' => ['en', 'PT-br', 'es'], 'icon' => 'resources/icon.png',
         ],
@@ -108,7 +108,7 @@ function parity_apple_cases(Closure $add, Closure $layout, string $repository): 
     // The plugin requires iOS 16.
     $pluginManifest = static fn (array $changes = []): string => parity_apple_manifest(['ios' => ['minimumVersion' => '16.0'] + ($changes['ios'] ?? [])] + $changes);
     $add('4.5', 'ios-prepare-plugin-extensions', $apple(['plugin' => $plugin['descriptor'], 'files' => $plugin['files'], 'manifest' => $pluginManifest([
-        'ios' => ['usageDescriptions' => ['NSCameraUsageDescription' => 'App wording'], 'associatedDomains' => ['applinks:pam.dev']],
+        'ios' => ['usageDescriptions' => ['NSCameraUsageDescription' => 'App wording'], 'associatedDomains' => ['applinks:example.com']],
         'plugins' => ['shareExtension' => ['accept' => ['text/plain', 'image/*', 'video/*'], 'multiple' => ['image/*']]],
     ])]), $run('ios:prepare'), $run('ios:prepare'), $run('tvos:prepare'));
     $add('4.5', 'ios-prepare-plugin-minimum', $apple(['plugin' => $plugin['descriptor'], 'files' => $plugin['files']]), $run('ios:prepare'));
@@ -129,9 +129,9 @@ function parity_apple_cases(Closure $add, Closure $layout, string $repository): 
     $nested = $plugin['files'];
     $nested['app/vendor/pam-community/example-plugin/ios/Info.plist'] = parity_plist(['NSAppTransportSecurity' => ['NSAllowsLocalNetworking' => 'no']]);
     $add('4.5', 'ios-prepare-plugin-nested-conflict', $apple(['plugin' => $plugin['descriptor'], 'files' => $nested, 'manifest' => $pluginManifest([
-        'ios' => ['associatedDomains' => ['applinks:pam.dev']],
+        'ios' => ['associatedDomains' => ['applinks:example.com']],
     ])]), $run('ios:prepare'), $write(['app/vendor/pam-community/example-plugin/ios/Info.plist' => parity_plist(['NSAppTransportSecurity' => ['NSAllowsArbitraryLoads' => false]]),
-        'app/vendor/pam-community/example-plugin/ios/App.entitlements' => parity_plist(['com.apple.developer.associated-domains' => 'applinks:pam.dev', 'PamLevel' => 1.0])]),
+        'app/vendor/pam-community/example-plugin/ios/App.entitlements' => parity_plist(['com.apple.developer.associated-domains' => 'applinks:example.com', 'PamLevel' => 1.0])]),
         $run('ios:prepare'), $write(['app/vendor/pam-community/example-plugin/ios/App.entitlements' => parity_plist(['com.apple.developer.associated-domains' => ['applinks:other.dev'], 'PamLevel' => 1.0])]),
         $run('ios:prepare'));
     $symlink = $plugin['files'];

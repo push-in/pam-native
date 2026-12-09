@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Security: nothing names `pam.dev` any more, a domain the project does not own and anyone could
+  register. The `$id` of `pam-native.schema.json` and `pam-native.plugin.schema.json` (shipped in
+  the package) and of the evidence schemas moves to `https://pamphp.com/schemas/`. The community
+  plugin example points its `$schema` at the schema in `vendor/`, as `pam init` does, so an editor
+  that copies it no longer fetches a schema from that domain. Tests and fixtures use
+  `example.com`. `scripts/test_unowned_domains.py` fails when a tracked file outside the
+  changelogs names the domain again.
 - Package: the Composer dist drops from 24.8 MiB to 4.7 MiB (45.8 MiB to
   15.1 MiB unpacked), so every new application and every plugin CI downloads
   a fifth of it. A 19 MiB debug APK of `examples/tv` was committed by mistake

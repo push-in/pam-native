@@ -1496,7 +1496,7 @@ $assert(
     'NativeForm must validate attributed fields before submission.',
 );
 $registrationForm->fill([
-    'email' => 'developer@pam.dev',
+    'email' => 'developer@example.com',
     'password' => 'a-secure-password',
     'passwordConfirmation' => 'a-secure-password',
 ]);
@@ -2058,7 +2058,7 @@ $assert(
     'Refresh control helpers must preserve Android indicator and gesture properties.',
 );
 
-$textElement = Text::make('Selectable https://pam.dev')
+$textElement = Text::make('Selectable https://example.com')
     ->numberOfLines(2)
     ->selectable()
     ->selectionColor(0x66112233)

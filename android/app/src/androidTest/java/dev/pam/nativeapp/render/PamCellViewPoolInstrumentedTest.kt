@@ -100,7 +100,7 @@ class PamCellViewPoolInstrumentedTest {
         mount(ROWS, 64f) { i, y, out ->
             val linked = i % 2 == 0
             row(i, y, out, mapOf(
-                PropKey.TEXT to PropValue.Text(if (linked) "Link https://pam.dev/$i" else "Plain $i"),
+                PropKey.TEXT to PropValue.Text(if (linked) "Link https://example.com/$i" else "Plain $i"),
                 PropKey.TEXT_SPANS to PropValue.Text(if (linked) "0,4,,,,4278211071,,,,,1" else ""),
                 PropKey.ON_SPAN_PRESS to PropValue.Flag(true),
                 PropKey.ON_TEXT_LAYOUT to PropValue.Flag(true),
@@ -128,7 +128,7 @@ class PamCellViewPoolInstrumentedTest {
             forEachMountedText { i, view ->
                 val linked = i % 2 == 0
                 val label = "row $i"
-                assertEquals(label, if (linked) "Link https://pam.dev/$i" else "Plain $i", view.text.toString())
+                assertEquals(label, if (linked) "Link https://example.com/$i" else "Plain $i", view.text.toString())
                 val links = (view.text as? Spanned)?.getSpans(0, view.text.length, URLSpan::class.java)?.size ?: 0
                 assertEquals("$label links", linked, links > 0)
                 assertEquals("$label selectable", linked, view.isTextSelectable)

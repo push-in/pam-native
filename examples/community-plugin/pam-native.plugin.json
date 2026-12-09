@@ -1,5 +1,5 @@
 {
-    "$schema": "https://pam.dev/schemas/pam-native-plugin.v1.schema.json",
+    "$schema": "vendor/pushinbr/pam-native/resources/pam-native.plugin.schema.json",
     "version": 1,
     "protocol": 1,
     "pamNative": {

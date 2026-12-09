@@ -15,7 +15,7 @@ $codegenScope = new class {
 
     public function __construct()
     {
-        $this->profile = (object) ['name' => 'Pam', 'links' => ['site' => 'https://pam.dev']];
+        $this->profile = (object) ['name' => 'Pam', 'links' => ['site' => 'https://example.com']];
     }
 
     public function glyph(string $name): string

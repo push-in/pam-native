@@ -144,9 +144,9 @@ $assert($modelScope->name === 'Grace', 'p-model on a component tag must write th
 $assert($modelScope->changes === ['Grace'], 'on:change must reach a component that declares a change event, like @change.');
 ($inputs[1]->events()[EventKind::Change->value])('42');
 $assert($modelScope->age === 42, 'p-model must cast the emitted value to the bound property type.');
-($inputs[2]->events()[EventKind::Change->value])('dev@pam.dev');
+($inputs[2]->events()[EventKind::Change->value])('dev@example.com');
 $assert(
-    $modelScope->form->email === 'dev@pam.dev' && $modelScope->form->isDirty('email'),
+    $modelScope->form->email === 'dev@example.com' && $modelScope->form->isDirty('email'),
     'p-model="$form->field" must set a NativeForm field through set().',
 );
 [$element] = $renderModel('<Column><acme-field label="2.0" /></Column>', 'ComponentModelStatic.pam');

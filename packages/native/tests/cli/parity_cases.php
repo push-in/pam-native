@@ -559,7 +559,7 @@ function parity_authority_plugin(): string
 function parity_plugin(array $changes = [], array $remove = []): string
 {
     $plugin = array_replace_recursive([
-        '$schema' => 'https://pam.dev/schemas/pam-native-plugin.v1.schema.json',
+        '$schema' => 'https://pamphp.com/schemas/pam-native-plugin.v1.schema.json',
         'version' => 1,
         'protocol' => 1,
         'pamNative' => ['minimum' => '1.0.0', 'maximumExclusive' => '2.0.0'],

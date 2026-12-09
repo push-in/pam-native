@@ -1,6 +1,6 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://pam.dev/schemas/pam-native.v1.schema.json",
+    "$id": "https://pamphp.com/schemas/pam-native.v1.schema.json",
     "title": "Pam Native application manifest",
     "type": "object",
     "additionalProperties": false,

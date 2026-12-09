@@ -87,13 +87,13 @@ $assert(
 
 // The catalog decides the optional extensions: an 8.4 runtime has no uri.
 $older = new MobileRuntimeAudit(['ctype', 'filter', 'phar', 'session', 'tokenizer']);
-$older->scan('src/Link.php', "<?php\n\$uri = new \\Uri\\Rfc3986\\Uri('https://pam.dev');\n\$ok = ctype_digit('1');\n");
+$older->scan('src/Link.php', "<?php\n\$uri = new \\Uri\\Rfc3986\\Uri('https://example.com');\n\$ok = ctype_digit('1');\n");
 $assert(
     PHP_VERSION_ID < 80500 || count($older->findings()) === 1,
     'A runtime without ext-uri must report Uri\\Rfc3986\\Uri.',
 );
 $current = new MobileRuntimeAudit();
-$current->scan('src/Link.php', "<?php\n\$uri = new \\Uri\\Rfc3986\\Uri('https://pam.dev');\n");
+$current->scan('src/Link.php', "<?php\n\$uri = new \\Uri\\Rfc3986\\Uri('https://example.com');\n");
 $assert($current->findings() === [], 'The PHP 8.5 runtime includes ext-uri.');
 
 // End to end over a directory, the way the CLI calls it.

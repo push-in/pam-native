@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://pam.dev/schemas/native-package-reproducibility.schema.json",
+  "$id": "https://pamphp.com/schemas/native-package-reproducibility.schema.json",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "resultCode", "artifacts"],
