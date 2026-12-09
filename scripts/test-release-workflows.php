@@ -93,6 +93,14 @@ foreach (['ci.yml' => $ci, 'release.yml' => $release, 'ecosystem-android.yml' =>
         }
     }
 }
+// A release builds and attests from a clean runner: a cache written by any
+// main job (and so by any action a main job runs) must never reach the
+// artifacts it signs or the job that holds the publishing secrets.
+foreach (['release.yml' => $release, 'composer-package.yml' => $composerPackage] as $name => $contents) {
+    if (preg_match('/^\s+cache(?:-dependency-path)?:\s/m', $contents) === 1 || str_contains($contents, 'actions/cache')) {
+        fail("{$name} must not restore a cache");
+    }
+}
 if (!str_contains($release, "find engine/include engine/src native/pam_native_engine.h -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16")) {
     fail('release.yml must fingerprint the C engine sources as the CLI does');
 }
