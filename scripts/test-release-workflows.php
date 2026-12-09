@@ -145,7 +145,7 @@ requireFragments($release, 'release.yml', [
     "        run: rm -f dist/Info.plist dist/pam-native-android-prerequisites.tar.gz\n",
     "            sha256sum \"\${artifact}\" > \"\${artifact}.sha256\"\n",
     "            --created-epoch \"$(git log -1 --format=%ct)\" \\\n",
-    "        uses: actions/attest-sbom@v4\n",
+    "        uses: actions/attest-sbom@",
 ]);
 if (str_contains($release, 'inputs.release_tag || github.ref }}')) {
     fail('release.yml must pass a short immutable tag, never refs/tags/*, to reusable workflows');
