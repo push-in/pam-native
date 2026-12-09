@@ -34,6 +34,13 @@ failures=$(printf '%s\n' "${own_lines}" | grep -E 'dlopen failed|UnsatisfiedLink
 status=0
 if [[ -z ${pid} ]]; then
     echo "${package} is not running 15 s after it was opened" >&2
+    # An emulator out of memory ends even the foreground app: say so, since
+    # that is the runner's capacity, not a library that failed to load.
+    killed=$(grep -F "lowmemorykiller: Kill '${package}'" "${log}" || true)
+    if [[ -n ${killed} ]]; then
+        echo "the low memory killer ended it (the emulator ran out of memory):" >&2
+        printf '%s\n' "${killed}" >&2
+    fi
     status=1
 fi
 if [[ -n ${failures} ]]; then

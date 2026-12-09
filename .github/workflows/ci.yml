@@ -170,6 +170,9 @@ jobs:
           - api-level: 35
             target: google_apis_ps16k
             page-size: 16
+            # With the default RAM the 16 KB image ran out of memory right
+            # after boot: the low memory killer ended the foreground app.
+            ram-size: 4096M
     steps:
       - uses: actions/checkout@v7
         with:
@@ -213,6 +216,7 @@ jobs:
           # (the AOSP default image failed every keyboard test).
           target: ${{ matrix.target }}
           profile: pixel_6
+          ram-size: ${{ matrix.ram-size }}
           disable-animations: true
           script: |
             if [ "${{ matrix.page-size }}" = "16" ]; then test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = 16384; fi
