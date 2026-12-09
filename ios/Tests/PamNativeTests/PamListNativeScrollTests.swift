@@ -372,13 +372,20 @@ final class PamVisibleAutoplayTests: XCTestCase {
         PamMediaVisibility.evaluateNow()
         XCTAssertFalse(media.hasPlayer, "still gliding: no AVPlayer yet")
         XCTAssertTrue(media.awaitingGlide)
-        // A frame past the 280 ms lands the page and ends the glide, whose
-        // end schedules the visibility pass that prepares the player.
+        // A frame past the 280 ms lands the page and ends the glide.
         glide.tick(start + 1)
         XCTAssertFalse(glide.isRunning)
         XCTAssertNil(pager.pamOffsetGlide)
         XCTAssertEqual(pager.contentOffset.x, 300, accuracy: 0.5)
-        PamMediaVisibility.evaluateNow()
+        // The player comes from a visibility pass the run loop runs, as on a
+        // device (PamMediaVisibility.schedule()), not from a direct call: a
+        // lost schedule leaves the view without a player. The glide is over
+        // and its display link gone, so turning the run loop brings no clock
+        // back; the limit only stops a pass that never comes.
+        let deadline = Date().addingTimeInterval(1)
+        repeat {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        } while !media.hasPlayer && Date() < deadline
         XCTAssertTrue(media.hasPlayer, "prepared once the glide ended")
         XCTAssertFalse(media.awaitingGlide)
         media.removeFromSuperview()

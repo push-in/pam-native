@@ -91,18 +91,28 @@ final class PamHotReloadClientReportTests: XCTestCase {
     /// The proof is the order of the client's own signals, not a clock: the
     /// report is handed to the session while the sync queue still waits for
     /// `/status`. With the regression it went out only after the long poll
-    /// ended (here the 25 s request timeout: this server never answers). A
-    /// slow simulator network delays the signals but cannot reorder them;
-    /// the timeouts only stop a test that hangs.
+    /// ended (here the 25 s request timeout: this server never answers). The
+    /// server then receives that same report. A slow simulator network delays
+    /// the signals and the delivery but cannot reorder them; the timeouts
+    /// only stop a test that hangs.
     func testReloadReportIsSentWhileTheLongPollIsParked() throws {
         let destination = FileManager.default.temporaryDirectory
             .appendingPathComponent("pam-hot-reload-report-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: destination) }
         let parked = expectation(description: "long poll parked")
         let handed = expectation(description: "report handed to the session")
+        let delivered = expectation(description: "report reached the server")
         let lock = NSLock()
         var activity: [PamHotReloadClient.Activity] = []
-        let server = ParkedStatusServer { _ in }
+        var reports: [String] = []
+        let server = ParkedStatusServer { target in
+            guard target.hasPrefix("/reloaded") else { return }
+            lock.lock()
+            reports.append(target)
+            let first = reports.count == 1
+            lock.unlock()
+            if first { delivered.fulfill() }
+        }
         let port = try server.start()
         defer { server.stop() }
         let client = PamHotReloadClient(
@@ -148,14 +158,33 @@ final class PamHotReloadClientReportTests: XCTestCase {
             format: "[PamHotReload] /reloaded handed to the session %.1f ms after the reload while /status was parked (parked %.1f ms after start)",
             Double(handedAt - parkedAt) / 1_000_000, Double(parkedAt - started) / 1_000_000
         ))
-        let query = Dictionary(uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
-            .map { ($0.name, $0.value ?? "") })
+        let query = Self.fields(URLComponents(url: url, resolvingAgainstBaseURL: false))
         XCTAssertEqual(url.path, "/reloaded")
         XCTAssertEqual(query["version"], "abc123")
         XCTAssertEqual(query["outcome"], "1")
         XCTAssertEqual(query["ms"], "7")
         XCTAssertEqual(query["files"], "1")
         XCTAssertEqual(query["bytes"], "42")
+
+        // Handed to the session is not delivered yet: the dev server must
+        // receive that report. No tight limit: a slow network only delays it.
+        wait(for: [delivered], timeout: 60)
+        let deliveredAt = DispatchTime.now().uptimeNanoseconds
+        lock.lock()
+        let target = reports.first
+        lock.unlock()
+        guard let target else { return XCTFail("the dev server received no /reloaded report") }
+        let received = URLComponents(string: target)
+        XCTAssertEqual(received?.path, "/reloaded")
+        XCTAssertEqual(Self.fields(received), query, "the server received another report: \(target)")
+        print(String(
+            format: "[PamHotReload] /reloaded reached the dev server %.1f ms after the reload",
+            Double(deliveredAt - parkedAt) / 1_000_000
+        ))
+    }
+
+    private static func fields(_ components: URLComponents?) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: (components?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
     }
 }
 
