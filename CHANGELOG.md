@@ -10,6 +10,12 @@
   generated `PamNativePlugins` Swift package with the app extension sources
   (`PamNativeHarness`). See "Build and test a plugin on its own" in
   `docs/plugins.md`.
+- Android media: a density, font scale, locale or layout direction change
+  no longer sends a video or audio clip back to its start, paused. The
+  remount puts the rebuilt view at the clip's position, playing or paused as
+  it was, also when the app was stopped for the change; a `currentTime` that
+  PHP sends with the re-render still wins (Google Play's Tier 3,
+  T-Config_State).
 
 ## 1.55.0 - 2026-12-05
 
