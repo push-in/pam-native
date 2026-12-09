@@ -8,6 +8,11 @@
   in `pam.json`, the PSR-4 directories of `composer.json`, then `src/` or
   `app/`, never `vendor/`. It used to print its usage and exit 2, because
   `pam` hands a package's formatter only the arguments the user typed.
+  A project created by `pam` 2.2.29 or older from the `native-ui` template (any
+  starter) or the `product` template has a `src/Hello.pam` the formatter
+  changes, so its first `pam lint` reports `Needs formatting: src/Hello.pam`:
+  run `pam format` once. Newer `pam` releases format it when they create the
+  project.
 - `pam release --check` runs the release gates (Native doctor and plugin
   certification) and stops before signing and packaging. It used to stop
   with `unknown release option --check`. `certify` refuses `--check`.
