@@ -1075,6 +1075,20 @@ try {
     $iosPlugins = (string) file_get_contents($harness . '/ios/PamNativePlugins/Package.swift');
     $assert(str_contains($iosPlugins, '.package(path: "' . $harnessSdk . '/ios"),') && str_contains($iosPlugins, '.package(url: "https://github.com/example/Kit.git", exact: "1.2.3"),')
         && str_contains($iosPlugins, 'platforms: [.iOS("17.0"), .tvOS("15.0")]') && is_file($harness . '/ios/PamNativePlugins/Sources/PamPlugin0PamCommunityHarnessPlugin/EchoModule.swift'), 'the iOS plugin package is the one app hosts generate');
+    // Two plugins may declare public classes with the same name (camera and
+    // media both ship a CameraViewFactory): the registry names each class
+    // through its plugin target, or Swift rejects the ambiguous reference.
+    $twin = $harnessRoot . '/twin';
+    AndroidHost::copyTree($harnessPlugin, $twin, ['.pam-native']);
+    $write($twin . '/composer.json', json_encode(['name' => 'pam-community/harness-twin'] + $harnessComposer));
+    $twinManifest = $harnessManifest;
+    $twinManifest['modules'] = [['name' => 'harness.twin', 'class' => 'dev.pam.harness.EchoModule', 'iosClass' => 'EchoModule']];
+    $twinManifest['ios']['extensions'] = [];
+    $write($twin . '/pam-native.plugin.json', json_encode($twinManifest));
+    PluginPlans::writeIosPackageAt([$plugin, Plugin::fromPackage($twin)], $harnessRoot . '/registry', '17.0', $harnessSdk, null);
+    $registry = (string) file_get_contents($harnessRoot . '/registry/Sources/PamNativePlugins/PamNativePlugins.swift');
+    $assert(str_contains($registry, '"harness.echo": PamPlugin0PamCommunityHarnessPlugin.EchoModule(),')
+        && str_contains($registry, '"harness.twin": PamPlugin1PamCommunityHarnessTwin.EchoModule(),'), 'the iOS registry names each class through its plugin target');
     $iosHarness = (string) file_get_contents($harness . '/ios/Package.swift');
     $assert(str_contains($iosHarness, ".target(\n            name: \"PamHarnessWidget\",\n            path: \"Sources/PamHarnessWidget\"\n        ),")
         && str_contains($iosHarness, 'dependencies: [.product(name: "PamNativePlugins", package: "PamNativePlugins"), "PamHarnessWidget"],')
