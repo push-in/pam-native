@@ -52,6 +52,7 @@ class PamActivityConfigurationChangeInstrumentedTest {
     private var deviceStateChanged = false
     private var naturalConfiguration: Configuration? = null
     private var adjacentActivity: Activity? = null
+    private var originalFoldBehavior: String? = null
     private val callbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityCreated(activity: Activity, state: Bundle?) {
             if (activity is PamActivity) synchronized(created) { created += activity }
@@ -88,6 +89,15 @@ class PamActivityConfigurationChangeInstrumentedTest {
             shell("wm size reset")
         }
         if (deviceStateChanged) shell("cmd device_state state reset")
+        originalFoldBehavior?.let { original ->
+            shell(
+                if (original == "null" || original.isBlank()) {
+                    "settings delete system $FOLD_BEHAVIOR_SETTING"
+                } else {
+                    "settings put system $FOLD_BEHAVIOR_SETTING $original"
+                },
+            )
+        }
         adjacentActivity?.let { adjacent -> instrumentation.runOnMainSync { if (!adjacent.isFinishing) adjacent.finishAndRemoveTask() } }
         activity?.let { launched ->
             // Later classes need a fullscreen task: leave split screen, or at
@@ -226,8 +236,18 @@ class PamActivityConfigurationChangeInstrumentedTest {
         assumeTrue("not a foldable: device states $states", folded != null && unfolded != null)
         val first = activity!!
         val running = first.firstFrameUptimeMillis > 0
+        // Android 15+ may lock the outer screen or sleep on a fold
+        // ("Continue using apps on fold"): the test needs the app on screen.
+        originalFoldBehavior = shell("settings get system $FOLD_BEHAVIOR_SETTING").trim()
+        shell("settings put system $FOLD_BEHAVIOR_SETTING $STAY_AWAKE_ON_FOLD")
         deviceStateChanged = true
-        for ((name, state) in listOf("folded" to folded!!, "unfolded" to unfolded!!)) {
+        // Each step must change the screen: start from the state the device is not in.
+        val steps = if (currentDeviceState() == folded) {
+            listOf("unfolded" to unfolded!!, "folded" to folded)
+        } else {
+            listOf("folded" to folded!!, "unfolded" to unfolded!!)
+        }
+        for ((name, state) in steps) {
             val before = onMain { Configuration(first.resources.configuration) }
             shell("cmd device_state state $state")
             val changed = waitFor {
@@ -378,6 +398,10 @@ class PamActivityConfigurationChangeInstrumentedTest {
             .associate { match -> match.groupValues[2] to match.groupValues[1].toInt() }
     }
 
+    /** The identifier `cmd device_state print-state` reports, or null. */
+    private fun currentDeviceState(): Int? =
+        Regex("""identifier=(\d+)""").find(shell("cmd device_state print-state"))?.groupValues?.get(1)?.toInt()
+
     /** In split screen: the root view covers its window, a part of the display. */
     private fun assertFillsItsWindow(activity: PamActivity) {
         val filled = waitFor {
@@ -470,6 +494,10 @@ class PamActivityConfigurationChangeInstrumentedTest {
         const val TABLET_SIZE = "1600x2560"
         const val TABLET_DENSITY = 320
         const val TABLET_SMALLEST_WIDTH_DP = 600
+
+        /** Settings.System.FOLD_LOCK_BEHAVIOR and its "always continue" value (Android 15+). */
+        const val FOLD_BEHAVIOR_SETTING = "fold_lock_behavior_setting"
+        const val STAY_AWAKE_ON_FOLD = "stay_awake_on_fold_key"
     }
 
     private fun shell(command: String): String =
