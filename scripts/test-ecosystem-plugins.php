@@ -164,6 +164,15 @@ foreach ($divergent as $label => $newest) {
         $check($label . ($allow ? ' with --allow-newer-releases' : ''), [$result['status'], $result['warnings'], count($result['errors'])], [1, [], 1]);
     }
 }
+// QA #431: a divergence next to a newer release of another plugin still fails with the option.
+$newerMedia = ['version' => '0.8.0', 'tag' => 'v0.8.0', 'commit' => 'ddd'];
+foreach ([
+    'a plugin added last in the inventory, next to a newer release' => [...$with($released, 'pam-native-media', $newerMedia), ['repository' => 'pam-native-zz', 'package' => 'pushinbr/pam-native-zz', 'version' => '0.1.0', 'tag' => 'v0.1.0', 'commit' => 'zzz', 'android' => true, 'ios' => true, 'prCi' => true]],
+    'the same version at another commit, next to a newer release' => $with($with($released, 'pam-native-media', $newerMedia), 'pam-native-auth', ['commit' => 'ddd']),
+] as $label => $newest) {
+    $result = $run($newest, true);
+    $check($label . ' with --allow-newer-releases', [$result['status'], $result['warnings']], [1, []]);
+}
 $check('another inventory with --allow-newer-releases', $run($newer, true, from: 'other.json')['status'], 1);
 
 $check('newer releases with a lock that is not the committed one', $run($newer, true, lockFile: $lock([
