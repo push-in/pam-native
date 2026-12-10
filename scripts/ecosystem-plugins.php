@@ -20,6 +20,11 @@ declare(strict_types=1);
  *   php scripts/ecosystem-plugins.php --check   fail when either differs, or when the
  *                                               certification's composer.lock does not
  *                                               lock exactly those releases
+ *   ... --check --allow-newer-releases          also pass, with a warning, when the only
+ *                                               difference is newer releases of the listed
+ *                                               plugins and the lock matches the committed
+ *                                               list (pushes to main: a plugin release
+ *                                               must not turn main red)
  *
  * After a rewrite, refresh the lock: composer update --working-dir=certification/ecosystem
  */
@@ -36,7 +41,18 @@ $root = dirname(__DIR__);
 $listPath = $root . '/certification/plugins.json';
 $composerPath = $root . '/certification/ecosystem/composer.json';
 $lockPath = $root . '/certification/ecosystem/composer.lock';
-$check = in_array('--check', array_slice($argv, 1), true);
+$options = array_slice($argv, 1);
+$unknown = array_diff($options, ['--check', '--allow-newer-releases']);
+if ($unknown !== []) {
+    fwrite(STDERR, 'unknown option ' . implode(', ', $unknown) . "\nusage: php scripts/ecosystem-plugins.php [--check [--allow-newer-releases]]\n");
+    exit(2);
+}
+$check = in_array('--check', $options, true);
+$allowNewerReleases = in_array('--allow-newer-releases', $options, true);
+if ($allowNewerReleases && !$check) {
+    fwrite(STDERR, "--allow-newer-releases only applies to --check\n");
+    exit(2);
+}
 
 /** Status code of the last request made through the http:// stream wrapper. */
 function response_status(): int
@@ -111,36 +127,41 @@ foreach ($inventory['packages'] ?? [] as $package) {
     ];
 }
 
-$list = ecosystemPluginList(INVENTORY, $plugins);
-$plugins = json_decode($list, true)['plugins'];
-
-$composer = json_decode((string) file_get_contents($composerPath), true);
-$composer['require'] = ecosystemRequirements((string) ($composer['require']['php'] ?? '^8.5'), CORE_CONSTRAINT, $plugins);
-$composerJson = json_encode($composer, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
-
-$android = count(array_filter($plugins, static fn (array $p): bool => $p['android']));
-$ios = count(array_filter($plugins, static fn (array $p): bool => $p['ios']));
 if ($check) {
-    $stale = [];
-    if ((string) @file_get_contents($listPath) !== $list) {
-        $stale[] = 'certification/plugins.json';
+    $result = ecosystemCheck(
+        (string) @file_get_contents($listPath),
+        (string) file_get_contents($composerPath),
+        (array) json_decode((string) @file_get_contents($lockPath), true),
+        INVENTORY,
+        $plugins,
+        CORE_CONSTRAINT,
+        CORE_MAJOR,
+        $allowNewerReleases,
+    );
+    if ($result['status'] !== 0) {
+        fwrite(STDERR, implode("\n", $result['errors']) . "\n");
+        exit($result['status']);
     }
-    if ((string) file_get_contents($composerPath) !== $composerJson) {
-        $stale[] = 'certification/ecosystem/composer.json';
+    if ($result['warnings'] !== []) {
+        echo implode("\n", $result['warnings']) . "\n";
+        if (getenv('GITHUB_ACTIONS') === 'true') {
+            // One annotation: a workflow command escapes % and takes %0A as a line break.
+            $lines = array_map(static fn (string $line): string => str_replace('%', '%25', trim($line)), $result['warnings']);
+            echo '::warning title=Plugins changed since the certified list::' . implode('%0A', $lines) . "\n";
+        }
     }
-    if ($stale !== []) {
-        fwrite(STDERR, implode(' and ', $stale) . " differ from the inventory and the latest releases; run php scripts/ecosystem-plugins.php and composer update --working-dir=certification/ecosystem\n");
-        exit(1);
-    }
-    $lock = json_decode((string) @file_get_contents($lockPath), true);
-    $mismatches = ecosystemLockMismatches(is_array($lock) ? $lock : [], $plugins, CORE_MAJOR);
-    if ($mismatches !== []) {
-        fwrite(STDERR, "certification/ecosystem/composer.lock does not lock the listed releases; run composer update --working-dir=certification/ecosystem\n  " . implode("\n  ", $mismatches) . "\n");
-        exit(1);
-    }
-    echo "plugins.json and the certification's lock match the inventory: " . count($plugins) . " plugins, {$android} with Android sources, {$ios} with iOS sources.\n";
+    $certified = $result['plugins'];
+    $android = count(array_filter($certified, static fn (array $p): bool => $p['android']));
+    $ios = count(array_filter($certified, static fn (array $p): bool => $p['ios']));
+    echo "plugins.json and the certification's lock match " . ($result['warnings'] === [] ? 'the inventory' : 'the committed list')
+        . ': ' . count($certified) . " plugins, {$android} with Android sources, {$ios} with iOS sources.\n";
     exit(0);
 }
+
+$list = ecosystemPluginList(INVENTORY, $plugins);
+$plugins = json_decode($list, true)['plugins'];
+$android = count(array_filter($plugins, static fn (array $p): bool => $p['android']));
+$ios = count(array_filter($plugins, static fn (array $p): bool => $p['ios']));
 file_put_contents($listPath, $list);
-file_put_contents($composerPath, $composerJson);
+file_put_contents($composerPath, ecosystemComposerJson((string) file_get_contents($composerPath), CORE_CONSTRAINT, $plugins));
 echo "Wrote certification/plugins.json: " . count($plugins) . " plugins, {$android} with Android sources, {$ios} with iOS sources.\n";

@@ -32,6 +32,24 @@ php scripts/ecosystem-plugins.php --check
 
 `--check` fails when `plugins.json` or `ecosystem/composer.json` differ from
 the inventory and Packagist, or when `ecosystem/composer.lock` does not lock
-exactly the listed releases. A release that does not install with the current
+exactly the listed releases.
+
+Two of those differences come from outside this repository: a plugin publishes
+a newer release, or a plugin repository adds or drops its pull request CI
+(`prCi`). With `--allow-newer-releases`, `--check` passes when they are the
+only differences and the committed `ecosystem/composer.json` and
+`ecosystem/composer.lock` match the committed list. It prints one line per
+plugin (`package 0.7.4 → 0.8.0, prCi false → true`) and the update command,
+and on GitHub Actions a `::warning::` annotation. The certification then
+builds the committed list. A plugin added to or removed from the inventory, a
+release that changes the platforms a plugin builds, a version that went back
+or a release retagged under the same version still fails.
+
+The Android certification uses the option on pushes to `main` and on manual
+runs only, so a plugin release cannot turn `main` red. A pull request still
+fails on the same difference: the pull request that updates the pins is where
+newer releases come in. Whoever publishes a plugin opens that pull request
+right after the release is on Packagist. The daily run and the release
+workflow do not check the list; they take the newest releases. A release that does not install with the current
 core, such as one that still requires `pushinbr/pam-native` `^0.8.0`, makes
 `composer update` fail.
