@@ -355,6 +355,11 @@
                         "maxLength": 35
                     },
                     "description": "Languages the app is localized in (CFBundleLocalizations and the Xcode known regions). The development region is always included."
+                },
+                "firebaseMessaging": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Set to false to keep push on raw APNs tokens (PushProvider::Apns) while GoogleService-Info.plist still configures Firebase for other SDKs, such as Analytics. Firebase Messaging is then not compiled."
                 }
             }
         },

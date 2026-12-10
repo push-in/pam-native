@@ -411,6 +411,11 @@ $written['android'] = ['debugFirebase' => false];
 $write($root . '/pam-native.json', json_encode($written));
 $loaded = Project::load($root);
 $assert($loaded->manifest['android']['debug_firebase'] === false && $loaded->debugApplicationId() === 'app.pam.generated.debug', 'debugFirebase false');
+$assert($loaded->manifest['ios']['firebase_messaging'] === true, 'iOS Firebase Messaging is on by default');
+$written['ios'] = ['firebaseMessaging' => false];
+$write($root . '/pam-native.json', json_encode($written));
+$assert(Project::load($root)->manifest['ios']['firebase_messaging'] === false, 'ios.firebaseMessaging false');
+unset($written['ios']);
 $written['android'] = ['debugApplicationIdSuffix' => '.bad-suffix'];
 $write($root . '/pam-native.json', json_encode($written));
 $assert($fails(static fn () => Project::load($root)) !== null, 'invalid debug suffix');
@@ -755,6 +760,77 @@ $entitlements = new JsonObject();
 $assert(!AppleHost::applyPushEntitlement($entitlements, false) && $entitlements->pairs === [], 'no push entitlement without Firebase');
 $entitlements = JsonObject::sorted([['aps-environment', 'development']]);
 $assert(AppleHost::applyPushEntitlement($entitlements, false) && $entitlements->get('aps-environment') === '$(PAM_APS_ENVIRONMENT)', 'a plugin aps-environment follows the build configuration');
+// GoogleService-Info.plist turns on Firebase Messaging; `ios.firebaseMessaging:
+// false` links only FirebaseCore and configures Firebase without the FCM token bridge.
+$firebaseRoot = $temporary('ios-firebase');
+$write($firebaseRoot . '/GoogleService-Info.plist', "<plist>firebase</plist>\n");
+foreach ([true, false] as $messaging) {
+    PluginPlans::writeIosPackageAt([], $firebaseRoot . '/package', '15.0', dirname(__DIR__, 4), $firebaseRoot . '/GoogleService-Info.plist', $messaging);
+    $sources = $firebaseRoot . '/package/Sources/PamNativePlugins';
+    $package = (string) file_get_contents($firebaseRoot . '/package/Package.swift');
+    $registry = (string) file_get_contents($sources . '/PamNativePlugins.swift');
+    $products = '.product(name: "FirebaseCore", package: "firebase-ios-sdk")' . ($messaging ? ', .product(name: "FirebaseMessaging", package: "firebase-ios-sdk")' : '');
+    $bridge = $messaging ? 'PamFirebaseMessaging' : 'PamFirebaseCore';
+    $other = $messaging ? 'PamFirebaseCore' : 'PamFirebaseMessaging';
+    $assert(str_contains($package, 'dependencies: [.product(name: "PamNative", package: "ios"), ' . $products . '],')
+        && str_contains($package, 'resources: [.copy("GoogleService-Info.plist")],')
+        && str_contains($package, '.package(url: "https://github.com/firebase/firebase-ios-sdk.git", exact: "12.17.0"),')
+        && is_file($sources . '/GoogleService-Info.plist') && is_file($sources . '/' . $bridge . '.swift') && !file_exists($sources . '/' . $other . '.swift')
+        && str_contains($registry, $bridge . ".install()\n        return ") && !str_contains($registry, $other . '.install()'),
+        $messaging ? 'GoogleService-Info.plist compiles the FCM token bridge' : 'firebaseMessaging false only configures Firebase');
+}
+$coreBridge = (string) file_get_contents(dirname(__DIR__, 4) . '/ios/Firebase/PamFirebaseCore.swift');
+$assert(str_contains($coreBridge, 'FirebaseApp.configure(options: options)') && !str_contains($coreBridge, 'import FirebaseMessaging')
+    && !str_contains($coreBridge, 'PamPushNotifications.tokenProvider'), 'the core bridge leaves push on APNs');
+$remove($firebaseRoot);
+// merge_ios_app_metadata: iOS refuses APNs registration without `aps-environment`.
+// A plugin that declares it gives it to an app without GoogleService-Info.plist
+// (pam-native-notifications 0.2.0+), and the plist keeps it with or without
+// Firebase Messaging. Linux has no plutil: the parity harness stand-in replaces it.
+$pushRoot = $temporary('ios-push');
+$write($pushRoot . '/bin/plutil', "#!/bin/sh\nexec " . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/parity_plutil.php') . " \"\$@\"\n");
+chmod($pushRoot . '/bin/plutil', 0755);
+$pushPath = (string) getenv('PATH');
+putenv('PATH=' . $pushRoot . '/bin:' . $pushPath);
+$plistXml = static fn (string $key, string $value): string => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>{$key}</key>\n\t<string>{$value}</string>\n</dict>\n</plist>\n";
+$pushEntitlements = static function (bool $plugin, bool $plist, ?bool $messaging) use ($pushRoot, $project, $write, $remove, $plistXml): ?array {
+    $manifest = ['version' => 1, 'applicationId' => 'app.pam.push', 'name' => 'Push', 'entry' => 'index.php'] + ($messaging === null ? [] : ['ios' => ['firebaseMessaging' => $messaging]]);
+    $root = $project('ios-push-app', (string) json_encode($manifest));
+    $packages = [['name' => 'pushinbr/pam-native', 'version' => 'v' . Protocol::SDK_VERSION]];
+    if ($plugin) {
+        $packages[] = ['name' => 'acme/push', 'version' => '1.0.0', 'install-path' => '../acme/push', 'extra' => ['pam-native' => ['plugin' => 'pam-native.plugin.json']]];
+        $write($root . '/vendor/acme/push/pam-native.plugin.json', '{"version":1,"protocol":1,"pamNative":{"minimum":"1.0.0","maximumExclusive":"9.0.0"},"ios":{"entitlements":"ios/Push.entitlements"}}');
+        $write($root . '/vendor/acme/push/ios/Push.entitlements', $plistXml('aps-environment', 'development'));
+    }
+    $write($root . '/vendor/composer/installed.json', (string) json_encode(['packages' => $packages], JSON_UNESCAPED_SLASHES));
+    if ($plist) {
+        $write($root . '/.pam/GoogleService-Info.plist', $plistXml('BUNDLE_ID', 'app.pam.push'));
+    }
+    $workspace = $pushRoot . '/workspace';
+    $remove($workspace);
+    $write($workspace . '/App/Info.plist', (string) file_get_contents(dirname(__DIR__, 4) . '/ios-host/App/Info.plist'));
+    try {
+        $merge = new ReflectionMethod(AppleHost::class, 'mergeAppMetadata');
+        $has = $merge->invoke(null, Project::load($root), $workspace);
+        $path = $workspace . '/App/PamNativeApp.entitlements';
+
+        if (!$has || !is_file($path)) {
+            return $has || is_file($path) ? ['inconsistent' => true] : null;
+        }
+        $value = ApplePlist::read($path);
+
+        return $value instanceof JsonObject ? array_column($value->pairs, 1, 0) : ['not a dictionary' => true];
+    } finally {
+        $remove($root);
+    }
+};
+$aps = ['aps-environment' => '$(PAM_APS_ENVIRONMENT)'];
+$assert($pushEntitlements(true, false, null) === $aps, 'a plugin aps-environment reaches an app without GoogleService-Info.plist');
+$assert($pushEntitlements(false, false, null) === null, 'no plist and no plugin: no entitlements file');
+$assert($pushEntitlements(false, true, null) === $aps, 'GoogleService-Info.plist adds aps-environment');
+$assert($pushEntitlements(false, true, false) === $aps, 'firebaseMessaging false keeps aps-environment for raw APNs tokens');
+putenv('PATH=' . $pushPath);
+$remove($pushRoot);
 $rule = AppleHost::activationRule([['mime' => 'text/plain', 'multiple' => false], ['mime' => 'image/*', 'multiple' => true]]);
 $assert($rule instanceof JsonObject && $rule->keys() === ['NSExtensionActivationSupportsImageWithMaxCount', 'NSExtensionActivationSupportsText', 'NSExtensionActivationSupportsWebURLWithMaxCount']
     && $rule->get('NSExtensionActivationSupportsImageWithMaxCount') === 32 && $rule->get('NSExtensionActivationSupportsWebURLWithMaxCount') === 1, 'share activation dictionary');

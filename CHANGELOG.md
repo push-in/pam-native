@@ -27,6 +27,15 @@
   declarations. Permissions that only plugins declare merge as before, and the
   caps PAM applies itself (`WRITE_EXTERNAL_STORAGE`, `BLUETOOTH`,
   `BLUETOOTH_ADMIN`) stay.
+- iOS: `ios.firebaseMessaging: false` in `pam-native.json` keeps push on raw
+  APNs tokens (`PushProvider::Apns`) while `GoogleService-Info.plist` still
+  configures Firebase for the SDKs plugins link, such as Analytics. `ios:prepare`
+  then links only `FirebaseCore` and compiles `PamFirebaseCore` (it configures
+  the default Firebase app before PHP starts) instead of `FirebaseMessaging`
+  and `PamFirebaseMessaging`. The host entitlements keep `aps-environment`, so
+  `register()` still gets the APNs token. Apps
+  whose server sends through APNs (or an APNs relay) can collect Analytics on
+  iOS without moving push to FCM. The default stays `true`.
 
 ## 1.55.1 - 2026-12-09
 

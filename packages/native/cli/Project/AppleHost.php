@@ -520,6 +520,8 @@ final class AppleHost
         $info->set('CFBundleDisplayName', $manifest['name']);
         $info->set('CFBundleName', $manifest['name']);
         $firebase = self::firebaseConfig($project->root);
+        // The plist keeps `aps-environment` with or without Firebase Messaging:
+        // `firebaseMessaging: false` still registers for raw APNs tokens.
         $hasEntitlements = self::applyPushEntitlement($entitlements, $firebase !== null) || $hasEntitlements;
         if ($firebase !== null) {
             self::warnFirebaseBundle($firebase, $applicationId);
@@ -708,7 +710,7 @@ final class AppleHost
         $bundle = $value instanceof JsonObject ? $value->get('BUNDLE_ID') : null;
         if (is_string($bundle) && $bundle !== $applicationId) {
             fwrite(STDERR, 'warning: ' . Fs::display($config) . ' is for ' . $bundle . ', but applicationId is ' . $applicationId
-                . '; FCM pushes will not reach this app until Firebase has an iOS app for ' . $applicationId . "\n");
+                . '; Firebase (FCM pushes, Analytics) will not match this app until Firebase has an iOS app for ' . $applicationId . "\n");
         }
     }
 
