@@ -88,6 +88,13 @@ the rebuilt ones:
 - **Pagers.** A paging `ScrollView` anchors on its page (not a row inside it)
   and is put back on a page boundary; a paging list keeps its item like any
   other list.
+- **Media.** A video or audio clip is put back at its position, playing or
+  paused as it was: a clip the user paused stays paused even if its node
+  autoplays. This also holds when the change came while the app was stopped
+  (a font size set in the system settings) and its decoder was freed: the
+  clip resumes from its place when the app is back. A `currentTime` that PHP
+  sends with the replayed tree wins over the saved position, and visibility
+  autoplay still decides whether a clip plays.
 
 Not kept: a fling in progress (it stops) and state inside views that are not
 mounted when the remount runs (a nested list in an off-screen cell).

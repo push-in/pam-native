@@ -9,6 +9,7 @@ use Pam\Native\Cli\Json\JsonObject;
 use Pam\Native\Cli\Json\Writer;
 use Pam\Native\Cli\Project\Bundle;
 use Pam\Native\Cli\Project\Engine;
+use Pam\Native\Cli\Project\PageAlignment;
 use Pam\Native\Cli\Project\Project;
 use Pam\Native\Cli\Project\Runtime;
 use Pam\Native\Cli\Project\RuntimeInstall;
@@ -72,6 +73,57 @@ final class AndroidBuild
     public static function packageWith(array $options): int
     {
         return self::withCleanup($options['project'], static fn (): int => self::packageIntermediate($options));
+    }
+
+    /**
+     * The 16 KB page-size check of a built APK or App Bundle (see
+     * PageAlignment): a release that ships a library 16 KB devices cannot
+     * load stops here, a debug build only reports it, as it reports an
+     * archive the check cannot read.
+     */
+    public static function verifyPageAlignment(string $artifact, bool $release): void
+    {
+        try {
+            $failures = PageAlignment::check($artifact);
+        } catch (Failure $failure) {
+            if ($release) {
+                throw $failure;
+            }
+            echo 'warning: 16 KB page size not checked: ' . $failure->getMessage() . "\n";
+
+            return;
+        }
+        if ($failures === []) {
+            return;
+        }
+        $message = PageAlignment::failureMessage($artifact, $failures);
+        if ($release) {
+            throw new Failure($message);
+        }
+        echo 'warning: ' . $message . "\n";
+    }
+
+    /**
+     * `android:page-size <apk|aab|so>...`: every native library and its verdict; exits 1 when one fails.
+     *
+     * @param list<string> $arguments
+     */
+    public static function pageSize(array $arguments): int
+    {
+        if ($arguments === []) {
+            throw new Failure('android:page-size requires an APK, an App Bundle or a .so');
+        }
+        $status = 0;
+        foreach ($arguments as $argument) {
+            $path = Rust::lossy($argument);
+            $failures = PageAlignment::check($path, true);
+            if ($failures !== []) {
+                echo PageAlignment::failureMessage($path, $failures) . "\n";
+                $status = 1;
+            }
+        }
+
+        return $status;
     }
 
     /** `build`: the APK, preserved in `dist/` with its checksum. */
@@ -151,6 +203,7 @@ final class AndroidBuild
         } else {
             throw new Failure('Gradle did not produce an APK in ' . Fs::display($outputDirectory));
         }
+        self::verifyPageAlignment($apk, $options['release']);
         echo 'Built ' . Fs::display($apk) . "\n";
 
         return ['project' => $project, 'path' => $apk, 'release' => $options['release'], 'installable' => $installable];
@@ -199,6 +252,7 @@ final class AndroidBuild
         if (!is_file($source)) {
             throw new Failure('Gradle did not produce ' . Fs::display($source));
         }
+        self::verifyPageAlignment($source, true);
         $output = Fs::join($project->root, 'dist');
         $error = Fs::makeDirAll($output);
         if ($error !== null) {

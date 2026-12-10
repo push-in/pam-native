@@ -110,10 +110,21 @@ final class PamHotReloadClient {
     typealias ReloadCallback = (PamHotReloadReceipt) -> Void
     typealias ErrorCallback = (String) -> Void
 
+    /// What the client does, reported on the queue that does it (tests
+    /// follow the order of these instead of timing the network).
+    enum Activity: Equatable {
+        /// The sync queue waits for a `/status` long poll (`true`), then
+        /// has its answer or its error (`false`).
+        case longPoll(Bool)
+        /// A `/reloaded` report is handed to the session.
+        case report(URL)
+    }
+
     private let baseURL: URL
     private let store: PamHotReloadStore
     private let onReload: ReloadCallback
     private let onError: ErrorCallback
+    private let onActivity: ((Activity) -> Void)?
     private let queue = DispatchQueue(label: "dev.pam.native.hot-reload", qos: .utility)
     /// `/reloaded` goes out here: `queue` spends most of its time blocked in
     /// the next 20 s `/status` long poll, which would hold the report back.
@@ -130,17 +141,20 @@ final class PamHotReloadClient {
     ///   - destination: the development root (`live/`, `live.manifest`, `objects/`).
     ///   - initialEntryPath: the entry the runtime runs now; its directory
     ///     provides files the device already holds for the first sync.
+    ///   - onActivity: told what the client does (tests).
     init(
         baseURL: URL,
         destination: URL,
         initialEntryPath: String?,
         configuration: URLSessionConfiguration = .ephemeral,
         onReload: @escaping ReloadCallback,
-        onError: @escaping ErrorCallback
+        onError: @escaping ErrorCallback,
+        onActivity: ((Activity) -> Void)? = nil
     ) {
         self.baseURL = baseURL
         self.onReload = onReload
         self.onError = onError
+        self.onActivity = onActivity
         let liveEntry = destination.appendingPathComponent("live/index.php", isDirectory: false).standardizedFileURL.path
         let initialPath = initialEntryPath.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
         let isLive = initialPath != nil && initialPath == liveEntry
@@ -183,6 +197,7 @@ final class PamHotReloadClient {
             ))
             request.httpMethod = "POST"
             request.timeoutInterval = 2
+            if let url = request.url { self.onActivity?(.report(url)) }
             self.session.dataTask(with: request).resume()
         }
     }
@@ -259,7 +274,10 @@ final class PamHotReloadClient {
         let deltaCapable = known != nil
         var query = ["version": known ?? "", "wait": "1"]
         if deltaCapable { query["delta"] = "1" }
-        let (file, _) = try download(URLRequest(url: url("status", query)))
+        onActivity?(.longPoll(true))
+        let status = Result { try download(URLRequest(url: url("status", query))) }
+        onActivity?(.longPoll(false))
+        let (file, _) = try status.get()
         defer { try? FileManager.default.removeItem(at: file) }
         let confirmedAtNanos = DispatchTime.now().uptimeNanoseconds
         let handle = try FileHandle(forReadingFrom: file)

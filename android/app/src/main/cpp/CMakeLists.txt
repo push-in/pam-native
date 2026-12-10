@@ -97,8 +97,14 @@ target_include_directories(pam_native_android PRIVATE
     "${PAM_PHP_ROOT}/include/php/sapi/embed"
 )
 
+# 16 KB page size (Google Play requires it for app updates): LOAD segments
+# aligned to 16 KB and, with common-page-size, a RELRO that ends on a 16 KB
+# boundary, as developer.android.com/guide/practices/page-sizes asks of NDK
+# r27 and older. `pam mobile build --release` and `pam mobile package` check
+# every library of the APK and App Bundle (PageAlignment in the CLI).
 target_link_options(pam_native_android PRIVATE
     "-Wl,-z,max-page-size=16384"
+    "-Wl,-z,common-page-size=16384"
     "-Wl,--exclude-libs,ALL"
     "$<$<NOT:$<CONFIG:Debug>>:-Wl,--gc-sections>"
     "$<$<NOT:$<CONFIG:Debug>>:-Wl,--icf=safe>"

@@ -54,7 +54,7 @@ import kotlin.math.abs
  * Google Play's large-screen bar (Tier 3, from April 2027) adds a rotation,
  * which only lays the views out again, and a display that becomes a tablet's
  * (`wm size` and `wm density`), whose density change rebuilds them. Media
- * keeps its place across a rotation, paused or playing.
+ * keeps its place across all of them, paused or playing.
  */
 @RunWith(AndroidJUnit4::class)
 class PamConfigurationRemountStateInstrumentedTest {
@@ -268,6 +268,72 @@ class PamConfigurationRemountStateInstrumentedTest {
         surface.rotate()
         main { assertSame("a rotation lays the media out again, it does not rebuild it", view, surface.media()) }
         surface.assertPlaysOnFrom(before)
+    }
+
+    // A density, font scale or locale change remounts the surface and so
+    // rebuilds the media view: it must come back where it was, paused or
+    // playing. (Before Android 13 the locale cases remount without the
+    // locale change, which exercises the same rebuild.)
+
+    @Test
+    fun pausedMediaKeepsItsPositionWhenTheDisplayBecomesATablet() = withSurface(::mediaTree) { surface ->
+        val before = surface.playThenPause()
+        surface.remount(tablet = true)
+        surface.assertPausedAt(before)
+    }
+
+    @Test
+    fun playingMediaPlaysOnWhenTheDisplayBecomesATablet() = withSurface(::slowMediaTree) { surface ->
+        val before = surface.playPast(SLOW_MEDIA_START_MS)
+        surface.remount(tablet = true)
+        surface.assertPlaysOnFrom(before)
+    }
+
+    @Test
+    fun pausedMediaKeepsItsPositionWhenTheFontScaleGrows() = withSurface(::mediaTree) { surface ->
+        val before = surface.playThenPause()
+        surface.remount(fontScale = 1.3f)
+        surface.assertPausedAt(before)
+    }
+
+    @Test
+    fun playingMediaPlaysOnWhenTheFontScaleGrows() = withSurface(::slowMediaTree) { surface ->
+        val before = surface.playPast(SLOW_MEDIA_START_MS)
+        surface.remount(fontScale = 1.3f)
+        surface.assertPlaysOnFrom(before)
+    }
+
+    @Test
+    fun pausedMediaKeepsItsPositionWhenTheLocaleChanges() = withSurface(::mediaTree) { surface ->
+        val before = surface.playThenPause()
+        surface.remount(locale = true)
+        surface.assertPausedAt(before)
+    }
+
+    @Test
+    fun playingMediaPlaysOnWhenTheLocaleChanges() = withSurface(::slowMediaTree) { surface ->
+        val before = surface.playPast(SLOW_MEDIA_START_MS)
+        surface.remount(locale = true)
+        surface.assertPlaysOnFrom(before)
+    }
+
+    @Test
+    fun playingMediaPlaysOnWhenTheFontScaleChangesWhileTheAppIsAway() = withSurface(::slowMediaTree) { surface ->
+        // The usual way to a new font scale: the user leaves for the system
+        // settings, the stopped app frees the clip's decoder, and the remount
+        // finds the player released. Back in the app, the clip plays on.
+        val before = surface.playPast(SLOW_MEDIA_START_MS)
+        surface.awayWhile { surface.remount(fontScale = 1.3f) }
+        surface.assertPlaysOnFrom(before)
+    }
+
+    @Test
+    fun aCurrentTimeSentWithTheRemountWinsOverTheSavedPosition() = withSurface(::seekingMediaTree) { surface ->
+        // PHP owns currentTime: a new value in the replayed tree is where the
+        // clip goes, not the position the old view had.
+        surface.playThenPause()
+        surface.remount(fontScale = 1.3f)
+        surface.assertPausedAt(PHP_CURRENT_TIME_MS)
     }
 
     @Test
@@ -595,6 +661,24 @@ class PamConfigurationRemountStateInstrumentedTest {
             }
         }
 
+        /**
+         * The app paused and stopped, as when the user opens the system
+         * settings (media decoders are freed), while [change] runs; then
+         * resumed.
+         */
+        fun awayWhile(change: () -> Unit) {
+            main {
+                renderer.onHostPause()
+                renderer.onHostBackground()
+            }
+            try {
+                awaitTrue("the stopped app frees the clip's decoder") { media().releasedForBackground && !media().isPlaying }
+                change()
+            } finally {
+                main { renderer.onHostResume() }
+            }
+        }
+
         /** Applies a real configuration change, then replays the tree the engine emits for it. */
         fun remount(fontScale: Float? = null, locale: Boolean = false, tablet: Boolean = false) {
             if (tablet) {
@@ -838,6 +922,20 @@ class PamConfigurationRemountStateInstrumentedTest {
         }
     }
 
+    /** The media tree; at a grown font scale PHP also sends a new currentTime (a re-render that seeks). */
+    private fun seekingMediaTree(scale: Float, locale: Boolean): List<Mutation> = mediaTree(scale, locale).map { mutation ->
+        if (scale > 1f && mutation is Mutation.Create && mutation.node.id == MEDIA_ID) {
+            Mutation.Create(
+                mutation.node.copy(
+                    properties = mutation.node.properties +
+                        (PropKey.MEDIA_CURRENT_TIME to PropValue.Decimal(PHP_CURRENT_TIME_MS / 1_000.0)),
+                ),
+            )
+        } else {
+            mutation
+        }
+    }
+
     private fun clip(): File = File(context.cacheDir, "pam-remount-red-blue.mp4").also { file ->
         if (!file.isFile) {
             instrumentation.context.assets.open("pam-video/red-blue.mp4").use { input ->
@@ -957,6 +1055,7 @@ class PamConfigurationRemountStateInstrumentedTest {
         private const val TOLERANCE_PX = 3f
         private const val MEDIA_TOLERANCE_MS = 150
         private const val SLOW_MEDIA_START_MS = 600
+        private const val PHP_CURRENT_TIME_MS = 500
 
         /** A 10-inch tablet: 1600x2560 px at 320 dpi is 800x1280 dp. */
         private const val TABLET_SIZE = "1600x2560"
