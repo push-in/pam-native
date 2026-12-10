@@ -214,7 +214,7 @@ Install `pushinbr/pam-native-drawer` for Drawer and `pushinbr/pam-native-toast` 
 <a id="community"></a>
 ## <picture><img src=".github/assets/icons/heart.svg" width="22" height="22" alt=""></picture> Community
 
-Bug reports, focused feature proposals, documentation fixes, components and plugins are welcome. Start with the [contribution guide](https://pamphp.com/community/contributing/) or open a discussion describing the application you want to build.
+Bug reports, focused feature proposals, documentation fixes, components and plugins are welcome. Start with the [contribution guide](https://pamphp.com/community/contributing/) or open a discussion describing the application you want to build. A pull request describes its user-visible change in a new file under [`changelog.d/`](changelog.d/README.md) instead of editing `CHANGELOG.md`, so open pull requests never conflict on it.
 
 PAM Native is open source under Apache-2.0. You may build and sell proprietary or open applications with it without a revenue limit or runtime royalty. See [LICENSING.md](LICENSING.md) for the plain-language grant and the full [LICENSE](LICENSE) for controlling terms.
 

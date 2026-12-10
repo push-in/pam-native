@@ -95,7 +95,11 @@ Gradle and Xcode outputs. See [Mandatory build hygiene](build-hygiene.md).
     version is `Protocol::SDK_VERSION` in `packages/native/src/Protocol.php`:
     `scripts/composer-package.sh validate-tag vX.Y.Z` refuses a tag that
     differs from it, and `pam init` reads it from a local
-    `PAM_NATIVE_PACKAGE_PATH` checkout.
+    `PAM_NATIVE_PACKAGE_PATH` checkout. In the same version pull request, run
+    `scripts/changelog-release.py X.Y.Z`: it turns `## Unreleased` and the
+    fragments in `changelog.d/` into the `## X.Y.Z - <date>` section and
+    deletes the fragments. `validate-tag` also refuses a tag that leaves a
+    fragment behind or has no such section.
 
 ## Compatibility contract
 
