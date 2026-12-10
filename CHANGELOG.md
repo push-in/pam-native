@@ -8,7 +8,11 @@
   `WatchChannel`, the 4-value queue that drops the oldest) and starting from
   the plugin kit, and the build section covers PHP tests with
   `pushinbr/pam-native-testing`. The example descriptor's range moves from
-  `0.2.0`-`0.3.0`, which the build refuses, to `1.54.0`-`2.0.0`.
+  `0.2.0`-`0.3.0`, which the build refuses, to `1.54.0`-`2.0.0`. The example
+  `composer.json` requires `pushinbr/pam-native` `^1.54`, matching that minimum;
+  "Install and inspect" shows the path repository (copied, fixed version) that
+  `plugin:doctor` accepts for an unpublished package; the vendor SDK names are
+  marked as placeholders.
 - Example: `examples/community-plugin` has its iOS side, `EchoModule` and
   `BadgeViewFactory` in Swift, declared with `iosClass`.
 
