@@ -17,6 +17,14 @@
   (`opcacheUsedBytes`, `internedUsedBytes`, `opcacheScripts`, …) when PHP
   has included another file. Without a trace the cost is one
   `ATrace_isEnabled()` check per drain.
+- Android 11+: a floating keyboard (Gboard "Floating") or a fullscreen one
+  (extract mode, common in phone landscape) no longer blurs the focused input.
+  Both are visible with no inset, because they cover no reserved area of the
+  window, and the root host took the inset dropping to 0 for the user closing
+  the keyboard. Closing is now the IME turning invisible
+  (`WindowInsets.isVisible(ime())`), so closing a floating keyboard blurs the
+  input as a docked one does. `Keyboard` in PHP keeps reporting the area the
+  keyboard covers: hidden, height 0, while it floats.
 
 ## 1.59.1 - 2026-12-17
 
