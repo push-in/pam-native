@@ -15,6 +15,12 @@
   marked as placeholders.
 - Example: `examples/community-plugin` has its iOS side, `EchoModule` and
   `BadgeViewFactory` in Swift, declared with `iosClass`.
+- Tooling: `MobileRuntimeAudit::auditDirectory()` starts from an empty state
+  on every call. A second call on the same instance used to repeat the
+  findings of the directories audited before, with paths relative to their
+  roots, and a function those directories declared hid an unguarded call to
+  it in the new one. The CLI creates one instance per build and was not
+  affected.
 
 ## 1.57.0 - 2026-12-12
 
