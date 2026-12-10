@@ -186,7 +186,7 @@ final class AndroidHost
         $permissions = array_map('strval', array_keys($permissions));
         sort($permissions, SORT_STRING);
         $androidManifest = Fs::join($workspace, self::MANIFEST);
-        self::syncPermissions($androidManifest, $permissions);
+        self::syncPermissions($androidManifest, $permissions, $android['permissions']);
         self::addDeepLinks($androidManifest, $android['deep_links']);
         self::addShareTargets($androidManifest, self::shareTypes($project));
         self::addQueries($androidManifest, $android['queries']);
@@ -339,8 +339,15 @@ final class AndroidHost
         Fs::writeAtomic($path, substr_replace($contents, "\n" . $body, $from, $to - $from));
     }
 
-    /** @param list<string> $permissions sorted, unique */
-    public static function syncPermissions(string $manifest, array $permissions): void
+    /**
+     * @param list<string> $permissions sorted, unique
+     * @param list<string> $appPermissions the app's own `android.permissions`:
+     *     its uncapped declarations win the manifest merge over a plugin
+     *     library's `android:maxSdkVersion` (pam-native-bluetooth caps
+     *     ACCESS_FINE_LOCATION at API 30 for its legacy scans, which used
+     *     to cap the app's own precise location too)
+     */
+    public static function syncPermissions(string $manifest, array $permissions, array $appPermissions = []): void
     {
         $contents = self::read($manifest);
         foreach (self::OPTIONAL_PERMISSIONS as $permission) {
@@ -361,7 +368,18 @@ final class AndroidHost
                 $declarations .= self::permissionDeclaration($permission);
             }
         }
-        Fs::writeAtomic($manifest, substr_replace($contents, $declarations, $position, 0));
+        $contents = substr_replace($contents, $declarations, $position, 0);
+        foreach ($appPermissions as $permission) {
+            $plain = '    <uses-permission android:name="' . $permission . "\" />\n";
+            if (self::permissionDeclaration($permission) === $plain) {
+                $contents = str_replace(
+                    $plain,
+                    "    <uses-permission\n        android:name=\"{$permission}\"\n        tools:remove=\"android:maxSdkVersion\" />\n",
+                    $contents,
+                );
+            }
+        }
+        Fs::writeAtomic($manifest, $contents);
     }
 
     /** Legacy storage and Bluetooth permissions are capped to the releases that enforce them. */
