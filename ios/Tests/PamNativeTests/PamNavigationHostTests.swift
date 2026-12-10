@@ -183,7 +183,11 @@ final class PamNavigationHostTests: XCTestCase {
         host.insert(first, index: 0)
         host.insert(second, index: 1)
         XCTAssertTrue(second.isHidden)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        // By order, not by clock: the host shows the top in a main-queue
+        // block queued by insert(), so it has run once a block queued after
+        // it has. A fixed 50 ms run of the run loop ended before servicing
+        // the queue on a loaded CI simulator (pam-native#333, run 48383897198).
+        XCTAssertTrue(pamDrainMainQueue(), "the main queue did not turn within 5 s")
         XCTAssertTrue(first.isHidden)
         XCTAssertFalse(second.isHidden)
     }

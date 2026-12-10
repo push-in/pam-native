@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- iOS hot reload: the device's `/reloaded` report to `pam dev` (the "screen
+  updated in N ms" line) is no longer lost when the dev server misses it. It
+  had a 2 s limit and one attempt; each attempt now has 5 s, and a transport
+  error with no answer is retried twice (after 0.5 s and 1 s), so a loaded
+  device or a dev server that is restarting still gets the reload time.
 - Android 11+: rotating the device or resizing the window (split screen, a
   fold, a tablet-sized display) with the keyboard open no longer blurs the
   focused input. The IME hides for a moment while the window reconfigures, and

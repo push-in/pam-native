@@ -38,6 +38,19 @@ func pamSpin(until condition: () -> Bool, timeout: TimeInterval = 5, step: TimeI
     return true
 }
 
+/// Turns the main run loop until every block already queued on the main
+/// queue has run (the queue is FIFO: a block queued now runs after them).
+/// "By the next run loop" is proven by order: `timeout` is only a ceiling
+/// for a stalled simulator, not the time the code under test is given.
+@MainActor
+@discardableResult
+func pamDrainMainQueue(timeout: TimeInterval = 5) -> Bool {
+    final class Mark: @unchecked Sendable { var reached = false }
+    let mark = Mark()
+    DispatchQueue.main.async { mark.reached = true }
+    return pamSpin(until: { mark.reached }, timeout: timeout)
+}
+
 /// Scene state for failure messages: a host scene in the background stops
 /// display links and timers that only run on screen.
 @MainActor
