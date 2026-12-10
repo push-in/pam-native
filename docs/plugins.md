@@ -75,7 +75,7 @@ The native module names (`location`, `contacts`, `sms`, `sensors`,
 ## Install and inspect
 
 ```bash
-composer require vendor/maps-plugin
+pam composer require vendor/maps-plugin
 pam mobile plugin:doctor
 pam mobile plugin:list
 pam mobile codegen
@@ -86,6 +86,21 @@ pam mobile ios:prepare
 resolved graph is written to `.pam-native/plugins.lock.json`, including package
 versions and descriptor SHA-256 hashes. Commit the Composer lockfile; the PAM
 lock is generated build evidence.
+
+To try a package that is not published yet, add it from the app through a
+Composer path repository that **copies** it and gives it a **fixed version**:
+
+```bash
+pam composer config repositories.maps '{"type":"path","url":"../maps-plugin","options":{"symlink":false,"versions":{"vendor/maps-plugin":"1.0.0"}}}'
+pam composer require 'vendor/maps-plugin:^1.0'
+```
+
+A default path repository fails in three ways, in this order: Composer
+reports no stable version (a path package is `dev-main`), the symlink it
+creates points outside `vendor/` (refused by the build), and with a `@dev`
+version the plugin lock refuses a version that is not an immutable release.
+After changing the package, `pam composer reinstall vendor/maps-plugin` copies
+it again (`update` keeps the old copy).
 
 The complete working package is in
 [`examples/community-plugin`](../examples/community-plugin).
@@ -98,6 +113,10 @@ The package advertises one descriptor:
 {
     "name": "vendor/maps-plugin",
     "type": "pam-native-plugin",
+    "require": {
+        "php": "^8.5",
+        "pushinbr/pam-native": "^1.54"
+    },
     "autoload": {
         "psr-4": {
             "Vendor\\Maps\\": "src/"
@@ -204,11 +223,20 @@ The package advertises one descriptor:
 }
 ```
 
+The descriptor above shows every key at once; drop the ones your plugin does
+not need. `com.vendor:maps-android`, `maven.vendor.example`, the
+`vendor/mobile-sdk` Swift package and the `VendorLocationSource` and
+`VendorMapView` classes below stand for the SDK your plugin wraps. Each path
+the descriptor names must exist in the package; `consumer-rules.pro` holds the
+R8 keep rules your classes need and may be empty.
+
 `pamNative` is the range of PAM Native releases the plugin supports. The build
 refuses a plugin whose range does not cover the installed SDK, with
 `plugin vendor/maps-plugin supports Pam Native 2.0.0 through 3.0.0, exclusive;
 installed SDK is v1.55.1`: keep `minimum` at the oldest release you test and
-`maximumExclusive` at the next major.
+`maximumExclusive` at the next major, and the `pushinbr/pam-native` constraint
+in `composer.json` in step with `minimum`, so Composer never installs a core
+the build refuses.
 
 All paths are package-relative. PAM canonicalizes them and rejects traversal,
 symlink escapes, oversized descriptors, duplicate binding names, incompatible
@@ -406,6 +434,10 @@ class GeocoderModule(
         when (method) {
             "lookup" -> executor.execute {
                 val query = (WireMap.decode(payload)["query"] as? WireValue.Text)?.value.orEmpty()
+                if (query.isEmpty()) {
+                    completion.complete(ModuleResultStatus.FAILURE, "lookup needs a query".toByteArray())
+                    return@execute
+                }
                 // ... resolve the query ...
                 completion.complete(
                     ModuleResultStatus.SUCCESS,
@@ -438,7 +470,7 @@ public final class GeocoderModule: NativeModule {
         switch method {
         case "lookup":
             queue.async {
-                guard case let .text(query)? = try? WireMap.decode(payload)["query"] else {
+                guard case let .text(query)? = try? WireMap.decode(payload)["query"], !query.isEmpty else {
                     completion(.failure, Data("lookup needs a query".utf8))
                     return
                 }
