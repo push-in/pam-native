@@ -488,6 +488,14 @@ final class AppleHost
                 $value = ApplePlist::replaceApplicationId(ApplePlist::read($path), $applicationId);
                 ApplePlist::merge($info, $value, 'plugin ' . $plugin->package . ' Info.plist');
             }
+            // Options the app enabled in plugins.<configKey> (ADR 0022).
+            foreach ($plugin->enabledOptions($manifest) as $option) {
+                $fragment = $plugin->option($option)['info_plist'];
+                if ($fragment !== null) {
+                    $value = ApplePlist::replaceApplicationId(ApplePlist::read(PluginPlans::canonicalPath($plugin, $fragment)), $applicationId);
+                    ApplePlist::merge($info, $value, 'plugin ' . $plugin->package . ' option ' . $option . ' Info.plist');
+                }
+            }
             foreach ($ios['usage_descriptions'] as [$key, $value]) {
                 // The app owns the wording of any privacy string it declares;
                 // plugin defaults only fill keys the app left out.

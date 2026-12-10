@@ -271,6 +271,18 @@ final class Schema
                 ['accept', 'accept', self::strings(), ['*/*']],
                 ['multiple', 'multiple', self::shareMultiple(), true],
             ])), null],
+            ['options', 'options', T::option(T::struct('PluginOptions', [
+                ['configKey', 'config_key', T::string(), self::R],
+                ['flags', 'flags', T::map(T::struct('PluginOption', [
+                    ['description', 'description', T::option(T::string()), null],
+                    ['android', 'android', T::struct('PluginOptionAndroid', [
+                        ['manifest', 'manifest', T::option(T::path()), null],
+                    ]), self::E],
+                    ['ios', 'ios', T::struct('PluginOptionIos', [
+                        ['infoPlist', 'info_plist', T::option(T::path()), null],
+                    ]), self::E],
+                ])), self::R],
+            ])), null],
         ]);
     }
 

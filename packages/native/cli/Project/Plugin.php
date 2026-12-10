@@ -7,6 +7,7 @@ namespace Pam\Native\Cli\Project;
 use Pam\Native\Cli\Failure;
 use Pam\Native\Cli\Json\Deserializer;
 use Pam\Native\Cli\Json\JsonError;
+use Pam\Native\Cli\Json\JsonObject;
 use Pam\Native\Cli\Json\ValueDeserializer;
 use Pam\Native\Cli\Support\Fs;
 use Pam\Native\Cli\Support\Rust;
@@ -26,6 +27,7 @@ final class Plugin
     private const int MAX_FILE_BYTES = 8 * 1024 * 1024;
     private const int MANIFEST_MAX_BYTES = 1024 * 1024;
     private const int SHARE_MAX_TYPES = 16;
+    private const int MAX_OPTIONS = 32;
 
     private function __construct(
         public readonly string $package,
@@ -306,9 +308,44 @@ final class Plugin
             $keys["\0" . $share['config_key']] = $plugin->package;
             $plugin->shareTypes($app);
         }
+        foreach ($plugins as $plugin) {
+            $options = $plugin->manifest['options'];
+            if ($options === null) {
+                continue;
+            }
+            $other = $keys["\0" . $options['config_key']] ?? null;
+            if ($other !== null) {
+                throw new Failure('plugins ' . $other . ' and ' . $plugin->package . ' both use the configuration key ' . Rust::debug($options['config_key']));
+            }
+            $keys["\0" . $options['config_key']] = $plugin->package;
+            self::validateOptionConfig($app, $plugin, $options);
+        }
         foreach ($app['plugins'] as [$key]) {
             if (!isset($keys["\0" . $key])) {
                 throw new Failure(Project::MANIFEST_NAME . ' plugins.' . $key . ' is not used by any installed plugin');
+            }
+        }
+    }
+
+    /** `plugins.<configKey>` of a plugin with options: an object of its declared flags, each true or false. */
+    private static function validateOptionConfig(array $app, self $plugin, array $options): void
+    {
+        $label = Project::MANIFEST_NAME . ' plugins.' . $options['config_key'];
+        $declared = array_map(static fn (array $flag): string => $flag[0], $options['flags']);
+        foreach ($app['plugins'] as [$key, $value]) {
+            if ($key !== $options['config_key']) {
+                continue;
+            }
+            if (!$value instanceof JsonObject) {
+                throw new Failure($label . ' must be an object of option flags for plugin ' . $plugin->package);
+            }
+            foreach ($value->pairs as [$name, $flag]) {
+                if (!in_array($name, $declared, true)) {
+                    throw new Failure($label . '.' . $name . ' is not an option of plugin ' . $plugin->package . '; it declares ' . implode(', ', $declared));
+                }
+                if (!is_bool($flag)) {
+                    throw new Failure($label . '.' . $name . ' must be true or false');
+                }
             }
         }
     }
@@ -483,6 +520,88 @@ final class Plugin
                 }
             }
         }
+        self::validateOptions($package, $root, $manifest['options']);
+    }
+
+    /**
+     * `options`: capabilities an app turns on in `plugins.<configKey>`, each
+     * one an Android manifest fragment and/or an Info.plist fragment that only
+     * the apps enabling it receive (ADR 0022).
+     */
+    private static function validateOptions(string $package, string $root, ?array $options): void
+    {
+        if ($options === null) {
+            return;
+        }
+        if (!Validate::configKey($options['config_key'])) {
+            throw new Failure('plugin ' . $package . ' options configKey ' . Rust::debug($options['config_key']) . ' must be a lowerCamelCase identifier');
+        }
+        if ($options['flags'] === [] || count($options['flags']) > self::MAX_OPTIONS) {
+            throw new Failure('plugin ' . $package . ' options must declare 1 to ' . self::MAX_OPTIONS . ' flags');
+        }
+        foreach ($options['flags'] as [$name, $option]) {
+            $label = 'plugin ' . $package . ' option ' . Rust::debug($name);
+            if (!Validate::configKey($name)) {
+                throw new Failure($label . ' must be a lowerCamelCase identifier');
+            }
+            $description = $option['description'];
+            if ($description !== null && ($description === '' || strlen($description) > 512 || strpbrk($description, "\n\r\0") !== false)) {
+                throw new Failure($label . ' description must be one line of at most 512 bytes');
+            }
+            $manifest = $option['android']['manifest'];
+            $infoPlist = $option['ios']['info_plist'];
+            if ($manifest === null && $infoPlist === null) {
+                throw new Failure($label . ' must declare android.manifest or ios.infoPlist');
+            }
+            foreach ([$manifest, $infoPlist] as $path) {
+                if ($path === null) {
+                    continue;
+                }
+                self::validatePath($package, $root, $path);
+                if (!is_file(Fs::join($root, $path))) {
+                    throw new Failure($label . ' path ' . Fs::display($path) . ' must be a file');
+                }
+            }
+        }
+    }
+
+    /**
+     * The option flags the app turned on for this plugin, in declaration
+     * order. `validateConfig` already refused unknown flags and non-booleans.
+     *
+     * @return list<string>
+     */
+    public function enabledOptions(array $app): array
+    {
+        $options = $this->manifest['options'];
+        if ($options === null) {
+            return [];
+        }
+        $config = null;
+        foreach ($app['plugins'] as [$key, $value]) {
+            if ($key === $options['config_key']) {
+                $config = $value;
+            }
+        }
+        $enabled = [];
+        foreach ($options['flags'] as [$name]) {
+            if ($config instanceof JsonObject && $config->get($name) === true) {
+                $enabled[] = $name;
+            }
+        }
+
+        return $enabled;
+    }
+
+    /** @return array{manifest: ?string, info_plist: ?string, description: ?string} one declared option */
+    public function option(string $name): array
+    {
+        foreach ($this->manifest['options']['flags'] ?? [] as [$flag, $option]) {
+            if ($flag === $name) {
+                return ['manifest' => $option['android']['manifest'], 'info_plist' => $option['ios']['info_plist'], 'description' => $option['description']];
+            }
+        }
+        throw new Failure('plugin ' . $this->package . ' has no option ' . Rust::debug($name));
     }
 
     /** @param list<string> $capabilities */

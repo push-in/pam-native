@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Plugin options:** a plugin descriptor can declare `options`, opt-in
+  capabilities that an application turns on with
+  `plugins.<configKey>.<flag>: true` in `pam-native.json`. Each flag carries
+  an Android manifest fragment and/or an Info.plist fragment that only the
+  applications enabling it receive, so a plugin no longer gives every app a
+  foreground service, a sensitive permission or a background mode that only
+  some of them use. Unknown flags and non-boolean values fail prepare;
+  `pam-native plugin:doctor` lists the flags and the plugin lock records the
+  enabled ones. Descriptors without options and apps that turn none on build
+  exactly as before. See "Options an application turns on" in
+  `docs/plugins.md`.
+
 ## 1.56.0 - 2026-12-10
 
 - iOS hot reload: the device's `/reloaded` report to `pam dev` (the "screen

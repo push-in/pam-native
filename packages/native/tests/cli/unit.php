@@ -526,6 +526,107 @@ $assert(is_string($shareTypes('{"configKey":"Share-Ext"}', '{}')), 'invalid conf
 $assert(Validate::configKey('shareExtension') && !Validate::configKey('Share') && !Validate::configKey('share-extension') && !Validate::configKey(''), 'config keys');
 $assert(ValueDeserializer::deserialize(Schema::shareConfig(), $decode('{"multiple":["a/b"]}', Type::value())) === ['accept' => null, 'multiple' => ['a/b']], 'share config from a value');
 
+// ADR 0022: plugin options, turned on per app in plugins.<configKey>.
+$optionsPlugin = static function (string $options, string $config, array $files = []) use ($project, $write): string {
+    $root = $project('options', '{"version":1,"applicationId":"app.pam.options","name":"Options","entry":"index.php","plugins":' . $config . '}');
+    $write($root . '/vendor/composer/installed.json', '{"packages":[{"name":"pushinbr/pam-native","version":"1.56.0","install-path":"../pushinbr/pam-native"},{"name":"vendor/audio","version":"1.0.0","install-path":"../vendor/audio","extra":{"pam-native":{"plugin":"plugin.json"}}}]}');
+    $write($root . '/vendor/vendor/audio/plugin.json', '{"version":1,"protocol":1,"pamNative":{"minimum":"1.0.0","maximumExclusive":"9.0.0"},"android":{"sourceDirs":["src"]}' . ($options === '' ? '' : ',"options":' . $options) . '}');
+    @mkdir($root . '/vendor/vendor/audio/src', 0755, true);
+    $files += [
+        'android/background.xml' => "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK\" />\n</manifest>\n",
+        'ios/background.plist' => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>UIBackgroundModes</key><array><string>audio</string></array></dict></plist>\n",
+    ];
+    foreach ($files as $path => $contents) {
+        $write($root . '/vendor/vendor/audio/' . $path, $contents);
+    }
+
+    return $root;
+};
+$background = '{"configKey":"audio","flags":{"backgroundPlayback":{"description":"Keeps playing with the screen off.","android":{"manifest":"android/background.xml"},"ios":{"infoPlist":"ios/background.plist"}},"lockScreenOnly":{"ios":{"infoPlist":"ios/background.plist"}}}}';
+$optionsOf = static function (string $options, string $config) use ($optionsPlugin, $remove): array|string {
+    $root = $optionsPlugin($options, $config);
+    try {
+        $loaded = Project::load($root);
+        return $loaded->plugins[0]->enabledOptions($loaded->manifest);
+    } catch (Failure $failure) {
+        return $failure->getMessage();
+    } finally {
+        $remove($root);
+    }
+};
+$assert($optionsOf($background, '{}') === [], 'options are off unless the app turns them on');
+$assert($optionsOf($background, '{"audio":{"backgroundPlayback":true}}') === ['backgroundPlayback'], 'an option the app turns on');
+$assert($optionsOf($background, '{"audio":{"lockScreenOnly":true,"backgroundPlayback":true}}') === ['backgroundPlayback', 'lockScreenOnly'], 'options come in declaration order');
+$assert($optionsOf($background, '{"audio":{"backgroundPlayback":false}}') === [], 'an option turned off');
+$assert($optionsOf($background, '{"audio":{"backgroundPlaybak":true}}')
+    === 'pam-native.json plugins.audio.backgroundPlaybak is not an option of plugin vendor/audio; it declares backgroundPlayback, lockScreenOnly', 'unknown option flag');
+$assert($optionsOf($background, '{"audio":{"backgroundPlayback":"yes"}}') === 'pam-native.json plugins.audio.backgroundPlayback must be true or false', 'option flags are booleans');
+$assert($optionsOf($background, '{"audio":true}') === 'pam-native.json plugins.audio must be an object of option flags for plugin vendor/audio', 'option config is an object');
+$assert($optionsOf($background, '{"audioPlayer":{"backgroundPlayback":true}}') === 'pam-native.json plugins.audioPlayer is not used by any installed plugin', 'unknown option config key');
+foreach ([
+    '{"configKey":"Audio","flags":{"a":{"ios":{"infoPlist":"ios/background.plist"}}}}' => 'plugin vendor/audio options configKey "Audio" must be a lowerCamelCase identifier',
+    '{"configKey":"audio","flags":{}}' => 'plugin vendor/audio options must declare 1 to 32 flags',
+    '{"configKey":"audio","flags":{"Background":{"ios":{"infoPlist":"ios/background.plist"}}}}' => 'plugin vendor/audio option "Background" must be a lowerCamelCase identifier',
+    '{"configKey":"audio","flags":{"background":{}}}' => 'plugin vendor/audio option "background" must declare android.manifest or ios.infoPlist',
+    '{"configKey":"audio","flags":{"background":{"android":{"manifest":"android"}}}}' => 'plugin vendor/audio option "background" path android must be a file',
+    '{"configKey":"audio","flags":{"background":{"android":{"manifest":"../x.xml"}}}}' => null,
+    '{"configKey":"audio","flags":{"background":{"description":"two\nlines","ios":{"infoPlist":"ios/background.plist"}}}}' => 'plugin vendor/audio option "background" description must be one line of at most 512 bytes',
+    '{"configKey":"audio","flags":{"background":{"ios":{"infoPlist":"ios/background.plist","entitlements":"x"}}}}' => null,
+] as $options => $message) {
+    $error = $optionsOf($options, '{}');
+    $assert(is_string($error) && ($message === null || $error === $message), 'invalid options ' . $options . ': ' . (is_string($error) ? $error : 'accepted'));
+}
+
+$optionsRoot = $optionsPlugin($background, '{"audio":{"backgroundPlayback":true}}');
+$optionsProject = Project::load($optionsRoot);
+$workspace = $optionsRoot . '/android-workspace';
+$generated = PluginPlans::writeAndroidProjects($optionsProject->plugins, $workspace, $optionsProject->manifest);
+$properties = (string) file_get_contents($workspace . '/pam-plugins.properties');
+$assert(count($generated) === 1 && str_starts_with($properties, "plugin.count=2\nrepository.count=0\n"), 'one plugin module and one option module: ' . $properties);
+$assert(str_contains($properties, "plugin.1.module=\\:pam-plugin-option-1\n") && str_contains($properties, "plugin.1.package=vendor/audio\nplugin.1.option=backgroundPlayback\n"), 'option module properties');
+$optionScript = (string) file_get_contents($workspace . '/pam-plugins/plugin-option-1/build.gradle.kts');
+$assert(str_contains($optionScript, 'manifest.srcFile("' . realpath($optionsRoot . '/vendor/vendor/audio/android/background.xml') . '")')
+    && str_contains($optionScript, 'namespace = "dev.pam.generated.plugin1.vendor_audio.option.backgroundPlayback"')
+    && !str_contains($optionScript, 'dependencies'), 'the option module is the manifest fragment alone');
+PluginPlans::writeAndroidProjects($optionsProject->plugins, $workspace);
+$assert(str_starts_with((string) file_get_contents($workspace . '/pam-plugins.properties'), "plugin.count=1\n") && !is_dir($workspace . '/pam-plugins/plugin-option-1'), 'without the app (plugin harness) no option module');
+$offProject = Project::load((static function () use ($optionsRoot, $write): string {
+    $write($optionsRoot . '/pam-native.json', '{"version":1,"applicationId":"app.pam.options","name":"Options","entry":"index.php","plugins":{"audio":{"backgroundPlayback":false}}}');
+    return $optionsRoot;
+})());
+PluginPlans::writeAndroidProjects($offProject->plugins, $workspace, $offProject->manifest);
+$offProperties = (string) file_get_contents($workspace . '/pam-plugins.properties');
+$assert($offProperties === "plugin.count=1\nrepository.count=0\nplugin.0.module=\\:pam-plugin-0\nplugin.0.dir=" . PluginPlans::propertyValue($workspace . '/pam-plugins/plugin-0') . "\nplugin.0.package=vendor/audio\n", 'option off: the properties are what they were before options: ' . $offProperties);
+PluginPlans::writeLock($offProject);
+$lock = json_decode((string) file_get_contents($optionsRoot . '/.pam-native/plugins.lock.json'), true);
+$assert(($lock['plugins'][0]['enabledOptions'] ?? null) === [], 'the lock records the enabled options of a plugin with options');
+
+// iOS: the option's Info.plist fragment reaches App/Info.plist only when it is on.
+$plutilBin = $temporary('plutil');
+$write($plutilBin . '/plutil', "#!/bin/sh\nexec " . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/parity_plutil.php') . " \"\$@\"\n");
+chmod($plutilBin . '/plutil', 0755);
+$previousPath = (string) getenv('PATH');
+putenv('PATH=' . $plutilBin . ':' . $previousPath);
+$backgroundModes = static function (string $config) use ($optionsRoot, $write, $remove): mixed {
+    $write($optionsRoot . '/pam-native.json', '{"version":1,"applicationId":"app.pam.options","name":"Options","entry":"index.php","plugins":' . $config . '}');
+    $iosWorkspace = $optionsRoot . '/ios-workspace';
+    $remove($iosWorkspace);
+    @mkdir($iosWorkspace . '/App', 0755, true);
+    copy(dirname(__DIR__, 4) . '/ios-host/App/Info.plist', $iosWorkspace . '/App/Info.plist');
+    (new ReflectionMethod(AppleHost::class, 'mergeAppMetadata'))->invoke(null, Project::load($optionsRoot), $iosWorkspace);
+    $info = ApplePlist::read($iosWorkspace . '/App/Info.plist');
+
+    return $info instanceof JsonObject ? $info->get('UIBackgroundModes') : null;
+};
+$hostModes = $backgroundModes('{}');
+$assert(is_array($hostModes) && !in_array('audio', $hostModes, true), 'option off: no audio background mode');
+$onModes = $backgroundModes('{"audio":{"backgroundPlayback":true}}');
+$assert(is_array($onModes) && $onModes === [...$hostModes, 'audio'], 'option on: the fragment is unioned into UIBackgroundModes');
+$assert($backgroundModes('{"audio":{"backgroundPlayback":true,"lockScreenOnly":true}}') === $onModes, 'two options with the same key merge once');
+putenv('PATH=' . $previousPath);
+$remove($plutilBin);
+$remove($optionsRoot);
+
 
 // Android build helpers (stage 4.4).
 $assert(AndroidBuild::humanBytes(0) === '0 B' && AndroidBuild::humanBytes(1023) === '1023 B' && AndroidBuild::humanBytes(1024) === '1.0 KiB'
