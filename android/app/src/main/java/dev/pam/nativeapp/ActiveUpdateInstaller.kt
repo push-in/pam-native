@@ -28,7 +28,7 @@ internal class ActiveUpdateInstaller(private val context: Context) {
         return runCatching {
             require(bundle.length() in 1..MAX_BUNDLE_BYTES.toLong()) { "OTA bundle size is invalid" }
             val manifest = JSONObject(metadata.readText(Charsets.UTF_8))
-            require(manifest.optInt("version") == 1) { "OTA manifest version is invalid" }
+            require(manifest.optInt("version") in 1..2) { "OTA manifest version is invalid" }
             val expected = manifest.getString("bundleSha256")
             require(expected.matches(Regex("[a-f0-9]{64}"))) { "OTA bundle digest is invalid" }
             require(sha256(bundle) == expected) { "OTA bundle integrity check failed" }
