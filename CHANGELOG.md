@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Android: a permission the application lists in `android.permissions` of
+  `pam-native.json` is declared for every Android release, even when a plugin
+  library caps it. With `pushinbr/pam-native-bluetooth` installed, an app that
+  declared `ACCESS_FINE_LOCATION` shipped it with the plugin's
+  `android:maxSdkVersion="30"`. On Android 12 and later it could not ask for
+  precise location, so `pam-native-location` with `highAccuracy` and the
+  precise layer of a map stayed approximate. The generated manifest now adds
+  `tools:remove="android:maxSdkVersion"` to the application's own uncapped
+  declarations. Permissions that only plugins declare merge as before, and the
+  caps PAM applies itself (`WRITE_EXTERNAL_STORAGE`, `BLUETOOTH`,
+  `BLUETOOTH_ADMIN`) stay.
+
 ## 1.55.1 - 2026-12-09
 
 - **Security:** the Android PHP runtimes move to PHP 8.5.13 and 8.4.28, the
