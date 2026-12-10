@@ -289,6 +289,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         val hidden = imeBottomInset > 0 && ime == 0
         imeBottomInset = ime
         publishedImeInset = published
+        if (ime > 0) imeHiddenUnderHold = false
         onImeInsetChanged?.invoke(ime)
         if (hidden) post(::blurInputAfterImeHidden)
     }
@@ -305,11 +306,27 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         private set
 
     /**
-     * Set while a configuration change rebuilds the surface: the IME
-     * restarting for the new font scale or locale hides for a moment, which
-     * is not the user closing it (see PamRenderer.prepareConfigurationRemount).
+     * Set while a configuration change is applied (a remount, a rotation, a
+     * new window size): the IME hides for a moment, which is not the user
+     * closing it (see PamRenderer.prepareConfigurationRemount and
+     * PamRenderer.holdFocusAcrossConfigurationChange).
      */
     internal var holdInputFocus = false
+        set(value) {
+            field = value
+            if (!value) imeHiddenUnderHold = false
+        }
+
+    /**
+     * The IME hid while [holdInputFocus] held the input: the configuration
+     * change closed it, so the input it served wants it back. Cleared when
+     * the IME shows again or the hold ends.
+     */
+    internal var imeHiddenUnderHold = false
+        private set
+
+    /** Told when [holdInputFocus] kept a hidden IME from blurring the input (the renderer asks the keyboard back). */
+    internal var onImeHiddenUnderHold: (() -> Unit)? = null
 
     private var imeBlurredInput: java.lang.ref.WeakReference<View>? = null
     private var imeBlurAt = 0L
@@ -319,7 +336,12 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         imeBlurredInput?.get()?.takeIf { android.os.SystemClock.uptimeMillis() - imeBlurAt <= withinMs }
 
     private fun blurInputAfterImeHidden() {
-        if (imeBottomInset != 0 || !isAttachedToWindow || holdInputFocus) return
+        if (imeBottomInset != 0 || !isAttachedToWindow) return
+        if (holdInputFocus) {
+            imeHiddenUnderHold = true
+            onImeHiddenUnderHold?.invoke()
+            return
+        }
         val focused = findFocus() as? android.widget.EditText ?: return
         imeBlurredInput = java.lang.ref.WeakReference(focused)
         imeBlurAt = android.os.SystemClock.uptimeMillis()

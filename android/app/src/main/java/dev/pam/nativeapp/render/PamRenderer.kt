@@ -2034,6 +2034,30 @@ class PamRenderer(
     }
 
     /**
+     * A configuration change that keeps the mounted views arrived: rotation,
+     * window size or screen layout (a split screen, a fold, a tablet-sized
+     * display). Font scale, density, locale and direction remount instead
+     * ([prepareConfigurationRemount]). On Android 11+ the IME hides for a
+     * moment while the window reconfigures, which is not the user closing
+     * it: the focused input is held as for a remount, for
+     * [CONFIGURATION_FOCUS_HOLD_MS], and keeps its focus, selection and
+     * keyboard. If the IME hid before the change reached the Activity, the
+     * input it blurred takes them back, and PHP sees that blur, then the
+     * focus.
+     */
+    fun holdFocusAcrossConfigurationChange() {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val focus = focusedInputState(HashMap(), HashMap()) ?: inputBlurredByImeRestart() ?: return
+        (host as? PamRootHost)?.holdInputFocus = true
+        main.removeCallbacks(releaseConfigurationFocus)
+        main.postDelayed(releaseConfigurationFocus, CONFIGURATION_FOCUS_HOLD_MS)
+        // Still focused: the hold keeps it so. Blurred already: refocus it.
+        if (focus.silent) return
+        val input = views[focus.focusedInput] as? PamEditText ?: return
+        restoreRemountFocus(focus.focusedInput, input, focus, SystemClock.uptimeMillis() + AUTO_FOCUS_DEADLINE_MS, delay = 0L)
+    }
+
+    /**
      * The IME, restarted by the same configuration change, may hide before
      * the change reaches the Activity: the root host then already blurred
      * the input (and PHP saw onBlur). That input is taken back too, with the
@@ -2076,7 +2100,9 @@ class PamRenderer(
                 id,
                 input.selectionStart,
                 input.selectionEnd,
-                remountImeVisible(input),
+                // A previous change of the same burst (a size, then a density)
+                // may have hidden it under the hold: it was open for the user.
+                remountImeVisible(input) || (host as? PamRootHost)?.imeHiddenUnderHold == true,
             )
         }
         return null
@@ -2274,11 +2300,13 @@ class PamRenderer(
     /**
      * Retried until the rebuilt input can take focus (a Modal's dialog is
      * still being shown), bounded by [deadline]. Main-handler posts, not the
-     * view's: a view that never attaches must still end the handoff.
+     * view's: a view that never attaches must still end the handoff. A
+     * silent state ends with its handoff; an input the IME blurred
+     * ([RemountViewState.silent] false) is refocused in view of PHP.
      */
     private fun restoreRemountFocus(id: Long, input: PamEditText, state: RemountViewState, deadline: Long, delay: Long) {
         main.postDelayed({
-            if (destroyed || views[id] !== input || remountFocusHandoff != id) {
+            if (destroyed || views[id] !== input || (state.silent && remountFocusHandoff != id)) {
                 if (remountFocusHandoff == id) remountFocusHandoff = 0L
                 return@postDelayed
             }
@@ -2313,6 +2341,7 @@ class PamRenderer(
             host.descendantFocusability = remountSavedFocusability
         }
         unobserveFocus(host)
+        (host as? PamRootHost)?.takeIf { it.onImeHiddenUnderHold === heldImeHideListener }?.onImeHiddenUnderHold = null
         check(Looper.myLooper() == Looper.getMainLooper())
         onNativeChildVisibility = null
         onSurfaceKeyboardInset = null
@@ -7991,8 +8020,24 @@ class PamRenderer(
         host.findFocus()?.let { focused -> PamFocus.updateRing(focused, PamFocus.isFocusStop(focused)) }
     }
 
+    private val heldImeHideListener: () -> Unit = { askKeyboardBackAfterHeldHide() }
+
     init {
         observeFocus(host)
+        (host as? PamRootHost)?.onImeHiddenUnderHold = heldImeHideListener
+    }
+
+    /**
+     * A configuration change hid the IME while the focused input was held
+     * (rotation, window size, remount): the input keeps the focus, and the
+     * keyboard is asked back until it shows, as for an auto-focused input.
+     * A remount rebuilding the input asks again for the new one
+     * ([finishRemount]); this request stops when the old one goes.
+     */
+    private fun askKeyboardBackAfterHeldHide() {
+        val input = (host.findFocus() as? PamEditText) ?: return
+        if (!input.showSoftInputOnFocus) return
+        showAutoFocusKeyboard(input, SystemClock.uptimeMillis() + AUTO_FOCUS_DEADLINE_MS, retry = false)
     }
 
     /** Follows focus in [root]'s window (the activity, a Modal's dialog). */
@@ -12996,7 +13041,16 @@ class PamRenderer(
         const val MAX_VIRTUAL_DEPTH = 512
         /** Wrapper levels a remount scroll anchor descends through. */
         const val REMOUNT_ANCHOR_DEPTH = 16
-        /** How long a configuration change holds the focused input (after its remount, or without one). */
+        /**
+         * How long a configuration change holds the focused input (after its
+         * remount, or from a change that keeps the views): the IME hides for
+         * a moment while the window reconfigures, and a real close inside
+         * this window would not blur the input. Measured on API 36 (`pixel_6`,
+         * CI run 48300186051, ime-timings-*.txt of the focus tests): the IME
+         * hid 10 to 14 ms after a rotation or a size change and was back
+         * within 331 ms of a size change followed by a density change. Two
+         * seconds is six times that, for slower devices.
+         */
         const val CONFIGURATION_FOCUS_HOLD_MS = 2_000L
         /** How recent a blur on a hidden IME counts as the configuration change's IME restart. */
         const val IME_RESTART_BLUR_MS = 1_000L

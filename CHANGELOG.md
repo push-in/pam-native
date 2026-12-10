@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Android 11+: rotating the device or resizing the window (split screen, a
+  fold, a tablet-sized display) with the keyboard open no longer blurs the
+  focused input. The IME hides for a moment while the window reconfigures, and
+  the root host took that for the user closing the keyboard: the input lost
+  its focus and the keyboard did not come back. Such changes now hold that
+  blur for 2 s, as a font-scale or locale change already did; an input
+  blurred before the change reached the Activity is refocused, with its
+  selection and keyboard. Closing the keyboard yourself still blurs the input.
+
 - Android: a permission the application lists in `android.permissions` of
   `pam-native.json` is declared for every Android release, even when a plugin
   library caps it. With `pushinbr/pam-native-bluetooth` installed, an app that

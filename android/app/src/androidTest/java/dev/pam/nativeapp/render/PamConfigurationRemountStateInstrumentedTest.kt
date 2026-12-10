@@ -14,6 +14,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.pam.nativeapp.DeviceScreen
 import dev.pam.nativeapp.PamActivity
 import dev.pam.nativeapp.PamTestActivity
 import dev.pam.nativeapp.protocol.EventKind
@@ -62,6 +63,8 @@ class PamConfigurationRemountStateInstrumentedTest {
     private var localeChanged = false
     private var rotated = false
     private var displayChanged = false
+    /** Uptime of each configuration change the test surface applied (main thread). */
+    private val configurationChanges = Collections.synchronizedList(ArrayList<Long>())
 
     @After
     fun restoreDisplay() {
@@ -353,10 +356,30 @@ class PamConfigurationRemountStateInstrumentedTest {
     fun aFocusedInputKeepsFocusSelectionAndKeyboardWithoutBlurEvents() =
         focusedInputSurvives(rebuilt = true) { it.remount(fontScale = 1.3f) }
 
-    /** [rebuilt]: the change remounts the surface, so the input is a new view. */
-    private fun focusedInputSurvives(rebuilt: Boolean, change: (Surface) -> Unit) {
+    @Test
+    fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDeviceRotates() =
+        focusedInputSurvives(rebuilt = false, timings = "rotation") { it.rotate() }
+
+    @Test
+    fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDisplayBecomesATablet() =
+        focusedInputSurvives(rebuilt = true, timings = "tablet") { it.remount(tablet = true) }
+
+    /** What a split screen does to the window: a new size at the same density, with no remount. */
+    @Test
+    fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheWindowIsResized() =
+        focusedInputSurvives(rebuilt = false, timings = "resize") { it.resize() }
+
+    /**
+     * [rebuilt]: the change remounts the surface, so the input is a new view.
+     * [timings]: name of the file (in the test's additional output) where
+     * the IME's hide and return are written, in ms after the configuration
+     * change: what PamRenderer.CONFIGURATION_FOCUS_HOLD_MS must cover.
+     */
+    private fun focusedInputSurvives(rebuilt: Boolean, timings: String? = null, change: (Surface) -> Unit) {
         val events = Collections.synchronizedList(ArrayList<Pair<Long, Int>>())
+        val imeInsets = Collections.synchronizedList(ArrayList<Pair<Long, Int>>())
         withSurface(::inputTree, events) { surface ->
+            main { surface.activity.host.onImeInsetChanged = { inset -> imeInsets.add(SystemClock.uptimeMillis() to inset) } }
             lateinit var before: EditText
             main {
                 before = surface.renderer.viewForNode(INPUT_ID) as EditText
@@ -373,6 +396,8 @@ class PamConfigurationRemountStateInstrumentedTest {
             val imeShown = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 waitFor(3_000) { imeVisible(before) }
             events.clear()
+            imeInsets.clear()
+            configurationChanges.clear()
             change(surface)
             lateinit var after: EditText
             awaitTrue("the input has the focus after the change") {
@@ -390,6 +415,7 @@ class PamConfigurationRemountStateInstrumentedTest {
             }
             if (imeShown) awaitTrue("the keyboard is open again") { imeVisible(after) }
             SystemClock.sleep(200)
+            if (timings != null) writeImeTimings(timings, imeInsets)
             val focusEvents = synchronized(events) {
                 events.filter { it.first == INPUT_ID && (it.second == EventKind.BLUR.value || it.second == EventKind.FOCUS.value) }
             }
@@ -405,6 +431,25 @@ class PamConfigurationRemountStateInstrumentedTest {
             main { (context.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(after.windowToken, 0) }
             if (imeShown) awaitTrue("the keyboard is down again") { !imeVisible(after) }
         }
+    }
+
+    /**
+     * One line per IME inset change after the first configuration change:
+     * `+<ms> <inset px>` (0 is hidden), into the additional test output CI
+     * keeps (connected_android_test_additional_output).
+     */
+    private fun writeImeTimings(name: String, insets: List<Pair<Long, Int>>) {
+        val changedAt = synchronized(configurationChanges) { configurationChanges.firstOrNull() } ?: return
+        val lines = synchronized(insets) { insets.map { (at, inset) -> "+${at - changedAt} $inset" } }
+        val directory = listOfNotNull(
+            InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.takeIf { it.isNotBlank() }?.let(::File),
+            File(context.cacheDir, "renderer-evidence"),
+        ).first { it.isDirectory || it.mkdirs() }
+        File(directory, "ime-timings-$name-api${Build.VERSION.SDK_INT}.txt").writeText(
+            "configuration changes at +0" +
+                synchronized(configurationChanges) { configurationChanges.drop(1).joinToString("") { ", +${it - changedAt}" } } +
+                "\n" + lines.joinToString("\n") + "\n",
+        )
     }
 
     private class TopRow(val id: Long, val fraction: Float) {
@@ -439,12 +484,16 @@ class PamConfigurationRemountStateInstrumentedTest {
         private fun topRowNow(): TopRow {
             val scroller = scroller()
             val origin = IntArray(2).also(scroller::getLocationInWindow)[1] + scroller.paddingTop
-            return (ROW_BASE until ROW_BASE + ROWS).firstNotNullOf { id ->
-                val view = rowView(id) ?: return@firstNotNullOf null
-                if (!view.isShown || view.height == 0) return@firstNotNullOf null
+            return (ROW_BASE until ROW_BASE + ROWS).firstNotNullOfOrNull { id ->
+                val view = rowView(id) ?: return@firstNotNullOfOrNull null
+                if (!view.isShown || view.height == 0) return@firstNotNullOfOrNull null
                 val top = IntArray(2).also(view::getLocationInWindow)[1] - origin
                 if (top <= 0 && top + view.height > 0) TopRow(id, -top.toFloat() / view.height) else null
-            }
+            } ?: throw AssertionError(
+                "no row of the list is at its top edge: scroller ${scroller.width}x${scroller.height} " +
+                    "shown ${scroller.isShown} attached ${scroller.isAttachedToWindow}, " +
+                    "window focus ${activity.hasWindowFocus()}",
+            )
         }
 
         fun assertTopRow(expected: TopRow) {
@@ -476,6 +525,7 @@ class PamConfigurationRemountStateInstrumentedTest {
                 renderer.close()
                 activity.finish()
             }
+            DeviceScreen.wakeAndUnlock(instrumentation)
             activity = instrumentation.startActivitySync(
                 Intent(context, PamTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             ) as PamTestActivity
@@ -501,9 +551,10 @@ class PamConfigurationRemountStateInstrumentedTest {
             if (activity.resources.configuration.fontScale != fontScale) {
                 shell("settings put system font_scale $fontScale")
             }
+            val scaled = waitFor { activity.resources.configuration.fontScale == fontScale }
             assertTrue(
-                "font scale $fontScale never reached the activity",
-                waitFor { activity.resources.configuration.fontScale == fontScale },
+                if (scaled) "" else "font scale $fontScale never reached the activity: ${DeviceScreen.describe(instrumentation, activity)}",
+                scaled,
             )
         }
 
@@ -511,12 +562,50 @@ class PamConfigurationRemountStateInstrumentedTest {
         fun rotate() {
             val before = activity.resources.configuration.orientation
             rotated = true
+            // A quarter turn from the display's rotation, not from the
+            // orientation: rotation 0 is portrait on a phone but landscape on
+            // a tablet.
+            @Suppress("DEPRECATION")
+            val rotation = main { activity.windowManager.defaultDisplay.rotation }
             instrumentation.uiAutomation.setRotation(
-                if (before == Configuration.ORIENTATION_PORTRAIT) UiAutomation.ROTATION_FREEZE_90 else UiAutomation.ROTATION_FREEZE_0,
+                if (rotation == android.view.Surface.ROTATION_0 || rotation == android.view.Surface.ROTATION_180) {
+                    UiAutomation.ROTATION_FREEZE_90
+                } else {
+                    UiAutomation.ROTATION_FREEZE_0
+                },
             )
+            val turned = waitFor { activity.resources.configuration.orientation != before }
             assertTrue(
-                "the rotation never reached the activity (orientation $before)",
-                waitFor { activity.resources.configuration.orientation != before },
+                if (turned) "" else "the rotation never reached the activity (orientation $before): ${DeviceScreen.describe(instrumentation, activity)}",
+                turned,
+            )
+            assertFalse("the activity is updated in place", activity.isDestroyed)
+            instrumentation.waitForIdleSync()
+            waitFrames(4)
+        }
+
+        /**
+         * The window shrinks to the upper half of the display at the same
+         * density, as a split screen does: a new size and screen layout,
+         * PamActivity lays its views out again, with no remount.
+         */
+        fun resize() {
+            val before = activity.resources.configuration.screenHeightDp
+            val physical = requireNotNull(Regex("Physical size: (\\d+)x(\\d+)").find(shell("wm size"))) {
+                "the display reports no physical size"
+            }
+            val (width, height) = physical.destructured
+            displayChanged = true
+            shell("wm size ${width}x${height.toInt() / 2}")
+            val resized = waitFor { activity.resources.configuration.screenHeightDp != before }
+            assertTrue(
+                if (resized) {
+                    ""
+                } else {
+                    "the new window size never reached the activity (${before}dp high): " +
+                        DeviceScreen.describe(instrumentation, activity)
+                },
+                resized,
             )
             assertFalse("the activity is updated in place", activity.isDestroyed)
             instrumentation.waitForIdleSync()
@@ -596,18 +685,25 @@ class PamConfigurationRemountStateInstrumentedTest {
                 displayChanged = true
                 shell("wm size $TABLET_SIZE")
                 shell("wm density $TABLET_DENSITY")
+                val widened = waitFor { activity.resources.configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP }
                 assertTrue(
-                    "the tablet display never reached the activity (sw${activity.resources.configuration.smallestScreenWidthDp}dp)",
-                    waitFor { activity.resources.configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP },
+                    if (widened) {
+                        ""
+                    } else {
+                        "the tablet display never reached the activity (sw${activity.resources.configuration.smallestScreenWidthDp}dp): " +
+                            DeviceScreen.describe(instrumentation, activity)
+                    },
+                    widened,
                 )
             }
             if (fontScale != null) applyFontScale(fontScale)
             if (locale && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 localeChanged = true
                 context.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags("de")
+                val localized = waitFor { activity.resources.configuration.locales[0].language == "de" }
                 assertTrue(
-                    "the de locale never reached the activity",
-                    waitFor { activity.resources.configuration.locales[0].language == "de" },
+                    if (localized) "" else "the de locale never reached the activity: ${DeviceScreen.describe(instrumentation, activity)}",
+                    localized,
                 )
             }
             assertFalse("the activity is updated in place", activity.isDestroyed)
@@ -629,6 +725,8 @@ class PamConfigurationRemountStateInstrumentedTest {
         events: MutableList<Pair<Long, Int>>? = null,
         body: (Surface) -> Unit,
     ) {
+        // A fold in an earlier class can leave the emulator asleep or locked.
+        DeviceScreen.wakeAndUnlock(instrumentation)
         val activity = instrumentation.startActivitySync(
             Intent(context, PamTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as PamTestActivity
@@ -639,12 +737,18 @@ class PamConfigurationRemountStateInstrumentedTest {
                 renderer = PamRenderer(activity, activity.host) { id, kind, _ -> events?.add(id to kind) }
                 if (naturalConfiguration == null) naturalConfiguration = Configuration(activity.resources.configuration)
                 var applied = Configuration(activity.resources.configuration)
-                // As PamActivity.onConfigurationChanged: only the changes that
-                // remount the surface, before the restarted IME can blur the input.
+                // As PamActivity.onConfigurationChanged: a change that remounts
+                // the surface, or one that keeps the views (rotation, window
+                // size), before the IME hiding for it can blur the input.
                 activity.onConfigurationApplied = { configuration ->
+                    configurationChanges.add(SystemClock.uptimeMillis())
                     val changes = applied.diff(configuration)
                     applied = Configuration(configuration)
-                    if (PamActivity.requiresSurfaceRemount(changes)) renderer.prepareConfigurationRemount()
+                    if (PamActivity.requiresSurfaceRemount(changes)) {
+                        renderer.prepareConfigurationRemount()
+                    } else if (changes != 0) {
+                        renderer.holdFocusAcrossConfigurationChange()
+                    }
                 }
                 renderer.commit(listOf(tree(1f, false)))
             }

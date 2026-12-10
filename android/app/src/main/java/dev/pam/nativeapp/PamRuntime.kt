@@ -483,6 +483,17 @@ class PamRuntime(
         renderer.prepareConfigurationRemount()
     }
 
+    /**
+     * Called as soon as a configuration change that keeps the views arrives
+     * (rotation, window size): the focused input survives the IME hiding
+     * while the window reconfigures (see PamRenderer.holdFocusAcrossConfigurationChange).
+     */
+    fun holdFocusAcrossConfigurationChange() {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (closed.get() || !attachedSurface) return
+        renderer.holdFocusAcrossConfigurationChange()
+    }
+
     fun remountSurface() {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (closed.get() || !attachedSurface) return

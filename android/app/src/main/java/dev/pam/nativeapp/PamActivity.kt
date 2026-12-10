@@ -553,6 +553,10 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
         if (requiresSurfaceRemount(changes)) {
             configurationRemountPending = true
             runtime.prepareSurfaceRemount()
+        } else if (changes != 0) {
+            // A rotation or a new window size: on Android 11+ the IME hides
+            // while the window reconfigures, which must not blur the input.
+            runtime.holdFocusAcrossConfigurationChange()
         }
         applyDefaultSystemBars()
         runtime.invalidateSystemBars()
