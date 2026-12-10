@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Certification: a plugin release no longer turns `main` red. `php
+  scripts/ecosystem-plugins.php --check --allow-newer-releases` passes with a
+  warning when the committed plugin list only lags behind newer releases of
+  the same plugins, or behind a change of their pull request CI, and the
+  committed requirements and lock match the list. The warning lists
+  `package old → new` and the update command. Without the option, as on pull
+  requests, the check still fails, and its error now lists the newer
+  releases. A plugin added or removed, or a release that changes a plugin's
+  platforms, fails with and without the option.
+
 - Android: the first launch after an install or update starts PHP as soon
   as the embedded bundle is extracted and verified. The fsync of every file
   and directory and the completion marker now run on a background thread
