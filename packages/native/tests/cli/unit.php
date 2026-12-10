@@ -33,6 +33,7 @@ use Pam\Native\Cli\Project\AppleHost;
 use Pam\Native\Cli\Project\ApplePlist;
 use Pam\Native\Cli\Project\Bundle;
 use Pam\Native\Cli\Project\BundlePaths;
+use Pam\Native\Cli\Project\DevPackages;
 use Pam\Native\Cli\Project\Engine;
 use Pam\Native\Cli\Project\HostPhp;
 use Pam\Native\Cli\Project\PageAlignment;
@@ -46,6 +47,7 @@ use Pam\Native\Cli\Project\Schema;
 use Pam\Native\Cli\Project\Tools;
 use Pam\Native\Cli\Project\Validate;
 use Pam\Native\Cli\Support\Fs;
+use Pam\Native\Cli\Support\Process;
 use Pam\Native\Cli\Support\Rust;
 use Pam\Native\Protocol;
 
@@ -1422,6 +1424,83 @@ try {
     $assert($failing($harnessComposer, ['pamNative' => ['minimum' => '9.0.0', 'maximumExclusive' => '10.0.0']] + $harnessManifest) === 'plugin pam-community/harness-plugin supports Pam Native 9.0.0 through 10.0.0, exclusive; installed SDK is ' . Protocol::SDK_VERSION, 'a plugin package is checked against the SDK');
 } finally {
     $remove($harnessRoot);
+}
+
+// release_bundles_leave_the_require_dev_packages_out (#195): a real Composer
+// install from local path repositories, staged for release and for debug.
+$devRoot = $temporary('dev-packages');
+try {
+    $packages = $devRoot . '/packages';
+    $write($packages . '/lib/composer.json', json_encode(['name' => 'acme/lib', 'version' => '1.0.0', 'autoload' => ['psr-4' => ['Acme\\Lib\\' => 'src/']]]));
+    $write($packages . '/lib/src/Thing.php', "<?php\nnamespace Acme\\Lib;\nfinal class Thing {}\n");
+    $write($packages . '/devtool/composer.json', json_encode(['name' => 'acme/devtool', 'version' => '1.0.0', 'bin' => ['bin/devtool'],
+        'autoload' => ['psr-4' => ['Acme\\DevTool\\' => 'src/']]]));
+    $write($packages . '/devtool/src/Tool.php', "<?php\nnamespace Acme\\DevTool;\nfinal class Tool {}\n");
+    $write($packages . '/devtool/bin/devtool', "#!/usr/bin/env php\n<?php\n");
+    $app = $project('dev-packages-app', '{"version":1,"applicationId":"app.pam.devpackages","name":"DevPackages","entry":"index.php"}');
+    $write($app . '/composer.json', json_encode([
+        'name' => 'acme/app',
+        'version' => '1.0.0',
+        'repositories' => [['packagist.org' => false], ['type' => 'path', 'url' => $packages . '/*', 'options' => ['symlink' => false]]],
+        'require' => ['acme/lib' => '1.0.0'],
+        'require-dev' => ['acme/devtool' => '1.0.0'],
+        'autoload' => ['psr-4' => ['App\\' => 'src/']],
+        'autoload-dev' => ['psr-4' => ['App\\Tests\\' => 'tests/']],
+    ], JSON_UNESCAPED_SLASHES));
+    $write($app . '/src/Main.php', "<?php\nnamespace App;\nfinal class Main {}\n");
+    $write($app . '/tests/MainTest.php', "<?php\nnamespace App\\Tests;\nfinal class MainTest {}\n");
+    $write($app . '/phpunit.xml', '<phpunit/>');
+    $composer = Tools::commandExists('composer') ? ['composer'] : (Tools::commandExists('pam') ? ['pam', 'composer'] : null);
+    $assert($composer !== null, 'composer or pam is on the PATH for the release bundle checks');
+    if ($composer !== null) {
+        $installed = Process::status($composer[0], [...array_slice($composer, 1), 'install', '--no-interaction', '--no-progress', '--quiet'], true, $app);
+        $assert($installed === 0, 'composer installs the fixture app (' . (is_int($installed) ? 'exit ' . $installed : $installed) . ')');
+        $vendorDigest = Bundle::directoryDigest($app . '/vendor');
+        $assert(DevPackages::exclusions($app) === ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'vendor/acme/devtool', 'vendor/bin/devtool'],
+            'the dev package, its bin proxy and the PHPUnit configuration are excluded');
+        $loaded = Project::load($app);
+        $classes = static function (string $bundle): string {
+            $probe = 'require $argv[1] . "/vendor/autoload.php"; foreach (["Acme\\\\Lib\\\\Thing", "App\\\\Main", "Acme\\\\DevTool\\\\Tool", "App\\\\Tests\\\\MainTest"] as $class) '
+                . '{ echo class_exists($class) ? 1 : 0; }';
+            return (string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n -r ' . escapeshellarg($probe) . ' ' . escapeshellarg($bundle));
+        };
+        try {
+            Bundle::$releaseStaging = true;
+            Bundle::stageAt($loaded, $devRoot . '/release', false);
+        } finally {
+            Bundle::$releaseStaging = false;
+        }
+        Bundle::stageAt($loaded, $devRoot . '/debug', false);
+        $release = $devRoot . '/release';
+        $assert(!file_exists($release . '/vendor/acme/devtool') && !file_exists($release . '/vendor/bin/devtool') && !file_exists($release . '/phpunit.xml')
+            && is_file($release . '/vendor/acme/lib/src/Thing.php') && is_file($release . '/src/Main.php'), 'the release bundle keeps the app and its runtime packages only');
+        $autoload = '';
+        foreach (glob($release . '/vendor/composer/autoload_*.php') ?: [] as $file) {
+            $autoload .= (string) file_get_contents($file);
+        }
+        $assert($autoload !== '' && !str_contains($autoload, 'devtool') && !str_contains($autoload, 'DevTool') && !str_contains($autoload, 'Tests'),
+            'the release autoloader names no dev package and no autoload-dev namespace');
+        $assert($classes($release) === '1100', 'release: runtime classes load, dev and autoload-dev classes do not (' . $classes($release) . ')');
+        $assert(is_dir($devRoot . '/debug/vendor/acme/devtool') && is_file($devRoot . '/debug/phpunit.xml') && $classes($devRoot . '/debug') === '1111',
+            'the debug bundle is unchanged: dev packages and autoload-dev load');
+        $assert(Bundle::directoryDigest($app . '/vendor') === $vendorDigest, "staging leaves the project's vendor/ as it was");
+        $assert(Bundle::directoryDigest($release) !== '' && is_file($release . '/manifest.sha256')
+            && trim((string) file_get_contents($release . '/manifest.sha256')) === Bundle::directoryDigest($release), 'the release manifest covers the regenerated autoloader');
+    }
+
+    // Paths outside vendor/, Composer's own directories and Composer 1 files are never excluded.
+    $write($app . '/vendor/composer/installed.json', json_encode(['packages' => [
+        ['name' => 'acme/escape', 'install-path' => '../../../outside'],
+        ['name' => 'acme/local', 'install-path' => '../../packages/local'],
+        ['name' => 'acme/composer', 'install-path' => '../composer'],
+        ['name' => 'acme/default'],
+    ], 'dev-package-names' => ['acme/escape', 'acme/local', 'acme/composer', 'acme/default']]));
+    $assert(DevPackages::exclusions($app) === ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'vendor/acme/default'],
+        'only dev package directories inside vendor/ are excluded');
+    $write($app . '/vendor/composer/installed.json', json_encode([['name' => 'acme/devtool', 'install-path' => '../acme/devtool']]));
+    $assert(DevPackages::exclusions($app) === ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml'], 'a Composer 1 installed.json excludes no package');
+} finally {
+    $remove($devRoot);
 }
 
 /** A PNG signature and IHDR of the given width. */

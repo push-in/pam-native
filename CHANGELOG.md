@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Release and update bundles (`pam mobile package`, release
+  `pam mobile build`, Android and iOS) leave the `require-dev` packages out:
+  the packages Composer lists in `dev-package-names`, their `vendor/bin`
+  proxies and the root `phpunit.xml`, `phpunit.xml.dist` and
+  `phpunit.dist.xml`. The staged copy's autoloader is written again with
+  `composer dump-autoload --no-dev --no-scripts --no-plugins` (the Composer of
+  `pam composer`, or `composer` on the PATH), so it names neither those
+  packages nor `autoload-dev`. For a new `pam init --template native` app
+  (PAM 2.2.33), the release pack drops from 2,219 files and 1.48 MB to 606
+  files and 0.69 MB, the APK from 39.8 MB to 38.5 MB and the AAB from 31.2 MB
+  to 30.0 MB. The project's own `vendor/` is not touched, and debug bundles
+  are unchanged. An app that uses a class of a dev package at run time fails
+  as it would after `composer install --no-dev`: move that package to
+  `require`.
+
 ## 1.55.1 - 2026-12-09
 
 - **Security:** the Android PHP runtimes move to PHP 8.5.13 and 8.4.28, the
