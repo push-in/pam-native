@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Certification: a plugin release no longer turns `main` red. `php
+  scripts/ecosystem-plugins.php --check --allow-newer-releases` passes with a
+  warning when the committed plugin list only lags behind newer releases of
+  the same plugins, or behind a change of their pull request CI, and the
+  committed requirements and lock match the list. The warning lists
+  `package old → new` and the update command. Without the option, as on pull
+  requests, the check still fails, and its error now lists the newer
+  releases. A plugin added or removed, or a release that changes a plugin's
+  platforms, fails with and without the option.
+
 ## 1.55.1 - 2026-12-09
 
 - **Security:** the Android PHP runtimes move to PHP 8.5.13 and 8.4.28, the
