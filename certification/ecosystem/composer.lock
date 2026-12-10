@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "4e5fe10eb4334b760457cedbc203cd56",
+    "content-hash": "7ee9c12cfa720857e77d893c4948e237",
     "packages": [
         {
             "name": "pushinbr/pam-native",
@@ -642,16 +642,16 @@
         },
         {
             "name": "pushinbr/pam-native-auth",
-            "version": "v0.5.0",
+            "version": "v0.5.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-auth.git",
-                "reference": "04b430877b55c83b8675a9bc734eb290069bc34e"
+                "reference": "9e74d2c5d88162d7153b6c8c2c24fe26a17a2497"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-auth/zipball/04b430877b55c83b8675a9bc734eb290069bc34e",
-                "reference": "04b430877b55c83b8675a9bc734eb290069bc34e",
+                "url": "https://api.github.com/repos/push-in/pam-native-auth/zipball/9e74d2c5d88162d7153b6c8c2c24fe26a17a2497",
+                "reference": "9e74d2c5d88162d7153b6c8c2c24fe26a17a2497",
                 "shasum": ""
             },
             "require": {
@@ -678,9 +678,9 @@
             "support": {
                 "docs": "https://pamphp.com/packages/native-auth/",
                 "issues": "https://github.com/push-in/pam-native-auth/issues",
-                "source": "https://github.com/push-in/pam-native-auth/tree/v0.5.0"
+                "source": "https://github.com/push-in/pam-native-auth/tree/v0.5.1"
             },
-            "time": "2026-12-08T15:29:26+00:00"
+            "time": "2026-12-09T21:31:35+00:00"
         },
         {
             "name": "pushinbr/pam-native-background-transfer",
@@ -730,16 +730,16 @@
         },
         {
             "name": "pushinbr/pam-native-bluetooth",
-            "version": "v0.2.1",
+            "version": "v0.3.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-bluetooth.git",
-                "reference": "d50ca28b63a373f6c304887ced0a1a401beda64a"
+                "reference": "aa942d7aa46fdbd02b254313e3421319f821e6e5"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-bluetooth/zipball/d50ca28b63a373f6c304887ced0a1a401beda64a",
-                "reference": "d50ca28b63a373f6c304887ced0a1a401beda64a",
+                "url": "https://api.github.com/repos/push-in/pam-native-bluetooth/zipball/aa942d7aa46fdbd02b254313e3421319f821e6e5",
+                "reference": "aa942d7aa46fdbd02b254313e3421319f821e6e5",
                 "shasum": ""
             },
             "require": {
@@ -764,9 +764,9 @@
             "description": "Lifecycle-safe Bluetooth LE scanning, GATT and notifications for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-bluetooth/issues",
-                "source": "https://github.com/push-in/pam-native-bluetooth/tree/v0.2.1"
+                "source": "https://github.com/push-in/pam-native-bluetooth/tree/v0.3.0"
             },
-            "time": "2026-12-08T21:30:32+00:00"
+            "time": "2026-12-10T00:14:26+00:00"
         },
         {
             "name": "pushinbr/pam-native-calls",
@@ -1311,16 +1311,16 @@
         },
         {
             "name": "pushinbr/pam-native-location",
-            "version": "v0.1.1",
+            "version": "v0.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-location.git",
-                "reference": "d393c771a7360ba007621e6c50a2769ce27a7c55"
+                "reference": "d1bba260b9e05d4f544ae5c5705adab51df0240a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-location/zipball/d393c771a7360ba007621e6c50a2769ce27a7c55",
-                "reference": "d393c771a7360ba007621e6c50a2769ce27a7c55",
+                "url": "https://api.github.com/repos/push-in/pam-native-location/zipball/d1bba260b9e05d4f544ae5c5705adab51df0240a",
+                "reference": "d1bba260b9e05d4f544ae5c5705adab51df0240a",
                 "shasum": ""
             },
             "require": {
@@ -1343,6 +1343,7 @@
                 "Apache-2.0"
             ],
             "description": "Device location for PAM Native: current and last known position, watches, and the location services switch.",
+            "homepage": "https://pamphp.com/native/location-and-sensors/",
             "keywords": [
                 "android",
                 "gps",
@@ -1353,10 +1354,11 @@
                 "php"
             ],
             "support": {
+                "docs": "https://pamphp.com/native/location-and-sensors/",
                 "issues": "https://github.com/push-in/pam-native-location/issues",
-                "source": "https://github.com/push-in/pam-native-location/tree/v0.1.1"
+                "source": "https://github.com/push-in/pam-native-location/tree/v0.2.0"
             },
-            "time": "2026-11-18T01:13:07+00:00"
+            "time": "2026-12-09T21:41:44+00:00"
         },
         {
             "name": "pushinbr/pam-native-lottie",
@@ -1415,16 +1417,16 @@
         },
         {
             "name": "pushinbr/pam-native-maps",
-            "version": "v0.2.1",
+            "version": "v0.3.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-maps.git",
-                "reference": "6cab73ef4c488517dddaaa6e33d3ade134fd7d5e"
+                "reference": "9a8f42e9229a6376100042e8344f2f881860812a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-maps/zipball/6cab73ef4c488517dddaaa6e33d3ade134fd7d5e",
-                "reference": "6cab73ef4c488517dddaaa6e33d3ade134fd7d5e",
+                "url": "https://api.github.com/repos/push-in/pam-native-maps/zipball/9a8f42e9229a6376100042e8344f2f881860812a",
+                "reference": "9a8f42e9229a6376100042e8344f2f881860812a",
                 "shasum": ""
             },
             "require": {
@@ -1449,22 +1451,22 @@
             "description": "Declarative native maps, cameras, markers and overlays for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-maps/issues",
-                "source": "https://github.com/push-in/pam-native-maps/tree/v0.2.1"
+                "source": "https://github.com/push-in/pam-native-maps/tree/v0.3.0"
             },
-            "time": "2026-12-08T21:29:01+00:00"
+            "time": "2026-12-09T22:38:29+00:00"
         },
         {
             "name": "pushinbr/pam-native-media",
-            "version": "v0.7.4",
+            "version": "v0.8.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-media.git",
-                "reference": "a60441c5e2430617c32a8ebde6960a893daff36e"
+                "reference": "12f81d46cb424748da0b090931b72ed3940165da"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-media/zipball/a60441c5e2430617c32a8ebde6960a893daff36e",
-                "reference": "a60441c5e2430617c32a8ebde6960a893daff36e",
+                "url": "https://api.github.com/repos/push-in/pam-native-media/zipball/12f81d46cb424748da0b090931b72ed3940165da",
+                "reference": "12f81d46cb424748da0b090931b72ed3940165da",
                 "shasum": ""
             },
             "require": {
@@ -1490,24 +1492,26 @@
                 "Apache-2.0"
             ],
             "description": "Native media inspection, image processing, video transcoding, thumbnails and embedded camera capture for PAM Native.",
+            "homepage": "https://pamphp.com/packages/native-media/",
             "support": {
+                "docs": "https://pamphp.com/packages/native-media/",
                 "issues": "https://github.com/push-in/pam-native-media/issues",
-                "source": "https://github.com/push-in/pam-native-media/tree/v0.7.4"
+                "source": "https://github.com/push-in/pam-native-media/tree/v0.8.0"
             },
-            "time": "2026-11-18T01:13:07+00:00"
+            "time": "2026-12-10T00:15:00+00:00"
         },
         {
             "name": "pushinbr/pam-native-nfc",
-            "version": "v0.2.1",
+            "version": "v0.2.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-nfc.git",
-                "reference": "b110fa7f10605b12c1fdf5cab7e989fc40ff308d"
+                "reference": "6566aa3546e89d39d4f63ba7de3c049735165679"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-nfc/zipball/b110fa7f10605b12c1fdf5cab7e989fc40ff308d",
-                "reference": "b110fa7f10605b12c1fdf5cab7e989fc40ff308d",
+                "url": "https://api.github.com/repos/push-in/pam-native-nfc/zipball/6566aa3546e89d39d4f63ba7de3c049735165679",
+                "reference": "6566aa3546e89d39d4f63ba7de3c049735165679",
                 "shasum": ""
             },
             "require": {
@@ -1532,22 +1536,22 @@
             "description": "Lifecycle-safe NDEF reading and writing for PAM Native on Android and iOS.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-nfc/issues",
-                "source": "https://github.com/push-in/pam-native-nfc/tree/v0.2.1"
+                "source": "https://github.com/push-in/pam-native-nfc/tree/v0.2.2"
             },
-            "time": "2026-12-08T21:30:44+00:00"
+            "time": "2026-12-09T22:39:07+00:00"
         },
         {
             "name": "pushinbr/pam-native-notifications",
-            "version": "v0.1.15",
+            "version": "v0.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-notifications.git",
-                "reference": "3ae369b311343bc45983fe7732732091abb008bf"
+                "reference": "cf191e0a03197e2c6053d8cae69311199c61bd83"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-notifications/zipball/3ae369b311343bc45983fe7732732091abb008bf",
-                "reference": "3ae369b311343bc45983fe7732732091abb008bf",
+                "url": "https://api.github.com/repos/push-in/pam-native-notifications/zipball/cf191e0a03197e2c6053d8cae69311199c61bd83",
+                "reference": "cf191e0a03197e2c6053d8cae69311199c61bd83",
                 "shasum": ""
             },
             "require": {
@@ -1582,9 +1586,9 @@
             "support": {
                 "docs": "https://pamphp.com/native/notifications/",
                 "issues": "https://github.com/push-in/pam-native-notifications/issues",
-                "source": "https://github.com/push-in/pam-native-notifications/tree/v0.1.15"
+                "source": "https://github.com/push-in/pam-native-notifications/tree/v0.2.0"
             },
-            "time": "2026-12-09T00:40:21+00:00"
+            "time": "2026-12-10T00:14:11+00:00"
         },
         {
             "name": "pushinbr/pam-native-observability",
@@ -2094,16 +2098,16 @@
         },
         {
             "name": "pushinbr/pam-native-webview",
-            "version": "v0.2.0",
+            "version": "v0.3.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-webview.git",
-                "reference": "6080cbff091bfa48b982675cc9f4f9578b79b0c7"
+                "reference": "693e53888959acdfe26a1e6e38ebfbf6ed22cc40"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-webview/zipball/6080cbff091bfa48b982675cc9f4f9578b79b0c7",
-                "reference": "6080cbff091bfa48b982675cc9f4f9578b79b0c7",
+                "url": "https://api.github.com/repos/push-in/pam-native-webview/zipball/693e53888959acdfe26a1e6e38ebfbf6ed22cc40",
+                "reference": "693e53888959acdfe26a1e6e38ebfbf6ed22cc40",
                 "shasum": ""
             },
             "require": {
@@ -2126,6 +2130,7 @@
                 "Apache-2.0"
             ],
             "description": "Optional hardened native WebView for PAM Native.",
+            "homepage": "https://pamphp.com/native/components/webview/",
             "keywords": [
                 "android",
                 "ios",
@@ -2135,10 +2140,11 @@
                 "webview"
             ],
             "support": {
+                "docs": "https://pamphp.com/native/components/webview/",
                 "issues": "https://github.com/push-in/pam-native-webview/issues",
-                "source": "https://github.com/push-in/pam-native-webview/tree/v0.2.0"
+                "source": "https://github.com/push-in/pam-native-webview/tree/v0.3.0"
             },
-            "time": "2026-11-19T00:22:01+00:00"
+            "time": "2026-12-09T23:08:07+00:00"
         },
         {
             "name": "pushinbr/pam-native-widgets",
