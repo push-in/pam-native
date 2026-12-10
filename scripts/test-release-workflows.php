@@ -76,6 +76,11 @@ requireFragments($ci, 'ci.yml', [
     "          scripts/engine-check.sh\n",
     "          scripts/build-performance.sh release --check\n",
     "          php packages/native/tests/cli/unit.php\n",
+    "python3 -m unittest scripts/test_changelog_release.py\n",
+    "python3 -m unittest scripts/test_composer_package_tag.py\n",
+    // Pull requests write changelog.d/ fragments, never on top of ## Unreleased.
+    "        run: python3 scripts/changelog-release.py --check\n",
+    "        if: github.event_name == 'pull_request'\n        run: python3 scripts/changelog-release.py --no-new-entries HEAD^1\n",
     "            runtime/catalog.json \\\n",
     "if [ \"\${{ matrix.api-level }}\" = \"36\" ]; then PAM_HOME=\"\$GITHUB_WORKSPACE\" PAM_NATIVE_HOME=\"\$GITHUB_WORKSPACE\" php packages/native/bin/pam-native prepare examples/showcase; fi\n",
     "if [ \"\${{ matrix.api-level }}\" = \"36\" ]; then ./examples/showcase/.pam-native/android/gradlew -p examples/showcase/.pam-native/android -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR :macrobenchmark:connectedBenchmarkAndroidTest; fi\n",
@@ -123,6 +128,8 @@ if (preg_match('/^\s+pattern: pam-native-\*$/m', $release) === 1) {
     fail('release.yml must not download pam-native-* by pattern; download the release artifacts by ID');
 }
 requireFragments($release, 'release.yml', [
+    // Before any build: the tag, Protocol::SDK_VERSION and the CHANGELOG agree.
+    "          scripts/composer-package.sh validate-tag \"\${PAM_RELEASE_TAG}\"\n",
     "      artifact-id: \${{ steps.upload.outputs.artifact-id }}\n",
     "          artifact-ids: \${{ needs.ios.outputs.artifact-id }},\${{ needs.android.outputs.artifact-id }},\${{ needs.php-sdk.outputs.artifact-id }},\${{ needs.source-contracts.outputs.accessibility-evidence-artifact-id }}\n",
     "              ''|*[!0-9]*) echo \"::error::a packaging job did not report the ID of its artifact\"; exit 1 ;;\n",

@@ -44,6 +44,9 @@ jobs:
         run: |
           [[ "${PAM_RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(git rev-parse "${PAM_RELEASE_TAG}^{commit}")" = "$(git rev-parse HEAD)"
+          # The tag is Protocol::SDK_VERSION, and the version pull request
+          # folded changelog.d/ into its CHANGELOG section, before any build.
+          scripts/composer-package.sh validate-tag "${PAM_RELEASE_TAG}"
 
   source-contracts:
     name: Certify source contracts and device hosts
