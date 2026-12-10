@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.56.0 - 2026-12-10
 
 - iOS hot reload: the device's `/reloaded` report to `pam dev` (the "screen
   updated in N ms" line) is no longer lost when the dev server misses it. It
