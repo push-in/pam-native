@@ -83,6 +83,116 @@ $check('a lock without the plugin or the core', ecosystemLockMismatches(['packag
     'pushinbr/pam-native is locked at nothing, not a 1.x release',
 ]);
 
+// --check against a fixture of the newest releases: what a plugin release or a plugin
+// repository's CI change does to the committed list, with and without --allow-newer-releases.
+$source = 'inventory.json';
+$released = [
+    ['repository' => 'pam-native-auth', 'package' => 'pushinbr/pam-native-auth', 'version' => '0.5.0', 'tag' => 'v0.5.0', 'commit' => 'aaa', 'android' => true, 'ios' => true, 'prCi' => true],
+    ['repository' => 'pam-native-charts', 'package' => 'pushinbr/pam-native-charts', 'version' => '0.2.2', 'tag' => 'v0.2.2', 'commit' => 'bbb', 'android' => false, 'ios' => false, 'prCi' => false],
+    ['repository' => 'pam-native-media', 'package' => 'pushinbr/pam-native-media', 'version' => '0.7.4', 'tag' => 'v0.7.4', 'commit' => 'ccc', 'android' => true, 'ios' => false, 'prCi' => false],
+];
+$committedList = ecosystemPluginList($source, $released);
+$committedComposer = ecosystemComposerJson("{\n    \"name\": \"pushinbr/certification\",\n    \"require\": {\n        \"php\": \"^8.5\"\n    }\n}\n", '^1.0', $released);
+$committedLock = $lock([
+    ['pushinbr/pam-native', 'v1.55.1', 'core'],
+    ['pushinbr/pam-native-auth', 'v0.5.0', 'aaa'],
+    ['pushinbr/pam-native-media', 'v0.7.4', 'ccc'],
+]);
+$with = static function (array $plugins, string $repository, array $changes): array {
+    return array_map(static fn (array $p): array => $p['repository'] === $repository ? [...$p, ...$changes] : $p, $plugins);
+};
+$run = static fn (array $newest, bool $allow, ?string $list = null, ?string $composer = null, ?array $lockFile = null, string $from = 'inventory.json'): array => ecosystemCheck(
+    $list ?? $committedList,
+    $composer ?? $committedComposer,
+    $lockFile ?? $committedLock,
+    $from,
+    $newest,
+    '^1.0',
+    1,
+    $allow,
+);
+$update = '  ' . ECOSYSTEM_UPDATE_COMMAND;
+$stale = 'certification/plugins.json and certification/ecosystem/composer.json differ from the inventory and the latest releases; run ' . ECOSYSTEM_UPDATE_COMMAND;
+
+$check('composer.json keeps its other keys', array_keys(json_decode($committedComposer, true)), ['name', 'require']);
+$check('composer.json requires the plugins with sources', json_decode($committedComposer, true)['require'], [
+    'php' => '^8.5', 'pushinbr/pam-native' => '^1.0', 'pushinbr/pam-native-auth' => '^0.5.0', 'pushinbr/pam-native-media' => '^0.7.4',
+]);
+foreach ([false, true] as $allow) {
+    $flag = $allow ? ' with --allow-newer-releases' : '';
+    $check("the committed releases are the newest{$flag}", $run(array_reverse($released), $allow), [
+        'status' => 0, 'errors' => [], 'warnings' => [], 'plugins' => json_decode($committedList, true)['plugins'],
+    ]);
+}
+
+$newer = $with($with($released, 'pam-native-media', ['version' => '0.8.0', 'tag' => 'v0.8.0', 'commit' => 'ddd', 'prCi' => true]), 'pam-native-auth', ['version' => '0.5.1', 'tag' => 'v0.5.1', 'commit' => 'eee']);
+$check('newer releases fail a pull request', $run($newer, false), [
+    'status' => 1,
+    'errors' => [$stale, 'Only newer releases or pull request CI changes separate them; --allow-newer-releases accepts that on main:',
+        '  pushinbr/pam-native-auth 0.5.0 → 0.5.1', '  pushinbr/pam-native-media 0.7.4 → 0.8.0, prCi false → true'],
+    'warnings' => [],
+    'plugins' => json_decode(ecosystemPluginList($source, $newer), true)['plugins'],
+]);
+$check('newer releases warn on main and certify the committed list', $run($newer, true), [
+    'status' => 0,
+    'errors' => [],
+    'warnings' => [
+        'Plugins changed since the committed list (newer releases or pull request CI); this run certifies the committed list. Update it in a pull request:',
+        '  pushinbr/pam-native-auth 0.5.0 → 0.5.1',
+        '  pushinbr/pam-native-media 0.7.4 → 0.8.0, prCi false → true',
+        $update,
+    ],
+    'plugins' => json_decode($committedList, true)['plugins'],
+]);
+$check('a release of a plugin without native sources warns too', $run($with($released, 'pam-native-charts', ['version' => '0.3.0', 'tag' => 'v0.3.0', 'commit' => 'fff']), true)['warnings'][1] ?? null, '  pushinbr/pam-native-charts 0.2.2 → 0.3.0');
+$check('a plugin repository that adds pull request CI warns on main', $run($with($released, 'pam-native-media', ['prCi' => true]), true)['warnings'][1] ?? null, '  pushinbr/pam-native-media prCi false → true');
+$check('... and fails a pull request', $run($with($released, 'pam-native-media', ['prCi' => true]), false)['status'], 1);
+
+$divergent = [
+    'a plugin added to the inventory' => [...$released, ['repository' => 'pam-native-nfc', 'package' => 'pushinbr/pam-native-nfc', 'version' => '0.2.2', 'tag' => 'v0.2.2', 'commit' => 'ggg', 'android' => true, 'ios' => true, 'prCi' => true]],
+    'a plugin removed from the inventory' => array_slice($released, 0, 2),
+    'a plugin replaced by another' => $with($released, 'pam-native-charts', ['repository' => 'pam-native-chat', 'package' => 'pushinbr/pam-native-chat']),
+    'a newer release that adds iOS sources' => $with($released, 'pam-native-media', ['version' => '0.8.0', 'tag' => 'v0.8.0', 'commit' => 'ddd', 'ios' => true]),
+    'a newer release that drops Android sources' => $with($released, 'pam-native-auth', ['version' => '0.6.0', 'tag' => 'v0.6.0', 'commit' => 'ddd', 'android' => false]),
+    'an older release (a newer one was withdrawn)' => $with($released, 'pam-native-auth', ['version' => '0.4.9', 'tag' => 'v0.4.9', 'commit' => 'ddd']),
+    'the same version at another commit' => $with($released, 'pam-native-auth', ['commit' => 'ddd']),
+    'the same version under another tag' => $with($released, 'pam-native-auth', ['tag' => '0.5.0']),
+];
+foreach ($divergent as $label => $newest) {
+    foreach ([false, true] as $allow) {
+        $result = $run($newest, $allow);
+        $check($label . ($allow ? ' with --allow-newer-releases' : ''), [$result['status'], $result['warnings'], count($result['errors'])], [1, [], 1]);
+    }
+}
+$check('another inventory with --allow-newer-releases', $run($newer, true, from: 'other.json')['status'], 1);
+
+$check('newer releases with a lock that is not the committed one', $run($newer, true, lockFile: $lock([
+    ['pushinbr/pam-native', 'v1.55.1', 'core'],
+    ['pushinbr/pam-native-auth', 'v0.5.1', 'eee'],
+    ['pushinbr/pam-native-media', 'v0.7.4', 'ccc'],
+])), [
+    'status' => 1,
+    'errors' => [
+        'certification/ecosystem/composer.lock does not lock the listed releases; run composer update --working-dir=certification/ecosystem',
+        '  pushinbr/pam-native-auth is locked at v0.5.1 (eee), the list has v0.5.0 (aaa)',
+    ],
+    'warnings' => [],
+    'plugins' => json_decode($committedList, true)['plugins'],
+]);
+$check('newer releases with requirements that are not the committed list\'s', $run($newer, true, composer: ecosystemComposerJson($committedComposer, '^1.0', $newer))['status'], 1);
+$check('newer releases with a hand-edited list', $run($newer, true, list: str_replace('    ', "\t", $committedList))['status'], 1);
+$check('newer releases with a list that is not JSON', $run($newer, true, list: '')['status'], 1);
+
+$check('drift of equal lists', ecosystemReleaseDrift(json_decode($committedList, true), json_decode($committedList, true)), []);
+$check('drift without plugins', ecosystemReleaseDrift([], json_decode($committedList, true)), null);
+
+// The options, which the script reads before any network access.
+$script = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/ecosystem-plugins.php');
+foreach (['--allow-newer-releases' => 2, '--check --newer' => 2] as $options => $expected) {
+    exec("{$script} {$options} 2>&1", $output, $status);
+    $check("php scripts/ecosystem-plugins.php {$options}", $status, $expected);
+}
+
 if ($failures > 0) {
     exit(1);
 }
