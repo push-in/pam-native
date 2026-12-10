@@ -112,6 +112,14 @@ reached the Activity, the input it blurred gets its focus, selection and
 keyboard back, and PHP sees that blur, then the focus. Closing the keyboard
 yourself (back or a gesture) still blurs the input.
 
+"Closing" is the IME turning invisible, not its inset reaching 0. A floating
+keyboard (Gboard "Floating") or a fullscreen one (extract mode, common in phone
+landscape) is visible with no inset, because it covers no reserved area of the
+window: the input keeps its focus, and closing that keyboard blurs it as a
+docked one does. `Keyboard` in PHP reports the area the keyboard covers, so
+it reads hidden with height 0 while the keyboard floats (see
+[Keyboard visibility and height](keyboard.md#floating-and-fullscreen-keyboards-android)).
+
 ### Recreated Activity
 
 When the Activity is still recreated (an undeclared change below, or the

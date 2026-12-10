@@ -64,6 +64,16 @@ KeyboardAvoidingView. Observation closes while inactive. Android 30+ reads
 native IME insets. Window focus transfers discard stale root/dialog surfaces.
 The active lifecycle event reaches PHP before the resumed visibility snapshot.
 
+### Floating and fullscreen keyboards (Android)
+
+On Android 11+, a floating keyboard (Gboard "Floating") and a fullscreen one
+(extract mode, common in phone landscape) cover no reserved area of the
+window, and `Keyboard` reports the area the keyboard covers:
+`Keyboard::isVisible()` is `false` and `Keyboard::height()` is 0 while one is
+up. A screen that drops its bottom safe-area gap while the keyboard is visible
+keeps it, because nothing covers that gap. The focused input keeps its focus;
+closing the keyboard blurs it, docked or floating.
+
 iOS confines notifications, lifecycle reconciliation and initial publication to
 the main thread. Resume reads the window keyboard layout guide, including
 floating keyboards, and excludes the hidden guide at the home-indicator inset.

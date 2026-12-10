@@ -58,6 +58,14 @@ internal fun cutoutMetrics(cutout: androidx.core.graphics.Insets, density: Float
     "cutoutLeft" to (cutout.left / density).toDouble(),
 )
 
+/**
+ * Whether the user closed the keyboard: the IME went from visible to hidden.
+ * Its inset alone does not say so: a floating IME (Gboard "Floating") and a
+ * fullscreen one (extract mode, common in phone landscape) are visible with no
+ * inset, because they reserve no area of the window.
+ */
+internal fun imeClosed(wasVisible: Boolean, visible: Boolean): Boolean = wasVisible && !visible
+
 internal fun publishedImeDuringAnimation(target: Int, previous: Int): Int = if (target <= 0) 0 else previous
 
 internal fun imeAnimationFrameInset(frameInset: Int, current: Int): Int =
@@ -82,6 +90,14 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
 
     /** Visible IME height in pixels from the window bottom (0 when hidden). */
     var imeBottomInset: Int = 0
+        private set
+
+    /**
+     * Whether the IME is up for this window (Android 11+), with or without
+     * [imeBottomInset]: a floating or fullscreen IME is visible with no inset.
+     * Closing the keyboard is this turning false, not the inset reaching 0.
+     */
+    var imeVisible: Boolean = false
         private set
 
     /** Called synchronously while insets are dispatched, before layout. */
@@ -156,7 +172,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
             imeTarget = imeInsetOf(insets)
             updateImeInset(imeBottomInset)
         } else {
-            updateImeInset(imeInsetOf(insets))
+            updateImeInset(imeInsetOf(insets), imeVisibleOf(insets))
         }
         // The end-state insets dispatched before an IME animation can differ
         // from the settled IME (a suggestion strip appearing or not); the
@@ -215,7 +231,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
                 override fun onEnd(animation: WindowInsetsAnimation) {
                     if (animation.typeMask and WindowInsets.Type.ime() != 0) {
                         imeAnimating = false
-                        rootWindowInsets?.let { updateImeInset(imeInsetOf(it)) }
+                        rootWindowInsets?.let { updateImeInset(imeInsetOf(it), imeVisibleOf(it)) }
                     }
                     delegateInsetsAnimation?.onEnd(animation)
                 }
@@ -255,10 +271,13 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
             0
         }
 
+    private fun imeVisibleOf(insets: WindowInsets): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && insets.isVisible(WindowInsets.Type.ime())
+
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         if (hasWindowFocus) {
-            rootWindowInsets?.let { updateImeInset(imeInsetOf(it)) }
+            rootWindowInsets?.let { updateImeInset(imeInsetOf(it), imeVisibleOf(it)) }
             // Re-read the real insets that were retained while unfocused.
             requestApplyInsets()
         }
@@ -276,21 +295,27 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         if ((settled > 0) == (imeBottomInset > 0)) updateImeInset(settled)
     }
 
-    private fun updateImeInset(ime: Int) {
+    /**
+     * Applies the IME [ime] inset and, from dispatched or settled insets (not
+     * animation frames, which keep it), its [visible] state.
+     */
+    private fun updateImeInset(ime: Int, visible: Boolean = imeVisible) {
         val published = if (imeAnimating) {
             publishedImeDuringAnimation(imeTarget, publishedImeInset)
         } else {
             ime
         }
-        if (ime == imeBottomInset && published == publishedImeInset) return
+        val insetChanged = ime != imeBottomInset || published != publishedImeInset
+        if (!insetChanged && visible == imeVisible) return
         // The IME of another (dialog) window does not cover this window's
         // composer; only hiding is applied while unfocused.
-        if (ime > 0 && !windowFocused()) return
-        val hidden = imeBottomInset > 0 && ime == 0
+        if ((ime > 0 || (visible && !imeVisible)) && !windowFocused()) return
+        val hidden = imeClosed(imeVisible, visible)
         imeBottomInset = ime
         publishedImeInset = published
-        if (ime > 0) imeHiddenUnderHold = false
-        onImeInsetChanged?.invoke(ime)
+        imeVisible = visible
+        if (ime > 0 || visible) imeHiddenUnderHold = false
+        if (insetChanged) onImeInsetChanged?.invoke(ime)
         if (hidden) post(::blurInputAfterImeHidden)
     }
 
@@ -336,7 +361,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         imeBlurredInput?.get()?.takeIf { android.os.SystemClock.uptimeMillis() - imeBlurAt <= withinMs }
 
     private fun blurInputAfterImeHidden() {
-        if (imeBottomInset != 0 || !isAttachedToWindow) return
+        if (imeVisible || !isAttachedToWindow) return
         if (holdInputFocus) {
             imeHiddenUnderHold = true
             onImeHiddenUnderHold?.invoke()

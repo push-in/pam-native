@@ -1,6 +1,8 @@
 package dev.pam.nativeapp.render
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PamKeyboardFollowTest {
@@ -15,6 +17,18 @@ class PamKeyboardFollowTest {
         assertEquals(0, publishedImeDuringAnimation(target = 0, previous = 991))
         assertEquals(0, publishedImeDuringAnimation(target = 991, previous = 0))
         assertEquals(991, publishedImeDuringAnimation(target = 1020, previous = 991))
+    }
+
+    @Test fun aVisibleKeyboardWithoutAnInsetIsNotAClosedOne() {
+        // Docked to floating (Gboard "Floating") or to fullscreen (extract
+        // mode in landscape): the inset drops to 0, the IME is still up.
+        assertEquals(0, visibleImeInset(rawInset = 0, visible = true))
+        assertFalse(imeClosed(wasVisible = true, visible = true))
+        // The user closing it, docked or floating.
+        assertTrue(imeClosed(wasVisible = true, visible = false))
+        // Opening, or nothing to close.
+        assertFalse(imeClosed(wasVisible = false, visible = true))
+        assertFalse(imeClosed(wasVisible = false, visible = false))
     }
 
     @Test fun thePinnedLastRowEndsFlushWithTheResizedViewport() {
