@@ -19,6 +19,8 @@ final class PluginPlans
 {
     private const int LOCK_VERSION = 1;
     private const string IOS_FIREBASE_BRIDGE = 'ios/Firebase/PamFirebaseMessaging.swift';
+    /** `ios.firebaseMessaging: false`: only configures Firebase; push keeps raw APNs tokens. */
+    private const string IOS_FIREBASE_CORE_BRIDGE = 'ios/Firebase/PamFirebaseCore.swift';
     private const array IOS_FIREBASE_PACKAGE = [
         'url' => 'https://github.com/firebase/firebase-ios-sdk.git',
         'requirement' => ['kind' => 1, 'value' => '12.17.0'],
@@ -317,6 +319,7 @@ final class PluginPlans
             $project->manifest['ios']['minimum_version'],
             $nativeHome,
             $firebaseConfig,
+            $project->manifest['ios']['firebase_messaging'],
         );
     }
 
@@ -326,7 +329,7 @@ final class PluginPlans
      *
      * @param list<Plugin> $plugins
      */
-    public static function writeIosPackageAt(array $plugins, string $packageRoot, string $minimumVersion, string $nativeHome, ?string $firebaseConfig): void
+    public static function writeIosPackageAt(array $plugins, string $packageRoot, string $minimumVersion, string $nativeHome, ?string $firebaseConfig, bool $firebaseMessaging = true): void
     {
         if (file_exists($packageRoot)) {
             $error = Fs::removeDirAll($packageRoot);
@@ -410,11 +413,16 @@ final class PluginPlans
             $aggregate .= ', ' . implode(', ', array_map(self::swiftString(...), $targetNames));
         }
         // GoogleService-Info.plist turns on Firebase Messaging: the aggregate
-        // target compiles the FCM token bridge and bundles the plist.
+        // target compiles the FCM token bridge and bundles the plist. With
+        // `ios.firebaseMessaging: false` it only configures Firebase (for SDKs
+        // such as Analytics) and push keeps reporting raw APNs tokens.
         $aggregateResources = '';
         $registryInstall = '';
         if ($firebaseConfig !== null) {
             $firebase = self::IOS_FIREBASE_PACKAGE;
+            if (!$firebaseMessaging) {
+                $firebase['products'] = ['FirebaseCore'];
+            }
             $dependenciesByUrl[$firebase['url']] ??= $firebase;
             $identity = self::swiftPackageIdentity($firebase['url']);
             foreach ($firebase['products'] as $product) {
@@ -425,13 +433,14 @@ final class PluginPlans
             if ($error !== null) {
                 throw new Failure('cannot bundle ' . Fs::display($firebaseConfig) . ' for iOS: ' . $error);
             }
-            $bridge = Fs::join($nativeHome, self::IOS_FIREBASE_BRIDGE);
-            $error = Fs::copy($bridge, Fs::join($sources, 'PamFirebaseMessaging.swift'));
+            $bridgeName = $firebaseMessaging ? 'PamFirebaseMessaging' : 'PamFirebaseCore';
+            $bridge = Fs::join($nativeHome, $firebaseMessaging ? self::IOS_FIREBASE_BRIDGE : self::IOS_FIREBASE_CORE_BRIDGE);
+            $error = Fs::copy($bridge, Fs::join($sources, $bridgeName . '.swift'));
             if ($error !== null) {
                 throw new Failure('cannot stage ' . Fs::display($bridge) . ': ' . $error);
             }
             $aggregateResources = "\n            resources: [.copy(\"GoogleService-Info.plist\")],";
-            $registryInstall = "PamFirebaseMessaging.install()\n        return ";
+            $registryInstall = $bridgeName . ".install()\n        return ";
         }
         $dictionary = static fn (array $entries): string => $entries === [] ? '[:]' : "[\n" . implode("\n", $entries) . "\n        ]";
         Fs::writeAtomic(
