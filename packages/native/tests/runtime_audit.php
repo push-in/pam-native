@@ -125,6 +125,38 @@ $assert(
     "The directory audit must skip package tests and dev packages and audit the SDK like any package (guards trusted):\n".implode("\n", $directoryFindings),
 );
 
+// One instance audits one directory per call: a second auditDirectory()
+// forgets the first tree's uses and declarations, and paths are relative to
+// the root it was given.
+$reused = new MobileRuntimeAudit();
+$reuseBase = sys_get_temp_dir().'/pam-native-runtime-audit-reuse-'.getmypid();
+foreach (['first/src', 'clean/src', 'third/lib'] as $child) {
+    @mkdir($reuseBase.'/'.$child, 0777, true);
+}
+// The first tree uses iconv() and polyfills gzencode(); neither may leak.
+file_put_contents($reuseBase.'/first/src/Text.php', "<?php\necho iconv('UTF-8', 'ASCII', 'a');\nfunction gzencode(string \$d): string { return \$d; }\n");
+file_put_contents($reuseBase.'/clean/src/Ok.php', "<?php\necho strtoupper('a');\n");
+file_put_contents($reuseBase.'/third/lib/Pack.php', "<?php\necho gzencode('a');\n");
+$firstFindings = $reused->auditDirectory($reuseBase.'/first');
+$cleanFindings = $reused->auditDirectory($reuseBase.'/clean');
+$thirdFindings = $reused->auditDirectory($reuseBase.'/third');
+array_map('unlink', [$reuseBase.'/first/src/Text.php', $reuseBase.'/clean/src/Ok.php', $reuseBase.'/third/lib/Pack.php']);
+foreach (['first/src', 'first', 'clean/src', 'clean', 'third/lib', 'third', ''] as $child) {
+    @rmdir($reuseBase.'/'.$child);
+}
+$assert(
+    count($firstFindings) === 1 && str_starts_with($firstFindings[0], 'src/Text.php:2: function iconv() comes from ext-iconv'),
+    "The first directory audit must report its iconv() call:\n".implode("\n", $firstFindings),
+);
+$assert(
+    $cleanFindings === [],
+    "A second auditDirectory() on the same instance must not repeat the first directory's findings:\n".implode("\n", $cleanFindings),
+);
+$assert(
+    count($thirdFindings) === 1 && str_starts_with($thirdFindings[0], 'lib/Pack.php:2: function gzencode() comes from ext-zlib'),
+    "A function declared in an earlier audited directory must not hide a call in a later one, and paths must be relative to the new root:\n".implode("\n", $thirdFindings),
+);
+
 // The SDK's own sources are clean: its sodium/openssl use is guarded and
 // falls back to the native host (Pam\Native\Crypto), so apps never get a
 // warning they cannot act on and the device never meets an undefined function.

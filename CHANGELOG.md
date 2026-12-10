@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Tooling: `MobileRuntimeAudit::auditDirectory()` starts from an empty state
+  on every call. A second call on the same instance used to repeat the
+  findings of the directories audited before, with paths relative to their
+  roots, and a function those directories declared hid an unguarded call to
+  it in the new one. The CLI creates one instance per build and was not
+  affected.
+
 ## 1.55.1 - 2026-12-09
 
 - **Security:** the Android PHP runtimes move to PHP 8.5.13 and 8.4.28, the
