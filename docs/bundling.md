@@ -36,7 +36,11 @@ those packages nor the `autoload-dev` namespaces, and the application's
 as usual. This runs in the staged copy only: the project's `vendor/` stays as it
 is. PAM's own Composer (`pam composer`) is used, or `composer` on the `PATH`;
 `PAM_NATIVE_COMPOSER` names another program. Composer scripts and plugins do not
-run.
+run. When `.pamignore` leaves `composer.json` or `vendor/composer/installed.json`
+out, the project's copies are staged for the dump only, and whatever the dump
+adds is removed again, so ignored files stay out of the bundle. A project with
+`vendor/composer/installed.json` but no `composer.json` cannot be packaged for
+release.
 
 Debug bundles keep everything, so tests and development tools still work there.
 A class of a dev package used at run time fails in release as it would after

@@ -1483,6 +1483,46 @@ try {
         $assert($classes($release) === '1100', 'release: runtime classes load, dev and autoload-dev classes do not (' . $classes($release) . ')');
         $assert(is_dir($devRoot . '/debug/vendor/acme/devtool') && is_file($devRoot . '/debug/phpunit.xml') && $classes($devRoot . '/debug') === '1111',
             'the debug bundle is unchanged: dev packages and autoload-dev load');
+        // A .pamignore that leaves composer.json, installed.json or installed.php out of the bundle:
+        // the dump still writes an autoloader without the dev packages (otherwise a `files` autoload
+        // of a dev package would be required at boot and be gone), and the ignored files stay out.
+        foreach (['composer.json', 'vendor/composer/installed.json', 'vendor/composer/installed.php', "composer.json\nvendor/composer/installed.json"] as $ignored) {
+            $write($app . '/.pamignore', $ignored . "\n");
+            $ignoredRelease = $devRoot . '/release-ignored';
+            try {
+                Bundle::$releaseStaging = true;
+                Bundle::stageAt(Project::load($app), $ignoredRelease, false);
+            } finally {
+                Bundle::$releaseStaging = false;
+                unlink($app . '/.pamignore');
+            }
+            $label = str_replace("\n", ' and ', $ignored);
+            $staleAutoload = '';
+            foreach (glob($ignoredRelease . '/vendor/composer/autoload_*.php') ?: [] as $file) {
+                $staleAutoload .= (string) file_get_contents($file);
+            }
+            $assert(!file_exists($ignoredRelease . '/vendor/acme/devtool') && $staleAutoload !== '' && !str_contains($staleAutoload, 'devtool')
+                && $classes($ignoredRelease) === '1100', 'a release whose .pamignore leaves ' . $label . ' out loads without the dev package (' . $classes($ignoredRelease) . ')');
+            $assert(array_filter(explode("\n", $ignored), static fn (string $path): bool => file_exists($ignoredRelease . '/' . $path)) === [],
+                'a release whose .pamignore leaves ' . $label . ' out does not bundle it');
+            $assert(is_file($ignoredRelease . '/manifest.sha256') && trim((string) file_get_contents($ignoredRelease . '/manifest.sha256')) === Bundle::directoryDigest($ignoredRelease),
+                'the manifest of a release whose .pamignore leaves ' . $label . ' out matches its files');
+            $remove($ignoredRelease);
+        }
+        // installed.json without composer.json: the autoloader cannot be rewritten, so the release fails.
+        rename($app . '/composer.json', $app . '/composer.json.away');
+        $failure = '';
+        try {
+            Bundle::$releaseStaging = true;
+            Bundle::stageAt(Project::load($app), $devRoot . '/release-orphan', false);
+        } catch (Failure $error) {
+            $failure = $error->getMessage();
+        } finally {
+            Bundle::$releaseStaging = false;
+            rename($app . '/composer.json.away', $app . '/composer.json');
+            $remove($devRoot . '/release-orphan');
+        }
+        $assert(str_contains($failure, 'no composer.json'), 'a release of a project with installed.json and no composer.json fails (' . $failure . ')');
         $assert(Bundle::directoryDigest($app . '/vendor') === $vendorDigest, "staging leaves the project's vendor/ as it was");
         $assert(Bundle::directoryDigest($release) !== '' && is_file($release . '/manifest.sha256')
             && trim((string) file_get_contents($release . '/manifest.sha256')) === Bundle::directoryDigest($release), 'the release manifest covers the regenerated autoloader');

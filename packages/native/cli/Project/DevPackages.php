@@ -48,17 +48,55 @@ final class DevPackages
         return array_values(array_unique($exclusions));
     }
 
+    /** What `dump-autoload` reads from the project besides the installed packages' own files. */
+    private const array DUMP_INPUTS = ['composer.json', 'vendor/composer/installed.json'];
+
     /**
      * Regenerates the staged copy's autoloader without the dev packages and
      * `autoload-dev`, with the Composer PAM ships (`pam composer`), or a
      * `composer` on the PATH. Scripts never run: nothing of the app executes
      * while it is packaged.
+     *
+     * A `.pamignore` may leave `composer.json` or `installed.json` out of the
+     * bundle: the project's copies are then staged just for the dump, and
+     * every file the dump adds to the staged copy is removed again, so the
+     * bundle holds what the `.pamignore` allows and an autoloader that names
+     * only what is in it.
      */
-    public static function dumpProductionAutoload(string $destination): void
+    public static function dumpProductionAutoload(string $root, string $destination): void
     {
-        if (!is_file(Fs::join($destination, 'composer.json')) || !is_file(Fs::join($destination, 'vendor/composer/installed.json'))) {
+        // No autoloader staged (vendor/ is ignored, or there is none): nothing names a dev package.
+        if (!is_file(Fs::join($destination, 'vendor/autoload.php'))) {
             return;
         }
+        if (!is_file(Fs::join($root, 'vendor/composer/installed.json'))) {
+            return;
+        }
+        if (!is_file(Fs::join($root, 'composer.json'))) {
+            throw new Failure('a release bundle leaves the require-dev packages out and rewrites the autoloader from composer.json, '
+                . 'but the project has vendor/composer/installed.json and no composer.json');
+        }
+        $before = self::autoloaderFiles($destination);
+        try {
+            foreach (self::DUMP_INPUTS as $input) {
+                $staged = Fs::join($destination, $input);
+                if (!is_file($staged)) {
+                    $error = Fs::copy(Fs::join($root, $input), $staged);
+                    if ($error !== null) {
+                        throw new Failure('cannot stage ' . $input . ' to write the release autoloader: ' . $error);
+                    }
+                }
+            }
+            self::dump($destination);
+        } finally {
+            foreach (array_diff(self::autoloaderFiles($destination), $before) as $added) {
+                Fs::removeFile(Fs::join($destination, $added));
+            }
+        }
+    }
+
+    private static function dump(string $destination): void
+    {
         [$program, $prefix] = self::composer();
         $arguments = [...$prefix, 'dump-autoload', '--no-dev', '--no-scripts', '--no-interaction', '--no-plugins'];
         $status = Process::status($program, $arguments, false, $destination, [
@@ -73,6 +111,29 @@ final class DevPackages
             throw new Failure('writing the release autoloader without the dev packages failed (' . $program . ' '
                 . implode(' ', $arguments) . ': exit ' . $status . ')');
         }
+    }
+
+    /**
+     * The staged files a dump reads or writes: the root `composer.json`,
+     * `vendor/autoload.php` and the files of `vendor/composer`.
+     *
+     * @return list<string>
+     */
+    private static function autoloaderFiles(string $destination): array
+    {
+        $files = [];
+        foreach (['composer.json', 'vendor/autoload.php'] as $file) {
+            if (is_file(Fs::join($destination, $file))) {
+                $files[] = $file;
+            }
+        }
+        foreach (Fs::readDir(Fs::join($destination, 'vendor/composer')) ?? [] as $name) {
+            if (Fs::entryType(Fs::join($destination, 'vendor/composer/' . $name)) === 'file') {
+                $files[] = 'vendor/composer/' . $name;
+            }
+        }
+
+        return $files;
     }
 
     /** @return array{string, list<string>} */

@@ -83,7 +83,7 @@ final class Bundle
             DevScanner::seed($project->root, $seeds);
         }
         if (self::$releaseStaging) {
-            DevPackages::dumpProductionAutoload($destination);
+            DevPackages::dumpProductionAutoload($project->root, $destination);
         }
         $entry = $project->manifest['entry'];
         if (!Fs::same($entry, 'index.php')) {
