@@ -44,7 +44,9 @@ engine (`pam-native-ios-engine-*.zip`, downloaded by `ios:prepare`) is not
 there yet.
 
 1. Merge the release commit to `main`: `Protocol::SDK_VERSION` set to
-   `X.Y.Z` and a `## X.Y.Z - YYYY-MM-DD` section in `CHANGELOG.md`.
+   `X.Y.Z` and a `## X.Y.Z - YYYY-MM-DD` section in `CHANGELOG.md`, written
+   by `scripts/changelog-release.py X.Y.Z` from `## Unreleased` and the
+   fragments in `changelog.d/` (it deletes the fragments).
 2. Start the workflow with the version and the full SHA of that commit:
 
    ```bash
@@ -53,9 +55,9 @@ there yet.
    ```
 
    Its first job, `release-ref` (`scripts/release-ref.py`), refuses the run
-   unless the commit is on `main`, the tag `vX.Y.Z` does not exist yet, and
-   `Protocol::SDK_VERSION` and the CHANGELOG name the version. Every other
-   job checks out that SHA.
+   unless the commit is on `main`, the tag `vX.Y.Z` does not exist yet,
+   `Protocol::SDK_VERSION` and the CHANGELOG name the version, and no
+   fragment is left in `changelog.d/`. Every other job checks out that SHA.
 3. When every job is green, `publish` creates (or, on a rerun of failed jobs,
    updates) the draft `vX.Y.Z`: the assets, attestations and SBOM, the
    CHANGELOG section as its body, and the commit as its target. A failed or
@@ -157,8 +159,9 @@ Gradle and Xcode outputs. See [Mandatory build hygiene](build-hygiene.md).
     `PAM_NATIVE_PACKAGE_PATH` checkout. In the same version pull request, run
     `scripts/changelog-release.py X.Y.Z`: it turns `## Unreleased` and the
     fragments in `changelog.d/` into the `## X.Y.Z - <date>` section and
-    deletes the fragments. `validate-tag` also refuses a tag that leaves a
-    fragment behind or has no such section.
+    deletes the fragments. `release-ref` refuses a release commit that leaves
+    a fragment behind or has no such section, and `validate-tag` refuses such
+    a tag.
 
 ## Compatibility contract
 
