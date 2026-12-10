@@ -46,9 +46,9 @@
         {
             "repository": "pam-native-auth",
             "package": "pushinbr/pam-native-auth",
-            "version": "0.5.0",
-            "tag": "v0.5.0",
-            "commit": "04b430877b55c83b8675a9bc734eb290069bc34e",
+            "version": "0.5.1",
+            "tag": "v0.5.1",
+            "commit": "9e74d2c5d88162d7153b6c8c2c24fe26a17a2497",
             "android": true,
             "ios": true,
             "prCi": false
@@ -66,12 +66,12 @@
         {
             "repository": "pam-native-bluetooth",
             "package": "pushinbr/pam-native-bluetooth",
-            "version": "0.2.1",
-            "tag": "v0.2.1",
-            "commit": "d50ca28b63a373f6c304887ced0a1a401beda64a",
+            "version": "0.3.0",
+            "tag": "v0.3.0",
+            "commit": "aa942d7aa46fdbd02b254313e3421319f821e6e5",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-calls",
@@ -226,12 +226,12 @@
         {
             "repository": "pam-native-location",
             "package": "pushinbr/pam-native-location",
-            "version": "0.1.1",
-            "tag": "v0.1.1",
-            "commit": "d393c771a7360ba007621e6c50a2769ce27a7c55",
+            "version": "0.2.0",
+            "tag": "v0.2.0",
+            "commit": "d1bba260b9e05d4f544ae5c5705adab51df0240a",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-lottie",
@@ -246,9 +246,9 @@
         {
             "repository": "pam-native-maps",
             "package": "pushinbr/pam-native-maps",
-            "version": "0.2.1",
-            "tag": "v0.2.1",
-            "commit": "6cab73ef4c488517dddaaa6e33d3ade134fd7d5e",
+            "version": "0.3.0",
+            "tag": "v0.3.0",
+            "commit": "9a8f42e9229a6376100042e8344f2f881860812a",
             "android": true,
             "ios": true,
             "prCi": false
@@ -256,19 +256,19 @@
         {
             "repository": "pam-native-media",
             "package": "pushinbr/pam-native-media",
-            "version": "0.7.4",
-            "tag": "v0.7.4",
-            "commit": "a60441c5e2430617c32a8ebde6960a893daff36e",
+            "version": "0.8.0",
+            "tag": "v0.8.0",
+            "commit": "12f81d46cb424748da0b090931b72ed3940165da",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-nfc",
             "package": "pushinbr/pam-native-nfc",
-            "version": "0.2.1",
-            "tag": "v0.2.1",
-            "commit": "b110fa7f10605b12c1fdf5cab7e989fc40ff308d",
+            "version": "0.2.2",
+            "tag": "v0.2.2",
+            "commit": "6566aa3546e89d39d4f63ba7de3c049735165679",
             "android": true,
             "ios": true,
             "prCi": false
@@ -286,9 +286,9 @@
         {
             "repository": "pam-native-notifications",
             "package": "pushinbr/pam-native-notifications",
-            "version": "0.1.15",
-            "tag": "v0.1.15",
-            "commit": "3ae369b311343bc45983fe7732732091abb008bf",
+            "version": "0.2.0",
+            "tag": "v0.2.0",
+            "commit": "cf191e0a03197e2c6053d8cae69311199c61bd83",
             "android": true,
             "ios": true,
             "prCi": true
@@ -446,12 +446,12 @@
         {
             "repository": "pam-native-webview",
             "package": "pushinbr/pam-native-webview",
-            "version": "0.2.0",
-            "tag": "v0.2.0",
-            "commit": "6080cbff091bfa48b982675cc9f4f9578b79b0c7",
+            "version": "0.3.0",
+            "tag": "v0.3.0",
+            "commit": "693e53888959acdfe26a1e6e38ebfbf6ed22cc40",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-widgets",

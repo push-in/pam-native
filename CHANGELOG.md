@@ -7,6 +7,26 @@
   had a 2 s limit and one attempt; each attempt now has 5 s, and a transport
   error with no answer is retried twice (after 0.5 s and 1 s), so a loaded
   device or a dev server that is restarting still gets the reload time.
+- Android 11+: rotating the device or resizing the window (split screen, a
+  fold, a tablet-sized display) with the keyboard open no longer blurs the
+  focused input. The IME hides for a moment while the window reconfigures, and
+  the root host took that for the user closing the keyboard: the input lost
+  its focus and the keyboard did not come back. Such changes now hold that
+  blur for 2 s, as a font-scale or locale change already did; an input
+  blurred before the change reached the Activity is refocused, with its
+  selection and keyboard. Closing the keyboard yourself still blurs the input.
+
+- Android: a permission the application lists in `android.permissions` of
+  `pam-native.json` is declared for every Android release, even when a plugin
+  library caps it. With `pushinbr/pam-native-bluetooth` installed, an app that
+  declared `ACCESS_FINE_LOCATION` shipped it with the plugin's
+  `android:maxSdkVersion="30"`. On Android 12 and later it could not ask for
+  precise location, so `pam-native-location` with `highAccuracy` and the
+  precise layer of a map stayed approximate. The generated manifest now adds
+  `tools:remove="android:maxSdkVersion"` to the application's own uncapped
+  declarations. Permissions that only plugins declare merge as before, and the
+  caps PAM applies itself (`WRITE_EXTERNAL_STORAGE`, `BLUETOOTH`,
+  `BLUETOOTH_ADMIN`) stay.
 
 ## 1.55.1 - 2026-12-09
 

@@ -179,6 +179,13 @@ jobs:
             # With the default RAM the 16 KB image ran out of memory right
             # after boot: the low memory killer ended the foreground app.
             ram-size: 4096M
+          # Android 11 (board #294): the configuration and keyboard contracts
+          # only, for the order of the IME and the configuration change
+          # (ime-timings-*-api30.txt in the artifact).
+          - api-level: 30
+            target: google_apis
+            page-size: 4
+            only: dev.pam.nativeapp.render.PamConfigurationRemountStateInstrumentedTest,dev.pam.nativeapp.render.PamKeyboardInstrumentedTest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -230,7 +237,7 @@ jobs:
             if [ "${{ matrix.page-size }}" = "16" ]; then php packages/native/bin/pam-native android:page-size android/app/build/outputs/apk/debug/app-debug.apk; fi
             if [ "${{ matrix.page-size }}" = "16" ]; then scripts/ci-android-launch-check.sh android/app/build/outputs/apk/debug/app-debug.apk dev.pam.nativeapp.debug; fi
             if [ "${{ matrix.page-size }}" = "4" ]; then scripts/ci-ime-ready.sh; fi
-            if [ "${{ matrix.page-size }}" = "4" ]; then scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest; fi
+            if [ "${{ matrix.page-size }}" = "4" ]; then scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest ${{ matrix.only && format('-Pandroid.testInstrumentationRunnerArguments.class={0}', matrix.only) || '' }}; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then composer install --working-dir=examples/showcase --no-interaction --prefer-dist --no-progress; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then PAM_HOME="$GITHUB_WORKSPACE" PAM_NATIVE_HOME="$GITHUB_WORKSPACE" php packages/native/bin/pam-native prepare examples/showcase; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then ./examples/showcase/.pam-native/android/gradlew -p examples/showcase/.pam-native/android -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR :macrobenchmark:connectedBenchmarkAndroidTest; fi
@@ -249,6 +256,87 @@ jobs:
             examples/showcase/.pam-native/android/macrobenchmark/build/reports/androidTests/connected/
             examples/showcase/.pam-native/android/macrobenchmark/build/outputs/androidTest-results/connected/
             examples/showcase/.pam-native/android/macrobenchmark/build/outputs/connected_android_test_additional_output/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove regenerable build artifacts
+        if: always()
+        run: scripts/cleanup-build-artifacts.sh
+
+  android-large-screen:
+    # Google Play requires Tier 3 of the adaptive app quality guidelines on
+    # foldables from April 2027. The phone entries above run every contract;
+    # these run the configuration ones (rotation, tablet display, fold, split
+    # screen, kept state) on a foldable and on a tablet. The artifact name
+    # stays out of pam-native-*, which the release's publish job downloads.
+    name: Android API 36 ${{ matrix.profile }} configuration contracts
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        profile:
+          - pixel_fold
+          - pixel_tablet
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@v4
+      - name: Install Android build dependencies
+        run: scripts/ci-sdkmanager.sh "platforms;android-36" "ndk;27.1.12297006" "cmake;3.22.1"
+      - uses: actions/download-artifact@v8
+        with:
+          name: pam-native-android-prerequisites
+          path: dist
+      - name: Restore native prerequisites
+        run: tar -xzf dist/pam-native-android-prerequisites.tar.gz
+      - name: Route Maven Central through Google's mirror
+        run: scripts/ci-gradle-mirror.sh
+      - name: Resolve instrumentation dependencies before the emulator boots
+        run: scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest --dry-run
+      - name: Enable KVM
+        run: |
+          sudo usermod -aG kvm "$USER"
+          sudo chmod 666 /dev/kvm
+      - name: Create the AVD with the command-line tools from setup-android
+        # android-emulator-runner puts cmdline-tools/latest first on PATH, and
+        # the runner image's copy there (12.0) has no pixel_fold profile.
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          avdmanager="$(command -v avdmanager)"
+          tools="$(cd "$(dirname "$avdmanager")/.." && pwd -P)"
+          latest="$ANDROID_HOME/cmdline-tools/latest"
+          if [ "$tools" != "$(cd "$latest" 2>/dev/null && pwd -P)" ]; then
+            rm -rf "$latest"
+            ln -s "$tools" "$latest"
+          fi
+          "$latest/bin/avdmanager" list device -c > "$RUNNER_TEMP/avd-devices.txt"
+          grep -qx "$PROFILE" "$RUNNER_TEMP/avd-devices.txt" || { echo "::error::no $PROFILE hardware profile in $tools"; exit 1; }
+      - name: Run the configuration contracts
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: ${{ matrix.profile }}
+          disable-animations: true
+          script: |
+            scripts/ci-ime-ready.sh
+            scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.pam.nativeapp.PamActivityConfigurationChangeInstrumentedTest,dev.pam.nativeapp.render.PamConfigurationRemountStateInstrumentedTest
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ci-android-api-36-${{ matrix.profile }}-tests
+          path: |
+            android/app/build/reports/androidTests/connected/
+            android/app/build/outputs/androidTest-results/connected/
           if-no-files-found: warn
           retention-days: 7
       - name: Remove regenerable build artifacts
