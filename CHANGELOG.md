@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Docs: the plugin guide (`docs/plugins.md`) shows each Kotlin module and view
+  with its Swift equivalent (`public` classes with a `public init()`, as the
+  generated registry needs). New sections cover events (watch/next/stop over
+  `WatchChannel`, the 4-value queue that drops the oldest) and starting from
+  the plugin kit, and the build section covers PHP tests with
+  `pushinbr/pam-native-testing`. The example descriptor's range moves from
+  `0.2.0`-`0.3.0`, which the build refuses, to `1.54.0`-`2.0.0`.
+- Example: `examples/community-plugin` has its iOS side, `EchoModule` and
+  `BadgeViewFactory` in Swift, declared with `iosClass`.
+
 ## 1.56.0 - 2026-12-10
 
 - iOS hot reload: the device's `/reloaded` report to `pam dev` (the "screen

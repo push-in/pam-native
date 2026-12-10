@@ -119,8 +119,8 @@ The package advertises one descriptor:
     "version": 1,
     "protocol": 1,
     "pamNative": {
-        "minimum": "0.2.0",
-        "maximumExclusive": "0.3.0"
+        "minimum": "1.54.0",
+        "maximumExclusive": "2.0.0"
     },
     "php": {
         "provider": "Vendor\\Maps\\MapsPluginProvider"
@@ -187,16 +187,28 @@ The package advertises one descriptor:
             "name": "maps.geocoder",
             "class": "com.vendor.pam.maps.GeocoderModule",
             "iosClass": "GeocoderModule"
+        },
+        {
+            "name": "maps.position",
+            "class": "com.vendor.pam.maps.PositionModule",
+            "iosClass": "PositionModule"
         }
     ],
     "views": [
         {
             "name": "maps.route",
-            "class": "com.vendor.pam.maps.RouteMapFactory"
+            "class": "com.vendor.pam.maps.RouteMapFactory",
+            "iosClass": "RouteMapFactory"
         }
     ]
 }
 ```
+
+`pamNative` is the range of PAM Native releases the plugin supports. The build
+refuses a plugin whose range does not cover the installed SDK, with
+`plugin vendor/maps-plugin supports Pam Native 2.0.0 through 3.0.0, exclusive;
+installed SDK is v1.55.1`: keep `minimum` at the oldest release you test and
+`maximumExclusive` at the next major.
 
 All paths are package-relative. PAM canonicalizes them and rejects traversal,
 symlink escapes, oversized descriptors, duplicate binding names, incompatible
@@ -371,31 +383,71 @@ lets compound component libraries bind item/trigger behavior before rendering.
 
 ## Native module
 
-Plugin module constructors receive the Android `Context`. Implementations
+Android module constructors receive the Android `Context`. Implementations
 compile against the stable `:plugin-api` library:
 
-```kotlin
+```kotlin title="android/src/main/kotlin/com/vendor/pam/maps/GeocoderModule.kt"
+package com.vendor.pam.maps
+
+import android.content.Context
+import dev.pam.nativeapp.modules.ModuleCompletion
+import dev.pam.nativeapp.modules.ModuleResultStatus
+import dev.pam.nativeapp.modules.NativeModule
+import dev.pam.nativeapp.protocol.WireMap
+import dev.pam.nativeapp.protocol.WireValue
+import java.util.concurrent.Executors
+
 class GeocoderModule(
     private val context: Context,
 ) : NativeModule {
-    override fun invoke(
-        method: String,
-        payload: ByteArray,
-        completion: ModuleCompletion,
-    ) {
+    private val executor = Executors.newSingleThreadExecutor()
+
+    override fun invoke(method: String, payload: ByteArray, completion: ModuleCompletion) {
         when (method) {
             "lookup" -> executor.execute {
-                val input = WireMap.decode(payload)
-                val result = lookup(input)
+                val query = (WireMap.decode(payload)["query"] as? WireValue.Text)?.value.orEmpty()
+                // ... resolve the query ...
                 completion.complete(
                     ModuleResultStatus.SUCCESS,
-                    WireMap.encode(result),
+                    WireMap.encode(mapOf("label" to WireValue.Text(query))),
                 )
             }
             else -> completion.complete(
                 ModuleResultStatus.FAILURE,
                 "Unknown method $method".toByteArray(),
             )
+        }
+    }
+}
+```
+
+On iOS, a module listed with `iosClass` is a `public` class with a `public`
+`init()` without arguments: the generated `PamNativePluginRegistry` creates
+it as `GeocoderModule()`. `completion` may be called from any queue, once:
+
+```swift title="ios/Sources/GeocoderModule.swift"
+import Foundation
+import PamNative
+
+public final class GeocoderModule: NativeModule {
+    private let queue = DispatchQueue(label: "com.vendor.pam.maps.geocoder")
+
+    public init() {}
+
+    public func invoke(method: String, payload: Data, completion: @escaping ModuleCompletion) {
+        switch method {
+        case "lookup":
+            queue.async {
+                guard case let .text(query)? = try? WireMap.decode(payload)["query"] else {
+                    completion(.failure, Data("lookup needs a query".utf8))
+                    return
+                }
+                // ... resolve the query ...
+                let result = (try? WireMap.encode(["label": .text(query)])) ?? Data()
+                completion(.success, result)
+            }
+        default:
+            completion(.failure, Data("Unknown method \(method)".utf8))
         }
     }
 }
@@ -441,27 +493,30 @@ register a `dev.pam.nativeapp.HostEventListener` with
 
 ## Native view
 
-View factory constructors also receive `Context`:
+Android view factory constructors also receive `Context`:
 
-```kotlin
+```kotlin title="android/src/main/kotlin/com/vendor/pam/maps/RouteMapFactory.kt"
+package com.vendor.pam.maps
+
+import android.content.Context
+import android.view.View
+import dev.pam.nativeapp.protocol.WireMap
+import dev.pam.nativeapp.protocol.WireValue
+import dev.pam.nativeapp.views.NativeViewFactory
+
 class RouteMapFactory(
     @Suppress("UNUSED_PARAMETER") context: Context,
 ) : NativeViewFactory {
-    override fun create(
-        context: Context,
-        emit: (ByteArray) -> Unit,
-    ): View = VendorMapView(context).apply {
-        onRouteTap { routeId ->
-            emit(WireMap.encode(mapOf("routeId" to WireValue.Text(routeId))))
+    override fun create(context: Context, emit: (ByteArray) -> Unit): View =
+        VendorMapView(context).apply {
+            onRouteTap { routeId ->
+                emit(WireMap.encode(mapOf("routeId" to WireValue.Text(routeId))))
+            }
         }
-    }
 
-    override fun update(
-        view: View,
-        properties: Map<String, WireValue>,
-    ) {
-        val map = view as VendorMapView
-        map.routeId = (properties["routeId"] as? WireValue.Text)?.value.orEmpty()
+    override fun update(view: View, properties: Map<String, WireValue>) {
+        (view as VendorMapView).routeId =
+            (properties["routeId"] as? WireValue.Text)?.value.orEmpty()
     }
 
     override fun release(view: View) {
@@ -470,10 +525,233 @@ class RouteMapFactory(
 }
 ```
 
-PAM guarantees `create`, `update`, and `release` run on Android's UI thread.
+On iOS, the factory listed with `iosClass` follows the same rules as a module:
+
+```swift title="ios/Sources/RouteMapFactory.swift"
+import Foundation
+import PamNative
+import UIKit
+
+public final class RouteMapFactory: NativeViewFactory {
+    public init() {}
+
+    public func create(context: AnyObject?, emit: @escaping (Data) -> Void) -> UIView {
+        let view = VendorMapView(frame: .zero)
+        view.onRouteTap = { routeId in
+            if let payload = try? WireMap.encode(["routeId": .text(routeId)]) {
+                emit(payload)
+            }
+        }
+        return view
+    }
+
+    public func update(view: UIView, properties: [String: WireValue]) {
+        guard let map = view as? VendorMapView else { return }
+        if case let .text(routeId)? = properties["routeId"] {
+            map.routeId = routeId
+        } else {
+            map.routeId = ""
+        }
+    }
+
+    public func release(view: UIView) {
+        (view as? VendorMapView)?.close()
+    }
+}
+```
+
+`emit` sends a payload to the handler the PHP side registered with
+`onNativeEvent()`. PAM guarantees `create`, `update`, and `release` run on Android's UI thread
+and on the iOS main thread.
 Network, disk, large decoding, and other blocking work must leave that thread.
 Native gesture recognition, focus, scrolling, pressed state, and view-local
 animations should remain on it.
+
+## Events
+
+A module answers each call once. To stream values (location fixes, sensor
+readings, download progress), PAM Native modules use a **watch / next / stop**
+protocol over three methods, and the plugin API ships the channel the core
+modules use, `WatchChannel`:
+
+- `watch` starts the source and answers once it runs;
+- `next` answers with the next value, now if one is queued, or as soon as the
+  source offers one. There is one reader: a second `next` while one is pending
+  fails;
+- `stop` (or any later `watch`) closes the channel: a pending `next` fails with
+  `Observation stopped`, which tells the PHP loop to end.
+
+The channel keeps at most **4** values that nobody has read yet. When a fifth
+arrives, the oldest is dropped: a slow PHP reader sees recent values, never an
+unbounded backlog. Send snapshots (the current position, the bytes received so
+far) rather than deltas, so a dropped value loses nothing.
+
+Android:
+
+```kotlin title="android/src/main/kotlin/com/vendor/pam/maps/PositionModule.kt"
+package com.vendor.pam.maps
+
+import android.content.Context
+import dev.pam.nativeapp.modules.ModuleCompletion
+import dev.pam.nativeapp.modules.ModuleResultStatus
+import dev.pam.nativeapp.modules.NativeModule
+import dev.pam.nativeapp.modules.WatchChannel
+import dev.pam.nativeapp.protocol.WireMap
+import dev.pam.nativeapp.protocol.WireValue
+
+class PositionModule(
+    private val context: Context,
+) : NativeModule {
+    private val lock = Any()
+    private var channel: WatchChannel? = null
+    private var source: VendorLocationSource? = null
+
+    override fun invoke(method: String, payload: ByteArray, completion: ModuleCompletion) {
+        when (method) {
+            "watch" -> {
+                val next = WatchChannel()
+                val started = VendorLocationSource(context) { latitude, longitude ->
+                    next.offer(WireMap.encode(mapOf(
+                        "lat" to WireValue.Decimal(latitude),
+                        "lng" to WireValue.Decimal(longitude),
+                    )))
+                }
+                replace(next, started)
+                completion.complete(ModuleResultStatus.SUCCESS, ByteArray(0))
+            }
+            "next" -> {
+                val current = synchronized(lock) { channel }
+                if (current == null) {
+                    completion.complete(ModuleResultStatus.FAILURE, "Not watching".toByteArray())
+                } else {
+                    current.next(completion)
+                }
+            }
+            "stop" -> {
+                replace(null, null)
+                completion.complete(ModuleResultStatus.SUCCESS, ByteArray(0))
+            }
+            else -> completion.complete(ModuleResultStatus.FAILURE, "Unknown method $method".toByteArray())
+        }
+    }
+
+    private fun replace(nextChannel: WatchChannel?, nextSource: VendorLocationSource?) {
+        val (oldChannel, oldSource) = synchronized(lock) {
+            val old = channel to source
+            channel = nextChannel
+            source = nextSource
+            old
+        }
+        oldSource?.close()
+        oldChannel?.close()
+    }
+}
+```
+
+iOS:
+
+```swift title="ios/Sources/PositionModule.swift"
+import Foundation
+import PamNative
+
+public final class PositionModule: NativeModule {
+    private let lock = NSLock()
+    private var channel: WatchChannel?
+    private var source: VendorLocationSource?
+
+    public init() {}
+
+    public func invoke(method: String, payload: Data, completion: @escaping ModuleCompletion) {
+        switch method {
+        case "watch":
+            let next = WatchChannel()
+            let started = VendorLocationSource { latitude, longitude in
+                if let value = try? WireMap.encode(["lat": .decimal(latitude), "lng": .decimal(longitude)]) {
+                    next.offer(value)
+                }
+            }
+            replace(channel: next, source: started)
+            completion(.success, Data())
+        case "next":
+            lock.lock()
+            let current = channel
+            lock.unlock()
+            if let current {
+                current.next(completion)
+            } else {
+                completion(.failure, Data("Not watching".utf8))
+            }
+        case "stop":
+            replace(channel: nil, source: nil)
+            completion(.success, Data())
+        default:
+            completion(.failure, Data("Unknown method \(method)".utf8))
+        }
+    }
+
+    private func replace(channel nextChannel: WatchChannel?, source nextSource: VendorLocationSource?) {
+        lock.lock()
+        let oldChannel = channel
+        let oldSource = source
+        channel = nextChannel
+        source = nextSource
+        lock.unlock()
+        oldSource?.close()
+        oldChannel?.close()
+    }
+}
+```
+
+On the PHP side, the facade calls `next` again after each value, until it
+fails:
+
+```php title="src/Position.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Vendor\Maps;
+
+use Closure;
+use Pam\Native\Modules\NativeModuleResult;
+use Pam\Native\Modules\NativeModules;
+
+final class Position
+{
+    /** @param Closure(float, float): void $onFix latitude, longitude */
+    public static function watch(Closure $onFix): void
+    {
+        NativeModules::call('maps.position', 'watch', [], static function (NativeModuleResult $result) use ($onFix): void {
+            if ($result->succeeded()) {
+                self::next($onFix);
+            }
+        });
+    }
+
+    public static function stop(): void
+    {
+        NativeModules::call('maps.position', 'stop', [], static function (NativeModuleResult $result): void {
+        });
+    }
+
+    /** @param Closure(float, float): void $onFix */
+    private static function next(Closure $onFix): void
+    {
+        NativeModules::call('maps.position', 'next', [], static function (NativeModuleResult $result) use ($onFix): void {
+            if (!$result->succeeded()) {
+                return; // stopped
+            }
+            $fix = $result->values();
+            $onFix((float) ($fix['lat'] ?? 0.0), (float) ($fix['lng'] ?? 0.0));
+            self::next($onFix);
+        });
+    }
+}
+```
+
+For an event that belongs to one view (a tap on the map, a gesture), use the
+view's `emit` instead: it reaches that view's `onNativeEvent()` handler without
+a module call.
 
 ## Background data-only push
 
@@ -532,7 +810,69 @@ inside `onReceive`. This event does not imply that a user is signed in. Declare
 the manifest receiver rather than relying only on a receiver registered after
 the UI starts.
 
+## Start with the plugin kit
+
+[`pushinbr/pam-native-plugin-kit`](https://github.com/push-in/pam-native-plugin-kit)
+scaffolds a package with Android, iOS, PHP, tests and CI, instead of writing
+the files above by hand:
+
+```bash
+pam composer require --dev pushinbr/pam-native-plugin-kit
+pam exec vendor/bin/pam-native-plugin new acme/pam-native-maps ./pam-native-maps
+pam exec vendor/bin/pam-native-plugin validate ./pam-native-maps/pam-native.plugin.json
+pam exec vendor/bin/pam-native-plugin conformance ./pam-native-maps
+```
+
+`validate` checks the descriptor and that its paths exist. `conformance`
+audits the package (descriptor, typed IDL and its PHP, Kotlin and Swift
+bindings, native sources, test entry point) and prints one line per check,
+or a JSON report with `--json`. It compiles and runs nothing: native builds
+belong to the plugin's CI, as below.
+
 ## Build and test a plugin on its own
+
+PHP code that calls native modules is tested without a device:
+[`pushinbr/pam-native-testing`](https://github.com/push-in/pam-native-testing)
+replaces the native bridge in PHPUnit.
+
+```php title="tests/PositionTest.php"
+<?php
+
+declare(strict_types=1);
+
+use Vendor\Maps\Position;
+use Pam\Native\Testing\NativeTestHarness;
+use PHPUnit\Framework\TestCase;
+
+final class PositionTest extends TestCase
+{
+    protected function tearDown(): void
+    {
+        NativeTestHarness::uninstall();
+    }
+
+    public function testFixesArriveUntilTheWatchStops(): void
+    {
+        $native = NativeTestHarness::install()
+            ->succeed('maps.position', 'watch')
+            ->succeed('maps.position', 'next', ['lat' => -23.55, 'lng' => -46.63])
+            ->fail('maps.position', 'next', 'Observation stopped');
+
+        $fixes = [];
+        Position::watch(static function (float $lat, float $lng) use (&$fixes): void {
+            $fixes[] = [$lat, $lng];
+        });
+
+        self::assertSame([[-23.55, -46.63]], $fixes);
+        $native->assertCalled('maps.position', 'next', 2);
+        $native->assertSatisfied();
+    }
+}
+```
+
+Calls nobody stubbed fail at once, and `assertSatisfied()` catches unused
+answers. `DispatchMode::Deferred` with `flushOne()` holds answers back to test
+ordering and cancellation.
 
 A plugin repository compiles its native code without an application:
 
