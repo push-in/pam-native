@@ -30,17 +30,20 @@ final class PluginPlans
     /** `generate_plugin_projects`: one Gradle library per plugin with Android payload. */
     public static function generateAndroidProjects(Project $project, string $workspace): void
     {
-        self::writeAndroidProjects($project->plugins, $workspace);
+        self::writeAndroidProjects($project->plugins, $workspace, $project->manifest);
     }
 
     /**
      * `<workspace>/pam-plugins/plugin-N` and `<workspace>/pam-plugins.properties`,
      * which the host's settings.gradle.kts (and the plugin harness) include.
+     * With `$app`, each plugin option the app enabled that carries an Android
+     * manifest fragment becomes one more library, `plugin-N-<option>`, made of
+     * that manifest alone: the app's manifest merger adds it (ADR 0022).
      *
      * @param list<Plugin> $plugins
-     * @return list<array{0: string, 1: string, 2: Plugin}> Gradle path, directory and plugin of each module
+     * @return list<array{0: string, 1: string, 2: Plugin}> Gradle path, directory and plugin of each plugin module
      */
-    public static function writeAndroidProjects(array $plugins, string $workspace): array
+    public static function writeAndroidProjects(array $plugins, string $workspace, ?array $app = null): array
     {
         $directory = Fs::join($workspace, 'pam-plugins');
         if (file_exists($directory)) {
@@ -53,6 +56,7 @@ final class PluginPlans
         if ($error !== null) {
             throw new Failure('cannot create generated plugin projects ' . Fs::display($directory) . ': ' . $error);
         }
+        $all = $plugins;
         $plugins = array_values(array_filter($plugins, static fn (Plugin $plugin): bool => self::hasAndroidPayload($plugin->manifest)));
         $repositories = [];
         foreach ($plugins as $plugin) {
@@ -62,11 +66,8 @@ final class PluginPlans
         }
         $repositories = array_map('strval', array_keys($repositories));
         sort($repositories, SORT_STRING);
-        $properties = 'plugin.count=' . count($plugins) . "\nrepository.count=" . count($repositories) . "\n";
+        $entries = [];
         $modules = [];
-        foreach ($repositories as $index => $repository) {
-            $properties .= 'repository.' . $index . '=' . self::propertyValue($repository) . "\n";
-        }
         foreach ($plugins as $index => $plugin) {
             $module = ':pam-plugin-' . $index;
             $moduleDirectory = Fs::join($directory, 'plugin-' . $index);
@@ -78,9 +79,35 @@ final class PluginPlans
             Fs::writeAtomic($generatedManifest, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest />\n");
             $namespace = $plugin->manifest['android']['namespace'] ?? self::generatedNamespace($index, $plugin->package);
             Fs::writeAtomic(Fs::join($moduleDirectory, 'build.gradle.kts'), self::buildScript($plugin, $namespace, $generatedManifest));
-            $properties .= "plugin.{$index}.module=" . self::propertyValue($module) . "\nplugin.{$index}.dir=" . self::propertyValue(Rust::lossy($moduleDirectory))
-                . "\nplugin.{$index}.package=" . self::propertyValue($plugin->package) . "\n";
+            $entries[] = [$module, $moduleDirectory, $plugin->package, null];
             $modules[] = [$module, $moduleDirectory, $plugin];
+        }
+        foreach ($app === null ? [] : $all as $plugin) {
+            foreach ($plugin->enabledOptions($app) as $option) {
+                $fragment = $plugin->option($option)['manifest'];
+                if ($fragment === null) {
+                    continue;
+                }
+                $index = count($entries);
+                $module = ':pam-plugin-option-' . $index;
+                $moduleDirectory = Fs::join($directory, 'plugin-option-' . $index);
+                $error = Fs::makeDirAll($moduleDirectory);
+                if ($error !== null) {
+                    throw new Failure('cannot create generated project for ' . $plugin->package . ' option ' . $option . ': ' . $error);
+                }
+                $namespace = self::generatedNamespace($index, $plugin->package) . '.option.' . $option;
+                Fs::writeAtomic(Fs::join($moduleDirectory, 'build.gradle.kts'), self::optionBuildScript($plugin, $namespace, self::canonicalPath($plugin, $fragment)));
+                $entries[] = [$module, $moduleDirectory, $plugin->package, $option];
+            }
+        }
+        $properties = 'plugin.count=' . count($entries) . "\nrepository.count=" . count($repositories) . "\n";
+        foreach ($repositories as $index => $repository) {
+            $properties .= 'repository.' . $index . '=' . self::propertyValue($repository) . "\n";
+        }
+        foreach ($entries as $index => [$module, $moduleDirectory, $package, $option]) {
+            $properties .= "plugin.{$index}.module=" . self::propertyValue($module) . "\nplugin.{$index}.dir=" . self::propertyValue(Rust::lossy($moduleDirectory))
+                . "\nplugin.{$index}.package=" . self::propertyValue($package) . "\n"
+                . ($option === null ? '' : "plugin.{$index}.option=" . self::propertyValue($option) . "\n");
         }
         Fs::writeAtomic(Fs::join($workspace, 'pam-plugins.properties'), $properties);
 
@@ -135,6 +162,14 @@ final class PluginPlans
         }
 
         return $source . "}\n";
+    }
+
+    /** An option's Android library: no code, only the manifest fragment to merge. */
+    private static function optionBuildScript(Plugin $plugin, string $namespace, string $manifest): string
+    {
+        return "plugins {\n    id(\"com.android.library\")\n}\n\nandroid {\n    namespace = " . self::kotlinString($namespace)
+            . "\n    compileSdk = 36\n\n    defaultConfig {\n        minSdk = " . $plugin->manifest['android']['min_sdk'] . "\n    }\n\n"
+            . "    sourceSets {\n        getByName(\"main\") {\n            manifest.srcFile(" . self::kotlinString(Rust::lossy($manifest)) . ")\n        }\n    }\n}\n";
     }
 
     /** @param list<string> $paths */
@@ -213,6 +248,9 @@ final class PluginPlans
                 'iosFrameworks' => $manifest['ios']['frameworks'],
                 'iosExtensions' => array_map(static fn (array $extension): string => $extension['name'], $manifest['ios']['extensions']),
             ];
+            if ($manifest['options'] !== null) {
+                $entries[count($entries) - 1]['enabledOptions'] = $plugin->enabledOptions($project->manifest);
+            }
         }
         $lock = [
             'version' => self::LOCK_VERSION,

@@ -284,6 +284,63 @@ A `plugins` key that no installed plugin declares, two plugins sharing a
 fails prepare. Keep validating received content in PHP: share sheets are an
 untrusted input.
 
+### Options an application turns on
+
+Some capabilities cost every application that installs the plugin: a
+foreground service and its permission (which the Play Console asks to
+justify), a background mode that App Review checks, a sensitive permission.
+When only some applications need one, declare it as an option instead of
+putting it in the plugin's `android.manifest` or `ios.infoPlist`. Set
+`pamNative.minimum` (and the Composer requirement) to 1.56.0 or later.
+
+```json
+{
+    "options": {
+        "configKey": "audio",
+        "flags": {
+            "backgroundPlayback": {
+                "description": "Keep playing with the screen off, with lock-screen controls.",
+                "android": { "manifest": "android/src/background/AndroidManifest.xml" },
+                "ios": { "infoPlist": "ios/background/Info.plist" }
+            }
+        }
+    }
+}
+```
+
+Each flag has an Android manifest fragment, an Info.plist fragment, or both
+(package-relative files), and an optional one-line `description`. An
+application turns flags on in its `pam-native.json`:
+
+```json
+{
+    "plugins": {
+        "audio": { "backgroundPlayback": true }
+    }
+}
+```
+
+During prepare Pam Native:
+
+- generates one more Gradle library per enabled flag with an Android
+  fragment, made of that manifest alone, so the app's manifest merger adds
+  its permissions, services and receivers;
+- merges the Info.plist fragment of each enabled flag into `App/Info.plist`
+  like the plugin's own `ios.infoPlist` (arrays such as `UIBackgroundModes`
+  are unioned);
+- records the enabled flags in `.pam-native/plugins.lock.json`;
+- `pam-native plugin:doctor` shows each flag and whether it is on.
+
+A flag that is off, or an application that sets nothing, gets exactly the
+build it had before. A flag the plugin does not declare, a value that is not
+`true` or `false`, or a `configKey` another plugin (or the same plugin's
+`share`) already uses fails prepare.
+
+Classes the fragment names (a service, a receiver) live in the plugin's own
+sources. At runtime, check that the capability is there instead of trusting
+a flag of your own: on Android ask the `PackageManager` for the declared
+component, on iOS read `UIBackgroundModes` from the main bundle.
+
 ## Component libraries
 
 A package can ship single-file `.pam` components. Declare their directory

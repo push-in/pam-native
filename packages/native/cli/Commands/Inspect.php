@@ -393,7 +393,8 @@ final class Inspect
             Tools::check(
                 $plugin->package,
                 true,
-                ($plugin->packageVersion === '' ? 'unknown' : $plugin->packageVersion) . ' · descriptor ' . substr($plugin->descriptorDigest, 0, 16),
+                ($plugin->packageVersion === '' ? 'unknown' : $plugin->packageVersion) . ' · descriptor ' . substr($plugin->descriptorDigest, 0, 16)
+                    . self::pluginOptionsSummary($plugin, $project->manifest),
             );
         }
         if ($errors === []) {
@@ -403,6 +404,22 @@ final class Inspect
         echo "\nPlugin certification failed; regenerate and commit composer.lock.\n";
 
         return 1;
+    }
+
+    /** ` · options: a (on), b (off) · set in plugins.<configKey>` for a plugin with options (ADR 0022). */
+    private static function pluginOptionsSummary(Plugin $plugin, array $app): string
+    {
+        $options = $plugin->manifest['options'];
+        if ($options === null) {
+            return '';
+        }
+        $enabled = $plugin->enabledOptions($app);
+        $states = array_map(
+            static fn (array $flag): string => $flag[0] . (in_array($flag[0], $enabled, true) ? ' (on)' : ' (off)'),
+            $options['flags'],
+        );
+
+        return ' · options: ' . implode(', ', $states) . ' · set in plugins.' . $options['config_key'];
     }
 
     /** @return list<string> */
