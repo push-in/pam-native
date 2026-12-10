@@ -74,10 +74,16 @@ final class Bundle
         }
         $budget = ['files' => 0, 'bytes' => 0];
         $exclusions = self::readExclusions($project->root);
+        if (self::$releaseStaging) {
+            $exclusions = [...$exclusions, ...DevPackages::exclusions($project->root)];
+        }
         $seeds = DevScanner::collecting() ? [] : null;
         self::copyProjectFiles($project->root, $project->root, $destination, $budget, $exclusions, $seeds);
         if ($seeds !== null) {
             DevScanner::seed($project->root, $seeds);
+        }
+        if (self::$releaseStaging) {
+            DevPackages::dumpProductionAutoload($project->root, $destination);
         }
         $entry = $project->manifest['entry'];
         if (!Fs::same($entry, 'index.php')) {
