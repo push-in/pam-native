@@ -691,6 +691,27 @@ if (getenv('PAM_NATIVE_SKIP_LAYOUT') === false) {
         $assert(str_contains($generated, 'android.permission.INTERNET') && str_contains($generated, 'android.permission.CAMERA')
             && !str_contains($generated, 'android.permission.RECORD_AUDIO') && !str_contains($generated, 'android.permission.READ_CONTACTS'), 'only selected optional permissions remain');
         $assert(str_contains($generated, "android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\"\n        android:maxSdkVersion=\"28\" />"), 'legacy storage permission is capped');
+        // The app's own uncapped declarations win the merge over a plugin
+        // library's maxSdkVersion (pam-native-bluetooth caps FINE at API 30);
+        // plugin-only permissions and the CLI's own caps stay as they are.
+        file_put_contents($manifest, $template);
+        AndroidHost::syncPermissions(
+            $manifest,
+            ['android.permission.ACCESS_FINE_LOCATION', 'android.permission.BLUETOOTH', 'android.permission.BLUETOOTH_SCAN', 'android.permission.CAMERA', 'android.permission.RECORD_AUDIO'],
+            ['android.permission.ACCESS_FINE_LOCATION', 'android.permission.BLUETOOTH', 'android.permission.CAMERA'],
+        );
+        $generated = (string) file_get_contents($manifest);
+        $wins = static fn (string $permission): string => "    <uses-permission\n        android:name=\"{$permission}\"\n        tools:remove=\"android:maxSdkVersion\" />\n";
+        $assert(substr_count($generated, $wins('android.permission.ACCESS_FINE_LOCATION')) === 1, 'the app FINE declaration removes a library maxSdkVersion');
+        $assert(substr_count($generated, $wins('android.permission.CAMERA')) === 1 && !str_contains($generated, '<uses-permission android:name="android.permission.CAMERA" />'),
+            'an app permission already in the template wins the merge too');
+        $assert(str_contains($generated, '<uses-permission android:name="android.permission.BLUETOOTH_SCAN" />')
+            && str_contains($generated, '<uses-permission android:name="android.permission.RECORD_AUDIO" />'), 'permissions the app does not declare merge as before');
+        $assert(str_contains($generated, "android:name=\"android.permission.BLUETOOTH\"\n        android:maxSdkVersion=\"30\" />") && !str_contains($generated, $wins('android.permission.BLUETOOTH')),
+            'a permission the CLI caps itself keeps its cap');
+        $assert(substr_count($generated, 'android.permission.ACCESS_FINE_LOCATION"') === 1, 'FINE is declared once');
+        $parsed = new DOMDocument();
+        $assert($parsed->loadXML($generated) && $parsed->documentElement->lookupNamespaceURI('tools') === 'http://schemas.android.com/tools', 'the manifest stays well-formed with the tools namespace');
 
         // Runtime archives stay inside their install root.
         $assert(RuntimeInstall::safeRuntimePath('runtime/catalog.json') && RuntimeInstall::safeRuntimePath('runtime/android/8.5.12-r1/x86_64/lib/libphp.a')

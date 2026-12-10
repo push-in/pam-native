@@ -23,6 +23,15 @@ plugins and removes unused optional permissions from the generated application:
 }
 ```
 
+A permission listed here is declared for every Android release, even when a
+plugin library caps its own declaration. `pam-native-bluetooth` declares
+`ACCESS_FINE_LOCATION` only up to API 30 (`android:maxSdkVersion="30"`) for
+the Bluetooth scans of Android 11 and older, and the manifest merge used to
+give the application's precise location that same cap. The application's
+declaration carries `tools:remove="android:maxSdkVersion"`, so the
+library's cap no longer applies. Permissions that PAM caps itself, such as
+`WRITE_EXTERNAL_STORAGE` (API 28) and `BLUETOOTH` (API 30), keep their caps.
+
 Declaring a permission does not grant it. Request it at the point of use with
 the typed API so the user sees the reason in context.
 
