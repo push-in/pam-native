@@ -600,6 +600,14 @@ $assert($offProperties === "plugin.count=1\nrepository.count=0\nplugin.0.module=
 PluginPlans::writeLock($offProject);
 $lock = json_decode((string) file_get_contents($optionsRoot . '/.pam-native/plugins.lock.json'), true);
 $assert(($lock['plugins'][0]['enabledOptions'] ?? null) === [], 'the lock records the enabled options of a plugin with options');
+PluginPlans::writeLock($optionsProject);
+$lock = json_decode((string) file_get_contents($optionsRoot . '/.pam-native/plugins.lock.json'), true);
+$assert(($lock['plugins'][0]['enabledOptions'] ?? null) === ['backgroundPlayback'], 'the lock lists an option the app turned on');
+$noOptionsRoot = $optionsPlugin('', '{}');
+PluginPlans::writeLock(Project::load($noOptionsRoot));
+$lock = json_decode((string) file_get_contents($noOptionsRoot . '/.pam-native/plugins.lock.json'), true);
+$assert(is_array($lock['plugins'][0] ?? null) && !array_key_exists('enabledOptions', $lock['plugins'][0]), 'a plugin without options keeps the lock entry it had before options');
+$remove($noOptionsRoot);
 
 // iOS: the option's Info.plist fragment reaches App/Info.plist only when it is on.
 $plutilBin = $temporary('plutil');

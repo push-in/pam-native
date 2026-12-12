@@ -291,7 +291,7 @@ foreground service and its permission (which the Play Console asks to
 justify), a background mode that App Review checks, a sensitive permission.
 When only some applications need one, declare it as an option instead of
 putting it in the plugin's `android.manifest` or `ios.infoPlist`. Set
-`pamNative.minimum` (and the Composer requirement) to 1.56.0 or later.
+`pamNative.minimum` (and the Composer requirement) to 1.57.0 or later.
 
 ```json
 {
