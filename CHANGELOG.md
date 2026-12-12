@@ -15,6 +15,10 @@
   marked as placeholders.
 - Example: `examples/community-plugin` has its iOS side, `EchoModule` and
   `BadgeViewFactory` in Swift, declared with `iosClass`.
+- The `extra.pam-native` paths of the published `pushinbr/pam-native` package
+  (`manifest-schema`, `plugin-schema` and `template-custom-data`) name the files
+  under `packages/native/resources/`, where the package ships them. They named a
+  `resources/` directory the package root never had.
 
 ## 1.57.0 - 2026-12-12
 

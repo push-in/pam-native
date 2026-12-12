@@ -409,9 +409,9 @@
             }
         },
         "pam-native": {
-            "manifest-schema": "resources/pam-native.schema.json",
-            "plugin-schema": "resources/pam-native.plugin.schema.json",
-            "template-custom-data": "resources/pam-native.custom-data.json",
+            "manifest-schema": "packages/native/resources/pam-native.schema.json",
+            "plugin-schema": "packages/native/resources/pam-native.plugin.schema.json",
+            "template-custom-data": "packages/native/resources/pam-native.custom-data.json",
             "protocol": 1
         }
     },
