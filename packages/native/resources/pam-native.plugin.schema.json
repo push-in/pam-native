@@ -224,7 +224,7 @@
                 "configKey",
                 "flags"
             ],
-            "description": "Opt-in capabilities. An application turns a flag on with plugins.<configKey>.<flag>: true in pam-native.json; only then does it receive the flag's Android manifest fragment (services, permissions) and Info.plist fragment (for example UIBackgroundModes). Requires PAM Native 1.56.0 or later.",
+            "description": "Opt-in capabilities. An application turns a flag on with plugins.<configKey>.<flag>: true in pam-native.json; only then does it receive the flag's Android manifest fragment (services, permissions) and Info.plist fragment (for example UIBackgroundModes). Requires PAM Native 1.57.0 or later.",
             "properties": {
                 "configKey": {
                     "type": "string",

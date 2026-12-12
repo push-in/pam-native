@@ -551,7 +551,7 @@
                 },
                 "additionalProperties": {
                     "type": "boolean",
-                    "description": "An option flag the plugin declares (Pam Native 1.56.0 or later); unknown flags are errors."
+                    "description": "An option flag the plugin declares (Pam Native 1.57.0 or later); unknown flags are errors."
                 },
                 "properties": {
                     "accept": {
