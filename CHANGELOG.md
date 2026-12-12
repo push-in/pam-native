@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.57.0 - 2026-12-12
 
 - **Plugin options:** a plugin descriptor can declare `options`, opt-in
   capabilities that an application turns on with
