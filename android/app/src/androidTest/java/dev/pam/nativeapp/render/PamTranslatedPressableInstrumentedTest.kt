@@ -7,7 +7,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -106,28 +105,19 @@ class PamTranslatedPressableInstrumentedTest {
                 button = requireNotNull(activity.host.findTagged("tp-send")) as PamPressable
             }
             waitUntil("input has window focus") { input.isShown && input.hasWindowFocus() }
-            fun askForIme() {
-                input.requestFocus()
-                input.context.getSystemService(InputMethodManager::class.java)
-                    .showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
-                if (android.os.Build.VERSION.SDK_INT >= 30) {
-                    input.windowInsetsController?.show(android.view.WindowInsets.Type.ime())
+            val ime = PamImeRequester(input)
+            instrumentation.runOnMainSync(ime::ask)
+            try {
+                waitUntil("composer panned above the IME and the button routed as a translated target", timeoutMs = 30_000) {
+                    ime.askAgainUnless(shown = activity.host.imeBottomInset > 0)
+                    lastGeometry = "ty=${composer.translationY} ime=${activity.host.imeBottomInset} " +
+                        "legacy=${activity.host.legacyImeInsets.bottom} " +
+                        "routed=${activity.host.isTranslatedTouchTarget(button)} " +
+                        "host=${activity.host.height} top=${composer.top} ${ime.diagnostics()}"
+                    composer.translationY < 0f && activity.host.isTranslatedTouchTarget(button)
                 }
-            }
-            instrumentation.runOnMainSync(::askForIme)
-            // A cold or restarting IME on a loaded CI emulator can drop a
-            // request: ask again every few seconds instead of failing after one.
-            var asked = SystemClock.uptimeMillis()
-            waitUntil("composer panned above the IME and the button routed as a translated target", timeoutMs = 20_000) {
-                if (activity.host.imeBottomInset == 0 && SystemClock.uptimeMillis() - asked > 4_000) {
-                    asked = SystemClock.uptimeMillis()
-                    askForIme()
-                }
-                lastGeometry = "ty=${composer.translationY} ime=${activity.host.imeBottomInset} " +
-                    "legacy=${activity.host.legacyImeInsets.bottom} " +
-                    "routed=${activity.host.isTranslatedTouchTarget(button)} " +
-                    "host=${activity.host.height} top=${composer.top}"
-                composer.translationY < 0f && activity.host.isTranslatedTouchTarget(button)
+            } catch (timeout: AssertionError) {
+                throw AssertionError("${timeout.message} input_method: ${PamImeRequester.inputMethodDump()}", timeout)
             }
             // Let the IME animation and the posted keyboard reconciles settle.
             SystemClock.sleep(800)
