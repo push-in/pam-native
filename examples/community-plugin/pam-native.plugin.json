@@ -16,16 +16,23 @@
             "android/src/main/kotlin"
         ]
     },
+    "ios": {
+        "sourceDirs": [
+            "ios/Sources"
+        ]
+    },
     "modules": [
         {
             "name": "community.echo",
-            "class": "dev.pam.community.example.EchoModule"
+            "class": "dev.pam.community.example.EchoModule",
+            "iosClass": "EchoModule"
         }
     ],
     "views": [
         {
             "name": "community.badge",
-            "class": "dev.pam.community.example.BadgeViewFactory"
+            "class": "dev.pam.community.example.BadgeViewFactory",
+            "iosClass": "BadgeViewFactory"
         }
     ]
 }
