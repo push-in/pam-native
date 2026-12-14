@@ -1,5 +1,6 @@
 package dev.pam.nativeapp.benchmark
 
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
@@ -170,13 +171,24 @@ class PamNativeBenchmark {
         )
     }
 
-    /** Memory of the launch screen 5 s after its first frame, untouched. */
+    /**
+     * Memory of the launch screen 5 s after its first frame, untouched.
+     *
+     * With `pamIdleMemoryDetail=true` (and a rooted adb, for smaps) every
+     * iteration also saves, at that instant, `dumpsys meminfo -d`,
+     * `/proc/<pid>/smaps` and `/proc/<pid>/status` as
+     * `idleMemory-<n>-<source>.txt`, and a last, unmeasured launch saves the
+     * Java heap as `idleMemory-heap.hprof` (board #732,
+     * `benchmarks/mobile/idle_memory.py` reads them).
+     */
     @Test
     fun idleMemory() {
         assumeContractScenarios()
+        val detail = InstrumentationRegistry.getArguments().getString("pamIdleMemoryDetail") == "true"
+        var iteration = 0
         benchmarkRule.measureRepeated(
             packageName = BuildConfig.TARGET_PACKAGE,
-            metrics = listOf(MemoryUsageMetric(MemoryUsageMetric.Mode.Last)),
+            metrics = listOf(MemoryUsageMetric(MemoryUsageMetric.Mode.Last), PhpMemoryMetric()),
             compilationMode = CompilationMode.Full(),
             startupMode = StartupMode.COLD,
             iterations = INTERACTION_ITERATIONS,
@@ -184,9 +196,46 @@ class PamNativeBenchmark {
             measureBlock = {
                 startActivityAndWait()
                 Thread.sleep(IDLE_AFTER_FIRST_FRAME_MS)
+                if (detail) snapshotMemory("idleMemory-${iteration++}")
             },
         )
+        if (detail) dumpIdleJavaHeap()
     }
+
+    private fun snapshotMemory(prefix: String) {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val pid = device.executeShellCommand("pidof ${BuildConfig.TARGET_PACKAGE}").trim()
+        require(pid.matches(Regex("""\d+"""))) { "${BuildConfig.TARGET_PACKAGE} is not running ($pid)" }
+        // The kernel views first: dumpsys meminfo runs code in the app.
+        writeOutput("$prefix-status.txt", device.executeShellCommand("cat /proc/$pid/status"))
+        writeOutput("$prefix-smaps.txt", shellBytes("cat /proc/$pid/smaps"))
+        writeOutput("$prefix-meminfo.txt", device.executeShellCommand("dumpsys meminfo -d $pid"))
+    }
+
+    /**
+     * A heap dump allocates and collects in the app: take it from a separate
+     * cold launch, 5 s idle, after the measured iterations.
+     */
+    private fun dumpIdleJavaHeap() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val target = BuildConfig.TARGET_PACKAGE
+        val activity = device.executeShellCommand(
+            "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER $target",
+        ).trim().lines().last()
+        device.executeShellCommand("am force-stop $target")
+        device.executeShellCommand("am start -W -n $activity")
+        Thread.sleep(IDLE_AFTER_FIRST_FRAME_MS)
+        val file = "/data/local/tmp/pam-idle-memory.hprof"
+        // -g: collect first, so the dump holds what the idle screen keeps alive.
+        device.executeShellCommand("am dumpheap -g $target $file")
+        writeOutput("idleMemory-heap.hprof", shellBytes("cat $file"))
+        device.executeShellCommand("rm $file")
+    }
+
+    private fun shellBytes(command: String): ByteArray =
+        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+            .let { ParcelFileDescriptor.AutoCloseInputStream(it) }
+            .use { it.readBytes() }
 
     /**
      * The phase 0 scenarios of #702 run only when the instrumentation gets
@@ -201,10 +250,12 @@ class PamNativeBenchmark {
         )
     }
 
-    private fun writeOutput(name: String, json: String) {
+    private fun writeOutput(name: String, json: String) = writeOutput(name, json.toByteArray())
+
+    private fun writeOutput(name: String, bytes: ByteArray) {
         val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
             ?: return
-        File(directory, name).writeText(json)
+        File(directory, name).writeBytes(bytes)
     }
 
     private fun UiDevice.requireObject(description: String, timeout: Long = UI_TIMEOUT_MS) =

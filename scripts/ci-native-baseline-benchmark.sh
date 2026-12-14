@@ -10,9 +10,11 @@
 #
 #   build    photos, showcase prepare, both apps and their test APKs, and the
 #            native app's dependency tree (it must not contain PAM);
-#   measure  inside the emulator: both benchmarks, reports in results-dir;
+#   measure  inside the emulator: both benchmarks, reports in results-dir,
+#            then idleMemory again with the memory detail (rooted adb);
 #   report   compare.py --pam --native, plus the stream updates and the
-#            emulator, into results-dir/comparison.md (and the job summary).
+#            emulator, and idle_memory.py, into results-dir/comparison.md (and
+#            the job summary).
 #
 # An emulator measures proportions, not absolute device numbers.
 set -euo pipefail
@@ -91,8 +93,35 @@ measure() {
     || failed=1
   collect "$baseline" "$results/native"
   echo "native=$(( $(date +%s) - started ))" >> "$results/durations.txt"
+  idle_memory_detail || failed=1
   adb shell getprop ro.build.fingerprint > "$results/device.txt"
   adb shell getprop ro.product.cpu.abi >> "$results/device.txt"
+  return "$failed"
+}
+
+# idleMemory again, with pamIdleMemoryDetail=true: smaps, meminfo and a heap
+# dump at the idle point (board #732). /proc/<pid>/smaps of another app needs
+# a rooted adb (google_apis images allow it). Separate from the runs above,
+# which stay unrooted: as root, Macrobenchmark drops the page cache before
+# each cold start and the startup numbers would no longer compare.
+idle_memory_detail() {
+  local detail=("${gradle_args[@]/%PamNativeBenchmark/PamNativeBenchmark#idleMemory}")
+  detail+=(-Pandroid.testInstrumentationRunnerArguments.pamIdleMemoryDetail=true)
+  local failed=0
+  adb root
+  adb wait-for-device
+  if [[ $(adb shell id -u) != 0 ]]; then
+    echo "adb root did not take: no smaps for the idle memory breakdown." >&2
+    return 1
+  fi
+  "$pam_android/gradlew" -p "$pam_android" "${detail[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
+    || failed=1
+  collect "$pam_android" "$results/pam-idle-memory"
+  "$root/android/gradlew" -p "$baseline" "${detail[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
+    || failed=1
+  collect "$baseline" "$results/native-idle-memory"
+  adb unroot || true
+  adb wait-for-device
   return "$failed"
 }
 
@@ -107,6 +136,11 @@ report() {
     echo "- Benchmark time in seconds: $(tr '\n' ' ' < "$results/durations.txt")"
     echo "- Native app dependencies: \`native-dependencies.txt\` in the artifact (no PAM package)."
   } >> "$results/comparison.md"
+  echo >> "$results/comparison.md"
+  python3 "$root/benchmarks/mobile/idle_memory.py" \
+    --pam "$results/pam-idle-memory" --native "$results/native-idle-memory" \
+    --output "$results/idle-memory.md" --json "$results/idle-memory.json"
+  cat "$results/idle-memory.md" >> "$results/comparison.md"
   if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
     cat "$results/comparison.md" >> "$GITHUB_STEP_SUMMARY"
   fi

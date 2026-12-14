@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Android: while a Perfetto trace records the app, the bridge writes counters
+  of the PHP heap (`PamNative.php.heapBytes`, `heapUsedBytes`,
+  `heapPeakBytes`) after every event drain and of OPcache memory
+  (`opcacheUsedBytes`, `internedUsedBytes`, `opcacheScripts`, …) when PHP
+  has included another file. Without a trace the cost is one
+  `ATrace_isEnabled()` check per drain.
+- Benchmarks: `idleMemory` reports the PHP counters (`PhpMemoryMetric`), and
+  the platform-native comparison breaks the idle memory down by mapping group
+  (smaps), `dumpsys meminfo` row and Java class (`benchmarks/mobile/idle_memory.py`).
 - Showcase and benchmarks: the lab screen and the PHP state stream are
   components, so a counter press or a timer tick renders them again. They were
   elements returned by route closures, which the stack calls once per route

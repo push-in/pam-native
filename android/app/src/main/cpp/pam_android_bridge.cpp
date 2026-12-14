@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <android/log.h>
+#include <android/trace.h>
 
 #include <sapi/embed/php_embed.h>
 #include <Zend/zend_alloc.h>
@@ -779,6 +780,82 @@ bool register_php_runtime_api(RuntimeState* state) {
     return true;
 }
 
+// Perfetto counters of the PHP heap and the OPcache shared memory, for the
+// idle-memory breakdown of benchmarks/mobile (board #732). They cost one
+// ATrace_isEnabled() check per drain unless a trace records this app.
+// ATrace_setCounter is API 29+ (minSdk is 26): resolved once at run time.
+using TraceCounterFn = void (*)(const char*, std::int64_t);
+
+TraceCounterFn trace_counter_function() {
+    static const auto function = reinterpret_cast<TraceCounterFn>(
+        dlsym(RTLD_DEFAULT, "ATrace_setCounter")
+    );
+    return function;
+}
+
+std::int64_t array_long(HashTable* table, const char* key) {
+    if (table == nullptr) return -1;
+    zval* value = zend_hash_str_find(table, key, std::strlen(key));
+    if (value == nullptr) return -1;
+    if (Z_TYPE_P(value) == IS_LONG) return Z_LVAL_P(value);
+    if (Z_TYPE_P(value) == IS_DOUBLE) return static_cast<std::int64_t>(Z_DVAL_P(value));
+    return -1;
+}
+
+HashTable* array_table(HashTable* table, const char* key) {
+    if (table == nullptr) return nullptr;
+    zval* value = zend_hash_str_find(table, key, std::strlen(key));
+    return value != nullptr && Z_TYPE_P(value) == IS_ARRAY ? Z_ARRVAL_P(value) : nullptr;
+}
+
+void trace_opcache_memory(TraceCounterFn counter) {
+    zval function;
+    zval argument;
+    zval result;
+    ZVAL_STRING(&function, "opcache_get_status");
+    ZVAL_FALSE(&argument);
+    ZVAL_UNDEF(&result);
+    if (zend_is_callable(&function, 0, nullptr)
+        && call_user_function(EG(function_table), nullptr, &function, &result, 1, &argument) == SUCCESS
+        && !EG(exception)
+        && Z_TYPE(result) == IS_ARRAY) {
+        HashTable* status = Z_ARRVAL(result);
+        HashTable* memory = array_table(status, "memory_usage");
+        HashTable* interned = array_table(status, "interned_strings_usage");
+        HashTable* statistics = array_table(status, "opcache_statistics");
+        const std::pair<const char*, std::int64_t> values[] = {
+            {"PamNative.php.opcacheUsedBytes", array_long(memory, "used_memory")},
+            {"PamNative.php.opcacheFreeBytes", array_long(memory, "free_memory")},
+            {"PamNative.php.opcacheWastedBytes", array_long(memory, "wasted_memory")},
+            {"PamNative.php.internedUsedBytes", array_long(interned, "used_memory")},
+            {"PamNative.php.internedBufferBytes", array_long(interned, "buffer_size")},
+            {"PamNative.php.opcacheScripts", array_long(statistics, "num_cached_scripts")},
+        };
+        for (const auto& [name, value] : values) {
+            if (value >= 0) counter(name, value);
+        }
+    }
+    zend_clear_exception();
+    zval_ptr_dtor(&function);
+    if (!Z_ISUNDEF(result)) zval_ptr_dtor(&result);
+}
+
+// Call only while ATrace_isEnabled(), inside run_guarded (it calls PHP).
+void trace_php_memory(std::uint32_t& traced_included_files) {
+    const TraceCounterFn counter = trace_counter_function();
+    if (counter == nullptr) return;
+    counter("PamNative.php.heapBytes", static_cast<std::int64_t>(zend_memory_usage(true)));
+    counter("PamNative.php.heapUsedBytes", static_cast<std::int64_t>(zend_memory_usage(false)));
+    counter("PamNative.php.heapPeakBytes", static_cast<std::int64_t>(zend_memory_peak_usage(true)));
+    // OPcache memory only grows when PHP includes another file: query it
+    // then, not on every drain of a state stream.
+    const std::uint32_t included = zend_hash_num_elements(&EG(included_files));
+    if (included != traced_included_files) {
+        traced_included_files = included;
+        trace_opcache_memory(counter);
+    }
+}
+
 bool call_runtime(
     const char* method,
     std::uint32_t argument_count,
@@ -1164,9 +1241,18 @@ RequestOutcome run_php_request(RuntimeState* state) {
     bool preserve_state = false;
     bool draining = false;
     int events_since_gc = 0;
+    std::uint32_t traced_included_files = 0;
     auto drain_started = std::chrono::steady_clock::now();
     auto last_gc = drain_started;
     auto next_continuation = drain_started;
+    // The first values after the bootstrap: an app may go idle without
+    // another event.
+    if (ATrace_isEnabled()
+        && !run_guarded(state, "PHP memory counters", [&] {
+            trace_php_memory(traced_included_files);
+        })) {
+        return RequestOutcome::Failed;
+    }
     while (!state->stopping.load(std::memory_order_acquire)) {
         Event event{};
         bool has_event = false;
@@ -1287,6 +1373,12 @@ RequestOutcome run_php_request(RuntimeState* state) {
             }
             events_since_gc = 0;
             last_gc = after;
+        }
+        if (ATrace_isEnabled()
+            && !run_guarded(state, "PHP memory counters", [&] {
+                trace_php_memory(traced_included_files);
+            })) {
+            return RequestOutcome::Failed;
         }
     }
 
