@@ -12,7 +12,8 @@
 #       <out-dir>/<name>.ipa and audits the IPA plus the generated Xcode
 #       project (Info.plist and entitlements as Xcode signs them).
 #
-# Audit options (--allow, --allow-permission) go to app-store-audit.py; the
+# Audit options (--allow, --allow-permission, --allow-background-mode) go to
+# app-store-audit.py; the
 # JSON reports land in <out-dir>. The project needs `composer install` first.
 set -euo pipefail
 
@@ -73,7 +74,9 @@ ios)
     python3 "${root}/scripts/app-store-audit.py" ios "${out}/${name}.ipa" \
         --report "${out}/${name}-ios.app-store-audit.json" "$@" || status=$?
     project_status=0
-    python3 "${root}/scripts/app-store-audit.py" ios "${workspace}/App" \
+    # Only what Xcode signs (Info.plist, entitlements): the project's plugin
+    # sources may hold code that #if leaves out of the binary.
+    python3 "${root}/scripts/app-store-audit.py" ios "${workspace}/App" --declarations-only \
         --report "${out}/${name}-ios-project.app-store-audit.json" "$@" || project_status=$?
     [ "${project_status}" -le "${status}" ] || status=${project_status}
     exit "${status}"

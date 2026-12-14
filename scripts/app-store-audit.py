@@ -11,19 +11,27 @@ plugin or a vendor SDK fails CI before it reaches a review.
     app-store-audit.py ios <App.app | App.ipa | directory> [options]
         Every Info.plist and *.entitlements file, the entitlements embedded in
         each Mach-O (code signature blob or the simulator __entitlements
-        section), the frameworks each Mach-O links, and the bytes of every
-        file in the bundle.
+        section), the frameworks each Mach-O links, the bytes of every file
+        in the bundle, and a privacy manifest in every .app/.appex whose
+        executable calls a required-reason API.
 
     app-store-audit.py android <app.apk | AndroidManifest.xml> [options]
         The (merged) manifest: permissions, foreground service types and the
         intent filters and bind permissions of telephony and SMS components.
 
 Options:
-    --allow messaging|calling     The app offers this capability on purpose.
+    --allow CAPABILITY            The app offers this capability on purpose:
+                                  messaging, calling, bluetooth, location,
+                                  contacts, photos, camera, advertising-id.
     --allow-permission NAME       A runtime permission (iOS usage description
                                   key such as NSCameraUsageDescription, or an
                                   Android permission such as
                                   android.permission.CAMERA) the app requests.
+    --allow-background-mode MODE  An iOS UIBackgroundModes entry the app needs
+                                  (remote-notification for push).
+    --declarations-only           iOS: read only Info.plist and entitlements
+                                  files (a generated Xcode project, whose
+                                  sources may hold code that #if leaves out).
     --report FILE                 Write the JSON report there.
 
 Exit status: 0 clean, 1 findings, 2 usage or unreadable input. Only the
@@ -45,17 +53,29 @@ from pathlib import Path
 from typing import Iterable, Iterator
 from xml.etree import ElementTree
 
-CAPABILITIES = ("messaging", "calling")
+CAPABILITIES = (
+    "messaging",
+    "calling",
+    "bluetooth",
+    "location",
+    "contacts",
+    "photos",
+    "camera",
+    "advertising-id",
+)
 
 # Byte markers in any file of an iOS bundle. Each one is a class, constant or
-# entitlement only messaging or calling code references; the Objective-C
-# runtime keeps the class names as strings, so linking them is enough.
+# entitlement only code with that capability references; the Objective-C
+# runtime keeps the class names as strings, so linking them is enough. An
+# app that links a device API it never asks permission for is rejected at
+# upload (a missing purpose string) or reads as dormant capability.
 IOS_MARKERS: dict[str, tuple[bytes, ...]] = {
     "messaging": (
         b"INSendMessageIntent",
         b"INSearchForMessagesIntent",
         b"INSetMessageAttributeIntent",
         b"UNTextInputNotificationAction",
+        b"MFMessageComposeViewController",
         b"com.apple.developer.usernotifications.communication",
     ),
     "calling": (
@@ -70,13 +90,58 @@ IOS_MARKERS: dict[str, tuple[bytes, ...]] = {
         b"PKPushTypeVoIP",
         b"com.apple.developer.pushkit.unrestricted-voip",
     ),
+    "bluetooth": (b"CBCentralManager", b"CBPeripheralManager"),
+    "location": (b"CLLocationManager",),
+    # CNContactPickerViewController needs no permission and is not here.
+    "contacts": (b"CNContactStore",),
+    # PHPickerViewController (PhotosUI) needs no permission and is not here.
+    "photos": (b"PHPhotoLibrary",),
+    "camera": (b"AVCaptureDevice",),
 }
 
 # Linked frameworks (LC_LOAD_DYLIB and variants) by capability.
 IOS_FRAMEWORKS: dict[str, tuple[str, ...]] = {
     "messaging": ("MessageUI", "Messages"),
     "calling": ("CallKit", "PushKit"),
+    "bluetooth": ("CoreBluetooth",),
+    "location": ("CoreLocation",),
+    "contacts": ("Contacts",),
+    "photos": ("Photos",),
 }
+
+# Required-reason APIs (Apple, "Describing use of required reason API"): a
+# bundle whose executable calls one needs a PrivacyInfo.xcprivacy. C symbols
+# are matched as whole names in the symbol string table.
+REQUIRED_REASON_APIS: dict[str, tuple[bytes, ...]] = {
+    "file timestamp": (
+        b"NSFileCreationDate",
+        b"NSFileModificationDate",
+        b"NSURLContentModificationDateKey",
+        b"NSURLCreationDateKey",
+        b"\0_stat\0",
+        b"\0_fstat\0",
+        b"\0_lstat\0",
+        b"\0_fstatat\0",
+        b"\0_getattrlist\0",
+        b"\0_fgetattrlist\0",
+        b"\0_getattrlistat\0",
+        b"\0_getattrlistbulk\0",
+    ),
+    "system boot time": (b"systemUptime", b"\0_mach_absolute_time\0"),
+    "disk space": (
+        b"NSFileSystemFreeSize",
+        b"NSFileSystemSize",
+        b"NSURLVolumeAvailableCapacity",
+        b"NSURLVolumeTotalCapacityKey",
+        b"\0_statfs\0",
+        b"\0_fstatfs\0",
+        b"\0_statvfs\0",
+        b"\0_fstatvfs\0",
+    ),
+    "active keyboards": (b"activeInputModes",),
+    "user defaults": (b"NSUserDefaults",),
+}
+PRIVACY_MANIFEST = "PrivacyInfo.xcprivacy"
 
 # NSUserActivityTypes / INIntentsSupported entries by capability.
 IOS_INTENT = {
@@ -170,6 +235,9 @@ ANDROID_ACTIONS: dict[str, tuple[str, ...]] = {
         "android.service.carrier.CarrierMessagingService",
     ),
 }
+# Advertising ID: only on an explicit --allow-permission (or --allow advertising-id).
+ANDROID_ADVERTISING = ("com.google.android.gms.permission.AD_ID",)
+ANDROID_ADVERTISING_PREFIX = "android.permission.ACCESS_ADSERVICES_"
 ANDROID_SCHEMES = {"tel": "calling", "sms": "messaging", "smsto": "messaging", "mms": "messaging", "mmsto": "messaging"}
 ANDROID_SERVICE_TYPES = {"phoneCall": "calling"}
 # android:foregroundServiceType flags (android.R.attr), as aapt2 writes them
@@ -211,16 +279,18 @@ class Report:
     target: str
     allowed: list[str]
     allowed_permissions: list[str]
+    allowed_background_modes: list[str] = field(default_factory=list)
     findings: list[dict[str, str]] = field(default_factory=list)
+    # What a finding would have been without --allow: still evidence.
+    allowed_findings: list[dict[str, str]] = field(default_factory=list)
     notes: list[dict[str, str]] = field(default_factory=list)
     inspected: dict[str, int] = field(default_factory=dict)
 
     def find(self, capability: str, rule: str, resource: str, detail: str) -> None:
-        if capability in self.allowed:
-            return
         entry = {"capability": capability, "rule": rule, "resource": resource, "detail": detail}
-        if entry not in self.findings:
-            self.findings.append(entry)
+        target = self.allowed_findings if capability in self.allowed else self.findings
+        if entry not in target:
+            target.append(entry)
 
     def note(self, rule: str, resource: str, detail: str) -> None:
         entry = {"rule": rule, "resource": resource, "detail": detail}
@@ -237,9 +307,11 @@ class Report:
             "target": self.target,
             "allowedCapabilities": self.allowed,
             "allowedPermissions": self.allowed_permissions,
+            "allowedBackgroundModes": self.allowed_background_modes,
             "inspected": dict(sorted(self.inspected.items())),
             "result": "fail" if self.findings else "pass",
             "findings": self.findings,
+            "allowedFindings": self.allowed_findings,
             "notes": self.notes,
         }
 
@@ -374,18 +446,26 @@ def ios_files(target: Path, scratch: Path) -> tuple[Path, list[Path]]:
     return target, files
 
 
-def audit_ios(target: Path, report: Report) -> None:
+def audit_ios(target: Path, report: Report, *, declarations_only: bool = False) -> None:
     with tempfile.TemporaryDirectory(prefix="app-store-audit-") as temporary:
         root, files = ios_files(target, Path(temporary))
         for path in files:
             resource = path.relative_to(root).as_posix()
+            if path.name == "Info.plist":
+                report.count("files")
+                _ios_info_plist(path.read_bytes(), resource, report)
+                if not declarations_only and path.parent.suffix in (".app", ".appex"):
+                    _ios_privacy_manifest(path.parent, root, report)
+                continue
+            if path.suffix in (".entitlements", ".xcent"):
+                report.count("files")
+                report.count("entitlements")
+                _ios_entitlements(_plist(path.read_bytes(), resource), resource, report)
+                continue
+            if declarations_only:
+                continue
             data = path.read_bytes()
             report.count("files")
-            if path.name == "Info.plist":
-                _ios_info_plist(data, resource, report)
-            elif path.suffix in (".entitlements", ".xcent"):
-                report.count("entitlements")
-                _ios_entitlements(_plist(data, resource), resource, report)
             slices = macho_slices(data)
             if slices:
                 report.count("machO")
@@ -421,8 +501,8 @@ def _ios_info_plist(data: bytes, resource: str, report: Report) -> None:
     for entry in _strings(info.get("UIBackgroundModes")):
         if entry == "voip":
             report.find("calling", "background-mode", resource, "UIBackgroundModes = voip")
-        else:
-            report.note("background-mode", resource, f"UIBackgroundModes = {entry}")
+        elif entry not in report.allowed_background_modes:
+            report.find("background", "background-mode", resource, f"UIBackgroundModes = {entry}")
     extension = info.get("NSExtension")
     if isinstance(extension, dict):
         point = extension.get("NSExtensionPointIdentifier")
@@ -438,6 +518,27 @@ def _ios_info_plist(data: bytes, resource: str, report: Report) -> None:
     for key in sorted(info):
         if key.endswith("UsageDescription") and key not in report.allowed_permissions:
             report.find("permissions", "usage-description", resource, key)
+
+
+def _ios_privacy_manifest(bundle: Path, root: Path, report: Report) -> None:
+    """A required-reason API in a bundle's executable needs its own privacy manifest."""
+    info = _plist((bundle / "Info.plist").read_bytes(), (bundle / "Info.plist").relative_to(root).as_posix())
+    name = info.get("CFBundleExecutable")
+    executable = bundle / name if isinstance(name, str) else None
+    if executable is None or not executable.is_file():
+        return
+    report.count("bundles")
+    data = executable.read_bytes()
+    reasons = sorted(
+        category for category, markers in REQUIRED_REASON_APIS.items() if any(marker in data for marker in markers)
+    )
+    if reasons and not (bundle / PRIVACY_MANIFEST).is_file():
+        report.find(
+            "privacy-manifest",
+            "required-reason-api",
+            bundle.relative_to(root).as_posix(),
+            f"no {PRIVACY_MANIFEST} for {', '.join(reasons)}",
+        )
 
 
 def _ios_entitlements(entitlements: dict[str, object], resource: str, report: Report) -> None:
@@ -502,6 +603,8 @@ def _android_manifest(manifest: ElementTree.Element, report: Report) -> None:
             continue
         name = element.get(ANDROID + "name", "")
         report.count("permissions")
+        if (name in ANDROID_ADVERTISING or name.startswith(ANDROID_ADVERTISING_PREFIX)) and name not in report.allowed_permissions:
+            report.find("advertising-id", "permission", element.tag, name)
         if not name.startswith("android.permission."):
             continue
         short = _short(name)
@@ -638,10 +741,20 @@ def _string_pool(chunk: bytes) -> list[str]:
 # --- CLI --------------------------------------------------------------------
 
 
-def run(platform: str, target: Path, allowed: Iterable[str], permissions: Iterable[str]) -> Report:
-    report = Report(platform, target.name, sorted(set(allowed)), sorted(set(permissions)))
+def run(
+    platform: str,
+    target: Path,
+    allowed: Iterable[str],
+    permissions: Iterable[str],
+    background_modes: Iterable[str] = (),
+    *,
+    declarations_only: bool = False,
+) -> Report:
+    report = Report(
+        platform, target.name, sorted(set(allowed)), sorted(set(permissions)), sorted(set(background_modes))
+    )
     if platform == "ios":
-        audit_ios(target, report)
+        audit_ios(target, report, declarations_only=declarations_only)
     else:
         audit_android(target, report)
     return report
@@ -654,13 +767,18 @@ def render(report: Report) -> str:
         lines.append(
             f"  FAIL {finding['capability']}/{finding['rule']}: {finding['detail']} ({finding['resource']})"
         )
+    for finding in report.allowed_findings:
+        lines.append(
+            f"  allowed {finding['capability']}/{finding['rule']}: {finding['detail']} ({finding['resource']})"
+        )
     for note in report.notes:
         lines.append(f"  note {note['rule']}: {note['detail']} ({note['resource']})")
     if report.findings:
         lines.append(
             "  A store reviewer reads these as messaging, calling or permission use the app does not offer"
             " (App Store guideline 2.5.19, Google Play's SMS and Call Log policy). Remove the code or the"
-            " declaration, or pass --allow / --allow-permission when the app offers it on purpose."
+            " declaration, or pass --allow / --allow-permission / --allow-background-mode when the app offers it"
+            " on purpose."
         )
     return "\n".join(lines)
 
@@ -671,10 +789,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("target", type=Path)
     parser.add_argument("--allow", action="append", default=[], choices=CAPABILITIES)
     parser.add_argument("--allow-permission", action="append", default=[], metavar="NAME")
+    parser.add_argument("--allow-background-mode", action="append", default=[], metavar="MODE")
+    parser.add_argument("--declarations-only", action="store_true")
     parser.add_argument("--report", type=Path)
     options = parser.parse_args(argv)
     try:
-        report = run(options.platform, options.target, options.allow, options.allow_permission)
+        report = run(
+            options.platform,
+            options.target,
+            options.allow,
+            options.allow_permission,
+            options.allow_background_mode,
+            declarations_only=options.declarations_only,
+        )
     except (AuditError, OSError, struct.error, zipfile.BadZipFile) as error:
         print(f"app-store-audit: {options.target}: {error}", file=sys.stderr)
         return 2

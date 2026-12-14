@@ -18,6 +18,10 @@ or a vendor SDK fails CI before it reaches a review.
 |---|---|---|
 | Messaging | `INSendMessageIntent` and the other message intents in `NSUserActivityTypes`, `INIntentsSupported` or an Intents extension; `UNTextInputNotificationAction`; the communication notifications entitlement; linking `MessageUI` or `Messages` | SMS/MMS permissions, `SMS_DELIVER`, `WAP_PUSH_DELIVER`, `RESPOND_VIA_MESSAGE`, `sms:`/`smsto:`/`mms:` intent filters |
 | Calling | `INStartCallIntent` and the other call intents, `voip` background mode, `CXProvider`/`CXCallController`/`CXCallObserver`, `PKPushRegistry`, the VoIP push entitlement, linking `CallKit` or `PushKit`, a Call Directory extension | phone and call-log permissions, telecom services (`ConnectionService`, `InCallService`, call screening and redirection), `phoneCall` foreground services, `tel:` intent filters |
+| Device APIs | `CBCentralManager`/`CBPeripheralManager` (bluetooth), `CLLocationManager` (location), `CNContactStore` (contacts), `PHPhotoLibrary` (photos), `AVCaptureDevice` (camera), and linking `CoreBluetooth`, `CoreLocation`, `Contacts` or `Photos`; the pickers that need no permission (`CNContactPickerViewController`, `PHPickerViewController`) are fine | — |
+| Background | any `UIBackgroundModes` entry | — |
+| Advertising ID | — | `com.google.android.gms.permission.AD_ID` and `ACCESS_ADSERVICES_*` (often from an AAR) |
+| Privacy manifest | a `.app` or `.appex` whose executable calls a required-reason API (file timestamps, boot time, disk space, active keyboards, `UserDefaults`) without its own `PrivacyInfo.xcprivacy` | — |
 | Permissions | any `NS…UsageDescription` key | any runtime permission (camera, microphone, location, contacts, notifications…) |
 
 Every file of the bundle is searched for the symbols, so the Objective-C class
@@ -28,9 +32,15 @@ intent filter scheme given as a resource reference is a note too (the audit
 does not read `resources.arsc`), and an AAB is not read: audit its merged
 manifest or a universal APK.
 
-An app that offers a capability on purpose passes `--allow messaging`,
-`--allow calling` or `--allow-permission <NSCameraUsageDescription |
-android.permission.CAMERA>`.
+An app that offers a capability on purpose passes `--allow <messaging |
+calling | bluetooth | location | contacts | photos | camera |
+advertising-id>`, `--allow-permission <NSCameraUsageDescription |
+android.permission.CAMERA>` or `--allow-background-mode remote-notification`.
+What `--allow` lets through stays in the report as `allowed …` lines, so the
+evidence is not lost. `--declarations-only` reads only the Info.plist and
+entitlements files of a directory: `app-store-audit.sh` uses it on the
+generated Xcode project, whose plugin sources may hold code that `#if` leaves
+out of the binary.
 
 ## Running it
 

@@ -5,9 +5,11 @@
 - CI: `scripts/app-store-audit.py` audits what a built app ships for the
   capability an App Store reviewer flags as hidden features (guideline
   2.5.19): messaging and calling intents, symbols, entitlements, linked
-  frameworks (`CallKit`, `PushKit`, `MessageUI`), the `voip` background mode
-  and usage descriptions in an IPA, `.app` or Xcode project, and telephony and
-  SMS permissions, services and intent filters in an Android manifest or APK.
+  frameworks (`CallKit`, `PushKit`, `MessageUI`), device APIs the app never
+  asks permission for (bluetooth, location, contacts, photos, camera),
+  background modes, usage descriptions and missing privacy manifests in an
+  IPA, `.app` or Xcode project, and telephony and SMS permissions, services,
+  intent filters and the advertising ID in an Android manifest or APK.
   `scripts/app-store-audit.sh` builds an app the way the store receives it and
   audits it; `certification/app-store/empty` is the app every PAM Native app
   starts from. See `certification/app-store/README.md`.

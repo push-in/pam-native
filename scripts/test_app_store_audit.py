@@ -151,10 +151,18 @@ class Fixture(unittest.TestCase):
 
 class IosTest(Fixture):
     def test_a_plain_app_passes_and_reports_what_it_inspected(self) -> None:
-        report = AUDIT.run("ios", self.app({"UIBackgroundModes": ["remote-notification"]}), [], [])
+        report = AUDIT.run("ios", self.app(), [], [])
         self.assertEqual([], report.findings)
-        self.assertEqual({"files": 2, "infoPlists": 1, "machO": 1}, report.inspected)
-        self.assertEqual("UIBackgroundModes = remote-notification", report.notes[0]["detail"])
+        self.assertEqual({"bundles": 1, "files": 2, "infoPlists": 1, "machO": 1}, report.inspected)
+
+    def test_background_modes_fail_unless_the_app_needs_them(self) -> None:
+        # Board #738 (A3): the core host declared remote-notification in every app.
+        target = self.app({"UIBackgroundModes": ["remote-notification"]})
+        self.assertEqual(
+            {("background", "background-mode", "UIBackgroundModes = remote-notification")},
+            self.rules(AUDIT.run("ios", target, [], [])),
+        )
+        self.assertEqual([], AUDIT.run("ios", target, [], [], ["remote-notification"]).findings)
 
     def test_the_message_intent_the_core_host_declared_fails(self) -> None:
         # Board #734: ios-host/App/Info.plist shipped this in every app.
@@ -172,7 +180,10 @@ class IosTest(Fixture):
         rules = self.rules(report)
         self.assertIn(("calling", "intent", "INIntentsSupported = INStartCallIntent"), rules)
         self.assertIn(("calling", "background-mode", "UIBackgroundModes = voip"), rules)
-        self.assertEqual(["UIBackgroundModes = audio"], [note["detail"] for note in report.notes])
+        self.assertIn(("background", "background-mode", "UIBackgroundModes = audio"), rules)
+        # voip is calling even when every other mode is allowed.
+        allowed = AUDIT.run("ios", self.root / "App.app", [], [], ["voip", "audio"])
+        self.assertIn(("calling", "background-mode", "UIBackgroundModes = voip"), self.rules(allowed))
 
     def test_linked_frameworks_fail_by_capability(self) -> None:
         binary = macho([
@@ -244,6 +255,84 @@ class IosTest(Fixture):
             ("calling", "extension", "NSExtensionPointIdentifier = com.apple.callkit.call-directory"),
             self.rules(AUDIT.run("ios", self.root / "App.app", [], [])),
         )
+
+    def test_device_apis_the_app_never_asks_for_fail_by_capability(self) -> None:
+        # Board #738 (A2): what the minimal app must not link.
+        binary = macho(
+            [
+                "/System/Library/Frameworks/CoreLocation.framework/CoreLocation",
+                "/System/Library/Frameworks/CoreBluetooth.framework/CoreBluetooth",
+                "/System/Library/Frameworks/Contacts.framework/Contacts",
+                "/System/Library/Frameworks/Photos.framework/Photos",
+                "/System/Library/Frameworks/ContactsUI.framework/ContactsUI",
+                "/System/Library/Frameworks/PhotosUI.framework/PhotosUI",
+            ],
+            body=b"\0_OBJC_CLASS_$_AVCaptureDevice\0_OBJC_CLASS_$_CNContactPickerViewController\0"
+            b"_OBJC_CLASS_$_MFMessageComposeViewController\0",
+        )
+        report = AUDIT.run("ios", self.app(executable=binary), [], [])
+        self.assertEqual(
+            {"bluetooth", "location", "contacts", "photos", "camera", "messaging"},
+            {finding["capability"] for finding in report.findings},
+        )
+        # The pickers that need no permission are not findings.
+        details = " ".join(finding["detail"] for finding in report.findings)
+        self.assertNotIn("ContactsUI", details)
+        self.assertNotIn("PhotosUI", details)
+        self.assertNotIn("CNContactPickerViewController", details)
+        allowed = AUDIT.run(
+            "ios", self.root / "App.app", ["bluetooth", "location", "contacts", "photos", "camera", "messaging"], []
+        )
+        self.assertEqual([], allowed.findings)
+        # Allowed capability stays in the report as evidence.
+        self.assertEqual(
+            {"bluetooth", "location", "contacts", "photos", "camera", "messaging"},
+            {finding["capability"] for finding in allowed.allowed_findings},
+        )
+        pickers = macho(body=b"\0_OBJC_CLASS_$_CNContactPickerViewController\0_OBJC_CLASS_$_PHPickerViewController\0")
+        self.assertEqual([], AUDIT.run("ios", self.app(executable=pickers), [], []).findings)
+
+    def test_a_bundle_calling_a_required_reason_api_needs_a_privacy_manifest(self) -> None:
+        # Board #740 (A5): every .appex too, not only the app.
+        self.app()
+        self.write(
+            "App.app/PlugIns/Share.appex/Info.plist",
+            plist({"CFBundleExecutable": "Share", "NSExtension": {"NSExtensionPointIdentifier": "com.apple.share-services"}}),
+        )
+        self.write("App.app/PlugIns/Share.appex/Share", macho(body=b"\0_OBJC_CLASS_$_NSUserDefaults\0_stat\0"))
+        report = AUDIT.run("ios", self.root / "App.app", [], [])
+        self.assertEqual(
+            [{
+                "capability": "privacy-manifest",
+                "rule": "required-reason-api",
+                "resource": "PlugIns/Share.appex",
+                "detail": "no PrivacyInfo.xcprivacy for file timestamp, user defaults",
+            }],
+            report.findings,
+        )
+        self.write("App.app/PlugIns/Share.appex/PrivacyInfo.xcprivacy", plist({"NSPrivacyAccessedAPITypes": []}))
+        self.assertEqual([], AUDIT.run("ios", self.root / "App.app", [], []).findings)
+
+    def test_c_symbols_match_whole_names_only(self) -> None:
+        binary = macho(body=b"\0_status_bar\0_statistics\0_mach_absolute_time_ns\0")
+        self.assertEqual([], AUDIT.run("ios", self.app(executable=binary), [], []).findings)
+
+    def test_declarations_only_reads_plists_and_entitlements_not_sources(self) -> None:
+        # QA repro (#734): a generated Xcode project keeps the conversation
+        # sources the plugin's #if leaves out of the binary.
+        project = self.root / "App"
+        self.write("App/App/Info.plist", plist({"UIBackgroundModes": ["remote-notification"]}))
+        self.write("App/App/PamNativeApp.entitlements", plist({"aps-environment": "production"}))
+        self.write("App/PamNativePlugins/Sources/PamConversationNotifications.swift", b"UNTextInputNotificationAction")
+        self.assertIn(
+            ("messaging", "symbol", "UNTextInputNotificationAction"),
+            self.rules(AUDIT.run("ios", project, [], [], ["remote-notification"])),
+        )
+        report = AUDIT.run("ios", project, [], [], ["remote-notification"], declarations_only=True)
+        self.assertEqual([], report.findings)
+        self.assertEqual({"entitlements": 1, "files": 2, "infoPlists": 1}, report.inspected)
+        report = AUDIT.run("ios", project, [], [], declarations_only=True)
+        self.assertEqual({("background", "background-mode", "UIBackgroundModes = remote-notification")}, self.rules(report))
 
     def test_tel_links_are_notes_not_findings(self) -> None:
         source = b'return URL(string: "tel:\\(digits)")'
@@ -390,6 +479,28 @@ class AndroidTest(Fixture):
         self.assertEqual(["specialUse"], AUDIT.service_types(str(0x40000000)))
         self.assertEqual([], AUDIT.service_types(""))
 
+    def test_the_advertising_id_needs_an_explicit_permission(self) -> None:
+        # Board #739 (A4): AD_ID and AdServices come in through AARs.
+        manifest = f"""<manifest xmlns:android="{ANDROID_NS}">
+            <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
+            <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" />
+            <uses-permission android:name="android.permission.INTERNET" />
+        </manifest>"""
+        path = self.write("AndroidManifest.xml", manifest.encode())
+        self.assertEqual(
+            {
+                ("advertising-id", "permission", "com.google.android.gms.permission.AD_ID"),
+                ("advertising-id", "permission", "android.permission.ACCESS_ADSERVICES_ATTRIBUTION"),
+            },
+            self.rules(AUDIT.run("android", path, [], [])),
+        )
+        allowed = AUDIT.run("android", path, [], ["com.google.android.gms.permission.AD_ID"])
+        self.assertEqual(
+            {("advertising-id", "permission", "android.permission.ACCESS_ADSERVICES_ATTRIBUTION")},
+            self.rules(allowed),
+        )
+        self.assertEqual([], AUDIT.run("android", path, ["advertising-id"], []).findings)
+
     def test_an_apk_without_a_manifest_is_an_error(self) -> None:
         apk = self.root / "app.apk"
         with zipfile.ZipFile(apk, "w") as archive:
@@ -416,6 +527,7 @@ class CliTest(Fixture):
         self.assertEqual(1, written["schemaVersion"])
         code, out, _ = self.main("ios", str(target), "--allow", "messaging")
         self.assertEqual((0, True), (code, out.startswith("app-store-audit ios App.app: pass")))
+        self.assertIn("allowed messaging/intent: NSUserActivityTypes = INSendMessageIntent (Info.plist)", out)
 
     def test_unreadable_input_exits_2(self) -> None:
         code, _, err = self.main("android", str(self.root / "missing.apk"))
