@@ -231,6 +231,9 @@ jobs:
           profile: pixel_6
           ram-size: ${{ matrix.ram-size }}
           disable-animations: true
+          # The paging momentum contracts that failed on the emulator's timing
+          # (board #355) carry their own event times and frames: 20 runs in a
+          # row on API 26 and 36 (not on the API 30 subset).
           script: |
             if [ "${{ matrix.page-size }}" = "16" ]; then test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = 16384; fi
             for id in $(jq -r '.channels[]' runtime/catalog.json); do PAM_HOME="$GITHUB_WORKSPACE" PAM_RUNTIME_ID="$id" scripts/android-php-runtime-test.sh packages/native/tests/device/runtime_identity.php packages/native/tests/device/integer_runtime.php packages/native/tests/device/mbstring_runtime.php packages/native/tests/device/crypto_runtime.php || exit 1; done
@@ -238,6 +241,7 @@ jobs:
             if [ "${{ matrix.page-size }}" = "16" ]; then scripts/ci-android-launch-check.sh android/app/build/outputs/apk/debug/app-debug.apk dev.pam.nativeapp.debug; fi
             if [ "${{ matrix.page-size }}" = "4" ]; then scripts/ci-ime-ready.sh; fi
             if [ "${{ matrix.page-size }}" = "4" ]; then scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest ${{ matrix.only && format('-Pandroid.testInstrumentationRunnerArguments.class={0}', matrix.only) || '' }}; fi
+            if [ "${{ matrix.page-size }}" = "4" ] && [ -z "${{ matrix.only }}" ]; then scripts/ci-android-repeat.sh 20 dev.pam.nativeapp.render.PamGestureAnimationInstrumentedTest#horizontalPagingReportsMomentumEndWithThePageIndex,dev.pam.nativeapp.render.PamGestureAnimationInstrumentedTest#horizontalPagingFlingReportsMomentumEndWithThePageIndex,dev.pam.nativeapp.render.PamGestureAnimationInstrumentedTest#pagingMomentumEndWaitsForASnapThatStartsFramesLater; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then composer install --working-dir=examples/showcase --no-interaction --prefer-dist --no-progress; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then PAM_HOME="$GITHUB_WORKSPACE" PAM_NATIVE_HOME="$GITHUB_WORKSPACE" php packages/native/bin/pam-native prepare examples/showcase; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then ./examples/showcase/.pam-native/android/gradlew -p examples/showcase/.pam-native/android -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR :macrobenchmark:connectedBenchmarkAndroidTest; fi
