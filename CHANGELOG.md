@@ -18,7 +18,9 @@
   `pushinbr/pam-native-notifications` 0.2.1 or older updates it together with
   the core (`pam composer update pushinbr/pam-native
   pushinbr/pam-native-notifications`); otherwise iOS stops waking the app for
-  data-only pushes in the background.
+  data-only pushes in the background. The package conflicts with
+  `pushinbr/pam-native-notifications` below 0.2.2, so Composer refuses the
+  partial update instead.
 - Plugin options: each flag an application turns on becomes the Swift
   compilation condition `PAM_OPTION_<FLAG>` of that plugin's target, so a
   plugin can keep opt-in code, and the frameworks it imports, out of the
