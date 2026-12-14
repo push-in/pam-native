@@ -248,12 +248,14 @@ final class Runtime
                     self::$environmentKey = $environment;
                     DependencyTracker::invalidateAll();
                 }
-                ComponentLifecycle::detectChanges();
+                // Compares every mounted component's properties with their
+                // snapshot (a large array property is compared each pass).
+                self::phase('PamNative.php.detect', null, ComponentLifecycle::detectChanges(...));
                 PamPhpRegistry::beginRender();
                 ComponentLifecycle::beginRender();
                 PortalRegistry::instance()->beginPass();
                 try {
-                $element = Profiler::measure('php.render', static function () use ($root): ?Element {
+                $element = self::phase('PamNative.php.render', 'php.render', static function () use ($root): ?Element {
                     $rendered = $root instanceof Renderable ? $root : $root();
 
                     return $rendered instanceof Renderable ? $rendered->toElement() : null;
@@ -270,7 +272,8 @@ final class Runtime
                         $memo = new \WeakMap();
                         $themed[$theme] = $memo;
                     }
-                    $element = Profiler::measure(
+                    $element = self::phase(
+                        'PamNative.php.theme',
                         'php.theme',
                         static fn (): Element => $theme->applyTo($element, $memo),
                     );
@@ -287,7 +290,8 @@ final class Runtime
                     HandlerPurity::verify(false);
                 }
                 if (!$unchanged) {
-                $encoded = Profiler::measure(
+                $encoded = self::phase(
+                    'PamNative.php.encode',
                     'php.encode',
                     static fn (): array => $encoder->encode($element),
                 );
@@ -348,6 +352,27 @@ final class Runtime
             self::$rendering = false;
             self::drainAfterCommit();
             self::collectCycles();
+        }
+    }
+
+    /**
+     * A render phase: a profiler span ($span), and a native trace section while a
+     * trace is being captured (Android bridge, Perfetto; board #730). Without
+     * a capture the bridge answers false and opens nothing.
+     *
+     * @template T
+     * @param Closure(): T $callback
+     * @return T
+     */
+    private static function phase(string $section, ?string $span, Closure $callback): mixed
+    {
+        $traced = function_exists('pam_native_trace_begin') && pam_native_trace_begin($section);
+        try {
+            return $span === null ? $callback() : Profiler::measure($span, $callback);
+        } finally {
+            if ($traced && function_exists('pam_native_trace_end')) {
+                pam_native_trace_end();
+            }
         }
     }
 

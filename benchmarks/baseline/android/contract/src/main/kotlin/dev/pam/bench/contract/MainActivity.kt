@@ -88,6 +88,9 @@ private class StreamState {
     var progress by mutableFloatStateOf(0f)
     var streaming by mutableStateOf(false)
     var streamed by mutableStateOf(false)
+
+    /** phpStateStreamBare: the list is off the screen while the stream runs. */
+    var bare by mutableStateOf(false)
     var run by mutableIntStateOf(0)
 }
 
@@ -132,8 +135,9 @@ private fun ContractApp() {
         Route.Gallery -> Gallery(onLab = { push(Route.Lab) })
         Route.Lab -> Lab(count = count, onPatch = { count++ }, push = push)
         Route.Details -> Details(back)
-        Route.Stream -> Stream(stream, back) {
+        Route.Stream -> Stream(stream, back) { bare ->
             if (!stream.streaming) {
+                stream.bare = bare
                 stream.streaming = true
                 stream.streamed = false
                 stream.updates = 0
@@ -299,11 +303,14 @@ private fun Details(back: () -> Unit) = Page {
 }
 
 @Composable
-private fun Stream(state: StreamState, back: () -> Unit, start: () -> Unit) = Page {
+private fun Stream(state: StreamState, back: () -> Unit, start: (bare: Boolean) -> Unit) = Page {
     Row(Modifier.height(52.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         BackButton(back)
-        Button(onClick = start, modifier = Modifier.weight(1f).semantics { contentDescription = "benchmark-stream-start" }) {
+        Button(onClick = { start(false) }, modifier = Modifier.weight(1f).semantics { contentDescription = "benchmark-stream-start" }) {
             Text("Start")
+        }
+        Button(onClick = { start(true) }, modifier = Modifier.weight(1f).semantics { contentDescription = "benchmark-stream-start-bare" }) {
+            Text("Bare")
         }
     }
     val status = if (state.streamed) "Done: ${state.updates} updates" else "Update ${state.updates}"
@@ -312,7 +319,11 @@ private fun Stream(state: StreamState, back: () -> Unit, start: () -> Unit) = Pa
     Box(Modifier.fillMaxWidth().height(8.dp).background(Color(0xFFE2E8F0))) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(state.progress).background(Color(0xFF22C55E)))
     }
-    TextRows("benchmark-stream-list", Modifier.weight(1f))
+    if (state.streaming && state.bare) {
+        Box(Modifier.weight(1f))
+    } else {
+        TextRows("benchmark-stream-list", Modifier.weight(1f))
+    }
 }
 
 @Composable

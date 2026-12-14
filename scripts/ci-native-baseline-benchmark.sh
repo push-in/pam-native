@@ -12,7 +12,9 @@
 #            native app's dependency tree (it must not contain PAM);
 #   measure  inside the emulator: both benchmarks, reports in results-dir;
 #   report   compare.py --pam --native, plus the stream updates and the
-#            emulator, into results-dir/comparison.md (and the job summary).
+#            emulator, into results-dir/comparison.md (and the job summary),
+#            and stages.py --pam (time per stream update, by stage; #730)
+#            into results-dir/stages.md, appended to the summary.
 #
 # An emulator measures proportions, not absolute device numbers.
 set -euo pipefail
@@ -107,10 +109,11 @@ report() {
     echo "- Benchmark time in seconds: $(tr '\n' ' ' < "$results/durations.txt")"
     echo "- Native app dependencies: \`native-dependencies.txt\` in the artifact (no PAM package)."
   } >> "$results/comparison.md"
+  python3 "$root/benchmarks/mobile/stages.py" --pam "$results/pam" --output "$results/stages.md"
   if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
-    cat "$results/comparison.md" >> "$GITHUB_STEP_SUMMARY"
+    cat "$results/comparison.md" "$results/stages.md" >> "$GITHUB_STEP_SUMMARY"
   fi
-  cat "$results/comparison.md"
+  cat "$results/comparison.md" "$results/stages.md"
 }
 
 case ${1:-} in

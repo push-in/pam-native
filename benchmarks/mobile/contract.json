@@ -50,6 +50,32 @@
             "metrics": [
                 "frameOverrunMs",
                 "frameDurationCpuMs"
+            ],
+            "pamMetrics": [
+                "PamNative.resultIntervalMs",
+                "PamNative.timerMs",
+                "PamNative.queue.resultMs",
+                "PamNative.php.flushMs",
+                "PamNative.mountMs"
+            ]
+        },
+        {
+            "id": "phpStateStreamBare",
+            "kind": 7,
+            "iterations": 5,
+            "items": 0,
+            "updateIntervalMs": 8,
+            "durationMs": 5000,
+            "metrics": [
+                "frameOverrunMs",
+                "frameDurationCpuMs"
+            ],
+            "pamMetrics": [
+                "PamNative.resultIntervalMs",
+                "PamNative.timerMs",
+                "PamNative.queue.resultMs",
+                "PamNative.php.flushMs",
+                "PamNative.mountMs"
             ]
         },
         {
@@ -83,6 +109,7 @@
         "back": "benchmark-back",
         "streamRoute": "benchmark-stream-route",
         "streamStart": "benchmark-stream-start",
+        "streamStartBare": "benchmark-stream-start-bare",
         "streamStatus": "benchmark-stream-status",
         "streamDone": "benchmark-stream-done",
         "streamList": "benchmark-stream-list",

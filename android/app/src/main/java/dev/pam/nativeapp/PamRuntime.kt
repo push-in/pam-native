@@ -306,9 +306,7 @@ class PamRuntime(
         main.removeCallbacks(commitAfterFrame)
         commitAfterFrameScheduled = false
         frameScheduled = false
-        while (pendingBatches.isNotEmpty()) {
-            releaseBatch(pendingBatches.removeFirst().handle)
-        }
+        dropPendingBatches()
         pendingEvents.clear()
         renderer.onNativeChildVisibility = null
         runCatching { renderer.close() }
@@ -330,9 +328,7 @@ class PamRuntime(
 
     private fun requestRemount() {
         awaitingRemount = true
-        while (pendingBatches.isNotEmpty()) {
-            releaseBatch(pendingBatches.removeFirst().handle)
-        }
+        dropPendingBatches()
         synchronized(handleLock) {
             val active = handle
             if (active != 0L) {
@@ -733,9 +729,7 @@ class PamRuntime(
         main.removeCallbacks(commitAfterFrame)
         commitAfterFrameScheduled = false
         frameScheduled = false
-        while (pendingBatches.isNotEmpty()) {
-            releaseBatch(pendingBatches.removeFirst().handle)
-        }
+        dropPendingBatches()
         pendingEvents.clear()
         pendingImmediateEvents.clear()
         ownedBatchHandles.toList().forEach(::releaseBatch)
@@ -764,6 +758,8 @@ class PamRuntime(
             Trace.endSection()
         }
         val decodeNanos = System.nanoTime() - decodeStarted
+        // From here to the commit that mounts it (frame wait included).
+        val queueTrace = PamTrace.beginAsync(PamTrace.BATCH_QUEUE)
         // A press/keystroke flushes as soon as its FIFO delivery runs, so the
         // next traversal draws it without waiting for a frame callback.
         // Delivery itself must never overtake an earlier dependent batch.
@@ -777,6 +773,7 @@ class PamRuntime(
                 // scratch instead, like a cold start; the old screen stays up
                 // until the remount replaces it. A detached surface remounts
                 // on its next attach and keeps nothing either.
+                PamTrace.endAsync(PamTrace.BATCH_QUEUE, queueTrace)
                 releaseBatch(batchHandle)
                 freshRemountPending = true
                 retainedViewState = null
@@ -784,6 +781,7 @@ class PamRuntime(
                 return@Runnable
             }
             if (closed.get() || awaitingRemount || !attachedSurface) {
+                PamTrace.endAsync(PamTrace.BATCH_QUEUE, queueTrace)
                 releaseBatch(batchHandle)
                 return@Runnable
             }
@@ -792,6 +790,7 @@ class PamRuntime(
                     mutations = mutations,
                     handle = batchHandle,
                     decodeNanos = decodeNanos,
+                    queueTrace = queueTrace,
                 ),
             )
             markReadyForEvents()
@@ -831,9 +830,7 @@ class PamRuntime(
                 return@post
             }
             awaitingRemount = false
-            while (pendingBatches.isNotEmpty()) {
-                releaseBatch(pendingBatches.removeFirst().handle)
-            }
+            dropPendingBatches()
             val fresh = freshRemountPending
             freshRemountPending = false
             if (fresh) renderer.adoptRetainedViewState(null)
@@ -1169,9 +1166,7 @@ class PamRuntime(
 
     private fun flushBatches() {
         if (closed.get()) {
-            while (pendingBatches.isNotEmpty()) {
-                releaseBatch(pendingBatches.removeFirst().handle)
-            }
+            dropPendingBatches()
             return
         }
 
@@ -1199,6 +1194,7 @@ class PamRuntime(
         } else {
             null
         }
+        current.forEach { batch -> PamTrace.endAsync(PamTrace.BATCH_QUEUE, batch.queueTrace) }
         Trace.beginSection("PamNative.mount")
         try {
             if (mutationsLabel != null) {
@@ -1272,6 +1268,15 @@ class PamRuntime(
             onFrameCommitted(metrics)
         }
         scheduleFrame()
+    }
+
+    /** Releases the batches waiting for a frame without mounting them. */
+    private fun dropPendingBatches() {
+        while (pendingBatches.isNotEmpty()) {
+            val batch = pendingBatches.removeFirst()
+            PamTrace.endAsync(PamTrace.BATCH_QUEUE, batch.queueTrace)
+            releaseBatch(batch.handle)
+        }
     }
 
     private fun releaseBatch(batchHandle: Long) {
@@ -1403,6 +1408,8 @@ private data class PendingBatch(
     val remount: Boolean = false,
     /** A remount that carries scroll anchors and focus (all but the one after `App::reload()`). */
     val keepViewState: Boolean = true,
+    /** [PamTrace.BATCH_QUEUE] slice of this batch (0: none). */
+    val queueTrace: Int = 0,
 )
 
 /** Process-wide owner of the embedded PHP runtime (see [PamRuntime.attach]). */
