@@ -13,11 +13,16 @@ use Pam\Native\Async\Thenable;
  * In-flight `HttpClient` request. It is a Thenable of `Response`, plus
  * shortcuts that chain the common decoding steps:
  *
- *     $client->get('/feed')->json()->then(fn (array $feed) => ...);
+ *     $client->get('/feed')->json()->then(fn (mixed $feed) => ...);
+ *
+ * @implements Thenable<Response>
  */
 final class PendingResponse implements Thenable
 {
-    /** @internal */
+    /**
+     * @internal
+     * @param Promise<Response> $promise
+     */
     public function __construct(private readonly Promise $promise)
     {
     }
@@ -37,16 +42,27 @@ final class PendingResponse implements Thenable
         return $this->promise->finally($onSettled);
     }
 
-    /** Thenable of the decoded JSON body (or of one dot-path key of it). */
+    /**
+     * Thenable of the decoded JSON body (or of one dot-path key of it).
+     *
+     * @return Thenable<mixed>
+     */
     public function json(?string $key = null, mixed $default = null): Thenable
     {
         return $this->promise->then(static fn (Response $response): mixed => $response->json($key, $default));
     }
 
-    /** Thenable of the raw body. */
+    /**
+     * Thenable of the raw body.
+     *
+     * @return Thenable<string>
+     */
     public function text(): Thenable
     {
-        return $this->promise->then(static fn (Response $response): string => $response->body);
+        /** @var Thenable<string> $body then() types every chain as mixed; this callback returns a string, never a Thenable. */
+        $body = $this->promise->then(static fn (Response $response): string => $response->body);
+
+        return $body;
     }
 
     /** Stops waiting: no callback runs and an upload transfer is aborted. */
