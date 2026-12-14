@@ -1,0 +1,151 @@
+{
+  "context": {
+    "build": {
+      "model": "sdk_gphone64_x86_64"
+    }
+  },
+  "benchmarks": [
+    {
+      "name": "coldStartup",
+      "className": "dev.pam.nativeapp.benchmark.PamNativeBenchmark",
+      "metrics": {
+        "timeToFullDisplayMs": {
+          "minimum": 1240.419718,
+          "maximum": 1527.516256,
+          "median": 1334.118606
+        },
+        "timeToInitialDisplayMs": {
+          "minimum": 1240.419718,
+          "maximum": 1527.516256,
+          "median": 1334.118606
+        }
+      },
+      "sampledMetrics": {}
+    },
+    {
+      "name": "propertyPatches",
+      "className": "dev.pam.nativeapp.benchmark.PamNativeBenchmark",
+      "metrics": {
+        "PamNative.decodeCount": {
+          "minimum": 0.0,
+          "maximum": 0.0,
+          "median": 0.0
+        },
+        "PamNative.decodeSumMs": {
+          "minimum": 0.0,
+          "maximum": 0.0,
+          "median": 0.0
+        },
+        "PamNative.mountCount": {
+          "minimum": 0.0,
+          "maximum": 0.0,
+          "median": 0.0
+        },
+        "PamNative.mountSumMs": {
+          "minimum": 0.0,
+          "maximum": 0.0,
+          "median": 0.0
+        },
+        "frameCount": {
+          "minimum": 78.0,
+          "maximum": 82.0,
+          "median": 80.0
+        },
+        "memoryHeapSizeLastKb": {
+          "minimum": 3136.0,
+          "maximum": 4708.0,
+          "median": 4344.0
+        },
+        "memoryRssAnonLastKb": {
+          "minimum": 44960.0,
+          "maximum": 46468.0,
+          "median": 46008.0
+        },
+        "memoryRssFileLastKb": {
+          "minimum": 96504.0,
+          "maximum": 97412.0,
+          "median": 96504.0
+        }
+      },
+      "sampledMetrics": {
+        "frameDurationCpuMs": {
+          "P50": 28.0833625,
+          "P90": 51.325487100000004,
+          "P95": 57.7787953,
+          "P99": 72.57119962999991,
+          "runs": [
+            [
+              183.289028,
+              216.543658,
+              37.939492,
+              25.759372,
+              46.08027,
+              29.937864
+            ]
+          ]
+        },
+        "frameOverrunMs": {
+          "P50": 14.849838,
+          "P90": 37.631378000000005,
+          "P95": 41.96787805,
+          "P99": 60.07777954999995,
+          "runs": [
+            [
+              166.877315,
+              202.891793,
+              28.701036,
+              12.365738,
+              29.997843,
+              14.076435
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "virtualizedListScroll",
+      "className": "dev.pam.nativeapp.benchmark.PamNativeBenchmark",
+      "metrics": {
+        "frameCount": {
+          "minimum": 67.0,
+          "maximum": 92.0,
+          "median": 79.0
+        }
+      },
+      "sampledMetrics": {
+        "frameDurationCpuMs": {
+          "P50": 24.628789,
+          "P90": 59.84341720000002,
+          "P95": 73.93673779999997,
+          "P99": 85.92386847999997,
+          "runs": [
+            [
+              5.497869,
+              5.989335,
+              6.81451,
+              8.806478,
+              11.490985,
+              6.322223
+            ]
+          ]
+        },
+        "frameOverrunMs": {
+          "P50": 12.567575,
+          "P90": 55.430205400000006,
+          "P95": 76.2872704,
+          "P99": 107.2074106399998,
+          "runs": [
+            [
+              -5.143358,
+              -7.432825,
+              -7.740717,
+              -4.031953,
+              -3.47692,
+              -9.816022
+            ]
+          ]
+        }
+      }
+    }
+  ]
+}

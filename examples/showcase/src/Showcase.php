@@ -93,6 +93,22 @@ final class Showcase
                                 Navigation::push('details');
                             }),
                     )->key('actions')->style(new Style(height: 52, gap: 10)),
+                    Row::make(
+                        Button::make('PHP stream')
+                            ->key('stream')
+                            ->accessibilityLabel('benchmark-stream-route')
+                            ->style(new Style(flexGrow: 1, textColor: 0xFFF8FAFC, backgroundColor: 0xFF334155, borderRadius: 10))
+                            ->onPress(static function (): void {
+                                Navigation::push('stream');
+                            }),
+                        Button::make('Photo list')
+                            ->key('images')
+                            ->accessibilityLabel('benchmark-images-route')
+                            ->style(new Style(flexGrow: 1, textColor: 0xFFF8FAFC, backgroundColor: 0xFF334155, borderRadius: 10))
+                            ->onPress(static function (): void {
+                                Navigation::push('images');
+                            }),
+                    )->key('benchmark-routes')->style(new Style(height: 44, gap: 10)),
                     Text::make('PHP logic. Native pixels.')
                         ->key('title')
                         ->style(new Style(

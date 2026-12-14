@@ -1,5 +1,5 @@
 {
-    "version": 1,
+    "version": 2,
     "deviceRequirements": {
         "physical": true,
         "minimumApi": 31,
@@ -21,9 +21,11 @@
             "operationsPerIteration": 30,
             "metrics": [
                 "frameOverrunMs",
-                "memoryRssKb",
-                "PamNative.decodeMs",
-                "PamNative.mountMs"
+                "memoryRssAnonLastKb"
+            ],
+            "pamMetrics": [
+                "PamNative.decodeSumMs",
+                "PamNative.mountSumMs"
             ]
         },
         {
@@ -33,12 +35,54 @@
             "items": 10000,
             "operationsPerIteration": 6,
             "metric": "frameOverrunMs"
+        },
+        {
+            "id": "phpStateStream",
+            "kind": 4,
+            "iterations": 5,
+            "items": 10000,
+            "updateIntervalMs": 8,
+            "durationMs": 5000,
+            "metrics": [
+                "frameOverrunMs",
+                "frameDurationCpuMs"
+            ]
+        },
+        {
+            "id": "listWithImages",
+            "kind": 5,
+            "iterations": 5,
+            "items": 10000,
+            "photos": 32,
+            "operationsPerIteration": 6,
+            "metrics": [
+                "frameOverrunMs",
+                "frameDurationCpuMs"
+            ]
+        },
+        {
+            "id": "idleMemory",
+            "kind": 6,
+            "iterations": 5,
+            "idleAfterFirstFrameMs": 5000,
+            "metrics": [
+                "memoryRssAnonLastKb",
+                "memoryRssFileLastKb",
+                "memoryHeapSizeLastKb"
+            ]
         }
     ],
     "accessibilityTargets": {
         "counter": "benchmark-counter",
         "listRoute": "benchmark-list-route",
         "largeList": "benchmark-large-list",
-        "back": "benchmark-back"
+        "back": "benchmark-back",
+        "streamRoute": "benchmark-stream-route",
+        "streamStart": "benchmark-stream-start",
+        "streamStatus": "benchmark-stream-status",
+        "streamDone": "benchmark-stream-done",
+        "streamList": "benchmark-stream-list",
+        "imagesRoute": "benchmark-images-route",
+        "imagesList": "benchmark-images-list"
     }
 }
