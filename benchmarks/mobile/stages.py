@@ -161,6 +161,14 @@ def thread_rows(metrics: dict[str, list[float]]) -> list[str]:
         rows.append(
             f"| {label} | {run:.0f} ms | {wait:.0f} ms | {run / span:.0%} | {wait / span:.0%} |",
         )
+    in_frame = metrics.get("thread.mainInFrameMs", [])
+    if in_frame:
+        busy = percentile(in_frame, 0.5)
+        rows += [
+            "",
+            f"The main thread was inside `Choreographer#doFrame` for {busy:.0f} ms ({busy / span:.0%}) of the stream: "
+            "a timer or a batch posted to it waits for the frame to end.",
+        ]
     return rows
 
 

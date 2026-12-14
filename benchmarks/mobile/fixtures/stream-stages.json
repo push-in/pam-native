@@ -162,6 +162,16 @@
             1400,
             1450
           ]
+        },
+        "PamNative.thread.mainInFrameMs": {
+          "minimum": 4250,
+          "maximum": 4300,
+          "median": 4300,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            4250,
+            4300
+          ]
         }
       },
       "sampledMetrics": {
@@ -574,6 +584,16 @@
           "runs": [
             500,
             510
+          ]
+        },
+        "PamNative.thread.mainInFrameMs": {
+          "minimum": 4100,
+          "maximum": 4150,
+          "median": 4150,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            4100,
+            4150
           ]
         }
       },

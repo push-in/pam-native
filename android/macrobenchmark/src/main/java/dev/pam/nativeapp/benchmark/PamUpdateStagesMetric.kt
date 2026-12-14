@@ -16,7 +16,9 @@ import androidx.benchmark.traceprocessor.TraceProcessor
  * it also sums how long the PHP worker, the main thread and the
  * RenderThread were running and runnable (waiting for a CPU):
  * `PamNative.thread.<role>RunningMs` / `RunnableMs`. A busy CPU shows up as
- * runnable time, which no section of the app can show.
+ * runnable time, which no section of the app can show. `PamNative.thread.
+ * mainInFrameMs` is the time the main thread spent inside
+ * `Choreographer#doFrame` (where a timer or a batch posted to it waits).
  *
  * The sections come from the Android bridge (C: `php.*`, `engine.commit`,
  * `queue.event`/`queue.result`), the SDK (`php.detect`/`render`/`theme`/
@@ -82,6 +84,9 @@ class PamUpdateStagesMetric : TraceMetric() {
                 )
             }
         }
+        val inFrame = traceSession.query(mainInFrameQuery(packageName, window.first, window.second))
+            .firstOrNull()?.nullableLong("dur") ?: 0L
+        measurements += Measurement("${PREFIX}thread.mainInFrameMs", inFrame / NS_PER_MS)
         return measurements
     }
 
@@ -157,6 +162,15 @@ class PamUpdateStagesMetric : TraceMetric() {
             FROM thread_state ts JOIN roles r ON ts.utid = r.utid
             WHERE ts.dur > 0 AND ts.ts < $end AND ts.ts + ts.dur > $start
             GROUP BY r.role, kind
+        """.trimIndent()
+
+        fun mainInFrameQuery(packageName: String, start: Long, end: Long) = """
+            SELECT SUM(MIN(s.ts + s.dur, $end) - MAX(s.ts, $start)) AS dur
+            FROM slice s JOIN thread_track tt ON s.track_id = tt.id
+            JOIN thread t ON tt.utid = t.utid JOIN process p ON p.upid = t.upid
+            WHERE t.tid = p.pid AND ${processFilter(packageName)}
+              AND s.depth = 0 AND s.name GLOB 'Choreographer#doFrame*'
+              AND s.dur > 0 AND s.ts < $end AND s.ts + s.dur > $start
         """.trimIndent()
 
         fun counterQuery(packageName: String) = """
