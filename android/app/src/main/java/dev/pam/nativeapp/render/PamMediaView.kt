@@ -20,6 +20,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import android.widget.FrameLayout
 import android.widget.MediaController
+import dev.pam.nativeapp.media.PamBufferedPlayback
+import dev.pam.nativeapp.media.PamBufferedPlaybackProvider
+import dev.pam.nativeapp.media.PamForwardBuffer
+import dev.pam.nativeapp.media.PamMediaTrack
 import java.io.File
 import java.net.URI
 
@@ -138,7 +142,7 @@ internal class PamMediaView(
     private var creatingPlayer = false
     @Volatile private var playerGeneration = 0L
 
-    /** The current Media3 player's first frame reached the surface before it reported ready. */
+    /** The current buffered player's first frame reached the surface before it reported ready. */
     private var frameBeforeReady = false
     private var frameRendered = false
 
@@ -188,13 +192,14 @@ internal class PamMediaView(
     var boundViews: (() -> List<View>)? = null
 
     /**
-     * `preloadSeconds` (forward buffer). Above 0 the media plays through a
-     * Media3 ExoPlayer ([exo]) whose load control keeps that much media
-     * ahead of the playhead; at 0 it keeps the platform MediaPlayer.
+     * `preloadSeconds` (forward buffer). Above 0 the media plays through the
+     * buffered player a plugin installed ([exo]: pam-native-video's Media3
+     * ExoPlayer), which keeps that much media ahead of the playhead; at 0, or
+     * without that plugin, it keeps the platform MediaPlayer.
      */
     private var forwardBufferSeconds = 0
     private var startBufferMs = 0
-    private var exo: PamExoPlayback? = null
+    private var exo: PamBufferedPlayback? = null
     var onReady: (() -> Unit)? = null
 
     /** Ready with natural video size (px) and duration (s). */
@@ -1048,8 +1053,11 @@ internal class PamMediaView(
         // finds another player installed needs to release anything again.
         if (holdsPlayer) releasePlayer()
         pamForwardBuffer(forwardBufferSeconds, startBufferMs)?.let { buffer ->
-            prepareExo(uri, buffer)
-            return
+            val provider = pamBufferedPlaybackProvider()
+            if (provider != null) {
+                prepareExo(uri, buffer, provider)
+                return
+            }
         }
         val generation = playerGeneration
         val surface = videoSurface
@@ -1086,11 +1094,11 @@ internal class PamMediaView(
         }
     }
 
-    private fun prepareExo(uri: Uri, buffer: PamForwardBuffer) {
+    private fun prepareExo(uri: Uri, buffer: PamForwardBuffer, provider: PamBufferedPlaybackProvider) {
         onLoadStart?.invoke()
         val generation = playerGeneration
         val player = runCatching {
-            PamExoPlayback(context, uri, buffer, exoListener(generation))
+            provider.create(mediaContext(context), uri, buffer, PamCoreMediaLoadPolicy, exoListener(generation))
         }.getOrElse {
             onError?.invoke(it.message ?: "Media source could not be prepared.")
             poster.visibility = VISIBLE
@@ -1101,8 +1109,8 @@ internal class PamMediaView(
         if (audioTrack.isNotEmpty() || textTrack.isNotEmpty()) player.selectTracks(audioTrack, textTrack)
     }
 
-    private fun exoListener(generation: Long) = object : PamExoPlayback.Listener {
-        private fun current(): PamExoPlayback? = exo.takeIf { generation == playerGeneration }
+    private fun exoListener(generation: Long) = object : PamBufferedPlayback.Listener {
+        private fun current(): PamBufferedPlayback? = exo.takeIf { generation == playerGeneration }
 
         override fun onPrepared(width: Int, height: Int, durationMs: Long) {
             val player = current() ?: return

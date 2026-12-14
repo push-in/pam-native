@@ -225,45 +225,6 @@ class PamMediaNetworkResilienceInstrumentedTest {
     }
 
     @Test
-    fun rateLimitedVideoRecoversWithoutAnError() {
-        val clip = videoBytes()
-        server = TestServer { request ->
-            if (request.hit == 1) Response(429, mapOf("Retry-After" to "1")) else video(request, clip)
-        }
-        val ready = CountDownLatch(1)
-        val errors = AtomicInteger()
-        withVideo { media ->
-            media.onReady = { ready.countDown() }
-            media.onError = { errors.incrementAndGet() }
-            media.setSource(server.url("/clip.mp4"))
-        }
-        assertTrue("The player retries after Retry-After", ready.await(20, TimeUnit.SECONDS))
-        assertEquals(0, errors.get())
-        assertTrue(server.hits("/clip.mp4") >= 2)
-    }
-
-    @Test
-    fun failedVideoPreparesAgainInsteadOfStayingBroken() {
-        val clip = videoBytes()
-        val failing = AtomicBoolean(true)
-        server = TestServer { request ->
-            if (failing.get()) Response(503, mapOf("Retry-After" to "0")) else video(request, clip)
-        }
-        val ready = CountDownLatch(1)
-        val failed = CountDownLatch(1)
-        withVideo { media ->
-            media.onReady = { ready.countDown() }
-            media.onError = {
-                failing.set(false)
-                failed.countDown()
-            }
-            media.setSource(server.url("/overloaded.mp4"))
-        }
-        assertTrue("The player gives up after its retries", failed.await(60, TimeUnit.SECONDS))
-        assertTrue("It prepares again and plays", ready.await(20, TimeUnit.SECONDS))
-    }
-
-    @Test
     fun streamedCacheCopyIsDroppedWhenItsPlayerLeaves() {
         server = TestServer { Response(200, mapOf("Content-Type" to "video/mp4"), ByteArray(64 * 1024)) }
         File(context.cacheDir, "pam-media-v1").deleteRecursively()
@@ -380,20 +341,6 @@ class PamMediaNetworkResilienceInstrumentedTest {
         return probe
     }
 
-    private fun withVideo(start: (PamMediaView) -> Unit) {
-        val cache = NativeMediaFileCache(activity)
-        mediaCaches += cache
-        lateinit var media: PamMediaView
-        main {
-            media = PamMediaView(activity, cache, loader)
-            media.setMuted(true)
-            media.setForwardBufferSeconds(4)
-            activity.host.addView(media, FrameLayout.LayoutParams(200, 120))
-        }
-        instrumentation.waitForIdleSync()
-        main { start(media) }
-    }
-
     private fun awaitHits(count: Int, filter: (TestServer.Request) -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 10_000
         while (server.requests.count(filter) < count && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(20)
@@ -401,21 +348,6 @@ class PamMediaNetworkResilienceInstrumentedTest {
     }
 
     private fun image() = Response(200, mapOf("Content-Type" to "image/png"), png)
-
-    private fun videoBytes(): ByteArray =
-        InstrumentationRegistry.getInstrumentation().context.assets.open("pam-video/red-blue.mp4").use(InputStream::readBytes)
-
-    private fun video(request: TestServer.Request, clip: ByteArray): Response {
-        val range = request.headers["range"]?.removePrefix("bytes=")?.split('-')
-            ?: return Response(200, mapOf("Content-Type" to "video/mp4", "Accept-Ranges" to "bytes"), clip)
-        val first = range[0].toInt()
-        val last = range.getOrNull(1)?.takeIf(String::isNotEmpty)?.toInt()?.coerceAtMost(clip.size - 1) ?: (clip.size - 1)
-        return Response(
-            206,
-            mapOf("Content-Type" to "video/mp4", "Content-Range" to "bytes $first-$last/${clip.size}"),
-            clip.copyOfRange(first, last + 1),
-        )
-    }
 
     private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
 
