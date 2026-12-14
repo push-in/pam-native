@@ -11,6 +11,14 @@
   `plugins.notifications.conversation: true`). With an older notifications
   plugin, conversation notifications still show, without the sender avatar
   layout of iOS communication notifications.
+- iOS: the host template no longer declares the `remote-notification`
+  background mode for every application either; the plugin that receives
+  pushes declares it (`pushinbr/pam-native-notifications` 0.2.2 and later,
+  as `pushinbr/pam-native-calls` already does). **Migration:** an app with
+  `pushinbr/pam-native-notifications` 0.2.1 or older updates it together with
+  the core (`pam composer update pushinbr/pam-native
+  pushinbr/pam-native-notifications`); otherwise iOS stops waking the app for
+  data-only pushes in the background.
 - Plugin options: each flag an application turns on becomes the Swift
   compilation condition `PAM_OPTION_<FLAG>` of that plugin's target, so a
   plugin can keep opt-in code, and the frameworks it imports, out of the

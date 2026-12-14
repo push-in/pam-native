@@ -626,10 +626,10 @@ $backgroundModes = static function (string $config) use ($optionsRoot, $write, $
 
     return $info instanceof JsonObject ? $info->get('UIBackgroundModes') : null;
 };
-$hostModes = $backgroundModes('{}');
-$assert(is_array($hostModes) && !in_array('audio', $hostModes, true), 'option off: no audio background mode');
+// The host declares no background mode: apps get one only from a plugin.
+$assert($backgroundModes('{}') === null, 'option off: no background mode');
 $onModes = $backgroundModes('{"audio":{"backgroundPlayback":true}}');
-$assert(is_array($onModes) && $onModes === [...$hostModes, 'audio'], 'option on: the fragment is unioned into UIBackgroundModes');
+$assert($onModes === ['audio'], 'option on: the fragment adds UIBackgroundModes');
 $assert($backgroundModes('{"audio":{"backgroundPlayback":true,"lockScreenOnly":true}}') === $onModes, 'two options with the same key merge once');
 putenv('PATH=' . $previousPath);
 $remove($plutilBin);
@@ -661,7 +661,8 @@ $assert(str_contains($onPackage, "path: \"Sources/PamPlugin0VendorAudio\",\n    
 // The host template declares no messaging capability (App Store 2.5.19,
 // "hidden features"): a plugin option adds NSUserActivityTypes when an app needs it.
 $hostInfo = (string) file_get_contents(dirname(__DIR__, 4) . '/ios-host/App/Info.plist');
-$assert(str_contains($hostInfo, '<key>UIBackgroundModes</key>') && !str_contains($hostInfo, 'NSUserActivityTypes') && !str_contains($hostInfo, 'Intent'), 'the iOS host declares no intents');
+$assert(str_contains($hostInfo, '<key>UILaunchScreen</key>') && !str_contains($hostInfo, 'NSUserActivityTypes') && !str_contains($hostInfo, 'Intent')
+    && !str_contains($hostInfo, 'UIBackgroundModes'), 'the iOS host declares no intents and no background modes');
 
 
 // Android build helpers (stage 4.4).
