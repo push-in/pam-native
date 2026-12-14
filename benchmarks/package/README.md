@@ -38,6 +38,10 @@ These are release safety ceilings, not device performance
 baselines; startup, frame pacing and memory remain governed by the mobile and
 iOS benchmark contracts.
 
+`android-composition.md` breaks an empty application's APK into components
+(PHP runtime, engine, DEX libraries, PHP code) next to plain Views and Compose
+builds of the same screen, with `composition.py` to repeat the measurement.
+
 ## Reproducibility evidence
 
 The paired reproducibility gate compares two independently created artifacts

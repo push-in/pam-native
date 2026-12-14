@@ -3,6 +3,7 @@
 # sources, never for these. scripts/test-composer-dist.php checks the result.
 /.claude export-ignore
 /.github export-ignore
+/benchmarks/baseline export-ignore
 /certification export-ignore
 /docs/assets export-ignore
 /engine/tests export-ignore
