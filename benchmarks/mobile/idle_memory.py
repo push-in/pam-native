@@ -105,14 +105,20 @@ def classify(mappings: list[Mapping]) -> list[tuple[str, Mapping]]:
     library's own mappings: it goes with that library. Zend MM maps 2 MiB
     chunks aligned to 2 MiB without a name; adjacent chunks merge into one
     mapping, so an unnamed private mapping of whole aligned chunks counts as
-    the PHP heap (the ``phpHeapKb`` counter checks it).
+    the PHP heap (the ``phpHeapKb`` counter checks it). PHP 8.3+ names
+    both on Linux (``zend_mmap_set_name``): ``[anon:zend_alloc]`` and
+    ``opcache_shm``; the alignment rule is the fallback for unnamed ones.
     """
     result: list[tuple[str, Mapping]] = []
     last_file = ""
     for mapping in mappings:
         name = mapping.name
         group: str
-        if name in ("[anon:.bss]", "[anon:.bss]:") and last_file:
+        if name.startswith("[anon:zend_alloc"):
+            group = "Zend MM chunks (PHP heap)"
+        elif "opcache_shm" in name or name.startswith("[anon:opcache"):
+            group = "OPcache shared memory"
+        elif name in ("[anon:.bss]", "[anon:.bss]:") and last_file:
             group = library_group(last_file)
         elif name.endswith(".so") or ".so (deleted)" in name:
             group = library_group(name)

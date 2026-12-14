@@ -46,6 +46,9 @@ class SmapsTest(unittest.TestCase):
                 smaps_entry(0x7000_5000_1000, 100, "rw-p", "", 90),
                 smaps_entry(0x7000_6000_0000, 131072, "rw-s", "/dev/zero (deleted)", 0, rss=9000),
                 smaps_entry(0x7000_7000_0000, 1032, "rw-p", "[anon:stack_and_tls:main]", 80),
+                # PHP 8.3+ names its mappings.
+                smaps_entry(0x7000_9000_1000, 2048, "rw-p", "[anon:zend_alloc]", 1500),
+                smaps_entry(0x7000_a000_0000, 16384, "rw-s", "[anon_shmem:opcache_shm]", 0, rss=700),
                 smaps_entry(0x7000_8000_0000, 4, "r--p", "/system/fonts/Roboto.ttf", 0, rss=4),
             ]
         )
@@ -57,11 +60,11 @@ class SmapsTest(unittest.TestCase):
         self.assertEqual(5000, anonymous["Native malloc (scudo)"])
         self.assertEqual(900, anonymous["PAM engine .so (.data, .bss, relro)"])
         self.assertEqual(60, anonymous["Other .so (.data, .bss, relro)"])
-        self.assertEqual(2500, anonymous["Zend MM chunks (PHP heap)"])
+        self.assertEqual(4000, anonymous["Zend MM chunks (PHP heap)"])
         self.assertEqual(90, anonymous["Other unnamed anonymous"])
         self.assertEqual(80, anonymous["Thread stacks"])
         self.assertEqual(0, anonymous["OPcache shared memory"])
-        self.assertEqual(9000, totals["OPcache shared memory"]["Shmem"])
+        self.assertEqual(9700, totals["OPcache shared memory"]["Shmem"])
         self.assertEqual(4, totals["Other files"]["Rss"])
 
     def test_empty_smaps_is_an_error(self) -> None:
