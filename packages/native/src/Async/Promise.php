@@ -21,6 +21,9 @@ use Throwable;
  * rejection nobody handled (no then()/catch() was attached before the
  * promise was released) is reported to App::onError() listeners and, in
  * development, to the error overlay.
+ *
+ * @template T = mixed
+ * @implements Thenable<T>
  */
 final class Promise implements Thenable
 {
@@ -34,7 +37,7 @@ final class Promise implements Thenable
     /** True once then()/catch()/finally() observed this promise. */
     private bool $handled = false;
 
-    /** @param (Closure(Closure(mixed): void, Closure(Throwable): void): void)|null $executor */
+    /** @param (Closure(Closure(T): void, Closure(Throwable): void): void)|null $executor */
     public function __construct(?Closure $executor = null)
     {
         if ($executor === null) return;
@@ -45,16 +48,24 @@ final class Promise implements Thenable
         }
     }
 
+    /**
+     * @template V
+     * @param V $value
+     * @return self<V>
+     */
     public static function resolved(mixed $value = null): self
     {
+        /** @var self<V> $promise */
         $promise = new self();
         $promise->resolve($value);
 
         return $promise;
     }
 
+    /** @return self<never> */
     public static function rejected(Throwable $reason): self
     {
+        /** @var self<never> $promise */
         $promise = new self();
         $promise->reject($reason);
 
@@ -65,9 +76,11 @@ final class Promise implements Thenable
      * Settles when every input settles; rejects with the first rejection.
      *
      * @param array<array-key, mixed> $values Thenables or plain values.
+     * @return self<array<array-key, mixed>>
      */
     public static function all(array $values): self
     {
+        /** @var self<array<array-key, mixed>> $result */
         $result = new self();
         $pending = count($values);
         $collected = [];
@@ -91,6 +104,11 @@ final class Promise implements Thenable
         return $result;
     }
 
+    /**
+     * @template V
+     * @param Thenable<V>|V $value
+     * @return Thenable<V>
+     */
     public static function from(mixed $value): Thenable
     {
         return $value instanceof Thenable ? $value : self::resolved($value);
@@ -199,7 +217,11 @@ final class Promise implements Thenable
         return $this->state;
     }
 
-    /** The fulfilled value; throws the reason when rejected or when still pending. */
+    /**
+     * The fulfilled value; throws the reason when rejected or when still pending.
+     *
+     * @return T
+     */
     public function value(): mixed
     {
         return match ($this->state) {

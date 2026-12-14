@@ -588,9 +588,16 @@ final class Api
 }
 
 Api::client()->get('/feed', ['cursor' => $cursor])->json()
-    ->then(fn (array $feed) => $this->feed->set($feed))
-    ->catch(fn (HttpError $e) => $this->error->set($e->json('message', 'Falha na rede.')));
+    ->then(fn (mixed $feed) => $this->feed->set(is_array($feed) ? $feed : []))
+    ->catch(fn (Throwable $e) => $this->error->set(
+        $e instanceof HttpError ? $e->json('message', 'Falha na rede.') : 'Falha na rede.',
+    ));
 ```
+
+Requests are `Thenable<Response>` (`Thenable` is generic), so PHPStan accepts
+`->then(fn (Response $r) => ...)`; `json()` is a `Thenable<mixed>` and `text()`
+a `Thenable<string>`. Rejections are any `Throwable`: narrow with `instanceof`
+inside `catch()`.
 
 - `Http::create(baseUrl, headers, timeout, retry, retryDelay, maxResponseBytes)`.
   The client is immutable: `onRequest()`, `onResponse()`, `onError()`,
