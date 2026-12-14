@@ -230,6 +230,28 @@ class ReportTest(unittest.TestCase):
         self.assertIn("Named groups explain +10,000 of the +10,000 KiB (100%).", report)
         self.assertIn("- `phpHeapKb`: 6,144", report)
 
+    def test_report_from_real_emulator_snapshots(self) -> None:
+        # One idle launch of each app (run 49388698495, API 34 emulator), smaps
+        # trimmed to the mappings with resident memory: the groups must still
+        # add up to /proc/<pid>/status and name where PAM's extra memory goes.
+        pam = idle_memory.summarize(FIXTURES / "pam")
+        native = idle_memory.summarize(FIXTURES / "native")
+        report = idle_memory.markdown(pam, native)
+
+        self.assertIn("| Native malloc (scudo) | 16,652 | 14,192 | +2,460 |", report)
+        self.assertIn("| Zend MM chunks (PHP heap) | 2,468 | 0 | +2,468 |", report)
+        self.assertIn("| Dex, OAT, ART files | 604 | 12 | +592 |", report)
+        self.assertIn("| **RssAnon (/proc status)** | 47,448 | 42,128 | +5,320 |", report)
+        self.assertIn("OPcache shared memory resident 8,728 KiB", report)
+        for summary in (pam, native):
+            # The trimmed smaps keeps every anonymous page: its total is the
+            # one of the full file, within 2% of RssAnon (which /proc samples
+            # a moment earlier).
+            self.assertEqual(summary["smapsAnonymousKb"], sum(values.get("Anonymous", 0) for values in summary["groups"].values()))
+            self.assertLess(abs(summary["smapsAnonymousKb"] - summary["rssAnonKb"]), summary["rssAnonKb"] * 0.02)
+        self.assertEqual(47956, pam["smapsAnonymousKb"])
+        self.assertEqual(42308, native["smapsAnonymousKb"])
+
     def test_missing_snapshots_fail(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaisesRegex(ValueError, "no idleMemory"):
