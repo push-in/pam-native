@@ -79,8 +79,13 @@ def fat(*slices: bytes) -> bytes:
     return header + entries + body
 
 
-def axml(root: tuple[str, dict[str, str], list]) -> bytes:
-    """Binary XML the way aapt2 writes it, with a UTF-16 string pool."""
+def axml(root: tuple[str, dict[str, object], list]) -> bytes:
+    """Binary XML the way aapt2 writes it, with a UTF-16 string pool.
+
+    A value is a string, or (data type, data) for a typed value without a raw
+    string: aapt2 writes flags such as foregroundServiceType (0x11) and
+    resource references (0x01) that way.
+    """
     strings: list[str] = []
 
     def index(value: str) -> int:
@@ -97,7 +102,11 @@ def axml(root: tuple[str, dict[str, str], list]) -> bytes:
             namespace = -1
             if key.startswith("android:"):
                 namespace, key = index(ANDROID_NS), key.split(":", 1)[1]
-            attrs += struct.pack("<iiiHBBI", namespace, index(key), index(value), 8, 0, 0x03, index(value))
+            if isinstance(value, tuple):
+                data_type, data = value
+                attrs += struct.pack("<iiiHBBI", namespace, index(key), -1, 8, 0, data_type, data)
+            else:
+                attrs += struct.pack("<iiiHBBI", namespace, index(key), index(value), 8, 0, 0x03, index(value))
         body = struct.pack("<iiHHHHHH", -1, index(name), 20, 20, len(attributes), 0, 0, 0) + attrs
         chunks.append(struct.pack("<HHIII", 0x0102, 16, 16 + len(body), 1, 0xFFFFFFFF) + body)
         for child in children:
@@ -347,6 +356,39 @@ class AndroidTest(Fixture):
             },
             self.rules(AUDIT.run("android", apk, [], [])),
         )
+
+    def test_typed_values_of_an_apk_manifest_are_decoded(self) -> None:
+        # QA repro (#734): aapt2 writes foregroundServiceType="phoneCall|microphone"
+        # as the flags 0x84, and a @string scheme as a reference.
+        tree = (
+            "manifest",
+            {},
+            [
+                ("application", {}, [
+                    ("service", {"android:name": ".Call", "android:foregroundServiceType": (0x11, 0x84)}, []),
+                    ("service", {"android:name": ".Video", "android:foregroundServiceType": (0x11, 0xC0)}, []),
+                    ("activity", {"android:name": ".Link"}, [
+                        ("intent-filter", {}, [("data", {"android:scheme": (0x01, 0x7F010000)}, [])]),
+                    ]),
+                ]),
+            ],
+        )
+        apk = self.root / "app.apk"
+        with zipfile.ZipFile(apk, "w") as archive:
+            archive.writestr("AndroidManifest.xml", axml(tree))
+        report = AUDIT.run("android", apk, [], [])
+        self.assertEqual({("calling", "foreground-service", "phoneCall")}, self.rules(report))
+        self.assertEqual("service .Call", report.findings[0]["resource"])
+        self.assertEqual(
+            [{"rule": "unresolved-scheme", "resource": "activity .Link", "detail": "scheme @0x7f010000"}],
+            report.notes,
+        )
+
+    def test_service_types_read_names_and_flags(self) -> None:
+        self.assertEqual(["phoneCall", "microphone"], AUDIT.service_types("phoneCall|microphone"))
+        self.assertEqual(["phoneCall", "microphone"], AUDIT.service_types("132"))
+        self.assertEqual(["specialUse"], AUDIT.service_types(str(0x40000000)))
+        self.assertEqual([], AUDIT.service_types(""))
 
     def test_an_apk_without_a_manifest_is_an_error(self) -> None:
         apk = self.root / "app.apk"

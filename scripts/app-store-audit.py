@@ -172,6 +172,33 @@ ANDROID_ACTIONS: dict[str, tuple[str, ...]] = {
 }
 ANDROID_SCHEMES = {"tel": "calling", "sms": "messaging", "smsto": "messaging", "mms": "messaging", "mmsto": "messaging"}
 ANDROID_SERVICE_TYPES = {"phoneCall": "calling"}
+# android:foregroundServiceType flags (android.R.attr), as aapt2 writes them
+# into an APK: an integer, not the "phoneCall|microphone" of the source XML.
+ANDROID_SERVICE_TYPE_FLAGS = {
+    0x1: "dataSync",
+    0x2: "mediaPlayback",
+    0x4: "phoneCall",
+    0x8: "location",
+    0x10: "connectedDevice",
+    0x20: "mediaProjection",
+    0x40: "camera",
+    0x80: "microphone",
+    0x100: "health",
+    0x200: "remoteMessaging",
+    0x400: "systemExempted",
+    0x800: "shortService",
+    0x1000: "fileManagement",
+    0x2000: "mediaProcessing",
+    0x40000000: "specialUse",
+}
+
+
+def service_types(value: str) -> list[str]:
+    """Foreground service type names of a source ("a|b") or binary (flags) value."""
+    if value.isdigit():
+        flags = int(value)
+        return [name for bit, name in ANDROID_SERVICE_TYPE_FLAGS.items() if flags & bit]
+    return [part for part in value.split("|") if part]
 
 
 class AuditError(Exception):
@@ -496,7 +523,7 @@ def _android_manifest(manifest: ElementTree.Element, report: Report) -> None:
         for capability, names in ANDROID_PERMISSIONS.items():
             if bind in names:
                 report.find(capability, "component-permission", resource, component.get(ANDROID + "permission", ""))
-        for service_type in (component.get(ANDROID + "foregroundServiceType") or "").split("|"):
+        for service_type in service_types(component.get(ANDROID + "foregroundServiceType") or ""):
             if service_type in ANDROID_SERVICE_TYPES:
                 report.find(ANDROID_SERVICE_TYPES[service_type], "foreground-service", resource, service_type)
         for intent in component.iter("intent-filter"):
@@ -507,6 +534,10 @@ def _android_manifest(manifest: ElementTree.Element, report: Report) -> None:
                         report.find(capability, "intent-filter", resource, value)
             for data in intent.iter("data"):
                 scheme = data.get(ANDROID + "scheme", "")
+                if scheme.startswith("@"):
+                    # A resource reference (APK): its value lives in
+                    # resources.arsc, which this audit does not read.
+                    report.note("unresolved-scheme", resource, f"scheme {scheme}")
                 if scheme in ANDROID_SCHEMES:
                     report.find(ANDROID_SCHEMES[scheme], "intent-filter", resource, f"scheme {scheme}:")
 
@@ -517,6 +548,7 @@ RES_STRING_POOL = 0x0001
 RES_XML_START_ELEMENT = 0x0102
 RES_XML_END_ELEMENT = 0x0103
 UTF8_FLAG = 1 << 8
+TYPE_REFERENCE = 0x01
 TYPE_STRING = 0x03
 
 
@@ -550,7 +582,10 @@ def decode_axml(data: bytes) -> ElementTree.Element:
                     element.set(key, _pool(strings, raw))
                 elif data_type == TYPE_STRING:
                     element.set(key, _pool(strings, value))
+                elif data_type == TYPE_REFERENCE:
+                    element.set(key, f"@0x{value:08x}")
                 else:
+                    # Integers, booleans and flags (foregroundServiceType).
                     element.set(key, str(value))
             del namespace
             if stack:

@@ -23,7 +23,10 @@ or a vendor SDK fails CI before it reaches a review.
 Every file of the bundle is searched for the symbols, so the Objective-C class
 references Swift code leaves in a binary are found even when nothing is
 declared. A `tel:` link (the phone number detector of `Text`) and background
-modes other than `voip` are reported as notes, not failures.
+modes other than `voip` are reported as notes, not failures. In an APK, an
+intent filter scheme given as a resource reference is a note too (the audit
+does not read `resources.arsc`), and an AAB is not read: audit its merged
+manifest or a universal APK.
 
 An app that offers a capability on purpose passes `--allow messaging`,
 `--allow calling` or `--allow-permission <NSCameraUsageDescription |
