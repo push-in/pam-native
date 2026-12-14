@@ -85,16 +85,17 @@ mean of each stage for both stream scenarios, and whether the tick loop
 ### Cold-start stages
 
 `coldStartup` also runs `PamStartupStagesMetric` (board #731): for each stage
-of a cold start, when it started and how long it took, from the start of
-`bindApplication` (`PamNative.start.<stage>AtMs` / `…Ms`), and the time from
-there to the end of `reportFullyDrawn()`
-(`PamNative.start.processToFullyDrawnMs`). Every iteration starts after
-`pm clear`, so it extracts the bundle and compiles PHP like the first launch
-after an install.
+of a cold start, when it started and how long it took, from the start of the
+platform's `launching: <package>` slice (`PamNative.start.<stage>AtMs` /
+`…Ms`), and that slice's length (`PamNative.start.launchMs`: intent to first
+frame drawn). The platform stages (`ActivityThreadMain`, `bindApplication`,
+`activityStart`, `activityResume`) are reported for the platform-native app
+too. Every iteration starts after `pm clear`, so PAM Native extracts the
+bundle and compiles PHP like on the first launch after an install.
 
 | Stage | Thread | Emitted by | What |
 | --- | --- | --- | --- |
-| `bindApplication` | main | platform | the application binds (providers, `Application.onCreate`) |
+| `ActivityThreadMain`, `bindApplication`, `activityStart`, `activityResume` | main | platform | the new process before it binds, the bind (providers, `Application.onCreate`), the Activity's create and resume |
 | `bundleInstall` | `pam-asset-install` | host | the embedded bundle extracted and verified (starts with the process) |
 | `onCreate` | main | host | all of `PamActivity.onCreate` |
 | `library` | `pam-startup` | host | `System.loadLibrary` of the engine |
@@ -108,9 +109,9 @@ after an install.
 With the first `php.flush`, `php.render`, `engine.commit`, `decode`,
 `queue.batch` and `mount` of the launch, `report` runs `startup.py --pam …
 --native …` into `startup.md`: the path to the first full frame as segments
-that add up to `timeToFullDisplayMs` (median, range of the run medians,
-share of the total and of the gap to the platform-native app), and the
-stages off that path.
+that add up to the launch (median, range of the run medians, share of the
+launch and of the gap to the platform-native app), the platform stages of
+both apps side by side, and the stages off that path.
 
 ## Platform-native baseline
 

@@ -3,21 +3,23 @@
 
 Reads the ``PamNative.start.*`` metrics that ``PamStartupStagesMetric`` adds
 to the ``coldStartup`` scenario (when each stage started and how long it
-took, from ``bindApplication``) and the ``timeToFullDisplayMs`` of the same
-iterations, and writes a Markdown table of the path to the first frame.
+took, from the start of the platform's ``launching: <package>`` slice, and
+that slice's length) and writes a Markdown table of the path to the first
+frame.
 
 The path is a chain of boundaries, each one waiting for the one before it:
-the launch until the process runs ``bindApplication``, the Activity's
+the launch until the new process runs ``bindApplication``, the Activity's
 ``onCreate`` until it launches PHP, the launch thread waiting for the
 library and the bundle, the runtime start, ``php_embed_init``, the app's
 entry script, the first render pass that ends after it, the first batch
-waiting for the main thread, its mount and ``reportFullyDrawn()``. A segment
-is the time from the latest boundary reached so far to the next one (zero
-when that boundary was already behind, e.g. a first render inside the entry
-script), so the segments add up to the time to full display. Segments that
-fall inside a traced section are "traced"; the rest is time between
-sections. With the platform-native reports, each segment is also given as a
-share of the gap between the two apps' medians.
+waiting for the main thread, its mount, ``reportFullyDrawn()`` and the
+window drawing that frame (the end of the launch). A segment is the time
+from the latest boundary reached so far to the next one (zero when that
+boundary was already behind, e.g. a first render inside the entry script),
+so the segments add up to the launch. Segments inside a traced section are
+"traced"; the rest is time between sections. The platform-native reports
+give the same platform stages for the baseline app, and each PAM segment is
+also given as a share of the gap between the two apps' launches.
 """
 
 from __future__ import annotations
@@ -31,12 +33,13 @@ from typing import Any
 SCENARIO = "coldStartup"
 PREFIX = "PamNative.start."
 TTFD = "timeToFullDisplayMs"
-TOTAL = "processToFullyDrawn"
+LAUNCH = "launch"
 
 # (segment, ends at boundary, thread, traced, what it is). A boundary is
-# "<stage>@start" or "<stage>@end" of the first section of that stage.
+# "<stage>@start" or "<stage>@end" of the first section of that stage, or
+# "launch@end".
 PATH = (
-    ("launch", None, "system", False, "launch intent until the new process runs bindApplication"),
+    ("process", "bindApplication@start", "system", False, "launch intent until the new process binds (fork, zygote, ActivityThread.main)"),
     ("bindApplication", "bindApplication@end", "main", True, "platform binds the application (providers, Application.onCreate)"),
     ("toActivity", "onCreate@start", "main", False, "bindApplication until PamActivity.onCreate"),
     ("onCreate", "awaitBundle@start", "main", True, "onCreate until it launches PHP (native views, theme, renderer)"),
@@ -49,6 +52,14 @@ PATH = (
     ("batchWait", "mount@start", "main", True, "first batch waits for the main thread"),
     ("mount", "mount@end", "main", True, "host mounts the first batch"),
     ("fullyDrawn", "reportFullyDrawn@end", "main", False, "mount until reportFullyDrawn() returns"),
+    ("firstDraw", "launch@end", "main", False, "the window draws that frame (end of the launch)"),
+)
+
+# The platform-native app has only the platform stages.
+NATIVE_PATH = (
+    ("process", "bindApplication@start", "launch intent until the new process binds"),
+    ("bindApplication", "bindApplication@end", "platform binds the application"),
+    ("activity", "launch@end", "bindApplication until the first frame is drawn"),
 )
 
 # Off the path or inside a segment above, reported for where the time went.
@@ -100,6 +111,8 @@ def iterations(metrics: dict[str, list[float]]) -> list[dict[str, float]]:
 
 def boundary(iteration: dict[str, float], name: str) -> float:
     stage, edge = name.split("@")
+    if stage == LAUNCH:
+        return iteration[f"{PREFIX}{LAUNCH}Ms"]
     started = iteration.get(f"{PREFIX}{stage}AtMs")
     duration = iteration.get(f"{PREFIX}{stage}Ms")
     if started is None or duration is None:
@@ -107,15 +120,13 @@ def boundary(iteration: dict[str, float], name: str) -> float:
     return started if edge == "start" else started + duration
 
 
-def segments(iteration: dict[str, float]) -> dict[str, float]:
+def segments(iteration: dict[str, float], path: tuple[tuple[Any, ...], ...] = PATH) -> dict[str, float]:
     """Segment → milliseconds on the path to the first full frame, for one iteration."""
-    total = iteration.get(f"{PREFIX}{TOTAL}Ms")
-    ttfd = iteration.get(TTFD)
-    if total is None or ttfd is None:
-        raise ValueError(f"{PREFIX}{TOTAL}Ms or {TTFD} missing in an iteration")
-    result = {"launch": max(0.0, ttfd - total)}
+    if f"{PREFIX}{LAUNCH}Ms" not in iteration:
+        raise ValueError(f"{PREFIX}{LAUNCH}Ms missing in an iteration")
+    result = {}
     reached = 0.0
-    for name, end, _, _, _ in PATH[1:]:
+    for name, end, *_ in path:
         at = boundary(iteration, end)
         result[name] = max(0.0, at - reached)
         reached = max(reached, at)
@@ -138,16 +149,20 @@ def report(pam: list[Path], native: list[Path]) -> str:
         raise ValueError("A PAM run has no coldStartup iterations")
     per_run = [[segments(iteration) for iteration in run] for run in runs]
     pooled = [segment for run in per_run for segment in run]
-    ttfd = [iteration[TTFD] for run in runs for iteration in run]
-    ttfd_median = median(ttfd)
-    native_ttfd = [value for path in native for value in cold_start(path).get(TTFD, [])]
-    gap = ttfd_median - median(native_ttfd) if native_ttfd else None
+    flat = [iteration for run in runs for iteration in run]
+    launch = median([iteration[f"{PREFIX}{LAUNCH}Ms"] for iteration in flat])
+    ttfd = median([iteration[TTFD] for iteration in flat if TTFD in iteration])
+    native_runs = [iterations(cold_start(path)) for path in native]
+    native_flat = [iteration for run in native_runs for iteration in run]
+    native_launches = [it[f"{PREFIX}{LAUNCH}Ms"] for it in native_flat if f"{PREFIX}{LAUNCH}Ms" in it]
+    gap = launch - median(native_launches) if native_launches else None
 
     lines = [
         "# PAM Native cold start: the path to the first full frame",
         "",
         f"`{SCENARIO}`, {len(pooled)} iterations in {len(runs)} runs (milliseconds; the range is the",
-        "lowest and highest median of a run). Segments add up to the time to full display.",
+        "lowest and highest median of a run). The segments add up to the launch, from the intent to the",
+        "first frame drawn.",
         "",
     ]
     header = "| Segment | Thread | What | Median | Range | Share |"
@@ -163,32 +178,53 @@ def report(pam: list[Path], native: list[Path]) -> str:
         run_medians = [median([segment[name] for segment in run]) for run in per_run]
         row = (
             f"| `{name}` | {thread} | {what} | {fmt(value)} | {fmt(min(run_medians))}–{fmt(max(run_medians))} "
-            f"| {100 * value / ttfd_median:.0f}% |"
+            f"| {100 * value / launch:.0f}% |"
         )
         if gap is not None:
             row += f" {100 * value / gap:.0f}% |"
         lines.append(row)
         traced += sum(values) if is_traced else 0.0
     summed = [sum(segment.values()) for segment in pooled]
-    row = f"| **time to full display** | — | `{TTFD}` | {fmt(ttfd_median)} | | 100% |"
+    row = f"| **launch** | — | intent to first frame drawn | {fmt(launch)} | | 100% |"
     if gap is not None:
         row += " |"
     lines.append(row)
     lines += [
         "",
-        f"- Segments against the time to full display: {fmt(median(summed))} against {fmt(ttfd_median)} ms"
-        f" ({median(summed) / ttfd_median:.2f}×).",
-        f"- Inside a traced section: {100 * traced / sum(summed):.0f}% of the time to full display"
-        " (the rest is the launch before the process and the gaps between sections).",
+        f"- Segments against the launch: {fmt(median(summed))} against {fmt(launch)} ms"
+        f" ({median(summed) / launch:.2f}×); `{TTFD}` {fmt(ttfd)} ms.",
+        f"- Inside a traced section: {100 * traced / sum(summed):.0f}% of the launch"
+        " (the rest is the process start, the gaps between sections and the first draw).",
     ]
     if gap is not None:
+        native_segments = [segments(iteration, NATIVE_PATH) for iteration in native_flat]
         lines.append(
-            f"- Platform-native app: {fmt(median(native_ttfd))} ms in median ({len(native_ttfd)} iterations);"
-            f" PAM Native takes {fmt(gap)} ms more ({ttfd_median / median(native_ttfd):.2f}×)."
+            f"- Platform-native app: {fmt(median(native_launches))} ms in median ({len(native_launches)} iterations);"
+            f" PAM Native takes {fmt(gap)} ms more ({launch / median(native_launches):.2f}×)."
         )
+        lines += [
+            "",
+            "Platform stages in both apps (median):",
+            "",
+            "| Stage | What | PAM Native | Native | Difference |",
+            "| --- | --- | ---: | ---: | ---: |",
+        ]
+        pam_platform = [segments(iteration, NATIVE_PATH) for iteration in flat]
+        for name, _, what in NATIVE_PATH:
+            mine = median([segment[name] for segment in pam_platform])
+            theirs = median([segment[name] for segment in native_segments])
+            lines.append(f"| `{name}` | {what} | {fmt(mine)} | {fmt(theirs)} | {fmt(mine - theirs)} |")
+        for stage in ("ActivityThreadMain",):
+            mine_values = [it[f"{PREFIX}{stage}Ms"] for it in flat if f"{PREFIX}{stage}Ms" in it]
+            theirs_values = [it[f"{PREFIX}{stage}Ms"] for it in native_flat if f"{PREFIX}{stage}Ms" in it]
+            if mine_values and theirs_values:
+                mine, theirs = median(mine_values), median(theirs_values)
+                lines.append(
+                    f"| ↳ `{stage}` | in `process`: the new process before it binds | {fmt(mine)} | {fmt(theirs)}"
+                    f" | {fmt(mine - theirs)} |"
+                )
     lines += ["", "Where else the time went (median duration; off the path or inside a segment above):", ""]
     lines += ["| Stage | Thread | What | Median | Started at |", "| --- | --- | --- | ---: | ---: |"]
-    flat = [iteration for run in runs for iteration in run]
     for stage, thread, what in DETAILS:
         durations = [it[f"{PREFIX}{stage}Ms"] for it in flat if f"{PREFIX}{stage}Ms" in it]
         starts = [it[f"{PREFIX}{stage}AtMs"] for it in flat if f"{PREFIX}{stage}AtMs" in it]

@@ -553,26 +553,29 @@ class StreamStagesTest(unittest.TestCase):
 class ColdStartStagesTest(unittest.TestCase):
     """benchmarks/mobile/startup.py: the cold-start path of board #731."""
 
-    # One iteration (ms from bindApplication): (stage, started at, duration).
+    # One iteration (ms from the launch intent): (stage, started at, duration).
     ITERATION = (
-        ("bindApplication", 0, 40),
-        ("bundleInstall", 5, 300),
-        ("activityStart", 60, 200),
-        ("onCreate", 70, 120),
-        ("library", 90, 50),
-        ("bundleResolve", 140, 170),
-        ("awaitBundle", 150, 160),
-        ("runtime", 310, 20),
-        ("php", 330, 200),
-        ("entry", 535, 900),
-        ("php.flush", 1400, 30),
-        ("php.render", 1405, 20),
-        ("engine.commit", 1428, 1),
-        ("decode", 1429, 1),
-        ("queue.batch", 1430, 60),
-        ("mount", 1490, 10),
-        ("reportFullyDrawn", 1500, 5),
+        ("ActivityThreadMain", 60, 30),
+        ("bindApplication", 100, 40),
+        ("bundleInstall", 105, 300),
+        ("activityStart", 160, 200),
+        ("activityResume", 400, 20),
+        ("onCreate", 170, 120),
+        ("library", 190, 50),
+        ("bundleResolve", 240, 170),
+        ("awaitBundle", 250, 160),
+        ("runtime", 410, 20),
+        ("php", 430, 200),
+        ("entry", 635, 900),
+        ("php.flush", 1500, 30),
+        ("php.render", 1505, 20),
+        ("engine.commit", 1528, 1),
+        ("decode", 1529, 1),
+        ("queue.batch", 1530, 60),
+        ("mount", 1590, 10),
+        ("reportFullyDrawn", 1600, 5),
     )
+    LAUNCH = 1705
 
     def report(self, root: Path, name: str, iterations: list[dict[str, float]]) -> Path:
         directory = root / name
@@ -585,44 +588,62 @@ class ColdStartStagesTest(unittest.TestCase):
         (directory / "dev.pam.nativeapp.benchmark-benchmarkData.json").write_text(json.dumps(payload))
         return directory
 
-    def pam_iteration(self, shift: float = 0.0, launch: float = 100.0) -> dict[str, float]:
+    def pam_iteration(self, shift: float = 0.0) -> dict[str, float]:
         iteration: dict[str, float] = {}
         for stage, started, duration in self.ITERATION:
-            moved = started if stage == "bindApplication" else started + shift
+            moved = started if stage in ("ActivityThreadMain", "bindApplication") else started + shift
             iteration[f"PamNative.start.{stage}AtMs"] = moved
             iteration[f"PamNative.start.{stage}Ms"] = duration
-        iteration["PamNative.start.processToFullyDrawnMs"] = 1505 + shift
-        iteration["timeToFullDisplayMs"] = 1505 + shift + launch
+        iteration["PamNative.start.launchMs"] = self.LAUNCH + shift
+        iteration["timeToFullDisplayMs"] = self.LAUNCH + shift + 12
         return iteration
 
-    def test_segments_add_up_to_the_time_to_full_display(self) -> None:
+    def native_iteration(self, launch: float) -> dict[str, float]:
+        return {
+            "PamNative.start.ActivityThreadMainAtMs": 50,
+            "PamNative.start.ActivityThreadMainMs": 10,
+            "PamNative.start.bindApplicationAtMs": 70,
+            "PamNative.start.bindApplicationMs": 30,
+            "PamNative.start.launchMs": launch,
+            "timeToFullDisplayMs": launch + 12,
+        }
+
+    def test_segments_add_up_to_the_launch(self) -> None:
         segments = startup.segments(self.pam_iteration())
 
         self.assertEqual(
             {
-                "launch": 100, "bindApplication": 40, "toActivity": 30, "onCreate": 80,
+                "process": 100, "bindApplication": 40, "toActivity": 30, "onCreate": 80,
                 "awaitBundle": 160, "runtime": 20, "php": 200, "toEntry": 5, "entry": 900,
                 # The first pass started inside the entry: only what ends after it.
-                "firstPass": 0, "batchWait": 55, "mount": 10, "fullyDrawn": 5,
+                "firstPass": 0, "batchWait": 55, "mount": 10, "fullyDrawn": 5, "firstDraw": 100,
             },
             segments,
         )
-        self.assertEqual(1605, sum(segments.values()))
+        self.assertEqual(self.LAUNCH, sum(segments.values()))
 
     def test_a_render_pass_after_the_entry_is_its_own_segment(self) -> None:
         iteration = self.pam_iteration()
-        iteration["PamNative.start.entryMs"] = 800  # ends at 1335, before the pass
+        iteration["PamNative.start.entryMs"] = 800  # ends at 1435, before the pass
         segments = startup.segments(iteration)
 
         self.assertEqual(800, segments["entry"])
-        self.assertEqual(95, segments["firstPass"])  # 1335 → decode end at 1430
-        self.assertEqual(1605, sum(segments.values()))
+        self.assertEqual(95, segments["firstPass"])  # 1435 → decode end at 1530
+        self.assertEqual(self.LAUNCH, sum(segments.values()))
 
     def test_a_missing_stage_fails_instead_of_shrinking_the_path(self) -> None:
         iteration = self.pam_iteration()
         del iteration["PamNative.start.phpMs"]
         with self.assertRaisesRegex(ValueError, "Stage php missing"):
             startup.segments(iteration)
+        del iteration["PamNative.start.launchMs"]
+        with self.assertRaisesRegex(ValueError, "launchMs missing"):
+            startup.segments(iteration)
+
+    def test_the_native_app_has_only_the_platform_path(self) -> None:
+        segments = startup.segments(self.native_iteration(600), startup.NATIVE_PATH)
+
+        self.assertEqual({"process": 70, "bindApplication": 30, "activity": 500}, segments)
 
     def test_report_gives_medians_run_ranges_and_the_share_of_the_gap(self) -> None:
         import tempfile
@@ -633,17 +654,19 @@ class ColdStartStagesTest(unittest.TestCase):
                 self.report(root, "pam1", [self.pam_iteration(0), self.pam_iteration(20)]),
                 self.report(root, "pam2", [self.pam_iteration(40), self.pam_iteration(60)]),
             ]
-            native = [self.report(root, "native", [{"timeToFullDisplayMs": 600}, {"timeToFullDisplayMs": 700}])]
+            native = [self.report(root, "native", [self.native_iteration(600), self.native_iteration(700)])]
             text = startup.report(pam, native)
 
-        # entry is 900 in every iteration; TTFD median 1635, native 650, gap 985.
+        # entry is 900 in every iteration; launch median 1735, native 650, gap 1085.
         self.assertIn("| `entry` | worker |", text)
-        self.assertIn("| 900 | 900–900 | 55% | 91% |", text)
+        self.assertIn("| 900 | 900–900 | 52% | 83% |", text)
         # Everything after bindApplication moves by the shift, so toActivity
         # grows: 30 and 50 in run 1, 70 and 90 in run 2.
-        self.assertIn("| `toActivity` | main | bindApplication until PamActivity.onCreate | 60.0 | 40.0–80.0 | 4% | 6% |", text)
-        self.assertIn("Segments against the time to full display: 1,635 against 1,635 ms (1.00×)", text)
-        self.assertIn("PAM Native takes 985 ms more (2.52×)", text)
+        self.assertIn("| `toActivity` | main | bindApplication until PamActivity.onCreate | 60.0 | 40.0–80.0 | 3% | 6% |", text)
+        self.assertIn("Segments against the launch: 1,735 against 1,735 ms (1.00×); `timeToFullDisplayMs` 1,747 ms.", text)
+        self.assertIn("PAM Native takes 1,085 ms more (2.67×)", text)
+        self.assertIn("| `process` | launch intent until the new process binds | 100 | 70.0 | 30.0 |", text)
+        self.assertIn("| ↳ `ActivityThreadMain` | in `process`: the new process before it binds | 30.0 | 10.0 | 20.0 |", text)
         self.assertIn("| `bundleInstall` | asset-install |", text)
 
     def test_report_without_native_runs_has_no_gap_column(self) -> None:
@@ -654,8 +677,8 @@ class ColdStartStagesTest(unittest.TestCase):
             text = startup.report(pam, [])
 
         self.assertNotIn("Of the gap", text)
-        self.assertIn("| **time to full display** | — | `timeToFullDisplayMs` | 1,605 | | 100% |", text)
-
+        self.assertNotIn("Platform stages in both apps", text)
+        self.assertIn("| **launch** | — | intent to first frame drawn | 1,705 | | 100% |", text)
 
 if __name__ == "__main__":
     unittest.main()
