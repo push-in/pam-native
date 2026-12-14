@@ -665,6 +665,8 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertIn("| `toActivity` | main | bindApplication until PamActivity.onCreate | 60.0 | 40.0–80.0 | 3% | 6% |", text)
         self.assertIn("Segments against the launch: 1,735 against 1,735 ms (1.00×); `timeToFullDisplayMs` 1,747 ms.", text)
         self.assertIn("PAM Native takes 1,085 ms more (2.67×)", text)
+        # Gaps: toActivity 60 (median of 30, 50, 70, 90), toEntry 5, fullyDrawn 5.
+        self.assertIn("gaps between sections 4.0% of the launch.", text)
         self.assertIn("| `process` | launch intent until the new process binds | 100 | 70.0 | 30.0 |", text)
         self.assertIn("| ↳ `ActivityThreadMain` | in `process`: the new process before it binds | 30.0 | 10.0 | 20.0 |", text)
         self.assertIn("| `bundleInstall` | asset-install |", text)

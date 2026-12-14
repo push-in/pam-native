@@ -16,8 +16,9 @@ waiting for the main thread, its mount, ``reportFullyDrawn()`` and the
 window drawing that frame (the end of the launch). A segment is the time
 from the latest boundary reached so far to the next one (zero when that
 boundary was already behind, e.g. a first render inside the entry script),
-so the segments add up to the launch. Segments inside a traced section are
-"traced"; the rest is time between sections. The platform-native reports
+so the segments add up to the launch. Each segment is a PAM Native section,
+a platform phase (the process start, the bind, the first draw: platform
+trace slices bound them) or a gap between two sections. The platform-native reports
 give the same platform stages for the baseline app, and each PAM segment is
 also given as a share of the gap between the two apps' launches.
 """
@@ -35,24 +36,24 @@ PREFIX = "PamNative.start."
 TTFD = "timeToFullDisplayMs"
 LAUNCH = "launch"
 
-# (segment, ends at boundary, thread, traced, what it is). A boundary is
+# (segment, ends at boundary, thread, kind, what it is). A boundary is
 # "<stage>@start" or "<stage>@end" of the first section of that stage, or
 # "launch@end".
 PATH = (
-    ("process", "bindApplication@start", "system", False, "launch intent until the new process binds (fork, zygote, ActivityThread.main)"),
-    ("bindApplication", "bindApplication@end", "main", True, "platform binds the application (providers, Application.onCreate)"),
-    ("toActivity", "onCreate@start", "main", False, "bindApplication until PamActivity.onCreate"),
-    ("onCreate", "awaitBundle@start", "main", True, "onCreate until it launches PHP (native views, theme, renderer)"),
-    ("awaitBundle", "awaitBundle@end", "launch", True, "waits for the engine library and the bundle"),
-    ("runtime", "php@start", "launch", True, "runtime start: environment, opcache stamp, nativeStart, worker thread"),
-    ("php", "php@end", "worker", True, "php_embed_init: SAPI, modules, opcache, request startup"),
-    ("toEntry", "entry@start", "worker", False, "php_embed_init until the entry script runs"),
-    ("entry", "entry@end", "worker", True, "entry script: Composer autoload, app bootstrap, what it renders"),
-    ("firstPass", "decode@end", "worker", True, "first render pass after the entry: render, encode, commit, decode"),
-    ("batchWait", "mount@start", "main", True, "first batch waits for the main thread"),
-    ("mount", "mount@end", "main", True, "host mounts the first batch"),
-    ("fullyDrawn", "reportFullyDrawn@end", "main", False, "mount until reportFullyDrawn() returns"),
-    ("firstDraw", "launch@end", "main", False, "the window draws that frame (end of the launch)"),
+    ("process", "bindApplication@start", "system", "platform", "launch intent until the new process binds (fork, zygote, ActivityThread.main)"),
+    ("bindApplication", "bindApplication@end", "main", "platform", "platform binds the application (providers, Application.onCreate)"),
+    ("toActivity", "onCreate@start", "main", "gap", "bindApplication until PamActivity.onCreate"),
+    ("onCreate", "awaitBundle@start", "main", "pam", "onCreate until it launches PHP (native views, theme, renderer)"),
+    ("awaitBundle", "awaitBundle@end", "launch", "pam", "waits for the engine library and the bundle"),
+    ("runtime", "php@start", "launch", "pam", "runtime start: environment, opcache stamp, nativeStart, worker thread"),
+    ("php", "php@end", "worker", "pam", "php_embed_init: SAPI, modules, opcache, request startup"),
+    ("toEntry", "entry@start", "worker", "gap", "php_embed_init until the entry script runs"),
+    ("entry", "entry@end", "worker", "pam", "entry script: Composer autoload, app bootstrap, what it renders"),
+    ("firstPass", "decode@end", "worker", "pam", "first render pass after the entry: render, encode, commit, decode"),
+    ("batchWait", "mount@start", "main", "pam", "first batch waits for the main thread"),
+    ("mount", "mount@end", "main", "pam", "host mounts the first batch"),
+    ("fullyDrawn", "reportFullyDrawn@end", "main", "gap", "mount until reportFullyDrawn() returns"),
+    ("firstDraw", "launch@end", "main", "platform", "the window draws that frame (end of the launch)"),
 )
 
 # The platform-native app has only the platform stages.
@@ -171,8 +172,8 @@ def report(pam: list[Path], native: list[Path]) -> str:
         header += " Of the gap |"
         rule += " ---: |"
     lines += [header, rule]
-    traced = 0.0
-    for name, _, thread, is_traced, what in PATH:
+    by_kind = {"pam": 0.0, "platform": 0.0, "gap": 0.0}
+    for name, _, thread, kind, what in PATH:
         values = [segment[name] for segment in pooled]
         value = median(values)
         run_medians = [median([segment[name] for segment in run]) for run in per_run]
@@ -183,7 +184,7 @@ def report(pam: list[Path], native: list[Path]) -> str:
         if gap is not None:
             row += f" {100 * value / gap:.0f}% |"
         lines.append(row)
-        traced += sum(values) if is_traced else 0.0
+        by_kind[kind] += sum(values)
     summed = [sum(segment.values()) for segment in pooled]
     row = f"| **launch** | — | intent to first frame drawn | {fmt(launch)} | | 100% |"
     if gap is not None:
@@ -193,8 +194,9 @@ def report(pam: list[Path], native: list[Path]) -> str:
         "",
         f"- Segments against the launch: {fmt(median(summed))} against {fmt(launch)} ms"
         f" ({median(summed) / launch:.2f}×); `{TTFD}` {fmt(ttfd)} ms.",
-        f"- Inside a traced section: {100 * traced / sum(summed):.0f}% of the launch"
-        " (the rest is the process start, the gaps between sections and the first draw).",
+        f"- PAM Native sections {100 * by_kind['pam'] / sum(summed):.0f}%, platform phases"
+        f" {100 * by_kind['platform'] / sum(summed):.0f}% (process start, bind, first draw), gaps between"
+        f" sections {100 * by_kind['gap'] / sum(summed):.1f}% of the launch.",
     ]
     if gap is not None:
         native_segments = [segments(iteration, NATIVE_PATH) for iteration in native_flat]
