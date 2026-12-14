@@ -270,8 +270,10 @@ def render_native(
         (scenario, JANKY_FRAMES) for scenario, metric in required_metrics(contract)
         if metric == "frameOverrunMs"
     }
+    # "minimum" (the lowest iteration) is read only for the pamMinimums
+    # floors; the table compares the statistics in STATISTICS.
     shared = sorted(
-        (key for key in set(pam) & set(native) if key[:2] in required),
+        (key for key in set(pam) & set(native) if key[:2] in required and key[2] in STATISTICS),
         key=lambda key: (order.get(key[0], len(order)), key[1], STATISTICS.index(key[2])),
     )
     if not shared:

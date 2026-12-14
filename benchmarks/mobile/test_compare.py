@@ -378,6 +378,9 @@ class CompareReportsTest(unittest.TestCase):
         native[("phpStateStream", "jankyFrames", "percent")] = 2.5
         pam[("virtualizedListScroll", "frameOverrunMs", "P50")] = 3.0
         native[("virtualizedListScroll", "frameOverrunMs", "P50")] = -2.0
+        # Real reports also carry the lowest iteration (for pamMinimums).
+        pam[("coldStartup", "timeToFullDisplayMs", "minimum")] = 800.0
+        native[("coldStartup", "timeToFullDisplayMs", "minimum")] = 250.0
 
         report = compare.render_native(pam, native, self.contract())
 
@@ -385,6 +388,7 @@ class CompareReportsTest(unittest.TestCase):
         self.assertIn("| `phpStateStream` | `jankyFrames` | `percent` | 12.500 | 2.500 | 5.00× |", report)
         self.assertIn("`P50` | 3.000 | -2.000 | — |", report)
         self.assertNotIn("PamNative.decodeSumMs", report)
+        self.assertNotIn("`minimum`", report)
         rows = [line.split("`")[1] for line in report.splitlines() if line.startswith("| `")]
         self.assertEqual(rows.index("coldStartup"), 0)
         self.assertLess(rows.index("phpStateStream"), rows.index("idleMemory"))
