@@ -82,8 +82,9 @@ where it goes" below.
 
 ### Idle memory, where it goes (#732)
 
-The +28.2 MiB above was not idle memory of the launch screen. A cold start
-of the PAM app reopens the stack its `Router` persisted
+The +28.2 MiB of the first three runs (¹ above) was not idle memory of the
+launch screen. A cold start of the PAM app reopens the stack its `Router`
+persisted
 (`Router::restoreState()`, on by default), and in the full contract
 `idleMemory` runs after `listWithImages`. Every measured PAM idle launch of
 the three runs reopened the image list and decoded its 48 bitmaps (48
