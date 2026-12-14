@@ -72,3 +72,65 @@ frame of both apps overruns, and absolute times are not device times.
   from the next run on.
 - List frame times are within noise of each other on the emulator; the S23
   Ultra numbers above remain the device reference.
+
+### Idle memory, where it goes (#732)
+
+The +28.2 MiB above was not idle memory of the launch screen. A cold start
+of the PAM app reopens the stack its `Router` persisted
+(`Router::restoreState()`, on by default), and in the full contract
+`idleMemory` runs after `listWithImages`. Every measured PAM idle launch of
+the three runs reopened the image list and decoded its 48 bitmaps (48
+`decodeBitmap` slices per iteration in the perfetto traces, 0 for the native
+app, which always opens on its launch screen). That accounts for about
+22.5 MiB: 71,124 KiB in the contract against 48,064 KiB for the same app
+launched alone on its launch screen (run 49388698495). `idleMemory` now pops
+back to the launch screen and stops the process before each measured launch.
+
+On the launch screen, `PamNativeBenchmark.idleMemory` with
+`pamIdleMemoryDetail=true` saves `/proc/<pid>/status`, `/proc/<pid>/smaps`
+and `dumpsys meminfo -d` 5 s after the first frame, and
+`benchmarks/mobile/idle_memory.py` groups the anonymous memory by mapping.
+Three runs on 2026-12-14 (pam-native runs 49387360633, 49388698495 and
+49388704276), medians of 5 launches per app and run; the last column is the
+range of the three runs:
+
+| Group (smaps `Anonymous`, KiB) | PAM Native | Native | PAM − native |
+| --- | ---: | ---: | ---: |
+| Native malloc (scudo) | 16,900 | 14,196 | +2,664 to +2,736 |
+| Zend MM chunks (PHP heap) | 2,424 | 0 | +2,424 |
+| Dex, OAT, ART files | 604 | 12 | +592 |
+| Java heap (ART spaces) | 4,388 | 4,064 | +308 to +328 |
+| Thread stacks | 504 | 416 | +76 to +116 |
+| Other .so (.data, .bss, relro) | 2,176 | 2,088 | +84 to +88 |
+| ART runtime (other dalvik-*) | 19,644 | 19,724 | −80 to −72 |
+| Other | 608 | 596 | +8 to +12 |
+| **smaps Anonymous** | 47,312 | 41,076 | +6,096 to +6,236 |
+| **RssAnon (`/proc` status)** | 46,860 | 40,808 | +5,924 to +6,052 |
+
+The named groups explain 102–103% of the RssAnon difference (smaps sums a
+few pages more than `/proc` status). The idle gap on the launch screen is
+about 6 MiB, under the #702 target of native + 15 MB.
+
+Outside RssAnon, the OPcache shared memory is resident at 8,728 KiB
+(`RssShmem` 9,592 KiB against 868 KiB; `Other dev` in `dumpsys meminfo`). It
+counts in PSS, not in the `memoryRssAnonLastKb` metric. The PHP counters at
+the idle point: Zend heap 4,096 KiB reserved and 1,399 KiB used, OPcache
+21,036 KiB used by 125 scripts, interned strings 4,698 of 16,384 KiB. The Java
+heap after GC holds 1,294 KiB of app objects, 423 KiB of them `byte[]`.
+
+Levers, largest first, with the #702 phase that owns them:
+
+1. **OPcache shared memory, about 8.5 MiB of PSS (phase 7, arenas).** 21 MiB
+   of 128 MiB are used and 8.7 MiB are resident. To measure: sizing
+   `opcache.memory_consumption` and `opcache.interned_strings_buffer` to the
+   app (4.7 of 16 MiB interned strings used), and loading scripts from the
+   file cache without a shared segment.
+2. **Native malloc, about 2.7 MiB (phase 7).** Allocations outside the Zend
+   heap, not attributed yet (engine start-up, the bridge and ICU are the
+   candidates). The next step is heapprofd on the same scenario.
+3. **Zend MM chunks, about 2.4 MiB (phase 7).** Two 2 MiB chunks are
+   resident for 1.4 MiB in use. Releasing the cached chunk after boot
+   (`gc_mem_caches()`) or a smaller first chunk saves up to about 1 MiB.
+
+The 6 MB of `.apk mmap` PSS that PAM adds over native are file-backed pages of
+the PHP bundle and engine inside the APK (phase 6, package), outside RssAnon.
