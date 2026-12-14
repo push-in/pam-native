@@ -29,7 +29,7 @@ internal object PamBundleBootstrap {
             val application = context.applicationContext ?: context
             FutureTask {
                 val started = SystemClock.elapsedRealtime()
-                AssetInstaller(application).install().also {
+                PamTrace.section(PamTrace.START_BUNDLE_INSTALL) { AssetInstaller(application).install() }.also {
                     lastInstallMillis = SystemClock.elapsedRealtime() - started
                 }
             }.also { task ->

@@ -157,6 +157,10 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        PamTrace.section(PamTrace.START_ON_CREATE) { create(savedInstanceState) }
+    }
+
+    private fun create(savedInstanceState: Bundle?) {
         if (PamWebActivity.required(this)) {
             webFallback = true
             super.onCreate(savedInstanceState)
@@ -214,7 +218,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
                             "mountNs=${it.mountNanos}",
                     )
                 }
-                reportFullyDrawn()
+                PamTrace.section(PamTrace.START_FULLY_DRAWN) { reportFullyDrawn() }
             }
             // Same Choreographer frame: the traversal that follows draws it.
             releaseSplash()
@@ -358,10 +362,12 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
                 // The PHP worker inherits this thread's priority.
                 runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
                 val launched = runCatching {
-                    val entry = PamStartup.awaitEntry(bundle)
+                    val entry = PamTrace.section(PamTrace.START_AWAIT_BUNDLE) { PamStartup.awaitEntry(bundle) }
                     synchronized(launchLock) {
                         if (surfaceDestroyed) return@runCatching null
-                        runtime.start(entry, widthDp, heightDp, textScale, dark, safeAreaDp)
+                        PamTrace.section(PamTrace.START_RUNTIME) {
+                            runtime.start(entry, widthDp, heightDp, textScale, dark, safeAreaDp)
+                        }
                         // From here PHP lives as long as the process: a
                         // destroyed surface detaches instead of closing it.
                         PamRuntimeHost.runtime = runtime

@@ -9,10 +9,34 @@ import java.util.concurrent.atomic.AtomicInteger
  * (a timer between arm and fire, a batch between decode and mount; board
  * #730, read by the phpStateStream macrobenchmark). Outside a trace capture,
  * or below API 29, [beginAsync] returns 0 and starts nothing.
+ *
+ * [section] wraps one cold-start stage (board #731, read by the
+ * coldStartup macrobenchmark). Outside a trace capture it only runs the
+ * block: API 29+ checks `Trace.isEnabled()` first, and below it
+ * `Trace.beginSection` is a no-op unless the app tag is being traced.
  */
 internal object PamTrace {
     const val TIMER = "PamNative.timer"
     const val BATCH_QUEUE = "PamNative.queue.batch"
+
+    /** Cold-start stages, in the order a launch reaches them. */
+    const val START_BUNDLE_INSTALL = "PamNative.start.bundleInstall"
+    const val START_ON_CREATE = "PamNative.start.onCreate"
+    const val START_LIBRARY = "PamNative.start.library"
+    const val START_BUNDLE_RESOLVE = "PamNative.start.bundleResolve"
+    const val START_AWAIT_BUNDLE = "PamNative.start.awaitBundle"
+    const val START_RUNTIME = "PamNative.start.runtime"
+    const val START_FULLY_DRAWN = "PamNative.start.reportFullyDrawn"
+
+    inline fun <T> section(name: String, block: () -> T): T {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !Trace.isEnabled()) return block()
+        Trace.beginSection(name)
+        try {
+            return block()
+        } finally {
+            Trace.endSection()
+        }
+    }
 
     private val cookies = AtomicInteger()
 

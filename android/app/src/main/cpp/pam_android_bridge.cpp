@@ -205,12 +205,13 @@ inline void log_frame_trace(const char* message) {
 
 // Trace sections of one PHP state update, from the timer or input that
 // starts it to the batch it publishes (board #730; Perfetto/systrace, read
-// by the phpStateStream macrobenchmark). ATrace_isEnabled() is a single
-// atomic load: outside a trace capture (every normal run) no section, slice
-// or counter call is made.
+// by the phpStateStream macrobenchmark), and of the PHP boot on a cold start
+// (board #731, read by the coldStartup macrobenchmark). ATrace_isEnabled()
+// is a single atomic load: outside a trace capture (every normal run) no
+// section, slice or counter call is made. A null name traces nothing.
 class TraceSection {
 public:
-    explicit TraceSection(const char* name) : active_(ATrace_isEnabled()) {
+    explicit TraceSection(const char* name) : active_(name != nullptr && ATrace_isEnabled()) {
         if (active_) {
             ATrace_beginSection(name);
         }
@@ -1259,7 +1260,9 @@ bool await_reload(RuntimeState* state) {
     }
 }
 
-RequestOutcome run_php_request(RuntimeState* state) {
+// `first`: the request the runtime starts with (a cold start), not one a
+// hot reload restarts; only that one is traced as a start stage.
+RequestOutcome run_php_request(RuntimeState* state, bool first) {
     // Shutdown can still invoke native cleanup. Its queued or delayed results
     // belong to the old PHP request, even when the new SDK starts IDs at one.
     state->module_requests.clear();
@@ -1269,7 +1272,11 @@ RequestOutcome run_php_request(RuntimeState* state) {
     // or exit() in the entry returns here with the request already over.
     LastErrorMark entry_mark = mark_last_error();
     CG(unclean_shutdown) = 0;
-    const bool executed = php_execute_script(&file_handle);
+    bool executed = false;
+    {
+        TraceSection trace(first ? "PamNative.start.entry" : nullptr);
+        executed = php_execute_script(&file_handle);
+    }
     log_debug("PHP entry execution returned.");
     if (CG(unclean_shutdown) || (!executed && !EG(exception))) {
         report_bailout(state, "the app entry", entry_mark);
@@ -1476,8 +1483,15 @@ void runtime_loop(RuntimeState* state) {
     const bool worker_attached =
         state->vm->GetEnv(reinterpret_cast<void**>(&worker_env), JNI_VERSION_1_6) != JNI_OK
         && state->vm->AttachCurrentThread(&worker_env, nullptr) == JNI_OK;
-    if (initialize_php(state)) {
-        RequestOutcome outcome = run_php_request(state);
+    bool initialized = false;
+    {
+        // php_embed_init: SAPI and module startup (extensions, opcache) and
+        // the first request startup.
+        TraceSection trace("PamNative.start.php");
+        initialized = initialize_php(state);
+    }
+    if (initialized) {
+        RequestOutcome outcome = run_php_request(state, true);
         while (
             outcome != RequestOutcome::Stop
             && !state->stopping.load(std::memory_order_acquire)
@@ -1521,7 +1535,7 @@ void runtime_loop(RuntimeState* state) {
             SG(headers_sent) = 1;
             SG(request_info).no_headers = 1;
             php_register_variable("PHP_SELF", "-", nullptr);
-            outcome = run_php_request(state);
+            outcome = run_php_request(state, false);
         }
         pam_tree_encoder_shutdown();
         php_embed_shutdown();
