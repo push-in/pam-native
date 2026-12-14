@@ -29,6 +29,14 @@ gradle_args=(
   -Pandroid.testInstrumentationRunnerArguments.class=dev.pam.nativeapp.benchmark.PamNativeBenchmark
 )
 
+require_benchmark_class() {
+  local apk=$1/macrobenchmark/build/outputs/apk/benchmark/macrobenchmark-benchmark.apk
+  if ! unzip -p "$apk" 'classes*.dex' | grep -aq 'Ldev/pam/nativeapp/benchmark/PamNativeBenchmark;'; then
+    echo "$apk has no PamNativeBenchmark class: the macrobenchmark would run zero tests." >&2
+    exit 1
+  fi
+}
+
 build() {
   # The photos are deterministic for one Pillow version (seeded drawing, JPEG
   # quality 85): pin it so both apps and every run decode the same bytes.
@@ -43,6 +51,9 @@ build() {
     :app:assembleBenchmark :macrobenchmark:assembleBenchmark
   "$root/scripts/ci-gradle-retry.sh" "$root/android/gradlew" -p "$baseline" "${gradle_args[@]}" \
     :contract:assembleBenchmark :macrobenchmark:assembleBenchmark
+  # A test APK without the benchmark class still "passes" with zero tests.
+  require_benchmark_class "$pam_android"
+  require_benchmark_class "$baseline"
   mkdir -p "$results"
   "$root/android/gradlew" -p "$baseline" --no-daemon -q :contract:dependencies \
     --configuration benchmarkRuntimeClasspath > "$results/native-dependencies.txt"
@@ -57,7 +68,8 @@ collect() {
   local project=$1 target=$2
   rm -rf "$target"
   mkdir -p "$target"
-  cp -R "$project/macrobenchmark/build/outputs/connected_android_test_additional_output/." "$target/"
+  cp -R "$project/macrobenchmark/build/outputs/connected_android_test_additional_output/." "$target/" \
+    || echo "No benchmark output in $project" >&2
   cp -R "$project/macrobenchmark/build/outputs/androidTest-results/connected/." "$target/" 2>/dev/null || true
 }
 
@@ -67,15 +79,21 @@ measure() {
   adb shell settings put global hide_error_dialogs 1
   local started
   started=$(date +%s)
-  "$pam_android/gradlew" -p "$pam_android" "${gradle_args[@]}" :macrobenchmark:connectedBenchmarkAndroidTest
+  # A failed test still leaves the other scenarios' reports and traces: keep
+  # them in the artifact, measure the other app, and fail at the end.
+  local failed=0
+  "$pam_android/gradlew" -p "$pam_android" "${gradle_args[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
+    || failed=1
   collect "$pam_android" "$results/pam"
   echo "pam=$(( $(date +%s) - started ))" > "$results/durations.txt"
   started=$(date +%s)
-  "$root/android/gradlew" -p "$baseline" "${gradle_args[@]}" :macrobenchmark:connectedBenchmarkAndroidTest
+  "$root/android/gradlew" -p "$baseline" "${gradle_args[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
+    || failed=1
   collect "$baseline" "$results/native"
   echo "native=$(( $(date +%s) - started ))" >> "$results/durations.txt"
   adb shell getprop ro.build.fingerprint > "$results/device.txt"
   adb shell getprop ro.product.cpu.abi >> "$results/device.txt"
+  return "$failed"
 }
 
 updates() {

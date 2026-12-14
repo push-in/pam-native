@@ -28,7 +28,10 @@ android {
         }
     }
 
-    sourceSets.getByName("main").java.srcDir(pamMacrobenchmark.resolve("src/main/java"))
+    // The shared sources are Kotlin: AGP's built-in Kotlin compiles the
+    // kotlin source directories, and a java.srcDir alone leaves
+    // compileBenchmarkKotlin with NO-SOURCE and an APK without tests.
+    sourceSets.getByName("main").kotlin.srcDir(pamMacrobenchmark.resolve("src/main/java"))
 
     buildFeatures {
         buildConfig = true

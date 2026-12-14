@@ -12,6 +12,7 @@ import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
@@ -117,17 +118,25 @@ class PamNativeBenchmark {
                 device.requireObject("benchmark-stream-list")
             },
             measureBlock = {
-                device.requireObject("benchmark-stream-start").click()
-                device.requireObject("benchmark-stream-status")
-                val until = SystemClock.uptimeMillis() + STREAM_DURATION_MS
-                var up = true
-                while (SystemClock.uptimeMillis() < until) {
-                    if (up) device.swipeUp() else device.swipeDown()
-                    up = !up
+                // A screen that changes every 8 ms is never idle, and every
+                // UiAutomator query waits for idle first (500 ms without
+                // accessibility events, 10 s at most): the status would be
+                // looked up only after the 5 s stream had already ended.
+                withoutIdleWait {
+                    device.requireObject("benchmark-stream-start").click()
+                    // Only shown while a stream runs (or before the first one):
+                    // the previous iteration left "benchmark-stream-done".
+                    device.requireObject("benchmark-stream-status")
+                    val until = SystemClock.uptimeMillis() + STREAM_DURATION_MS
+                    var up = true
+                    while (SystemClock.uptimeMillis() < until) {
+                        if (up) device.swipeUp() else device.swipeDown()
+                        up = !up
+                    }
+                    val done = device.requireObject("benchmark-stream-done", STREAM_DURATION_MS)
+                    updates += DONE.find(done.text.orEmpty())?.groupValues?.get(1)?.toInt()
+                        ?: error("Unexpected stream status: ${done.text}")
                 }
-                val done = device.requireObject("benchmark-stream-done", STREAM_DURATION_MS)
-                updates += DONE.find(done.text.orEmpty())?.groupValues?.get(1)?.toInt()
-                    ?: error("Unexpected stream status: ${done.text}")
             },
         )
         writeOutput("phpStateStream-updates.json", updates.joinToString(",", "{\"updates\":[", "]}"))
@@ -211,6 +220,17 @@ class PamNativeBenchmark {
 
         pressBack()
         requireObject("benchmark-counter")
+    }
+
+    private inline fun <T> withoutIdleWait(block: () -> T): T {
+        val configurator = Configurator.getInstance()
+        val previous = configurator.getWaitForIdleTimeout()
+        configurator.setWaitForIdleTimeout(0)
+        try {
+            return block()
+        } finally {
+            configurator.setWaitForIdleTimeout(previous)
+        }
     }
 
     private fun UiDevice.swipeUp() {
