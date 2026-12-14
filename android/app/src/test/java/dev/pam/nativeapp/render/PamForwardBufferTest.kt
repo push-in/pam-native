@@ -1,5 +1,6 @@
 package dev.pam.nativeapp.render
 
+import dev.pam.nativeapp.media.PamForwardBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

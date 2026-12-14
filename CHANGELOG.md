@@ -14,6 +14,25 @@
   an empty app's arm64 library goes from 9,708,368 to 7,605,696 bytes and
   its APK from 11,988,325 to 9,885,653 bytes. On older runtimes the 2 MiB
   code alignment absorbs the difference and the library keeps its size.
+- Benchmarks: `benchmarks/package/android-composition.md` measures what an
+  empty application's APK is made of (11.99 MB for one ABI, against 0.76 MB
+  for the same screen in Compose and 0.02 MB in Views), with
+  `benchmarks/package/composition.py` (APK components and linker-map
+  attribution of `libpam_native_android.so`) and the native baselines in
+  `benchmarks/baseline/android`. It lists measured levers: building the PHP
+  runtime without the unused opcache JIT and huge-page stub, and packing
+  relocations, saves 2.1 MB of the native library.
+- Android: Media3 leaves the core. A `MediaPlayer`/`Video` with
+  `preloadSeconds` or `startBufferMs` plays through the forward-buffered
+  player a plugin installs (`dev.pam.nativeapp.media.PamBufferedPlaybacks` in
+  the plugin API, with `PamMediaLoadPolicy`, the host's retry and per-host
+  pause policy); `pushinbr/pam-native-video` installs its ExoPlayer there.
+  Without it, those players play with `MediaPlayer`, without a forward
+  buffer, and the first one logs why. An app without video no longer carries
+  Media3 or Guava: the core's release DEX goes from 2,657,736 to 1,605,444
+  bytes (829 Media3 and 116 Guava classes fewer). **Migration:** an app that
+  uses `preloadSeconds` or `startBufferMs` on Android adds
+  `pam composer require pushinbr/pam-native-video`.
 - Docs: the plugin guide (`docs/plugins.md`) shows each Kotlin module and view
   with its Swift equivalent (`public` classes with a `public init()`, as the
   generated registry needs). New sections cover events (watch/next/stop over

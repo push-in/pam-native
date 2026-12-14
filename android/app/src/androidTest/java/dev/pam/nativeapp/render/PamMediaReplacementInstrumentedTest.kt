@@ -28,15 +28,15 @@ class PamMediaReplacementInstrumentedTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
     @Test fun mediaPlayerStopsBeforeInvalidSourceReportsError() = rejectedSource(0, cacheOnly = false)
-    @Test fun exoPlayerStopsBeforeInvalidSourceReportsError() = rejectedSource(4, cacheOnly = false)
+    @Test fun bufferedPlayerStopsBeforeInvalidSourceReportsError() = rejectedSource(4, cacheOnly = false)
     @Test fun mediaPlayerStopsWhenReplacementMissesCacheOnly() = rejectedSource(0, cacheOnly = true)
-    @Test fun exoPlayerStopsWhenReplacementMissesCacheOnly() = rejectedSource(4, cacheOnly = true)
+    @Test fun bufferedPlayerStopsWhenReplacementMissesCacheOnly() = rejectedSource(4, cacheOnly = true)
     @Test fun mediaPlayerPollingSleepsWhenPausedAndEnded() = pollingLifecycle(0)
-    @Test fun exoPlayerPollingSleepsWhenPausedAndEnded() = pollingLifecycle(4)
+    @Test fun bufferedPlayerPollingSleepsWhenPausedAndEnded() = pollingLifecycle(4)
     @Test fun mediaPlayerPosterRenewalPreservesPausedFrame() = posterRenewal(0)
-    @Test fun exoPlayerPosterRenewalPreservesPausedFrame() = posterRenewal(4)
+    @Test fun bufferedPlayerPosterRenewalPreservesPausedFrame() = posterRenewal(4)
     @Test fun mediaPlayerProgressCannotWriteTheReplacedSourcesClock() = progressReplacement(0)
-    @Test fun exoPlayerProgressCannotWriteTheReplacedSourcesClock() = progressReplacement(4)
+    @Test fun bufferedPlayerProgressCannotWriteTheReplacedSourcesClock() = progressReplacement(4)
 
     @Test fun playbackErrorRestoresPosterBeforeCallbackAndPreservesCallbackReplacement() = withMedia(4) { media, source, directory ->
         val request = posterRequest(directory)
@@ -65,7 +65,7 @@ class PamMediaReplacementInstrumentedTest {
             val generation = PamMediaView::class.java.getDeclaredField("playerGeneration")
                 .apply { isAccessible = true }.getLong(media)
             val listener = PamMediaView::class.java.getDeclaredMethod("exoListener", java.lang.Long.TYPE)
-                .apply { isAccessible = true }.invoke(media, generation) as PamExoPlayback.Listener
+                .apply { isAccessible = true }.invoke(media, generation) as dev.pam.nativeapp.media.PamBufferedPlayback.Listener
             listener.onError("fixture decoder failure", false)
             assertTrue("old error cleanup must not release the replacement", media.holdsPlayer)
         }
@@ -234,6 +234,11 @@ class PamMediaReplacementInstrumentedTest {
     }
 
     private fun withMedia(buffer: Int, block: (PamMediaView, String, File) -> Unit) {
+        // A forward buffer plays through the installed buffered player (the
+        // test one here; pam-native-video's ExoPlayer in an app).
+        if (buffer > 0 && dev.pam.nativeapp.media.PamBufferedPlaybacks.provider == null) {
+            return TestBufferedPlayback.installed { withMedia(buffer, block) }
+        }
         val activity = instrumentation.startActivitySync(
             Intent(instrumentation.targetContext, PamTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as PamTestActivity

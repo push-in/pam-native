@@ -287,10 +287,9 @@ dependencies {
     // HTTP module transport: Happy Eyeballs (IPv6/IPv4 fast fallback), HTTP/2
     // and per-host request limits.
     implementation("com.squareup.okhttp3:okhttp:5.3.0")
-    // Forward-buffered video (MediaPlayer preloadSeconds > 0); MediaPlayer stays the default engine.
-    implementation("androidx.media3:media3-exoplayer:1.10.1")
-    // HLS (.m3u8) for those players: MediaPlayer plays HLS, so ExoPlayer must too.
-    implementation("androidx.media3:media3-exoplayer-hls:1.10.1")
+    // Forward-buffered video (preloadSeconds/startBufferMs) is pam-native-video's
+    // Media3 player (dev.pam.nativeapp.media.PamBufferedPlaybacks): an app
+    // without video carries no Media3.
     if (pamFirebaseMessagingEnabled) {
         implementation("com.google.firebase:firebase-messaging:25.1.1")
     }

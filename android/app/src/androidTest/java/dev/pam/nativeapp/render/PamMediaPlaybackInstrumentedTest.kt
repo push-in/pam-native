@@ -278,11 +278,12 @@ class PamMediaPlaybackInstrumentedTest {
     }
 
     /**
-     * `preloadSeconds` (forward buffer) plays through Media3 ExoPlayer with
-     * the same lifecycle contract as MediaPlayer: background, manual pause,
-     * hidden parent and detach.
+     * `preloadSeconds` (forward buffer) plays through the buffered player a
+     * plugin installed (here [TestBufferedPlayback]; pam-native-video's
+     * ExoPlayer in an app) with the same lifecycle contract as MediaPlayer:
+     * background, manual pause, hidden parent and detach.
      */
-    @Test fun forwardBufferedMediaUsesExoPlayerWithTheSameLifecycle() = withMedia(forwardBufferSeconds = 8) { media, parent, source ->
+    @Test fun forwardBufferedMediaUsesTheInstalledPlayerWithTheSameLifecycle() = withMedia(forwardBufferSeconds = 8) { media, parent, source ->
         val ready = CountDownLatch(1)
         var details: Triple<Int, Int, Double>? = null
         main {
@@ -294,7 +295,7 @@ class PamMediaPlaybackInstrumentedTest {
         }
         assertTrue("Forward-buffered media prepares", ready.await(10, TimeUnit.SECONDS))
         main {
-            assertTrue("ExoPlayer engine", field(media, "exo") is PamExoPlayback)
+            assertTrue("Buffered engine", field(media, "exo") is TestBufferedPlayback)
             assertEquals("No MediaPlayer is created", null, field(media, "preparedPlayer"))
         }
         assertEquals(5.0, details!!.third, 0.25)
@@ -309,9 +310,30 @@ class PamMediaPlaybackInstrumentedTest {
         main { parent.visibility = View.VISIBLE }
         awaitPlaying(media, true)
         main { parent.removeView(media) }
-        main { assertEquals("Detach releases ExoPlayer", null, field(media, "exo")) }
+        main { assertEquals("Detach releases the buffered player", null, field(media, "exo")) }
         assertStopped(media)
     }
+
+    /**
+     * Without a buffered player installed (no pam-native-video), a forward
+     * buffer still plays: with MediaPlayer, without the buffer.
+     */
+    @Test fun forwardBufferWithoutAnInstalledPlayerPlaysWithMediaPlayer() =
+        withMedia(forwardBufferSeconds = 8, bufferedPlayer = false) { media, _, source ->
+            val ready = CountDownLatch(1)
+            main {
+                assertEquals(null, dev.pam.nativeapp.media.PamBufferedPlaybacks.provider)
+                media.onReady = { ready.countDown() }
+                media.setAutoPlay(true)
+                media.setSource(source)
+            }
+            assertTrue("Forward-buffered media prepares without a provider", ready.await(10, TimeUnit.SECONDS))
+            main {
+                assertEquals(null, field(media, "exo"))
+                assertTrue(field(media, "preparedPlayer") is MediaPlayer)
+            }
+            awaitPlaying(media, true)
+        }
 
     @Test fun clearingTheForwardBufferReturnsToMediaPlayer() = withMedia(forwardBufferSeconds = 4) { media, _, source ->
         val ready = CountDownLatch(2)
@@ -329,43 +351,6 @@ class PamMediaPlaybackInstrumentedTest {
     }
 
     /**
-     * An HLS playlist (`.m3u8`) with `preloadSeconds` plays through ExoPlayer
-     * like it does through MediaPlayer without it: ExoPlayer needs the Media3
-     * HLS module, without which preparing the playlist fails with
-     * `ClassNotFoundException: androidx.media3.exoplayer.hls.HlsMediaSource$Factory`.
-     */
-    @Test fun forwardBufferedHlsPlaylistPlays() = withMedia(forwardBufferSeconds = 8) { media, _, _ ->
-        val directory = File(media.context.cacheDir, "pam-hls").apply { deleteRecursively(); mkdirs() }
-        val assets = InstrumentationRegistry.getInstrumentation().context.assets
-        try {
-            for (name in listOf("index.m3u8", "segment0.ts", "segment1.ts")) {
-                assets.open("pam-hls/$name").use { input -> File(directory, name).outputStream().use(input::copyTo) }
-            }
-            val ready = CountDownLatch(1)
-            var details: Triple<Int, Int, Double>? = null
-            var error: String? = null
-            main {
-                media.onReadyDetails = { width, height, duration ->
-                    details = Triple(width, height, duration)
-                    ready.countDown()
-                }
-                media.onError = { error = it; ready.countDown() }
-                media.setAutoPlay(true)
-                media.setSource(File(directory, "index.m3u8").toURI().toString())
-            }
-            assertTrue("HLS playlist prepares", ready.await(10, TimeUnit.SECONDS))
-            assertEquals("HLS error", null, error)
-            main { assertTrue("ExoPlayer engine", field(media, "exo") is PamExoPlayback) }
-            assertEquals(64, details!!.first)
-            assertEquals(48, details!!.second)
-            assertEquals(2.0, details!!.third, 0.25)
-            awaitPlaying(media, true)
-        } finally {
-            directory.deleteRecursively()
-        }
-    }
-
-    /**
      * autoPlay=false: the paused player draws the frame at currentTime (like
      * expo-video) instead of a black surface. The clip is red for 1 s, then
      * blue. MediaPlayer renders nothing until it starts or seeks.
@@ -373,8 +358,6 @@ class PamMediaPlaybackInstrumentedTest {
     @Test fun pausedMediaPlayerDrawsTheFirstFrame() = pausedFrame(forwardBufferSeconds = 0, at = 0.0, red = true)
 
     @Test fun pausedMediaPlayerDrawsTheFrameAtCurrentTime() = pausedFrame(forwardBufferSeconds = 0, at = 1.5, red = false)
-
-    @Test fun pausedExoPlayerDrawsTheFrameAtCurrentTime() = pausedFrame(forwardBufferSeconds = 4, at = 1.5, red = false)
 
     private fun pausedFrame(forwardBufferSeconds: Int, at: Double, red: Boolean) =
         withMedia(forwardBufferSeconds = forwardBufferSeconds) { media, _, _ ->
@@ -432,7 +415,7 @@ class PamMediaPlaybackInstrumentedTest {
         assertPlayingEffects(media, source)
     }
 
-    @Test fun exoPlaybackKeepsTheScreenOnAndSoundHoldsTheAudioFocus() = withMedia(forwardBufferSeconds = 4) { media, _, source ->
+    @Test fun bufferedPlaybackKeepsTheScreenOnAndSoundHoldsTheAudioFocus() = withMedia(forwardBufferSeconds = 4) { media, _, source ->
         assertPlayingEffects(media, source)
     }
 
@@ -494,8 +477,12 @@ class PamMediaPlaybackInstrumentedTest {
         initiallyPaused: Boolean = false,
         routeState: Lifecycle.State? = null,
         forwardBufferSeconds: Int = 0,
+        bufferedPlayer: Boolean = forwardBufferSeconds > 0,
         block: (PamMediaView, FrameLayout, String) -> Unit,
     ) {
+        if (bufferedPlayer) return TestBufferedPlayback.installed {
+            withMedia(initiallyPaused, routeState, forwardBufferSeconds, bufferedPlayer = false, block)
+        }
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val activity = instrumentation.startActivitySync(
             Intent(instrumentation.targetContext, PamTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
