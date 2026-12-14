@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Release bundles (Android and iOS release builds and OTA update bundles)
+  also leave out `composer.lock`, `vendor/bin`, the app's test suites (the
+  PHPUnit `<testsuite>` paths and `autoload-dev`), and the SDK's JSON schemas
+  and editor data. `installed.json` keeps only the runtime packages and the
+  fields the device reads. A new native app's staged bundle shrinks by
+  261 KB (8%). Debug bundles are unchanged. See `docs/bundling.md`.
 - Benchmarks: `benchmarks/package/android-composition.md` measures what an
   empty application's APK is made of (11.99 MB for one ABI, against 0.76 MB
   for the same screen in Compose and 0.02 MB in Views), with

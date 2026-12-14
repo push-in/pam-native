@@ -10,16 +10,31 @@ use Pam\Native\Cli\Support\Process;
 
 /**
  * What a release bundle leaves out of the app's Composer install: the
- * packages of `require-dev` (Composer's own `dev-package-names` list), their
- * `vendor/bin` proxies and the root PHPUnit configuration. The autoloader of
- * the staged copy is then regenerated without them and without
- * `autoload-dev`, as `composer install --no-dev` would have left it. The
+ * packages of `require-dev` (Composer's own `dev-package-names` list), the
+ * `vendor/bin` proxies, `composer.lock`, the root PHPUnit configuration and
+ * the test directories it and `autoload-dev` name, and PAM Native's editor
+ * schemas. The autoloader of the staged copy is then regenerated without
+ * them and without `autoload-dev`, as `composer install --no-dev` would have
+ * left it, and `installed.json` keeps only what the device reads. The
  * project's own `vendor/` is never touched.
  */
 final class DevPackages
 {
     /** Root files only a test run reads. */
     private const array TEST_CONFIGURATION = ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml'];
+
+    /**
+     * Files the device never reads: the lock file, the command-line proxies
+     * (the device runs no `vendor/bin` script) and the JSON schemas and
+     * editor data of the SDK (`resources/`, under the repository layout of
+     * the Packagist package and under a path repository of packages/native).
+     */
+    private const array BUILD_ONLY = [
+        'composer.lock',
+        'vendor/bin',
+        'vendor/pushinbr/pam-native/packages/native/resources',
+        'vendor/pushinbr/pam-native/resources',
+    ];
 
     /**
      * Project-relative paths to leave out, in the `.pamignore` form
@@ -29,24 +44,177 @@ final class DevPackages
      */
     public static function exclusions(string $root): array
     {
-        $exclusions = self::TEST_CONFIGURATION;
+        $exclusions = [...self::TEST_CONFIGURATION, ...self::BUILD_ONLY, ...self::testPaths($root)];
         $installed = self::installed($root);
         if ($installed === null) {
             return $exclusions;
         }
         $dev = array_flip($installed['dev-package-names']);
         foreach ($installed['packages'] as $package) {
-            if (!isset($dev[$package['name']])) {
-                continue;
-            }
-            $exclusions[] = $package['path'];
-            foreach ($package['bin'] as $bin) {
-                $exclusions[] = 'vendor/bin/' . basename($bin);
+            if (isset($dev[$package['name']])) {
+                $exclusions[] = $package['path'];
             }
         }
 
         return array_values(array_unique($exclusions));
     }
+
+    /**
+     * The app's test directories, as the project declares them: the paths of
+     * the root `autoload-dev` and the `<directory>`/`<file>` entries of the
+     * root PHPUnit configuration's test suites. A path that holds or sits in
+     * a production `autoload` path, `vendor/` or the entry is kept.
+     *
+     * @return list<string>
+     */
+    public static function testPaths(string $root): array
+    {
+        $composer = is_file(Fs::join($root, 'composer.json'))
+            ? json_decode((string) file_get_contents(Fs::join($root, 'composer.json')), true)
+            : null;
+        $composer = is_array($composer) ? $composer : [];
+        $candidates = self::autoloadPaths($composer['autoload-dev'] ?? null);
+        foreach (self::TEST_CONFIGURATION as $configuration) {
+            $file = Fs::join($root, $configuration);
+            if (is_file($file)) {
+                $candidates = [...$candidates, ...self::phpunitPaths($file)];
+                break;
+            }
+        }
+        $kept = [...self::autoloadPaths($composer['autoload'] ?? null), 'vendor', 'index.php'];
+        $manifest = json_decode((string) @file_get_contents(Fs::join($root, 'pam-native.json')), true);
+        if (is_array($manifest) && is_string($manifest['entry'] ?? null)) {
+            $kept[] = $manifest['entry'];
+        }
+        $paths = [];
+        foreach ($candidates as $candidate) {
+            $path = self::normalized($candidate);
+            if ($path === null) {
+                continue;
+            }
+            foreach ($kept as $production) {
+                $production = self::normalized($production);
+                if ($production !== null && (Fs::startsWith($path, $production) || Fs::startsWith($production, $path))) {
+                    continue 2;
+                }
+            }
+            $paths[] = $path;
+        }
+
+        return array_values(array_unique($paths));
+    }
+
+    /**
+     * The paths of a Composer `autoload`/`autoload-dev` section.
+     *
+     * @return list<string>
+     */
+    private static function autoloadPaths(mixed $section): array
+    {
+        if (!is_array($section)) {
+            return [];
+        }
+        $paths = [];
+        foreach (['psr-4', 'psr-0'] as $standard) {
+            foreach (is_array($section[$standard] ?? null) ? $section[$standard] : [] as $directories) {
+                foreach (is_array($directories) ? $directories : [$directories] as $directory) {
+                    if (is_string($directory)) {
+                        $paths[] = $directory;
+                    }
+                }
+            }
+        }
+        foreach (['classmap', 'files'] as $list) {
+            foreach (is_array($section[$list] ?? null) ? $section[$list] : [] as $path) {
+                if (is_string($path)) {
+                    $paths[] = $path;
+                }
+            }
+        }
+
+        return $paths;
+    }
+
+    /**
+     * `<testsuite>` `<directory>` and `<file>` entries of a PHPUnit
+     * configuration (none when it cannot be read).
+     *
+     * @return list<string>
+     */
+    private static function phpunitPaths(string $file): array
+    {
+        if (!class_exists(\DOMDocument::class)) {
+            return [];
+        }
+        $document = new \DOMDocument();
+        $source = (string) file_get_contents($file);
+        if ($source === '' || !@$document->loadXML($source, LIBXML_NONET)) {
+            return [];
+        }
+        $paths = [];
+        foreach ($document->getElementsByTagName('testsuite') as $suite) {
+            foreach ($suite->childNodes as $node) {
+                if ($node instanceof \DOMElement && in_array($node->tagName, ['directory', 'file'], true)) {
+                    $paths[] = trim($node->textContent);
+                }
+            }
+        }
+
+        return $paths;
+    }
+
+    /** A clean project-relative path, or null for anything else (absolute, `..`, globs, the root itself). */
+    private static function normalized(string $path): ?string
+    {
+        $path = trim(str_replace('\\', '/', $path));
+        if ($path === '' || str_starts_with($path, '/') || strpbrk($path, '*?[') !== false) {
+            return null;
+        }
+        $parts = [];
+        foreach (explode('/', $path) as $part) {
+            if ($part === '' || $part === '.') {
+                continue;
+            }
+            if ($part === '..') {
+                return null;
+            }
+            $parts[] = $part;
+        }
+
+        return $parts === [] ? null : implode('/', $parts);
+    }
+
+    /**
+     * Rewrites the staged `vendor/composer/installed.json` with what the
+     * device reads (PluginManager: name, install-path and extra; the app root
+     * is the directory holding the file): the runtime packages only, without
+     * descriptions, authors, dist, source and support data. Composer's own
+     * runtime API reads `installed.php`, which the dump wrote.
+     */
+    public static function slimInstalledJson(string $destination): void
+    {
+        $file = Fs::join($destination, 'vendor/composer/installed.json');
+        if (!is_file($file)) {
+            return;
+        }
+        $data = json_decode((string) file_get_contents($file), true);
+        if (!is_array($data) || !is_array($data['packages'] ?? null) || !is_array($data['dev-package-names'] ?? null)) {
+            return;
+        }
+        $dev = array_flip(array_filter($data['dev-package-names'], is_string(...)));
+        $packages = [];
+        foreach ($data['packages'] as $package) {
+            if (!is_array($package) || !is_string($package['name'] ?? null) || isset($dev[$package['name']])) {
+                continue;
+            }
+            $packages[] = array_intersect_key($package, array_flip(self::INSTALLED_FIELDS));
+        }
+        $slim = ['packages' => $packages, 'dev' => false, 'dev-package-names' => []];
+        Fs::writeAtomic($file, json_encode($slim, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+    }
+
+    /** The package fields a release `installed.json` keeps. */
+    private const array INSTALLED_FIELDS = ['name', 'version', 'version_normalized', 'type', 'install-path', 'extra'];
 
     /** What `dump-autoload` reads from the project besides the installed packages' own files. */
     private const array DUMP_INPUTS = ['composer.json', 'vendor/composer/installed.json'];

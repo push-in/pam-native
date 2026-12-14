@@ -101,6 +101,9 @@ final class Bundle
             }
         }
         self::pruneBuildTooling($destination);
+        if (self::$releaseStaging) {
+            DevPackages::slimInstalledJson($destination);
+        }
         Fs::writeAtomic(Fs::join($destination, 'manifest.sha256'), self::directoryDigest($destination) . "\n");
     }
 

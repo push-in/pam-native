@@ -1637,7 +1637,10 @@ try {
 $devRoot = $temporary('dev-packages');
 try {
     $packages = $devRoot . '/packages';
-    $write($packages . '/lib/composer.json', json_encode(['name' => 'acme/lib', 'version' => '1.0.0', 'autoload' => ['psr-4' => ['Acme\\Lib\\' => 'src/']]]));
+    $write($packages . '/lib/composer.json', json_encode(['name' => 'acme/lib', 'version' => '1.0.0', 'description' => 'A runtime library.',
+        'bin' => ['bin/lib-tool'], 'extra' => ['acme' => ['channel' => 'stable']],
+        'autoload' => ['psr-4' => ['Acme\\Lib\\' => 'src/']]]));
+    $write($packages . '/lib/bin/lib-tool', "#!/usr/bin/env php\n<?php\n");
     $write($packages . '/lib/src/Thing.php', "<?php\nnamespace Acme\\Lib;\nfinal class Thing {}\n");
     $write($packages . '/devtool/composer.json', json_encode(['name' => 'acme/devtool', 'version' => '1.0.0', 'bin' => ['bin/devtool'],
         'autoload' => ['psr-4' => ['Acme\\DevTool\\' => 'src/']]]));
@@ -1655,15 +1658,20 @@ try {
     ], JSON_UNESCAPED_SLASHES));
     $write($app . '/src/Main.php', "<?php\nnamespace App;\nfinal class Main {}\n");
     $write($app . '/tests/MainTest.php', "<?php\nnamespace App\\Tests;\nfinal class MainTest {}\n");
-    $write($app . '/phpunit.xml', '<phpunit/>');
+    // A suite only PHPUnit names (no autoload-dev), as in the pam init native template.
+    $write($app . '/integration/FlowTest.php', "<?php\nfinal class FlowTest {}\n");
+    $write($app . '/phpunit.xml', '<phpunit><testsuites><testsuite name="app"><directory>tests</directory>'
+        . '<directory>./integration/</directory><directory>src</directory><directory>../outside</directory></testsuite></testsuites></phpunit>');
     $composer = Tools::commandExists('composer') ? ['composer'] : (Tools::commandExists('pam') ? ['pam', 'composer'] : null);
     $assert($composer !== null, 'composer or pam is on the PATH for the release bundle checks');
     if ($composer !== null) {
         $installed = Process::status($composer[0], [...array_slice($composer, 1), 'install', '--no-interaction', '--no-progress', '--quiet'], true, $app);
         $assert($installed === 0, 'composer installs the fixture app (' . (is_int($installed) ? 'exit ' . $installed : $installed) . ')');
         $vendorDigest = Bundle::directoryDigest($app . '/vendor');
-        $assert(DevPackages::exclusions($app) === ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'vendor/acme/devtool', 'vendor/bin/devtool'],
-            'the dev package, its bin proxy and the PHPUnit configuration are excluded');
+        $assert(DevPackages::exclusions($app) === ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'composer.lock', 'vendor/bin',
+            'vendor/pushinbr/pam-native/packages/native/resources', 'vendor/pushinbr/pam-native/resources', 'tests', 'integration', 'vendor/acme/devtool'],
+            'the dev package, the bin proxies, the lock file, the PHPUnit configuration and its test suites are excluded ('
+            . implode(', ', DevPackages::exclusions($app)) . ')');
         $loaded = Project::load($app);
         $classes = static function (string $bundle): string {
             $probe = 'require $argv[1] . "/vendor/autoload.php"; foreach (["Acme\\\\Lib\\\\Thing", "App\\\\Main", "Acme\\\\DevTool\\\\Tool", "App\\\\Tests\\\\MainTest"] as $class) '
@@ -1687,8 +1695,27 @@ try {
         $assert($autoload !== '' && !str_contains($autoload, 'devtool') && !str_contains($autoload, 'DevTool') && !str_contains($autoload, 'Tests'),
             'the release autoloader names no dev package and no autoload-dev namespace');
         $assert($classes($release) === '1100', 'release: runtime classes load, dev and autoload-dev classes do not (' . $classes($release) . ')');
+        $assert(!file_exists($release . '/tests') && !file_exists($release . '/integration') && !file_exists($release . '/composer.lock')
+            && !file_exists($release . '/vendor/bin') && is_file($release . '/vendor/acme/lib/bin/lib-tool'),
+            'the release bundle leaves the test suites, composer.lock and vendor/bin out (#708)');
+        $slim = json_decode((string) file_get_contents($release . '/vendor/composer/installed.json'), true);
+        $assert(is_array($slim) && array_column($slim['packages'], 'name') === ['acme/lib'] && $slim['dev-package-names'] === []
+            && $slim['packages'][0]['extra'] === ['acme' => ['channel' => 'stable']]
+            && is_string($slim['packages'][0]['install-path']) && !isset($slim['packages'][0]['description'])
+            && !isset($slim['packages'][0]['dist']) && !isset($slim['packages'][0]['bin']),
+            'the release installed.json keeps the runtime packages with name, install-path and extra only');
+        $assert(filesize($release . '/vendor/composer/installed.json') < filesize($app . '/vendor/composer/installed.json'),
+            'the release installed.json is smaller than the project one');
+        $version = 'require $argv[1] . "/vendor/autoload.php"; echo \\Composer\\InstalledVersions::getVersion("acme/lib"), " ", '
+            . '\\Composer\\InstalledVersions::isInstalled("acme/devtool", false) ? "dev" : "nodev";';
+        $answer = trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n -r ' . escapeshellarg($version) . ' ' . escapeshellarg($release) . ' 2>&1'));
+        $assert($answer === '1.0.0.0 nodev', 'Composer\\InstalledVersions answers from the release bundle (installed.php): ' . $answer);
         $assert(is_dir($devRoot . '/debug/vendor/acme/devtool') && is_file($devRoot . '/debug/phpunit.xml') && $classes($devRoot . '/debug') === '1111',
             'the debug bundle is unchanged: dev packages and autoload-dev load');
+        $assert(is_file($devRoot . '/debug/tests/MainTest.php') && is_file($devRoot . '/debug/integration/FlowTest.php')
+            && is_file($devRoot . '/debug/composer.lock') && is_file($devRoot . '/debug/vendor/bin/lib-tool')
+            && (string) file_get_contents($devRoot . '/debug/vendor/composer/installed.json') === (string) file_get_contents($app . '/vendor/composer/installed.json'),
+            'the debug bundle keeps tests, composer.lock, vendor/bin and the full installed.json');
         // A .pamignore that leaves composer.json, installed.json or installed.php out of the bundle:
         // the dump still writes an autoloader without the dev packages (otherwise a `files` autoload
         // of a dev package would be required at boot and be gone), and the ignored files stay out.
@@ -1741,10 +1768,19 @@ try {
         ['name' => 'acme/composer', 'install-path' => '../composer'],
         ['name' => 'acme/default'],
     ], 'dev-package-names' => ['acme/escape', 'acme/local', 'acme/composer', 'acme/default']]));
-    $assert(DevPackages::exclusions($app) === ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'vendor/acme/default'],
+    $common = ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'composer.lock', 'vendor/bin',
+        'vendor/pushinbr/pam-native/packages/native/resources', 'vendor/pushinbr/pam-native/resources', 'tests', 'integration'];
+    $assert(DevPackages::exclusions($app) === [...$common, 'vendor/acme/default'],
         'only dev package directories inside vendor/ are excluded');
     $write($app . '/vendor/composer/installed.json', json_encode([['name' => 'acme/devtool', 'install-path' => '../acme/devtool']]));
-    $assert(DevPackages::exclusions($app) === ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml'], 'a Composer 1 installed.json excludes no package');
+    $assert(DevPackages::exclusions($app) === $common, 'a Composer 1 installed.json excludes no package');
+    // autoload-dev paths that hold or sit in production code, vendor/ or the entry stay.
+    $write($app . '/composer.json', json_encode(['autoload' => ['psr-4' => ['App\\' => 'src/']],
+        'autoload-dev' => ['psr-4' => ['App\\' => ['src/', 'tests/'], 'Shared\\' => 'src/Testing'], 'classmap' => ['./', 'vendor/acme', 'index.php', '/abs', 'fixtures/*'],
+        'files' => ['tests/helpers.php']]]));
+    unlink($app . '/phpunit.xml');
+    $assert(DevPackages::testPaths($app) === ['tests', 'tests/helpers.php'], 'only test paths apart from production code are excluded ('
+        . implode(', ', DevPackages::testPaths($app)) . ')');
 } finally {
     $remove($devRoot);
 }
