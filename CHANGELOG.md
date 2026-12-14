@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Release bundles (Android and iOS release builds and OTA update bundles)
+  also leave out `composer.lock`, `vendor/bin`, the app's test suites (the
+  PHPUnit `<testsuite>` paths and `autoload-dev`), and the SDK's JSON schemas
+  and editor data. `installed.json` keeps only the runtime packages and the
+  fields the device reads. A new native app's staged bundle shrinks by
+  261 KB (8%). Debug bundles are unchanged. See `docs/bundling.md`.
 - Docs: the plugin guide (`docs/plugins.md`) shows each Kotlin module and view
   with its Swift equivalent (`public` classes with a `public init()`, as the
   generated registry needs). New sections cover events (watch/next/stop over
