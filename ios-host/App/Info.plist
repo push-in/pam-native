@@ -57,8 +57,6 @@
     </dict>
     <key>UIBackgroundModes</key>
     <array><string>remote-notification</string></array>
-    <key>NSUserActivityTypes</key>
-    <array><string>INSendMessageIntent</string></array>
     <key>UIViewControllerBasedStatusBarAppearance</key>
     <true/>
     <key>UILaunchScreen</key>

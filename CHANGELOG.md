@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- iOS: the host template no longer declares `NSUserActivityTypes`
+  (`INSendMessageIntent`) for every application. App Review rejected a
+  payments app built with PAM Native under guideline 2.5.19 ("hidden
+  features: messaging and calling functionality"); an app now declares
+  messaging only through a plugin option that needs it
+  (`pushinbr/pam-native-notifications` 0.3.0 with
+  `plugins.notifications.conversation: true`). With an older notifications
+  plugin, conversation notifications still show, without the sender avatar
+  layout of iOS communication notifications.
+- Plugin options: each flag an application turns on becomes the Swift
+  compilation condition `PAM_OPTION_<FLAG>` of that plugin's target, so a
+  plugin can keep opt-in code, and the frameworks it imports, out of the
+  binary of the other applications. `pam-native plugin:harness` compiles with
+  every flag on. See "Options an application turns on" in `docs/plugins.md`.
 - Release bundles (Android and iOS release builds and OTA update bundles)
   also leave out `composer.lock`, `vendor/bin`, the app's test suites (the
   PHPUnit `<testsuite>` paths and `autoload-dev`), and the SDK's JSON schemas
