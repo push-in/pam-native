@@ -174,9 +174,9 @@ class PamNativeBenchmark {
     /**
      * Memory of the launch screen 5 s after its first frame, untouched.
      *
-     * With `pamIdleMemoryDetail=true` (and a rooted adb, for smaps) every
-     * iteration also saves, at that instant, `dumpsys meminfo -d`,
-     * `/proc/<pid>/smaps` and `/proc/<pid>/status` as
+     * With `pamIdleMemoryDetail=true` (and root for smaps: `adb root`, or
+     * `su` on a userdebug image) every iteration also saves, at that instant,
+     * `/proc/<pid>/status`, `/proc/<pid>/smaps` and `dumpsys meminfo -d` as
      * `idleMemory-<n>-<source>.txt`, and a last, unmeasured launch saves the
      * Java heap as `idleMemory-heap.hprof` (board #732,
      * `benchmarks/mobile/idle_memory.py` reads them).
@@ -208,7 +208,10 @@ class PamNativeBenchmark {
         require(pid.matches(Regex("""\d+"""))) { "${BuildConfig.TARGET_PACKAGE} is not running ($pid)" }
         // The kernel views first: dumpsys meminfo runs code in the app.
         writeOutput("$prefix-status.txt", device.executeShellCommand("cat /proc/$pid/status"))
-        writeOutput("$prefix-smaps.txt", shellBytes("cat /proc/$pid/smaps"))
+        // Another app's smaps needs root: adb root, or su on a userdebug image.
+        val smaps = shellBytes("cat /proc/$pid/smaps").takeIf { it.isNotEmpty() }
+            ?: shellBytes("su 0 cat /proc/$pid/smaps")
+        writeOutput("$prefix-smaps.txt", smaps)
         writeOutput("$prefix-meminfo.txt", device.executeShellCommand("dumpsys meminfo -d $pid"))
     }
 
