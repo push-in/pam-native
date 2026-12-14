@@ -144,6 +144,12 @@ final class MediaPlayer extends Element
         return $this->withProperty(PropKey::MediaCacheStreaming, $enabled);
     }
 
+    /**
+     * Seconds of media kept loaded ahead of the playhead (iOS
+     * `preferredForwardBufferDuration`). On Android this needs
+     * `pushinbr/pam-native-video` (its ExoPlayer); without it the player
+     * plays with `MediaPlayer`, without a forward buffer.
+     */
     public function preloadSeconds(int $seconds): self
     {
         return $this->withProperty(
@@ -155,7 +161,8 @@ final class MediaPlayer extends Element
     /**
      * Media buffered before playback starts (ExoPlayer `bufferForPlaybackMs`;
      * on iOS playback starts once that much is loaded ahead of the playhead).
-     * 0 keeps the platform default.
+     * 0 keeps the platform default. On Android this needs
+     * `pushinbr/pam-native-video`, like {@see preloadSeconds()}.
      */
     public function startBufferMs(int $milliseconds): self
     {
