@@ -35,7 +35,15 @@ Metric names are the ones AndroidX Macrobenchmark 1.4.1 writes
 (`memoryRssAnonLastKb`, `PamNative.mountSumMs`, …); `fixtures/` keeps a real
 report and `test_compare.py` fails when the contract asks for a name AndroidX
 does not produce. `pamMetrics` are PAM Native's own trace sections: only the
-PAM report must carry them.
+PAM report must carry them. `pamMinimums` floors their counts in every
+iteration: `propertyPatches` presses the counter 30 times, so each iteration
+decodes at least 30 PHP batches and mounts at least once. A count of 0 means
+the screen never changed and the decode and mount times measured nothing (the
+showcase lab once returned its element from a route closure, which the stack
+builds once per route entry: the counter never rendered again). Screens with
+state are `Component`s; `packages/native/tests/showcase_benchmark_screens.php`
+boots the showcase and fails if the counter or the stream stops committing
+patches.
 
 ## Platform-native baseline
 
@@ -112,8 +120,9 @@ python3 gate.py --report results/pam
 ```
 
 The checked-in `budgets.json` is intentionally stricter than a generic
-"benchmark completed" check: absent metrics fail, and list P95/P99 are gated
-independently so a good median cannot hide visible jank.
+"benchmark completed" check: absent metrics fail, list P95/P99 are gated
+independently so a good median cannot hide visible jank, and a budget with
+`minimum` (the trace section counts) fails when any iteration falls below it.
 
 Use a physical device, release-like non-debuggable targets, a stable thermal
 state and the same compilation mode. Keep raw JSON and Perfetto traces as CI

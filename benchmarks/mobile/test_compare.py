@@ -196,6 +196,11 @@ class CompareReportsTest(unittest.TestCase):
         values: dict[tuple[str, str, str], float] = {}
         for scenario, metric in compare.required_metrics(self.contract(), pam=pam):
             values[(scenario, metric, "median")] = 10.0
+        if pam:
+            for scenario, floors in compare.pam_minimums(self.contract()).items():
+                for metric, floor in floors.items():
+                    values[(scenario, metric, "median")] = floor
+                    values[(scenario, metric, "minimum")] = floor
         return values
 
     def test_contract_names_match_what_androidx_reports(self) -> None:
@@ -254,6 +259,99 @@ class CompareReportsTest(unittest.TestCase):
                 "Pam Native", self.full_report(pam=False), self.contract(), pam=True,
             )
 
+    def property_patches_report(self, decode: float, mount: float) -> dict[tuple[str, str, str], float]:
+        import copy
+        import json
+
+        payload = json.loads(self.ANDROIDX.read_text(encoding="utf-8"))
+        entries = copy.deepcopy(payload["benchmarks"])
+        for entry in entries:
+            if entry["name"] == "propertyPatches":
+                for metric, value in (("PamNative.decodeCount", decode), ("PamNative.mountCount", mount)):
+                    entry["metrics"][metric] = {"minimum": value, "maximum": value + 2, "median": value + 1}
+        return compare.metrics(entries)
+
+    def property_patches_contract(self) -> dict:
+        return {
+            "scenarios": [
+                scenario for scenario in self.contract()["scenarios"]
+                if scenario["id"] == "propertyPatches"
+            ],
+        }
+
+    def test_refuses_pam_reports_whose_patches_never_reached_the_screen(self) -> None:
+        # The CI emulator report as it was: the counter screen never rendered
+        # again, so every iteration decoded and mounted nothing.
+        values = compare.metrics(compare.reports(self.ANDROIDX))
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "iterations without the PHP patches the scenario makes: "
+            r"propertyPatches.PamNative.decodeCount=0 \(at least 30\), "
+            r"propertyPatches.PamNative.mountCount=0 \(at least 1\)",
+        ):
+            compare.validate_report("Pam Native", values, self.property_patches_contract(), pam=True)
+
+    def test_refuses_a_single_iteration_with_too_few_decoded_patches(self) -> None:
+        with self.assertRaisesRegex(ValueError, r"PamNative.decodeCount=29 \(at least 30\)"):
+            compare.validate_report(
+                "Pam Native",
+                self.property_patches_report(decode=29.0, mount=12.0),
+                self.property_patches_contract(),
+                pam=True,
+            )
+
+    def test_accepts_pam_reports_that_decode_every_patch(self) -> None:
+        compare.validate_report(
+            "Pam Native",
+            self.property_patches_report(decode=30.0, mount=1.0),
+            self.property_patches_contract(),
+            pam=True,
+        )
+
+    def test_count_floors_apply_to_pam_reports_only(self) -> None:
+        values = compare.metrics(compare.reports(self.ANDROIDX))
+        compare.validate_report("Platform native", values, self.property_patches_contract())
+
+    def test_refuses_count_metrics_without_a_per_iteration_minimum(self) -> None:
+        values = {
+            key: value for key, value in self.property_patches_report(decode=30.0, mount=1.0).items()
+            if not (key[1] == "PamNative.mountCount" and key[2] == "minimum")
+        }
+
+        with self.assertRaisesRegex(ValueError, r"PamNative.mountCount=missing \(at least 1\)"):
+            compare.validate_report("Pam Native", values, self.property_patches_contract(), pam=True)
+
+    def test_minimum_falls_back_to_the_smallest_run(self) -> None:
+        self.assertEqual(3.0, compare.statistic({"runs": [31.0, 3.0, 30.0]}, "minimum"))
+
+    def test_performance_gate_floors_the_trace_section_counts(self) -> None:
+        import json
+
+        budgets = json.loads(self.BUDGETS.read_text(encoding="utf-8"))
+        failures = gate.evaluate(gate.measurements(compare.reports(self.ANDROIDX)), budgets)
+
+        self.assertIn("propertyPatches.PamNative.decodeCount.minimum=0.000 is below 30.000", failures)
+        self.assertIn("propertyPatches.PamNative.mountCount.minimum=0.000 is below 1.000", failures)
+
+    def test_budget_floors_match_the_contract(self) -> None:
+        import json
+
+        budgets = json.loads(self.BUDGETS.read_text(encoding="utf-8"))["budgets"]
+        floors = {
+            (budget["scenario"], budget["metric"]): budget["minimum"]
+            for budget in budgets
+            if "minimum" in budget
+        }
+        expected = {
+            (scenario, metric): floor
+            for scenario, metrics in compare.pam_minimums(self.contract()).items()
+            for metric, floor in metrics.items()
+        }
+
+        self.assertEqual(expected, floors)
+        self.assertTrue(all(budget["statistic"] == "minimum" for budget in budgets if "minimum" in budget))
+
     def test_janky_frames_count_frames_with_a_positive_overrun(self) -> None:
         values = compare.metrics(
             [
@@ -298,9 +396,9 @@ class CompareReportsTest(unittest.TestCase):
 
         def write(directory: Path, values: dict[tuple[str, str, str], float]) -> None:
             entries: dict[str, dict] = {}
-            for (scenario, metric, _), value in values.items():
+            for (scenario, metric, summary), value in values.items():
                 entries.setdefault(scenario, {"name": scenario, "metrics": {}})
-                entries[scenario]["metrics"][metric] = {"median": value}
+                entries[scenario]["metrics"].setdefault(metric, {})[summary] = value
             directory.mkdir()
             (directory / "benchmarkData.json").write_text(
                 json.dumps({"benchmarks": list(entries.values())}),

@@ -8,6 +8,16 @@
   and editor data. `installed.json` keeps only the runtime packages and the
   fields the device reads. A new native app's staged bundle shrinks by
   261 KB (8%). Debug bundles are unchanged. See `docs/bundling.md`.
+- Showcase and benchmarks: the lab screen and the PHP state stream are
+  components, so a counter press or a timer tick renders them again. They were
+  elements returned by route closures, which the stack calls once per route
+  entry: on the CI emulator every `propertyPatches` iteration decoded and
+  mounted nothing (`PamNative.decodeCount` and `mountCount` 0), and the
+  stream would never have finished. `compare.py` and `gate.py` now refuse a
+  PAM report whose iterations decode fewer than 30 batches or mount nothing
+  (`pamMinimums` in the contract, `minimum` budgets), and
+  `packages/native/tests/showcase_benchmark_screens.php` boots the showcase
+  and checks one patch per press and per tick.
 - Benchmarks: a platform-native Compose app (`benchmarks/baseline/android`
   `:contract`) implements `benchmarks/mobile/contract.json`, and
   `scripts/ci-native-baseline-benchmark.sh` runs it and the showcase with the

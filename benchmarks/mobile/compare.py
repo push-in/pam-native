@@ -49,16 +49,17 @@ def statistic(value: Any, name: str) -> float | None:
         "P95": ("P95", "p95"),
         "P99": ("P99", "p99"),
         "maximum": ("maximum", "max"),
+        "minimum": ("minimum", "min"),
     }
     for key in aliases.get(name, (name,)):
         result = value.get(key)
         if isinstance(result, (int, float)) and math.isfinite(float(result)):
             return float(result)
     runs = value.get("runs")
-    if name == "median" and isinstance(runs, list):
+    if name in ("median", "minimum") and isinstance(runs, list):
         numbers = sorted(float(item) for item in runs if isinstance(item, (int, float)))
         if numbers:
-            return numbers[len(numbers) // 2]
+            return numbers[len(numbers) // 2] if name == "median" else numbers[0]
     return None
 
 
@@ -73,7 +74,7 @@ def metrics(entries: list[dict[str, Any]]) -> dict[tuple[str, str, str], float]:
             if not isinstance(values, dict):
                 continue
             for metric, raw in values.items():
-                for summary in ("median", "P50", "P95", "P99", "maximum"):
+                for summary in ("median", "P50", "P95", "P99", "maximum", "minimum"):
                     value = statistic(raw, summary)
                     if value is not None:
                         result[(name, str(metric), summary)] = value
@@ -127,8 +128,24 @@ def required_metrics(
         if pam:
             extra = scenario.get("pamMetrics", [])
             names = [*names, *(extra if isinstance(extra, list) else [])]
+            names = [*names, *pam_minimums(contract).get(identifier, {})]
         required.update((identifier, str(metric)) for metric in names)
     return required
+
+
+def pam_minimums(contract: dict[str, Any]) -> dict[str, dict[str, float]]:
+    """Per-iteration floors of PAM Native's trace section counts, by scenario.
+
+    A ``propertyPatches`` iteration presses the counter 30 times: each press
+    is one PHP batch to decode, and at least one native mount. A count of 0
+    means the screen never changed and the decode/mount times measure nothing.
+    """
+    floors: dict[str, dict[str, float]] = {}
+    for scenario in contract.get("scenarios", []):
+        values = scenario.get("pamMinimums")
+        if isinstance(values, dict):
+            floors[str(scenario["id"])] = {str(name): float(value) for name, value in values.items()}
+    return floors
 
 
 def validate_report(
@@ -148,6 +165,21 @@ def validate_report(
     if missing:
         names = ", ".join(f"{scenario}.{metric}" for scenario, metric in missing)
         raise ValueError(f"{label} report is missing contract metrics: {names}")
+    if not pam:
+        return
+    short: list[str] = []
+    for scenario, floors in sorted(pam_minimums(contract).items()):
+        for metric, floor in sorted(floors.items()):
+            # The smallest iteration: a median hides one that measured nothing.
+            lowest = values.get((scenario, metric, "minimum"))
+            if lowest is None or lowest < floor:
+                shown = "missing" if lowest is None else f"{lowest:g}"
+                short.append(f"{scenario}.{metric}={shown} (at least {floor:g})")
+    if short:
+        raise ValueError(
+            f"{label} report has iterations without the PHP patches the scenario makes: "
+            + ", ".join(short),
+        )
 
 
 def validate_contract(

@@ -26,7 +26,11 @@
             "pamMetrics": [
                 "PamNative.decodeSumMs",
                 "PamNative.mountSumMs"
-            ]
+            ],
+            "pamMinimums": {
+                "PamNative.decodeCount": 30,
+                "PamNative.mountCount": 1
+            }
         },
         {
             "id": "virtualizedListScroll",
