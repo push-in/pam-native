@@ -200,9 +200,11 @@ script 216 ms), and the bridge to the first mount takes 27 ms.
    card starts.
 2. **A lighter APK for `bindApplication`** (phase 6). The bind takes 186 ms
    more than in Compose. Inside it, the platform's `base.apk` slice (opening
-   the APK) varies between 30 and 460 ms in PAM Native, which ships about
-   42 MB with four ABIs and 227 loose asset entries. Per-ABI APKs or AABs
-   and the bundle as one asset are estimated to save 100–190 ms.
+   the APK) has a median of 318 ms in PAM Native against 170 ms in Compose
+   (10 launches each in run 49410365304; both vary widely, 5–528 ms). A
+   local `pam mobile build` APK is about 42 MB, with four ABIs and 227 loose
+   asset entries. Per-ABI APKs or AABs and the bundle as one asset are
+   estimated to save 100–190 ms.
 3. **No PHP bootstrap on the path** (phase 5: boot image or precompiled
    bytecode). The entry script takes 216 ms with an empty opcache file cache:
    Composer autoload and the app bootstrap, plus `render()` of the first
