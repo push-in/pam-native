@@ -44,8 +44,8 @@ frame of both apps overruns, and absolute times are not device times.
 | Scenario | Metric | PAM Native (median of runs) | Native | PAM ÷ native |
 | --- | --- | ---: | ---: | ---: |
 | cold startup | time to full display | 2,916 ms | 1,190 ms | 2.40–2.45× |
-| idle, 5 s after first frame | anonymous RSS | 71,264 KiB | 42,340 KiB | 1.66–1.71× (+28.2 MiB) |
-| idle, 5 s after first frame | Java heap | 11,065 KiB | 5,167 KiB | 2.14–2.16× |
+| idle, 5 s after first frame¹ | anonymous RSS | 47,780 KiB | 42,044 KiB | 1.13–1.14× (+5.6 to +5.8 MiB) |
+| idle, 5 s after first frame¹ | Java heap | 5,753 KiB | 5,248 KiB | 1.09–1.10× |
 | 30 property patches | anonymous RSS | 51,004 KiB | 46,316 KiB | 1.10–1.12× |
 | PHP state every 8 ms, 5 s | state changes produced (8 ms ticks completed) | 82–124 (median 92) | 365–424 (median 394) | — |
 | PHP state every 8 ms, 5 s | frames drawn (`frameCount`) | 137–188 (median 154) | 149–207 (median 164) | 0.90–0.98× |
@@ -54,8 +54,15 @@ frame of both apps overruns, and absolute times are not device times.
 | 10,000-row list | frame overrun P99 | 86.5 ms | 86.1 ms | 1.00–1.05× |
 | list with photos | frame overrun P99 | 83.7 ms | 91.7 ms | 0.83–1.12× |
 
-- Startup and idle memory are stable across runs and well above the #702
-  targets (at most 1.2× startup, native + 15 MB idle RAM).
+¹ Runs 49405231794, 49405240136 and 49405245553 (2026-12-14), after
+`idleMemory` stopped reopening the image list the PAM Router had persisted
+(0 bitmap decodes per launch in both apps). The first three runs measured
+71,264 against 42,340 KiB (+28.2 MiB) with that list open; see "Idle memory,
+where it goes" below.
+
+- Startup is stable across runs and well above the #702 target (at most
+  1.2×). Idle memory on the launch screen is within its target (native +
+  15 MB).
 - The state stream asks for 625 state changes in 5 s. The produced counts are
   the producers' own counters (PHP ticks, values the Compose flow wrote into
   its state), not what reached the screen: a frame shows at most one state.
