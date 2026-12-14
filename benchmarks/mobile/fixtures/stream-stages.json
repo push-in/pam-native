@@ -92,6 +92,76 @@
             300,
             310
           ]
+        },
+        "PamNative.streamWindowMs": {
+          "minimum": 5000,
+          "maximum": 5010,
+          "median": 5010,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            5000,
+            5010
+          ]
+        },
+        "PamNative.thread.workerRunningMs": {
+          "minimum": 900,
+          "maximum": 950,
+          "median": 950,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            900,
+            950
+          ]
+        },
+        "PamNative.thread.workerRunnableMs": {
+          "minimum": 1200,
+          "maximum": 1250,
+          "median": 1250,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            1200,
+            1250
+          ]
+        },
+        "PamNative.thread.mainRunningMs": {
+          "minimum": 210,
+          "maximum": 220,
+          "median": 220,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            210,
+            220
+          ]
+        },
+        "PamNative.thread.mainRunnableMs": {
+          "minimum": 650,
+          "maximum": 660,
+          "median": 660,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            650,
+            660
+          ]
+        },
+        "PamNative.thread.renderThreadRunningMs": {
+          "minimum": 2800,
+          "maximum": 2900,
+          "median": 2900,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            2800,
+            2900
+          ]
+        },
+        "PamNative.thread.renderThreadRunnableMs": {
+          "minimum": 1400,
+          "maximum": 1450,
+          "median": 1450,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            1400,
+            1450
+          ]
         }
       },
       "sampledMetrics": {
@@ -434,6 +504,76 @@
           "runs": [
             300,
             310
+          ]
+        },
+        "PamNative.streamWindowMs": {
+          "minimum": 5000,
+          "maximum": 5004,
+          "median": 5004,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            5000,
+            5004
+          ]
+        },
+        "PamNative.thread.workerRunningMs": {
+          "minimum": 300,
+          "maximum": 310,
+          "median": 310,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            300,
+            310
+          ]
+        },
+        "PamNative.thread.workerRunnableMs": {
+          "minimum": 100,
+          "maximum": 110,
+          "median": 110,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            100,
+            110
+          ]
+        },
+        "PamNative.thread.mainRunningMs": {
+          "minimum": 400,
+          "maximum": 410,
+          "median": 410,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            400,
+            410
+          ]
+        },
+        "PamNative.thread.mainRunnableMs": {
+          "minimum": 200,
+          "maximum": 210,
+          "median": 210,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            200,
+            210
+          ]
+        },
+        "PamNative.thread.renderThreadRunningMs": {
+          "minimum": 1500,
+          "maximum": 1550,
+          "median": 1550,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            1500,
+            1550
+          ]
+        },
+        "PamNative.thread.renderThreadRunnableMs": {
+          "minimum": 500,
+          "maximum": 510,
+          "median": 510,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            500,
+            510
           ]
         }
       },

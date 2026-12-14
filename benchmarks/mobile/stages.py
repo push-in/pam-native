@@ -44,6 +44,11 @@ STAGES = (
 LOOP = ("php.result", "timer", "queue.result")
 FLUSH_PARTS = ("php.detect", "php.render", "php.theme", "php.encode", "engine.commit", "decode")
 COUNTS = ("php.result", "php.flush", "engine.commit", "mount")
+THREADS = (
+    ("worker", "PHP worker"),
+    ("main", "main"),
+    ("renderThread", "RenderThread"),
+)
 TOLERANCE = 0.15
 
 
@@ -133,6 +138,32 @@ def flush_other(metrics: dict[str, list[float]]) -> float | None:
     return mean(flush) - parts
 
 
+def thread_rows(metrics: dict[str, list[float]]) -> list[str]:
+    """Median per iteration of each thread's running and runnable time over the stream."""
+    window = metrics.get("streamWindowMs", [])
+    if not window:
+        return []
+    span = percentile(window, 0.5)
+    rows = [
+        "",
+        f"Threads over the stream (first to last update, median {span:.0f} ms per iteration;",
+        "runnable = ready but waiting for a CPU):",
+        "",
+        "| Thread | Running | Runnable | Running share | Runnable share |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+    for role, label in THREADS:
+        running = metrics.get(f"thread.{role}RunningMs", [])
+        runnable = metrics.get(f"thread.{role}RunnableMs", [])
+        if not running or not runnable:
+            continue
+        run, wait = percentile(running, 0.5), percentile(runnable, 0.5)
+        rows.append(
+            f"| {label} | {run:.0f} ms | {wait:.0f} ms | {run / span:.0%} | {wait / span:.0%} |",
+        )
+    return rows
+
+
 def render(pooled: dict[str, dict[str, list[float]]]) -> str:
     present = [scenario for scenario in SCENARIOS if scenario in pooled]
     if not present:
@@ -190,6 +221,7 @@ def render(pooled: dict[str, dict[str, list[float]]]) -> str:
             lines.append(
                 f"- Bytes per commit (median): PHP frame {percentile(frame, 0.5):g}, host batch {percentile(batch, 0.5):g}.",
             )
+        lines += thread_rows(metrics)
         lines.append("")
     return "\n".join(lines)
 

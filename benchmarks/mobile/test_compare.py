@@ -532,6 +532,13 @@ class StreamStagesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No phpStateStream stage metrics"):
             stages.render(stages.collect([self.FIXTURE.with_name("androidx-macrobenchmark-1.4.1.json")]))
 
+    def test_renders_running_and_runnable_time_of_each_thread(self) -> None:
+        report = stages.render(stages.collect([self.FIXTURE]))
+
+        self.assertIn("median 5000 ms per iteration", report)
+        self.assertIn("| PHP worker | 900 ms | 1200 ms | 18% | 24% |", report)
+        self.assertIn("| RenderThread | 2800 ms | 1400 ms | 56% | 28% |", report)
+
     def test_nearest_rank_percentiles(self) -> None:
         values = [float(value) for value in range(1, 21)]
 
