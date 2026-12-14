@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.FrameTimingMetric
+import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.MemoryUsageMetric
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
@@ -192,7 +193,10 @@ class PamNativeBenchmark {
             compilationMode = CompilationMode.Full(),
             startupMode = StartupMode.COLD,
             iterations = INTERACTION_ITERATIONS,
-            setupBlock = { pressHome() },
+            setupBlock = {
+                pressHome()
+                leaveOnLaunchScreen()
+            },
             measureBlock = {
                 startActivityAndWait()
                 Thread.sleep(IDLE_AFTER_FIRST_FRAME_MS)
@@ -200,6 +204,27 @@ class PamNativeBenchmark {
             },
         )
         if (detail) dumpIdleJavaHeap()
+    }
+
+    /**
+     * A cold start of the PAM app reopens the stack its Router persisted
+     * (`Router::restoreState()`, on by default). After `listWithImages` that
+     * was the image list: every idle launch of the full contract decoded its
+     * 48 bitmaps, about 22.5 MiB of the 28.2 MiB "idle" gap, while the native app
+     * always opens on its launch screen (board #732). Pop back to the launch
+     * screen, leave it in the background and stop the process, so the
+     * measured launch is cold and shows the screen it shows untouched.
+     */
+    private fun MacrobenchmarkScope.leaveOnLaunchScreen() {
+        startActivityAndWait()
+        var presses = 0
+        while (!device.wait(Until.hasObject(By.desc(LAUNCH_SCREEN)), UI_SETTLE_MS)) {
+            check(presses++ < MAX_BACK_PRESSES) { "The launch screen did not come back after $MAX_BACK_PRESSES back presses" }
+            device.pressBack()
+        }
+        pressHome()
+        device.waitForIdle()
+        killProcess()
     }
 
     private fun snapshotMemory(prefix: String) {
@@ -318,6 +343,9 @@ class PamNativeBenchmark {
         const val UI_TIMEOUT_MS = 5_000L
         const val STREAM_DURATION_MS = 5_000L
         const val IDLE_AFTER_FIRST_FRAME_MS = 5_000L
+        const val UI_SETTLE_MS = 1_000L
+        const val MAX_BACK_PRESSES = 4
+        const val LAUNCH_SCREEN = "Open the technical lab"
         val DONE = Regex("""Done: (\d+) updates""")
     }
 }
