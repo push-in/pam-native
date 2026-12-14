@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Android: Media3 leaves the core. A `MediaPlayer`/`Video` with
+  `preloadSeconds` or `startBufferMs` plays through the forward-buffered
+  player a plugin installs (`dev.pam.nativeapp.media.PamBufferedPlaybacks` in
+  the plugin API, with `PamMediaLoadPolicy`, the host's retry and per-host
+  pause policy); `pushinbr/pam-native-video` installs its ExoPlayer there.
+  Without it, those players play with `MediaPlayer`, without a forward
+  buffer, and the first one logs why. An app without video no longer carries
+  Media3 or Guava: the core's release DEX goes from 2,657,736 to 1,605,444
+  bytes (829 Media3 and 116 Guava classes fewer). **Migration:** an app that
+  uses `preloadSeconds` or `startBufferMs` on Android adds
+  `pam composer require pushinbr/pam-native-video`.
 - Docs: the plugin guide (`docs/plugins.md`) shows each Kotlin module and view
   with its Swift equivalent (`public` classes with a `public init()`, as the
   generated registry needs). New sections cover events (watch/next/stop over
