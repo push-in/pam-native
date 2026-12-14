@@ -2,7 +2,6 @@ import Foundation
 import os
 import UIKit
 import AVFoundation
-import Photos
 import AudioToolbox
 
 public final class SystemModule: NativeModule, ClosableNativeModule, @unchecked Sendable {
@@ -408,11 +407,15 @@ public final class SystemModule: NativeModule, ClosableNativeModule, @unchecked 
         return url
     }
 
+    /// Each permission answers `false` unless the app declares its usage
+    /// description, which compiles its code in (board #738).
     private func checkPermission(_ permission: String) -> Bool {
         switch permission {
-        #if !os(tvOS)
+        #if !os(tvOS) && PAM_PERMISSION_CAMERA
         case "camera":
             return AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+        #endif
+        #if !os(tvOS) && PAM_PERMISSION_MICROPHONE
         case "microphone":
             if #available(iOS 17.0, *) {
                 return AVAudioApplication.shared.recordPermission == .granted
@@ -421,8 +424,7 @@ public final class SystemModule: NativeModule, ClosableNativeModule, @unchecked 
             }
         #endif
         case "photos":
-            let status = PHPhotoLibrary.authorizationStatus()
-            return status == .authorized || status == .limited
+            return [.authorized, .limited].contains(PamPhotoLibrary.access())
         default:
             return false
         }
@@ -430,25 +432,16 @@ public final class SystemModule: NativeModule, ClosableNativeModule, @unchecked 
 
     private func requestPermission(_ permission: String, completion: @escaping (Bool) -> Void) {
         switch permission {
-        #if os(tvOS)
-        case "camera", "microphone":
-            completion(false)
-        #else
+        #if !os(tvOS) && PAM_PERMISSION_CAMERA
         case "camera":
             AVCaptureDevice.requestAccess(for: .video, completionHandler: completion)
+        #endif
+        #if !os(tvOS) && PAM_PERMISSION_MICROPHONE
         case "microphone":
             AVAudioSession.sharedInstance().requestRecordPermission(completion)
         #endif
         case "photos":
-            if #available(iOS 16.0, *) {
-                PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
-                    completion(status == .authorized || status == .limited)
-                }
-            } else {
-                PHPhotoLibrary.requestAuthorization { status in
-                    completion(status == .authorized || status == .limited)
-                }
-            }
+            PamPhotoLibrary.requestAccess { completion($0 == .authorized || $0 == .limited) }
         default:
             completion(false)
         }

@@ -1,7 +1,6 @@
 import AVFoundation
 import AVKit
 import Foundation
-import Photos
 import UIKit
 
 final class PamPlayerLayerView: UIView {
@@ -43,7 +42,7 @@ final class PamMediaView: UIView {
     private var thumbnail: PamMediaThumbnail?
     private var thumbnailLoaded = false
     private var thumbnailGeneration: UInt64 = 0
-    private var thumbnailRequestId: PHImageRequestID = PHInvalidImageRequestID
+    private var thumbnailRequestId = PamPhotoLibrary.noRequest
     private var thumbnailTask: URLSessionDataTask?
     private var thumbnailFailures = 0
     private var thumbnailRetryAfter: CFTimeInterval = 0
@@ -66,7 +65,7 @@ final class PamMediaView: UIView {
     /// Playing when an audio interruption (call, alarm) began.
     private var resumeAfterInterruption = false
     private var sourceGeneration: UInt64 = 0
-    private var photoVideoRequestId: PHImageRequestID = PHInvalidImageRequestID
+    private var photoVideoRequestId = PamPhotoLibrary.noRequest
     private var cachePolicy = 1
     private var cacheKey: String?
     private var cacheMaxAgeMs: Int64 = 0
@@ -199,9 +198,7 @@ final class PamMediaView: UIView {
     deinit {
         thumbnailTask?.cancel()
         if let coverageObserver { NotificationCenter.default.removeObserver(coverageObserver) }
-        if thumbnailRequestId != PHInvalidImageRequestID {
-            PHImageManager.default().cancelImageRequest(thumbnailRequestId)
-        }
+        PamPhotoLibrary.cancel(thumbnailRequestId)
         // No poster reload while deallocating: loadThumbnail() captures
         // `[weak self]`, and forming a weak reference to an object in deinit
         // aborts the process (a loops page recycled while its video played).
@@ -473,27 +470,23 @@ final class PamMediaView: UIView {
         // prepared when the view first shows on screen, outside a fling.
         if awaitScreen() { return }
         if PamPhotoAssetURI.identifier(value) != nil {
-            guard let asset = PamPhotoAssetURI.asset(value), asset.mediaType == .video else {
-                onError?("Photo asset is unavailable or is not a video")
-                return
-            }
             let generation = sourceGeneration
-            let options = PHVideoRequestOptions()
-            options.isNetworkAccessAllowed = true
-            photoVideoRequestId = PHImageManager.default().requestAVAsset(
-                forVideo: asset, options: options
-            ) { [weak self] video, _, info in
-                DispatchQueue.main.async {
-                    guard let self, self.sourceGeneration == generation else { return }
-                    self.photoVideoRequestId = PHInvalidImageRequestID
-                    if let video {
-                        self.installPlayer(AVPlayerItem(asset: video))
-                    } else {
-                        self.onError?((info?[PHImageErrorKey] as? Error)?.localizedDescription
-                            ?? "Photo video could not be loaded")
-                    }
+            let request = PamPhotoLibrary.requestVideo(value) { [weak self] video, reason in
+                guard let self, self.sourceGeneration == generation else { return }
+                self.photoVideoRequestId = PamPhotoLibrary.noRequest
+                if let video {
+                    self.installPlayer(AVPlayerItem(asset: video))
+                } else {
+                    self.onError?(reason ?? "Photo video could not be loaded")
                 }
             }
+            guard let request else {
+                onError?(PamPhotoLibrary.isBuilt
+                    ? "Photo asset is unavailable or is not a video"
+                    : PamPhotoLibrary.unavailableMessage)
+                return
+            }
+            photoVideoRequestId = request
             return
         }
         let url: URL
@@ -964,10 +957,8 @@ final class PamMediaView: UIView {
         thumbnailRetryAfter = 0
         thumbnailTask?.cancel()
         thumbnailTask = nil
-        if thumbnailRequestId != PHInvalidImageRequestID {
-            PHImageManager.default().cancelImageRequest(thumbnailRequestId)
-            thumbnailRequestId = PHInvalidImageRequestID
-        }
+        PamPhotoLibrary.cancel(thumbnailRequestId)
+        thumbnailRequestId = PamPhotoLibrary.noRequest
         if posterView.image == nil { thumbnailLoaded = false }
     }
 
@@ -984,7 +975,7 @@ final class PamMediaView: UIView {
         let deliver: (UIImage?) -> Void = { [weak self] image in
             guard let self, self.thumbnailGeneration == generation else { return }
             self.thumbnailTask = nil
-            self.thumbnailRequestId = PHInvalidImageRequestID
+            self.thumbnailRequestId = PamPhotoLibrary.noRequest
             guard let image else {
                 // Retry only on a later layout, with a bounded budget and
                 // backoff. A failed response is not a successfully loaded
@@ -1001,20 +992,12 @@ final class PamMediaView: UIView {
         }
         let source = thumbnail.source
         if PamPhotoAssetURI.identifier(source) != nil {
-            guard let asset = PamPhotoAssetURI.asset(source) else { return }
-            let options = PHImageRequestOptions()
-            options.isNetworkAccessAllowed = true
-            options.deliveryMode = .highQualityFormat
             let scale = window?.screen.scale ?? UIScreen.main.scale
-            thumbnailRequestId = PHImageManager.default().requestImage(
-                for: asset,
-                targetSize: CGSize(width: size.width * scale, height: size.height * scale),
-                contentMode: .aspectFill,
-                options: options
-            ) { image, info in
-                if info?[PHImageResultIsDegradedKey] as? Bool == true { return }
-                DispatchQueue.main.async { deliver(image) }
-            }
+            thumbnailRequestId = PamPhotoLibrary.requestImage(
+                source,
+                targetPixels: CGSize(width: size.width * scale, height: size.height * scale),
+                fill: true
+            ) { image, _ in deliver(image) } ?? PamPhotoLibrary.noRequest
             return
         }
         guard let url = URL(string: source),
@@ -1240,10 +1223,8 @@ final class PamMediaView: UIView {
         cancelStartBuffer()
         audioGroup = nil
         textGroup = nil
-        if photoVideoRequestId != PHInvalidImageRequestID {
-            PHImageManager.default().cancelImageRequest(photoVideoRequestId)
-            photoVideoRequestId = PHInvalidImageRequestID
-        }
+        PamPhotoLibrary.cancel(photoVideoRequestId)
+        photoVideoRequestId = PamPhotoLibrary.noRequest
         if let observer, let player { player.removeTimeObserver(observer) }
         if let endToken { NotificationCenter.default.removeObserver(endToken) }
         observer = nil

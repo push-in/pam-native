@@ -2,7 +2,9 @@ import Foundation
 #if !os(tvOS)
 import QuickLook
 #endif
+#if PAM_PERMISSION_PHOTOS
 import Photos
+#endif
 #if !os(tvOS)
 import PhotosUI
 #endif
@@ -599,6 +601,9 @@ final class FilesModule: NSObject, NativeModule, ClosableNativeModule {
     }
 
     private func presentCapture(type: Int, completion: @escaping ModuleCompletion) {
+        // UIImagePickerController ends the app when the camera opens without
+        // NSCameraUsageDescription; an app without it gets an error instead.
+        #if PAM_PERMISSION_CAMERA
         DispatchQueue.main.async {
             guard self.pending == nil,
                   UIImagePickerController.isSourceTypeAvailable(.camera),
@@ -615,6 +620,11 @@ final class FilesModule: NSObject, NativeModule, ClosableNativeModule {
             picker.mediaTypes = [type == 2 ? UTType.movie.identifier : UTType.image.identifier]
             presenter.present(picker, animated: true)
         }
+        #else
+        completion(.failure, Data(
+            "Camera capture is not built into this app: declare NSCameraUsageDescription in ios.usageDescriptions".utf8
+        ))
+        #endif
     }
 
     func documentPicker(
@@ -770,12 +780,11 @@ final class FilesModule: NSObject, NativeModule, ClosableNativeModule {
         } catch { completion(.failure, Data(error.localizedDescription.utf8)) }
     }
 
+    #if PAM_PERMISSION_PHOTOS
     private func importPhotoAsset(_ payload: Data, completion: @escaping ModuleCompletion) {
         do {
             let values = try WireMap.decode(payload)
-            guard [.authorized, .limited].contains(
-                PHPhotoLibrary.authorizationStatus(for: .readWrite)
-            ) else {
+            guard [.authorized, .limited].contains(PamPhotoLibrary.access()) else {
                 throw FileModuleError("Photos permission is not granted")
             }
             guard case let .text(source)? = values["uri"],
@@ -824,6 +833,12 @@ final class FilesModule: NSObject, NativeModule, ClosableNativeModule {
             completion(.failure, Data(error.localizedDescription.utf8))
         }
     }
+
+    #else
+    private func importPhotoAsset(_ payload: Data, completion: @escaping ModuleCompletion) {
+        completion(.failure, Data(PamPhotoLibrary.unavailableMessage.utf8))
+    }
+    #endif
 
     private func importFiles(
         _ sources: [URL],
@@ -1026,6 +1041,7 @@ private struct FileModuleError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+#if PAM_PERMISSION_PHOTOS
 final class BoundedPhotoAssetExport: @unchecked Sendable {
     private let lock = NSLock()
     private let manager: PHAssetResourceManager
@@ -1097,6 +1113,7 @@ final class BoundedPhotoAssetExport: @unchecked Sendable {
         return bytesWritten
     }
 }
+#endif
 
 final class FileDownloadChannel {
     private let lock = NSLock()

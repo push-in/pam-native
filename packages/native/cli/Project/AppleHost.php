@@ -34,6 +34,24 @@ final class AppleHost
     private const string PRODUCT_GROUP_CHILDREN = 'children = (200000000000000000000006, 200000000000000000000012); name = Products;';
     private const string PROJECT_TARGETS = 'targets = (500000000000000000000001, 500000000000000000000003);';
     private const array EXTENSION_KINDS = [1 => 'share', 2 => 'widget', 3 => 'notificationService', 4 => 'intents', 5 => 'liveActivity'];
+    /**
+     * Swift condition of each device permission the PamNative target can
+     * compile, with the Info.plist usage description that turns it on and the
+     * framework that turns it on when a plugin links it (board #738).
+     *
+     * @var array<string, array{0: string, 1: ?string}>
+     */
+    private const array PERMISSION_CONDITIONS = [
+        'PAM_PERMISSION_BLUETOOTH' => ['NSBluetoothAlwaysUsageDescription', null],
+        'PAM_PERMISSION_CAMERA' => ['NSCameraUsageDescription', null],
+        'PAM_PERMISSION_CONTACTS' => ['NSContactsUsageDescription', null],
+        'PAM_PERMISSION_LOCATION' => ['NSLocationWhenInUseUsageDescription', null],
+        'PAM_PERMISSION_MICROPHONE' => ['NSMicrophoneUsageDescription', null],
+        // A plugin that links Photos (pam-native-media) calls the public
+        // PamPhotoAssetURI API, and already brings the framework itself.
+        'PAM_PERMISSION_PHOTOS' => ['NSPhotoLibraryUsageDescription', 'Photos'],
+    ];
+    private const string PERMISSION_CONDITIONS_LINE = '/^let pamPermissionConditions: \[String\] = \[[^\n]*\]$/m';
     private const string DARK_APPEARANCE = "      \"appearances\" : [\n        {\n          \"appearance\" : \"luminosity\",\n          \"value\" : \"dark\"\n        }\n      ],\n";
     private const string CATALOG_INFO = "  \"info\" : {\n    \"author\" : \"xcode\",\n    \"version\" : 1\n  }\n}\n";
 
@@ -112,7 +130,8 @@ final class AppleHost
         AndroidHost::copyTree($generatedPlugins, $hostPlugins, ['.build', '.swiftpm']);
         Bundle::stageAt($project, Fs::join($runtimeDestination, 'PamBundle'), true);
 
-        $hasAppEntitlements = self::mergeAppMetadata($project, $workspace);
+        $hasAppEntitlements = self::mergeAppMetadata($project, $workspace, $info);
+        self::writePermissionConditions(Fs::join($sdk, 'Package.swift'), self::permissionConditions($info, $project->plugins));
         self::integrateExtensions($project, $workspace);
         $appIcon = self::syncIcon($project->manifest['ios']['icon'], $project->root, Fs::join($workspace, 'App/PamLaunch.xcassets'))
             ? 'ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; '
@@ -470,7 +489,8 @@ final class AppleHost
     }
 
     /** `merge_ios_app_metadata`: whether the app has entitlements. */
-    private static function mergeAppMetadata(Project $project, string $workspace): bool
+    /** @param-out JsonObject $info the merged App/Info.plist */
+    private static function mergeAppMetadata(Project $project, string $workspace, mixed &$info = null): bool
     {
         $manifest = $project->manifest;
         $applicationId = self::applicationId($manifest);
@@ -550,6 +570,53 @@ final class AppleHost
         }
 
         return $hasEntitlements;
+    }
+
+    /**
+     * The `PAM_PERMISSION_*` Swift conditions of the PamNative target for an
+     * app: a device permission's code (and the protected API it references)
+     * builds only when the merged Info.plist declares its usage description,
+     * or for Photos when a plugin links the framework. App Store review
+     * rejects a binary that references a protected API without the usage
+     * description (ITMS-90683, board #738).
+     *
+     * @param list<Plugin> $plugins
+     * @return list<string>
+     */
+    public static function permissionConditions(JsonObject $info, array $plugins): array
+    {
+        $frameworks = [];
+        foreach ($plugins as $plugin) {
+            foreach ($plugin->manifest['ios']['frameworks'] as $framework) {
+                $frameworks[$framework] = true;
+            }
+        }
+        $conditions = [];
+        foreach (self::PERMISSION_CONDITIONS as $condition => [$usageKey, $framework]) {
+            if ($info->has($usageKey) || ($framework !== null && isset($frameworks[$framework]))) {
+                $conditions[] = $condition;
+            }
+        }
+
+        return $conditions;
+    }
+
+    /**
+     * Replaces the `pamPermissionConditions` list of the staged PamNative
+     * `Package.swift` (every condition on in the package itself).
+     *
+     * @param list<string> $conditions
+     */
+    public static function writePermissionConditions(string $packageSwift, array $conditions): void
+    {
+        $source = self::readString($packageSwift);
+        $line = 'let pamPermissionConditions: [String] = [' . implode(', ', array_map(static fn (string $condition): string => '"' . $condition . '"', $conditions)) . ']';
+        $count = 0;
+        $updated = preg_replace(self::PERMISSION_CONDITIONS_LINE, $line, $source, -1, $count);
+        if (!is_string($updated) || $count !== 1) {
+            throw new Failure(Fs::display($packageSwift) . ' must declare `pamPermissionConditions` once on one line; reinstall pushinbr/pam-native');
+        }
+        Fs::writeAtomic($packageSwift, $updated);
     }
 
     /** @phpstan-assert JsonObject $value */
