@@ -11,10 +11,10 @@ from typing import Any
 
 def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Compare two Android Macrobenchmark JSON reports.",
+        description="Compare Android Macrobenchmark JSON reports against PAM Native.",
     )
     parser.add_argument("--pam", required=True, type=Path)
-    parser.add_argument("--react-native", required=True, type=Path)
+    parser.add_argument("--react-native", type=Path)
     parser.add_argument("--flutter", type=Path)
     parser.add_argument("--native", type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -77,10 +77,46 @@ def metrics(entries: list[dict[str, Any]]) -> dict[tuple[str, str, str], float]:
                     value = statistic(raw, summary)
                     if value is not None:
                         result[(name, str(metric), summary)] = value
+                if metric == "frameOverrunMs":
+                    janky = janky_percent(raw)
+                    if janky is not None:
+                        result[(name, JANKY_FRAMES, "percent")] = janky
     return result
 
 
-def required_metrics(contract: dict[str, Any]) -> set[tuple[str, str]]:
+JANKY_FRAMES = "jankyFrames"
+
+
+def janky_percent(raw: Any) -> float | None:
+    """Share of frames that missed their deadline (frame overrun above zero).
+
+    AndroidX publishes only percentiles of ``frameOverrunMs``; the per-frame
+    samples in ``runs`` give the janky-frame rate the Play vitals report.
+    """
+    if not isinstance(raw, dict) or not isinstance(raw.get("runs"), list):
+        return None
+    frames = [
+        float(value)
+        for run in raw["runs"]
+        if isinstance(run, list)
+        for value in run
+        if isinstance(value, (int, float)) and math.isfinite(float(value))
+    ]
+    if not frames:
+        return None
+    return 100.0 * sum(1 for value in frames if value > 0.0) / len(frames)
+
+
+def required_metrics(
+    contract: dict[str, Any],
+    *,
+    pam: bool = False,
+) -> set[tuple[str, str]]:
+    """Scenario metrics every implementation must report.
+
+    ``pamMetrics`` are PAM Native's own trace sections (PHP batch decode,
+    native mount): only the PAM report has to carry them.
+    """
     required: set[tuple[str, str]] = set()
     for scenario in contract.get("scenarios", []):
         identifier = str(scenario["id"])
@@ -88,21 +124,44 @@ def required_metrics(contract: dict[str, Any]) -> set[tuple[str, str]]:
         if not isinstance(names, list):
             metric = scenario.get("metric")
             names = [metric] if isinstance(metric, str) else []
+        if pam:
+            extra = scenario.get("pamMetrics", [])
+            names = [*names, *(extra if isinstance(extra, list) else [])]
         required.update((identifier, str(metric)) for metric in names)
     return required
 
 
+def validate_report(
+    label: str,
+    values: dict[tuple[str, str, str], float],
+    contract: dict[str, Any],
+    *,
+    pam: bool = False,
+) -> None:
+    available = {(scenario, metric) for scenario, metric, _ in values}
+    required = required_metrics(contract, pam=pam)
+    scenarios = {scenario for scenario, _ in required}
+    absent = sorted(scenarios - {scenario for scenario, _ in available})
+    if absent:
+        raise ValueError(f"{label} report is missing contract scenarios: {', '.join(absent)}")
+    missing = sorted(required - available)
+    if missing:
+        names = ", ".join(f"{scenario}.{metric}" for scenario, metric in missing)
+        raise ValueError(f"{label} report is missing contract metrics: {names}")
+
+
 def validate_contract(
     pam: dict[tuple[str, str, str], float],
-    react: dict[tuple[str, str, str], float],
+    baseline: dict[tuple[str, str, str], float],
     contract: dict[str, Any],
+    label: str = "React Native",
 ) -> None:
-    for label, values in (("Pam Native", pam), ("React Native", react)):
-        available = {(scenario, metric) for scenario, metric, _ in values}
-        missing = sorted(required_metrics(contract) - available)
-        if missing:
-            names = ", ".join(f"{scenario}.{metric}" for scenario, metric in missing)
-            raise ValueError(f"{label} report is missing contract metrics: {names}")
+    validate_report("Pam Native", pam, contract, pam=True)
+    validate_report(label, baseline, contract)
+
+
+def contract_scenarios(contract: dict[str, Any]) -> list[str]:
+    return [str(scenario["id"]) for scenario in contract.get("scenarios", [])]
 
 
 def render(
@@ -168,19 +227,80 @@ def render_matrix(
     return "\n".join(lines) + "\n"
 
 
+def render_native(
+    pam: dict[tuple[str, str, str], float],
+    native: dict[tuple[str, str, str], float],
+    contract: dict[str, Any],
+) -> str:
+    """PAM Native against a platform-native app built from the same contract."""
+    order = {name: index for index, name in enumerate(contract_scenarios(contract))}
+    required = required_metrics(contract) | {
+        (scenario, JANKY_FRAMES) for scenario, metric in required_metrics(contract)
+        if metric == "frameOverrunMs"
+    }
+    shared = sorted(
+        (key for key in set(pam) & set(native) if key[:2] in required),
+        key=lambda key: (order.get(key[0], len(order)), key[1], STATISTICS.index(key[2])),
+    )
+    if not shared:
+        raise ValueError("Reports do not contain matching scenario and metric names")
+    lines = [
+        "# Pam Native vs platform native",
+        "",
+        "Lower is better. PAM ÷ native above 1.00× means PAM Native is slower or",
+        "heavier; overrun ratios are omitted when the native value is not positive.",
+        "",
+        "| Scenario | Metric | Statistic | Pam Native | Native | PAM ÷ native |",
+        "| --- | --- | --- | ---: | ---: | ---: |",
+    ]
+    for scenario, metric, summary in shared:
+        pam_value = pam[(scenario, metric, summary)]
+        native_value = native[(scenario, metric, summary)]
+        ratio = pam_value / native_value if native_value > 0.0 and pam_value >= 0.0 else None
+        ratio_text = f"{ratio:.2f}×" if ratio is not None else "—"
+        lines.append(
+            f"| `{scenario}` | `{metric}` | `{summary}` | {pam_value:.3f} | "
+            f"{native_value:.3f} | {ratio_text} |",
+        )
+    lines.extend(
+        [
+            "",
+            "`jankyFrames` is the percentage of frames whose overrun is above zero.",
+            "Compare apps only from the same device or emulator image, OS build,",
+            "compilation mode and payload. On an emulator, read the ratio, not the",
+            "absolute values.",
+            "",
+        ],
+    )
+    return "\n".join(lines)
+
+
+STATISTICS = ("median", "P50", "P95", "P99", "maximum", "percent")
+
+
 def main() -> None:
     options = arguments()
-    pam = metrics(reports(options.pam))
-    react = metrics(reports(options.react_native))
     contract = json.loads(options.contract.read_text(encoding="utf-8"))
-    frameworks = {"PAM Native": pam, "React Native": react}
-    for label, path in (("Flutter", options.flutter), ("Platform native", options.native)):
+    pam = metrics(reports(options.pam))
+    validate_report("Pam Native", pam, contract, pam=True)
+    frameworks = {"PAM Native": pam}
+    for label, path in (
+        ("React Native", options.react_native),
+        ("Flutter", options.flutter),
+        ("Platform native", options.native),
+    ):
         if path is not None:
             values = metrics(reports(path))
-            validate_contract(pam, values, contract)
+            validate_report(label, values, contract)
             frameworks[label] = values
-    validate_contract(pam, react, contract)
-    output = render(pam, react) if len(frameworks) == 2 else render_matrix(frameworks)
+    if len(frameworks) < 2:
+        raise SystemExit("compare.py needs --react-native, --flutter or --native")
+    if list(frameworks) == ["PAM Native", "React Native"]:
+        output = render(pam, frameworks["React Native"])
+    elif list(frameworks) == ["PAM Native", "Platform native"]:
+        output = render_native(pam, frameworks["Platform native"], contract)
+    else:
+        output = render_matrix(frameworks)
     options.output.parent.mkdir(parents=True, exist_ok=True)
     options.output.write_text(output, encoding="utf-8")
     print(options.output)

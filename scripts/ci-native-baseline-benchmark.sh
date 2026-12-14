@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# usage: scripts/ci-native-baseline-benchmark.sh build|measure|report [results-dir]
+#
+# PAM Native against a platform-native app on benchmarks/mobile/contract.json
+# (board #706). Both apps run the same macrobenchmark class
+# (android/macrobenchmark PamNativeBenchmark) on the same emulator, one after
+# the other:
+#   - PAM:    examples/showcase, prepared by pam-native (benchmark build, R8);
+#   - native: benchmarks/baseline/android :contract (Compose + Material 3, R8).
+#
+#   build    photos, showcase prepare, both apps and their test APKs, and the
+#            native app's dependency tree (it must not contain PAM);
+#   measure  inside the emulator: both benchmarks, reports in results-dir;
+#   report   compare.py --pam --native, plus the stream updates and the
+#            emulator, into results-dir/comparison.md (and the job summary).
+#
+# An emulator measures proportions, not absolute device numbers.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+results=${2:-"$root/build/native-baseline"}
+showcase="$root/examples/showcase"
+baseline="$root/benchmarks/baseline/android"
+pam_android="$showcase/.pam-native/android"
+gradle_args=(
+  --no-daemon
+  -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR
+  -Pandroid.testInstrumentationRunnerArguments.pamContractScenarios=all
+  -Pandroid.testInstrumentationRunnerArguments.class=dev.pam.nativeapp.benchmark.PamNativeBenchmark
+)
+
+build() {
+  # The photos are deterministic for one Pillow version (seeded drawing, JPEG
+  # quality 85): pin it so both apps and every run decode the same bytes.
+  local venv=${RUNNER_TEMP:-/tmp}/native-baseline-photos
+  python3 -m venv "$venv"
+  "$venv/bin/pip" install --quiet 'pillow==13.0.0'
+  "$venv/bin/python" -I "$root/benchmarks/mount-scenarios/generate-photos.py" "$showcase/assets/photos"
+  "$venv/bin/python" -I "$root/benchmarks/mount-scenarios/generate-photos.py" "$baseline/contract/build/contract-photos/photos"
+  composer install --working-dir="$showcase" --no-interaction --prefer-dist --no-progress
+  PAM_HOME="$root" PAM_NATIVE_HOME="$root" php "$root/packages/native/bin/pam-native" prepare "$showcase"
+  "$root/scripts/ci-gradle-retry.sh" "$pam_android/gradlew" -p "$pam_android" "${gradle_args[@]}" \
+    :app:assembleBenchmark :macrobenchmark:assembleBenchmark
+  "$root/scripts/ci-gradle-retry.sh" "$root/android/gradlew" -p "$baseline" "${gradle_args[@]}" \
+    :contract:assembleBenchmark :macrobenchmark:assembleBenchmark
+  mkdir -p "$results"
+  "$root/android/gradlew" -p "$baseline" --no-daemon -q :contract:dependencies \
+    --configuration benchmarkRuntimeClasspath > "$results/native-dependencies.txt"
+  if grep -Eiq 'dev\.pam|pushinbr|pam-native' "$results/native-dependencies.txt"; then
+    echo "The platform-native app depends on PAM:" >&2
+    grep -Ei 'dev\.pam|pushinbr|pam-native' "$results/native-dependencies.txt" >&2
+    exit 1
+  fi
+}
+
+collect() {
+  local project=$1 target=$2
+  rm -rf "$target"
+  mkdir -p "$target"
+  cp -R "$project/macrobenchmark/build/outputs/connected_android_test_additional_output/." "$target/"
+  cp -R "$project/macrobenchmark/build/outputs/androidTest-results/connected/." "$target/" 2>/dev/null || true
+}
+
+measure() {
+  # contract.json deviceRequirements: airplane mode, no animation shortcuts.
+  adb shell cmd connectivity airplane-mode enable || true
+  adb shell settings put global hide_error_dialogs 1
+  local started
+  started=$(date +%s)
+  "$pam_android/gradlew" -p "$pam_android" "${gradle_args[@]}" :macrobenchmark:connectedBenchmarkAndroidTest
+  collect "$pam_android" "$results/pam"
+  echo "pam=$(( $(date +%s) - started ))" > "$results/durations.txt"
+  started=$(date +%s)
+  "$root/android/gradlew" -p "$baseline" "${gradle_args[@]}" :macrobenchmark:connectedBenchmarkAndroidTest
+  collect "$baseline" "$results/native"
+  echo "native=$(( $(date +%s) - started ))" >> "$results/durations.txt"
+  adb shell getprop ro.build.fingerprint > "$results/device.txt"
+  adb shell getprop ro.product.cpu.abi >> "$results/device.txt"
+}
+
+updates() {
+  local file
+  file=$(find "$1" -name phpStateStream-updates.json -print -quit)
+  [[ -n $file ]] && cat "$file" || echo "missing"
+}
+
+report() {
+  python3 "$root/benchmarks/mobile/compare.py" \
+    --pam "$results/pam" --native "$results/native" --output "$results/comparison.md"
+  {
+    echo
+    echo "## Run"
+    echo
+    echo "- Emulator: \`$(head -1 "$results/device.txt")\` ($(sed -n 2p "$results/device.txt"))"
+    echo "- Stream updates applied per iteration (5 s, one every 8 ms asked): PAM \`$(updates "$results/pam")\`, native \`$(updates "$results/native")\`"
+    echo "- Benchmark time in seconds: $(tr '\n' ' ' < "$results/durations.txt")"
+    echo "- Native app dependencies: \`native-dependencies.txt\` in the artifact (no PAM package)."
+  } >> "$results/comparison.md"
+  if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+    cat "$results/comparison.md" >> "$GITHUB_STEP_SUMMARY"
+  fi
+  cat "$results/comparison.md"
+}
+
+case ${1:-} in
+  build) build ;;
+  measure) measure ;;
+  report) report ;;
+  *) echo "usage: $0 build|measure|report [results-dir]" >&2; exit 64 ;;
+esac

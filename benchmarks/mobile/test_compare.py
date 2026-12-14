@@ -109,14 +109,14 @@ class CompareReportsTest(unittest.TestCase):
                 },
                 {
                     "id": "propertyPatches",
-                    "metrics": ["frameOverrunMs", "memoryRssKb"],
+                    "metrics": ["frameOverrunMs", "memoryRssAnonLastKb"],
                 },
             ],
         }
         pam = {
             ("coldStartup", "timeToFullDisplayMs", "median"): 400.0,
             ("propertyPatches", "frameOverrunMs", "P95"): 1.0,
-            ("propertyPatches", "memoryRssKb", "median"): 45_000.0,
+            ("propertyPatches", "memoryRssAnonLastKb", "median"): 45_000.0,
         }
         react = {
             ("coldStartup", "timeToFullDisplayMs", "median"): 500.0,
@@ -125,7 +125,7 @@ class CompareReportsTest(unittest.TestCase):
 
         with self.assertRaisesRegex(
             ValueError,
-            "React Native report is missing contract metrics: propertyPatches.memoryRssKb",
+            "React Native report is missing contract metrics: propertyPatches.memoryRssAnonLastKb",
         ):
             compare.validate_contract(pam, react, contract)
 
@@ -182,6 +182,154 @@ class CompareReportsTest(unittest.TestCase):
         )
         self.assertIn("PAM Native framework matrix", report)
         self.assertIn("300.000 | 600.000 | 450.000 | 250.000", report)
+
+    CONTRACT = Path(__file__).resolve().parent / "contract.json"
+    BUDGETS = Path(__file__).resolve().parent / "budgets.json"
+    ANDROIDX = Path(__file__).resolve().parent / "fixtures" / "androidx-macrobenchmark-1.4.1.json"
+
+    def contract(self) -> dict:
+        import json
+
+        return json.loads(self.CONTRACT.read_text(encoding="utf-8"))
+
+    def full_report(self, *, pam: bool) -> dict[tuple[str, str, str], float]:
+        values: dict[tuple[str, str, str], float] = {}
+        for scenario, metric in compare.required_metrics(self.contract(), pam=pam):
+            values[(scenario, metric, "median")] = 10.0
+        return values
+
+    def test_contract_names_match_what_androidx_reports(self) -> None:
+        # Real AndroidX 1.4.1 output (CI emulator): the contract used to ask for
+        # memoryRssKb and PamNative.decodeMs, which no report ever contains.
+        values = compare.metrics(compare.reports(self.ANDROIDX))
+        available = {(scenario, metric) for scenario, metric, _ in values}
+        measured = {"coldStartup", "propertyPatches", "virtualizedListScroll"}
+        required = {
+            key for key in compare.required_metrics(self.contract(), pam=True)
+            if key[0] in measured
+        }
+
+        self.assertTrue(required)
+        self.assertEqual(set(), required - available)
+
+    def test_every_budget_names_a_contract_metric(self) -> None:
+        import json
+
+        budgets = json.loads(self.BUDGETS.read_text(encoding="utf-8"))["budgets"]
+        required = compare.required_metrics(self.contract(), pam=True)
+
+        for budget in budgets:
+            self.assertIn((budget["scenario"], budget["metric"]), required)
+
+    def test_contract_lists_the_phase_zero_scenarios(self) -> None:
+        self.assertEqual(
+            [
+                "coldStartup",
+                "propertyPatches",
+                "virtualizedListScroll",
+                "phpStateStream",
+                "listWithImages",
+                "idleMemory",
+            ],
+            compare.contract_scenarios(self.contract()),
+        )
+
+    def test_refuses_a_native_report_without_the_php_state_stream(self) -> None:
+        native = {
+            key: value for key, value in self.full_report(pam=False).items()
+            if key[0] != "phpStateStream"
+        }
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "Platform native report is missing contract scenarios: phpStateStream",
+        ):
+            compare.validate_report("Platform native", native, self.contract())
+
+    def test_only_pam_reports_must_carry_pam_trace_sections(self) -> None:
+        compare.validate_report("Platform native", self.full_report(pam=False), self.contract())
+
+        with self.assertRaisesRegex(ValueError, "PamNative.decodeSumMs"):
+            compare.validate_report(
+                "Pam Native", self.full_report(pam=False), self.contract(), pam=True,
+            )
+
+    def test_janky_frames_count_frames_with_a_positive_overrun(self) -> None:
+        values = compare.metrics(
+            [
+                {
+                    "name": "phpStateStream",
+                    "sampledMetrics": {
+                        "frameOverrunMs": {
+                            "P50": -1.0,
+                            "runs": [[-4.0, 2.0, -1.0], [0.0, 30.0, -2.0, -3.0, 1.0]],
+                        },
+                    },
+                },
+            ],
+        )
+
+        self.assertEqual(values[("phpStateStream", "jankyFrames", "percent")], 37.5)
+
+    def test_renders_pam_against_platform_native_in_contract_order(self) -> None:
+        pam = self.full_report(pam=True)
+        native = self.full_report(pam=False)
+        pam[("coldStartup", "timeToFullDisplayMs", "median")] = 900.0
+        native[("coldStartup", "timeToFullDisplayMs", "median")] = 300.0
+        pam[("phpStateStream", "jankyFrames", "percent")] = 12.5
+        native[("phpStateStream", "jankyFrames", "percent")] = 2.5
+        pam[("virtualizedListScroll", "frameOverrunMs", "P50")] = 3.0
+        native[("virtualizedListScroll", "frameOverrunMs", "P50")] = -2.0
+
+        report = compare.render_native(pam, native, self.contract())
+
+        self.assertIn("| `coldStartup` | `timeToFullDisplayMs` | `median` | 900.000 | 300.000 | 3.00× |", report)
+        self.assertIn("| `phpStateStream` | `jankyFrames` | `percent` | 12.500 | 2.500 | 5.00× |", report)
+        self.assertIn("`P50` | 3.000 | -2.000 | — |", report)
+        self.assertNotIn("PamNative.decodeSumMs", report)
+        rows = [line.split("`")[1] for line in report.splitlines() if line.startswith("| `")]
+        self.assertEqual(rows.index("coldStartup"), 0)
+        self.assertLess(rows.index("phpStateStream"), rows.index("idleMemory"))
+
+    def test_command_line_compares_against_native_without_react_native(self) -> None:
+        import json
+        import subprocess
+        import tempfile
+
+        def write(directory: Path, values: dict[tuple[str, str, str], float]) -> None:
+            entries: dict[str, dict] = {}
+            for (scenario, metric, _), value in values.items():
+                entries.setdefault(scenario, {"name": scenario, "metrics": {}})
+                entries[scenario]["metrics"][metric] = {"median": value}
+            directory.mkdir()
+            (directory / "benchmarkData.json").write_text(
+                json.dumps({"benchmarks": list(entries.values())}),
+            )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write(root / "pam", self.full_report(pam=True))
+            write(root / "native", self.full_report(pam=False))
+            script = Path(compare.__file__)
+            run = subprocess.run(
+                [sys.executable, str(script), "--pam", str(root / "pam"),
+                 "--native", str(root / "native"), "--output", str(root / "out.md")],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn("Pam Native vs platform native", (root / "out.md").read_text())
+
+            (root / "native" / "benchmarkData.json").write_text(json.dumps({"benchmarks": [
+                {"name": "coldStartup", "metrics": {"timeToFullDisplayMs": {"median": 1.0}}},
+            ]}))
+            refused = subprocess.run(
+                [sys.executable, str(script), "--pam", str(root / "pam"),
+                 "--native", str(root / "native"), "--output", str(root / "refused.md")],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("missing contract scenarios", refused.stderr)
+            self.assertFalse((root / "refused.md").exists())
 
 
 if __name__ == "__main__":

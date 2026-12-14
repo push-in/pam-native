@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Benchmarks: a platform-native Compose app (`benchmarks/baseline/android`
+  `:contract`) implements `benchmarks/mobile/contract.json`, and
+  `scripts/ci-native-baseline-benchmark.sh` runs it and the showcase with the
+  same macrobenchmark on one emulator. The contract gains `phpStateStream`
+  (PHP state every 8 ms for 5 s while a list scrolls), `listWithImages` and
+  `idleMemory`. `compare.py --native` no longer needs a React Native report,
+  prints PAM ÷ native and the janky-frame rate, and refuses a report that
+  misses a scenario. The contract and `budgets.json` now use the metric names
+  AndroidX writes (`memoryRssAnonLastKb`, `PamNative.decodeSumMs`,
+  `PamNative.mountSumMs`); the old names matched no report.
 - Benchmarks: `benchmarks/package/android-composition.md` measures what an
   empty application's APK is made of (11.99 MB for one ABI, against 0.76 MB
   for the same screen in Compose and 0.02 MB in Views), with
