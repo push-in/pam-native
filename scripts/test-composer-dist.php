@@ -19,7 +19,7 @@ declare(strict_types=1);
 
 const MAX_ARCHIVE_BYTES = 8 * 1024 * 1024;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
-const LEFT_OUT = ['.claude/', '.github/', 'certification/', 'docs/assets/', 'engine/tests/', 'examples/'];
+const LEFT_OUT = ['.claude/', '.github/', 'benchmarks/baseline/', 'certification/', 'docs/assets/', 'engine/tests/', 'examples/'];
 const REQUIRED = [
     'composer.json',
     'packages/native/bin/pam-native',

@@ -26,8 +26,24 @@ out what only development needs:
 
 - the packages Composer lists in `vendor/composer/installed.json` under
   `dev-package-names` (everything `require-dev` pulled in, such as PHPUnit and
-  its dependencies), with their `vendor/bin` proxies;
-- `phpunit.xml`, `phpunit.xml.dist` and `phpunit.dist.xml` at the root.
+  its dependencies);
+- `phpunit.xml`, `phpunit.xml.dist` and `phpunit.dist.xml` at the root, and the
+  test suites they and `autoload-dev` name: every `<directory>` and `<file>` of
+  a `<testsuite>` in the first of those files, and every `autoload-dev` path
+  (`tests/` in the `pam init` templates). A path that holds or sits inside an
+  `autoload` path, `vendor/` or the entry script stays;
+- `composer.lock` and the whole `vendor/bin` directory (command-line proxies;
+  the device runs none);
+- the JSON schemas and editor data of the SDK
+  (`vendor/pushinbr/pam-native/packages/native/resources`).
+
+`vendor/composer/installed.json` stays, because PAM Native finds the app root
+and its plugins through it, but keeps only the runtime packages with their
+`name`, `version`, `version_normalized`, `type`, `install-path` and `extra`.
+`Composer\InstalledVersions` reads `installed.php`, which the dump below
+writes. For a new `pam init --template native` app this takes the staged
+bundle from 3,205,550 to 2,944,252 bytes (`installed.json` from 90,345 to
+7,427).
 
 The staged copy's autoloader is then written again with
 `composer dump-autoload --no-dev --no-scripts --no-plugins`, so it names neither
@@ -42,6 +58,7 @@ adds is removed again, so ignored files stay out of the bundle. A project with
 `vendor/composer/installed.json` but no `composer.json` cannot be packaged for
 release.
 
-Debug bundles keep everything, so tests and development tools still work there.
+Debug bundles (`pam dev`, debug builds) keep everything, so tests and
+development tools still work there.
 A class of a dev package used at run time fails in release as it would after
 `composer install --no-dev`: move that package to `require`.

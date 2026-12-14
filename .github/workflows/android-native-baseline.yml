@@ -1,0 +1,86 @@
+name: Android native baseline
+
+# PAM Native against a platform-native Compose app on
+# benchmarks/mobile/contract.json (board #702, phase 0). Linux only: one
+# x86_64 emulator runs both apps, one after the other. Emulator numbers are
+# proportions (PAM ÷ native), not device values. A pull request that only
+# adds or edits this file does not run it (the scripts may not exist yet on
+# that head); run it with workflow_dispatch on the branch instead.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - android/macrobenchmark/**
+      - benchmarks/baseline/android/**
+      - benchmarks/mobile/**
+      - examples/showcase/**
+      - scripts/ci-native-baseline-benchmark.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-baseline-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PAM_RUNTIME_RELEASE_TAG: v2.2.30
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+jobs:
+  compare:
+    name: PAM Native vs platform native (API 34 emulator)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+      - name: Install Android build dependencies
+        run: scripts/ci-sdkmanager.sh "platforms;android-36" "ndk;27.1.12297006" "cmake;3.22.1"
+      - name: Prepare checksummed runtime and native engine
+        run: scripts/prepare-android-runtime.sh
+      - name: Route Maven Central through Google's mirror
+        run: scripts/ci-gradle-mirror.sh
+      - name: Build both apps and their benchmarks
+        run: scripts/ci-native-baseline-benchmark.sh build "$RUNNER_TEMP/native-baseline"
+      - name: Enable KVM
+        run: |
+          sudo usermod -aG kvm "$USER"
+          sudo chmod 666 /dev/kvm
+      - name: Measure both apps on one emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          # Compose scales fling and animations by the animator duration
+          # scale: at 0 its list would stop at once and measure nothing.
+          disable-animations: false
+          script: scripts/ci-native-baseline-benchmark.sh measure "$RUNNER_TEMP/native-baseline"
+      - name: Compare
+        run: scripts/ci-native-baseline-benchmark.sh report "$RUNNER_TEMP/native-baseline"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: native-baseline-benchmark
+          path: ${{ runner.temp }}/native-baseline/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove regenerable build artifacts
+        if: always()
+        run: scripts/cleanup-build-artifacts.sh
