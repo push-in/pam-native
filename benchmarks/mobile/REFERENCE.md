@@ -72,3 +72,69 @@ frame of both apps overruns, and absolute times are not device times.
   from the next run on.
 - List frame times are within noise of each other on the emulator; the S23
   Ultra numbers above remain the device reference.
+
+### PHP state stream, stage by stage
+
+Board #730. Every stage of an update is a trace section in the same Perfetto
+trace (`PamNative.*`, `benchmarks/mobile/stages.py`). The stream ran with the
+10,000-row list (`phpStateStream`) and without it (`phpStateStreamBare`, only
+the text and the bar), in three runs of `android-native-baseline.yml` on
+2026-12-14 (pam-native runs 49397394964, 49397400949 and 49397406085, head
+`38ced56d`). The table pools 15 iterations per variant, in milliseconds.
+
+| Stage | Thread | List median | List P95 | Bare median | Bare P95 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `timer`: 8 ms timer, armed to fired | main | 41.28 | 81.97 | 34.03 | 77.08 |
+| `queue.result`: result waits for the PHP worker | worker | 2.69 | 38.69 | 0.39 | 14.20 |
+| `php.result`: PHP handles the tick | worker | 0.24 | 2.18 | 0.26 | 2.38 |
+| `php.flush`: render pass | worker | 17.58 | 73.35 | 0.85 | 9.29 |
+| ↳ `php.render`: `render()` to an element tree | worker | 16.01 | 69.29 | 0.34 | 3.87 |
+| ↳ `php.encode`: diff and encode | worker | 0.22 | 2.64 | 0.15 | 2.14 |
+| ↳ `engine.commit`: C engine, layout, batch | worker | 0.05 | 0.11 | 0.05 | 0.12 |
+| ↳ `decode`: host decodes the batch | worker | 0.06 | 0.13 | 0.04 | 0.09 |
+| `queue.batch`: batch waits for the frame that mounts it | main | 36.68 | 79.61 | 28.79 | 74.41 |
+| `mount`: host applies the batch | main | 0.24 | 1.13 | 0.26 | 1.67 |
+| **interval between two handled ticks** | — | 51.05 | 95.83 | 37.00 | 81.93 |
+
+| Per 5 s iteration (median of 15) | List | Bare |
+| --- | ---: | ---: |
+| ticks PHP handled (625 asked) | 87 | 120 |
+| frames PAM Native drew | 158 | 163 |
+| batches the host mounted (states on screen) | 76 | 83 |
+| states on screen per frame drawn | 0.48 | 0.51 |
+| frames the Compose app drew (one new state each: its producer emits 332–435) | 166 | 153 |
+
+- Nothing is missing: on the tick loop, `php.result` + `timer` +
+  `queue.result` add up to 52.64 ms against a mean interval of 52.92 ms with
+  the list (0.99×) and to 40.34 against 40.41 ms bare (1.00×).
+- The main thread is inside `Choreographer#doFrame` for 83% (list) and 78%
+  (bare) of the stream: the emulator renders on the CPU, and a frame costs
+  about 63 ms of CPU in both apps. A timer or a batch posted to the main
+  thread waits for the frame to end.
+- With the list, the PHP worker is running 24% and waiting for a CPU 36% of
+  the stream; bare, 4% and 9%.
+
+**Conclusion.** The `timer` stage dominates: an 8 ms `Timers::timeout` fires
+after 41 ms with the list and 34 ms bare in median (81% and 92% of the mean
+interval in mean),
+because `TimersModule` posts it to the main thread, which is inside a frame
+most of the time. The Compose producer runs on `Dispatchers.Default` and never
+waits for a frame, so every native frame shows a new state, while PAM Native
+handles one tick per 1.3 to 1.8 frames and mounts a new state in about half of
+them (0.48 and 0.51 per frame). The rest of the bridge costs nothing at this
+scale (encode, commit, decode and mount stay under 0.3 ms in median). The PHP
+side matters only with the list: `render()` rebuilds the unchanged
+10,000-row list on every tick (16 ms median, 69 ms P95). That holds the worker,
+so the timer result waits (`queue.result` P95 39 ms), and adds 12.5 ms to
+the mean interval (52.9 against 40.4 ms).
+
+Estimates from these numbers: scheduling the PHP timer off the main thread
+(the bridge and scheduling work of phase 3) takes the ~26–33 ms of
+frame-waiting out of a 40–53 ms interval. The tick would then be bound by PHP
+work (about 1 to 4 ms bare, 18 to 26 ms with the list), which is faster than
+one frame, so the host would have a new batch for every frame: about 1.0
+state per frame, about twice today's and on par with Compose.
+Fine-grained reactivity (phase 2: skip the unchanged list) alone brings the
+list variant to the bare one: interval 52.9 → about 40 ms (+31% ticks),
+states on screen 76 → about 83 per iteration (+9%). It closes the list
+penalty, not the 2× gap. With both, the list variant matches the bare one.
