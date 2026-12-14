@@ -8,6 +8,12 @@
   and editor data. `installed.json` keeps only the runtime packages and the
   fields the device reads. A new native app's staged bundle shrinks by
   261 KB (8%). Debug bundles are unchanged. See `docs/bundling.md`.
+- Android: the host library stores its relative relocations packed
+  (`-Wl,--pack-dyn-relocs=android`, read by Android's loader from API 23).
+  With the PAM runtime built without the OPcache JIT (PAM 2.2.39 and later),
+  an empty app's arm64 library goes from 9,708,368 to 7,605,696 bytes and
+  its APK from 11,988,325 to 9,885,653 bytes. On older runtimes the 2 MiB
+  code alignment absorbs the difference and the library keeps its size.
 - Docs: the plugin guide (`docs/plugins.md`) shows each Kotlin module and view
   with its Swift equivalent (`public` classes with a `public init()`, as the
   generated registry needs). New sections cover events (watch/next/stop over

@@ -102,9 +102,17 @@ target_include_directories(pam_native_android PRIVATE
 # boundary, as developer.android.com/guide/practices/page-sizes asks of NDK
 # r27 and older. `pam mobile build --release` and `pam mobile package` check
 # every library of the APK and App Bundle (PageAlignment in the CLI).
+#
+# The ~30 000 relative relocations (mostly the PHP runtime's tables) are stored
+# packed (APS2, read by Android's loader from API 23; the host floor is 24)
+# instead of 24 bytes each: 0.6 MB less arm64 library with a runtime built
+# without huge code pages (PAM 2.2.39+); the 2 MiB code alignment of older
+# runtimes turns the saving into padding.
+# RELR would be smaller still but needs API 28.
 target_link_options(pam_native_android PRIVATE
     "-Wl,-z,max-page-size=16384"
     "-Wl,-z,common-page-size=16384"
+    "-Wl,--pack-dyn-relocs=android"
     "-Wl,--exclude-libs,ALL"
     "$<$<NOT:$<CONFIG:Debug>>:-Wl,--gc-sections>"
     "$<$<NOT:$<CONFIG:Debug>>:-Wl,--icf=safe>"
