@@ -191,13 +191,12 @@ Compose. The PHP side proper is small (`php_embed_init` 36 ms, the entry
 script 216 ms), and the bridge to the first mount takes 27 ms.
 
 1. **No bundle extraction on the path to the first frame** (phase 5; phase 6
-   makes the bundle smaller). A later launch finds the bundle already
-   extracted, so its wait shrinks to the tail of the library load (~115 ms):
-   about −960 ms, a launch of ~1.8 s (~1.7×). The first launch after an
-   install or update needs the bundle read in place, from an uncompressed
-   APK asset or a mapped archive, or verified lazily. A `coldStartup`
-   variant without `pm clear` should measure the later launch before that
-   card starts.
+   makes the bundle smaller). A later launch already finds the bundle
+   extracted (measured below): the wait drops from 1,015 to 105 ms, the tail
+   of the library load, and the launch from 2.54× to 1.86×. What is left is
+   the first launch after an install or update, which needs the bundle read
+   in place, from an uncompressed APK asset or a mapped archive, or verified
+   lazily: about −910 ms on that launch.
 2. **A lighter APK for `bindApplication`** (phase 6). The bind takes 186 ms
    more than in Compose. Inside it, the platform's `base.apk` slice (opening
    the APK) has a median of 318 ms in PAM Native against 170 ms in Compose
@@ -205,13 +204,53 @@ script 216 ms), and the bridge to the first mount takes 27 ms.
    local `pam mobile build` APK is about 42 MB, with four ABIs and 227 loose
    asset entries. Per-ABI APKs or AABs and the bundle as one asset are
    estimated to save 100–190 ms.
-3. **No PHP bootstrap on the path** (phase 5: boot image or precompiled
-   bytecode). The entry script takes 216 ms with an empty opcache file cache:
-   Composer autoload and the app bootstrap, plus `render()` of the first
-   screen (24 ms). A boot snapshot saves up to ~190 ms (everything except
-   the first render). A warm opcache file cache alone saves part of that,
-   to be measured with the same no-`pm clear` variant.
+3. **No PHP bootstrap on the path** (phase 5: boot image or snapshot). The
+   entry script takes 216 ms with an empty opcache file cache: Composer
+   autoload and the app bootstrap, plus `render()` of the first screen
+   (24 ms). A boot snapshot saves up to ~190 ms (everything except the first
+   render). Precompiled bytecode alone does not: with the opcache file cache
+   warm (below), the PHP side of the path stays where it was (411 against
+   399 ms).
 
-Together, the three levers bring the later launch to about 1.5 s (~1.4×).
-The 1.2× target of #702 also needs a faster first-launch path (lever 1) and
-a smaller bind.
+On a later launch, levers 2 and 3 bring PAM Native from 2.1 s to about 1.8 s
+(~1.6×). The 1.2× target of #702 also needs a smaller bind and the work
+between `onCreate` and the first frame that only a boot snapshot removes;
+lever 1 is what keeps the first launch after an install or update in line.
+
+#### A later launch
+
+`coldStartupInstalled` launches the app once after `pm clear`, then measures
+cold starts that keep the app's data, like every launch after the first one:
+the bundle is extracted and the opcache file cache is warm. Three runs on
+2026-12-15 (pam-native runs 49442780590, 49442791299 and 49442801831, head
+`2531ede6`), 30 launches per app and scenario, next to the same runs'
+`coldStartup`. Milliseconds, medians.
+
+| Segment | First launch | Later launch | Difference |
+| --- | ---: | ---: | ---: |
+| process start (platform) | 472 | 463 | −9 |
+| `bindApplication` (platform) | 286 | 305 | +19 |
+| `PamActivity.onCreate` until it launches PHP | 198 | 74 | −124 |
+| `awaitBundle` | 1,015 | 105 | **−910** |
+| `runtime` + `php_embed_init` | 14 + 47 | 49 + 81 | +69 |
+| `entry` (with the first `render()`) | 307 (30) | 237 (68) | −70 |
+| first batch waits, mounts | 32 | 45 | +13 |
+| first draw (platform) | 334 | 500 | +166 |
+| **launch** PAM Native | **2,909** | **2,094** | **−815** |
+| launch, platform-native app | 1,143 | 1,124 | −19 |
+| PAM ÷ native | 2.54× | 1.86× | |
+
+- The bundle is the whole difference between the two launches: the
+  `bundleInstall` check of an extracted bundle takes 138 ms off the path
+  (1,288 ms when it extracts), and `bundleResolve` no longer waits (0.1 ms).
+- The PHP side does not shrink. `runtime`, `php_embed_init` and the entry
+  script add up to 411 ms on the first launch and 399 ms on a later one (per
+  launch, median). The bootstrap without the first render drops from 270 to
+  185 ms with the warm file cache, but `php_embed_init`, the runtime start
+  (opcache stamp) and the first `render()` take that back.
+- The platform-native app takes as long either way (1,143 and 1,124 ms), as
+  it should: it has no first-launch work.
+- The first draw is longer on the later launch in all three runs (run
+  medians 446–613 against 328–418 ms). The emulator draws on the CPU, and
+  what that frame waits for is not split out yet; it needs a look at the
+  traces before it counts for or against PAM Native.
