@@ -253,23 +253,165 @@ final class PamHotReloadClientReportTests: XCTestCase {
         print("[PamHotReload] retried /reloaded after: \(seen.first?.1 ?? "nothing")")
     }
 
+    /// `close()` between two downloads of one sync (a reload, a dev server
+    /// switch, the owning screen going away): the next download used to
+    /// create its task on the invalidated session, an Objective-C exception
+    /// that ended the process (board #726). Deterministic: the client is
+    /// closed from its own signal that `/status` has answered, on the sync
+    /// queue, right before the sync asks for the manifest. The sync must end
+    /// without that request, without an error or a reload, and release the
+    /// client. Twenty clients in a row, on one server.
+    func testClosingBetweenTwoDownloadsOfASyncEndsItWithoutANewRequest() throws {
+        let lock = NSLock()
+        var targets: [String] = []
+        let server = ParkedStatusServer(answer: { target in
+            target.hasPrefix("/status") ? Self.nextVersion + "\n" : nil
+        }, onRequest: { target in
+            lock.lock()
+            targets.append(target)
+            lock.unlock()
+        })
+        let port = try server.start()
+        defer { server.stop() }
+
+        for iteration in 1...20 {
+            let destination = FileManager.default.temporaryDirectory
+                .appendingPathComponent("pam-hot-reload-close-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: destination) }
+            let closed = expectation(description: "closed after /status answered (\(iteration))")
+            let holder = ClientHolder()
+            var errors: [String] = []
+            var reloads = 0
+            var client: PamHotReloadClient? = PamHotReloadClient(
+                baseURL: URL(string: "http://127.0.0.1:\(port)")!,
+                destination: destination,
+                initialEntryPath: nil,
+                onReload: { _ in
+                    lock.lock(); reloads += 1; lock.unlock()
+                },
+                onError: { message in
+                    lock.lock(); errors.append(message); lock.unlock()
+                },
+                onActivity: { event in
+                    guard event == .longPoll(false), let client = holder.client else { return }
+                    client.close()
+                    closed.fulfill()
+                }
+            )
+            holder.client = client
+            client?.start()
+            wait(for: [closed], timeout: 60)
+            client = nil
+            Self.waitUntilReleased(holder, iteration: iteration)
+
+            lock.lock()
+            let seen = targets
+            targets.removeAll()
+            let failed = errors
+            let reloaded = reloads
+            lock.unlock()
+            XCTAssertEqual(Self.paths(seen), ["/status"], "iteration \(iteration): \(seen)")
+            XCTAssertEqual(failed, [], "iteration \(iteration)")
+            XCTAssertEqual(reloaded, 0, "iteration \(iteration)")
+        }
+    }
+
+    /// `close()` while a download of the sync is in flight (here the manifest,
+    /// which the server holds): the session cancels it, and the sync ends as
+    /// unavailable, quietly, with no request after it.
+    func testClosingDuringADownloadCancelsItQuietly() throws {
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pam-hot-reload-close-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let lock = NSLock()
+        var targets: [String] = []
+        var errors: [String] = []
+        var reloads = 0
+        let holder = ClientHolder()
+        let closed = expectation(description: "closed while the manifest is held")
+        let server = ParkedStatusServer(answer: { target in
+            target.hasPrefix("/status") ? Self.nextVersion + "\n" : nil
+        }, onRequest: { target in
+            lock.lock()
+            targets.append(target)
+            lock.unlock()
+            guard target.hasPrefix("/manifest"), let client = holder.client else { return }
+            client.close()
+            closed.fulfill()
+        })
+        let port = try server.start()
+        defer { server.stop() }
+        var client: PamHotReloadClient? = PamHotReloadClient(
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
+            destination: destination,
+            initialEntryPath: nil,
+            onReload: { _ in
+                lock.lock(); reloads += 1; lock.unlock()
+            },
+            onError: { message in
+                lock.lock(); errors.append(message); lock.unlock()
+            }
+        )
+        holder.client = client
+        client?.start()
+        wait(for: [closed], timeout: 60)
+        client = nil
+        Self.waitUntilReleased(holder, iteration: 1)
+
+        lock.lock()
+        let seen = targets
+        let failed = errors
+        let reloaded = reloads
+        lock.unlock()
+        XCTAssertEqual(Self.paths(seen), ["/status", "/manifest"], "\(seen)")
+        XCTAssertEqual(failed, [])
+        XCTAssertEqual(reloaded, 0)
+    }
+
+    private static func paths(_ targets: [String]) -> [String] {
+        targets.map { URLComponents(string: $0)?.path ?? $0 }
+    }
+
+    /// A version the client does not run yet (16 to 64 lowercase hex digits).
+    private static let nextVersion = "0123456789abcdef0123456789abcdef"
+
+    /// The test's own reference is gone; the sync queue holds the client
+    /// while a sync runs, so its release proves the sync has ended.
+    private static func waitUntilReleased(_ holder: ClientHolder, iteration: Int) {
+        let deadline = Date().addingTimeInterval(60)
+        while holder.client != nil {
+            guard Date() < deadline else {
+                return XCTFail("iteration \(iteration): the sync never ended after close()")
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+    }
+
     private static func fields(_ components: URLComponents?) -> [String: String] {
         Dictionary(uniqueKeysWithValues: (components?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
     }
 }
 
+/// A weak reference the client's own callbacks use to close it.
+private final class ClientHolder: @unchecked Sendable {
+    weak var client: PamHotReloadClient?
+}
+
 /// Loopback HTTP/1.1 server on a BSD socket bound to 127.0.0.1 (no
 /// URLProtocol stub, no Network.framework listener: both were unreliable on
-/// the simulators): `/status` is never answered (a parked long poll),
-/// `/reloaded` gets 204. `onRequest` sees each request target.
+/// the simulators): `/reloaded` gets 204, a target `answer` has a body for
+/// gets 200 with it, and any other request is never answered (a parked long
+/// poll). `onRequest` sees each request target.
 private final class ParkedStatusServer: @unchecked Sendable {
+    private let answer: (String) -> String?
     private let onRequest: (String) -> Void
     private let lock = NSLock()
     private var listenFd: Int32 = -1
     private var clientFds: [Int32] = []
     private var stopped = false
 
-    init(onRequest: @escaping (String) -> Void) {
+    init(answer: @escaping (String) -> String? = { _ in nil }, onRequest: @escaping (String) -> Void) {
+        self.answer = answer
         self.onRequest = onRequest
     }
 
@@ -374,12 +516,16 @@ private final class ParkedStatusServer: @unchecked Sendable {
             let head = String(decoding: buffered[..<end.lowerBound], as: UTF8.self)
             let target = head.split(separator: " ").dropFirst().first.map(String.init) ?? ""
             onRequest(target)
-            guard target.hasPrefix("/reloaded") else {
+            let response: [UInt8]
+            if target.hasPrefix("/reloaded") {
+                response = Array("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+            } else if let body = answer(target) {
+                response = Array("HTTP/1.1 200 OK\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)".utf8)
+            } else {
                 // Parked: hold the connection until the client or stop() closes it.
                 while read(client, &chunk, chunk.count) > 0 {}
                 return
             }
-            let response = Array("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
             _ = response.withUnsafeBytes { write(client, $0.baseAddress, $0.count) }
             return
         }
