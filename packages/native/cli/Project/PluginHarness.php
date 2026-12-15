@@ -127,7 +127,13 @@ final class PluginHarness
     /** @param list<Plugin> $plugins */
     public static function writeIos(array $plugins, string $directory, string $minimumVersion, string $nativeHome): void
     {
-        PluginPlans::writeIosPackageAt($plugins, Fs::join($directory, 'PamNativePlugins'), $minimumVersion, $nativeHome, null);
+        // Every option flag on, so the harness also compiles the opt-in code
+        // that apps only get with plugins.<configKey>.<flag>: true.
+        $options = [];
+        foreach ($plugins as $plugin) {
+            $options[$plugin->package] = array_map(static fn (array $flag): string => $flag[0], $plugin->manifest['options']['flags'] ?? []);
+        }
+        PluginPlans::writeIosPackageAt($plugins, Fs::join($directory, 'PamNativePlugins'), $minimumVersion, $nativeHome, null, true, $options);
         $targets = '';
         $names = [];
         foreach ($plugins as $plugin) {

@@ -18,6 +18,9 @@
     "require": {
         "php": "^8.5"
     },
+    "conflict": {
+        "pushinbr/pam-native-notifications": "<0.2.2"
+    },
     "autoload": {
         "files": [
             "src/Polyfill/mbstring_functions.php",

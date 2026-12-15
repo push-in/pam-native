@@ -631,6 +631,17 @@ and automatic deep-link routing.
 
 ### Conversation notifications
 
+Conversations, inline replies and mark-as-read are an opt-in part of
+`pushinbr/pam-native-notifications` (0.3.0 and later): turn them on in
+`pam-native.json` only in apps that offer messaging. Apps that leave it off
+ship no messaging code, no `Intents` framework and no `NSUserActivityTypes`
+entry, which App Review otherwise reports as hidden messaging features
+(guideline 2.5.19).
+
+```json
+{ "plugins": { "notifications": { "conversation": true } } }
+```
+
 ```php
 Notifications::conversation('chat:42')
     ->title('Weekend trip')->group()

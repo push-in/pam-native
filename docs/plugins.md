@@ -368,8 +368,20 @@ During prepare Pam Native:
 - merges the Info.plist fragment of each enabled flag into `App/Info.plist`
   like the plugin's own `ios.infoPlist` (arrays such as `UIBackgroundModes`
   are unioned);
+- compiles the plugin's Swift target with the condition `PAM_OPTION_<FLAG>`
+  for each enabled flag (`backgroundPlayback` becomes
+  `PAM_OPTION_BACKGROUND_PLAYBACK`; 1.58.0 or later);
 - records the enabled flags in `.pam-native/plugins.lock.json`;
 - `pam-native plugin:doctor` shows each flag and whether it is on.
+
+Wrap the Swift code that only an enabled flag needs, including its
+`import`, in `#if PAM_OPTION_<FLAG>`. Applications that leave the flag off
+then ship none of its symbols, strings or frameworks. This matters for App
+Review: code for messaging, calling or other features an app does not offer
+counts as hidden features (guideline 2.5.19), even when nothing calls it.
+`pam-native plugin:harness` turns every flag on, so it compiles the guarded
+code too. Kotlin has no conditional compilation: guard the Android behaviour
+at runtime instead (see below).
 
 A flag that is off, or an application that sets nothing, gets exactly the
 build it had before. A flag the plugin does not declare, a value that is not
@@ -379,7 +391,9 @@ build it had before. A flag the plugin does not declare, a value that is not
 Classes the fragment names (a service, a receiver) live in the plugin's own
 sources. At runtime, check that the capability is there instead of trusting
 a flag of your own: on Android ask the `PackageManager` for the declared
-component, on iOS read `UIBackgroundModes` from the main bundle.
+component (or read a `<meta-data>` entry the fragment adds to
+`<application>`), on iOS read `UIBackgroundModes` from the main bundle or rely
+on the `#if PAM_OPTION_<FLAG>` condition.
 
 ## Component libraries
 
