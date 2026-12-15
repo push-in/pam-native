@@ -1,0 +1,32 @@
+{
+    "name": "pam/app-store-audit-notifications",
+    "description": "A PAM Native app with only pushinbr/pam-native-notifications (local and push notifications, no conversation option): what the plugin adds to every app that installs it.",
+    "type": "project",
+    "license": "Apache-2.0",
+    "require": {
+        "php": "^8.5",
+        "pushinbr/pam-native": "^1.0",
+        "pushinbr/pam-native-notifications": "^0.3"
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../../../packages/native",
+            "options": {
+                "symlink": false,
+                "versions": {
+                    "pushinbr/pam-native": "1.58.0"
+                }
+            }
+        }
+    ],
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        }
+    },
+    "config": {
+        "platform-check": true,
+        "sort-packages": true
+    }
+}

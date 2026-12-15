@@ -1,0 +1,23 @@
+{
+    "$schema": "vendor/pushinbr/pam-native/resources/pam-native.schema.json",
+    "version": 1,
+    "applicationId": "dev.pam.appstore.notifications",
+    "name": "App Store Audit Notifications",
+    "entry": "index.php",
+    "versionCode": 1,
+    "versionName": "0.1.0",
+    "runtime": {
+        "php": "8.5",
+        "channel": "stable"
+    },
+    "android": {
+        "minSdk": 26,
+        "targetSdk": 36,
+        "permissions": []
+    },
+    "ios": {
+        "minimumVersion": "15.0"
+    },
+    "modules": [],
+    "views": []
+}

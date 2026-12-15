@@ -65,3 +65,12 @@ artifacts.
 
 `empty/` is the screen `pam init --template native` writes, with only
 `pushinbr/pam-native`: what every app ships before it adds a plugin.
+
+`notifications/` is the same screen with `pushinbr/pam-native-notifications`
+and no plugin option: the plugin as a payments or shopping app installs it,
+for local and push notifications. It may declare only what push needs, so CI
+audits it with `--allow-background-mode remote-notification` on iOS and
+`--allow-permission android.permission.POST_NOTIFICATIONS` on Android, and
+nothing for messaging. Its lock pins the published plugin release; the path
+repository gives the core of the checkout the version the plugin requires.
+Bump both with `composer update` in `notifications/` after a plugin release.
