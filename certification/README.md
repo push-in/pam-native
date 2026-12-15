@@ -45,11 +45,26 @@ builds the committed list. A plugin added to or removed from the inventory, a
 release that changes the platforms a plugin builds, a version that went back
 or a release retagged under the same version still fails.
 
-The Android certification uses the option on pushes to `main` and on manual
-runs only, so a plugin release cannot turn `main` red. A pull request still
-fails on the same difference: the pull request that updates the pins is where
-newer releases come in. Whoever publishes a plugin opens that pull request
-right after the release is on Packagist. The daily run and the release
-workflow do not check the list; they take the newest releases. A release that does not install with the current
-core, such as one that still requires `pushinbr/pam-native` `^0.8.0`, makes
-`composer update` fail.
+The Android certification runs `--check --allow-newer-releases` on every pull
+request, push to `main` and manual run, so a plugin release does not change
+the result of a run: it certifies the committed list and warns about newer
+releases. A plugin added to or removed from the inventory, or a release that
+changes a plugin's platforms, still fails. Plain `--check` is the strict local
+check after updating the list.
+
+The daily run and the release workflow do not check the list; they take the
+newest releases and build them. When the daily build passes, its `pins` job
+(`scripts/ci-certification-pins-pr.sh`) commits the files it built on the
+branch `automation/certification-pins`, opens or updates the pull request
+`chore(certification): pin the latest plugin releases` with one line per
+changed plugin, and starts the Android and iOS certifications on the branch
+(`workflow_dispatch`: a pull request opened with the workflow token starts no
+`pull_request` run). If the repository does not let GitHub Actions open pull
+requests, the job pushes the branch and its warning links the page that opens
+the pull request. The next daily run replaces the branch when another release
+comes out, and leaves it alone while the open pull request already has those
+pins.
+
+A release that does not install with the current core, such as one that still
+requires `pushinbr/pam-native` `^0.8.0`, makes `composer update` fail, and the
+daily run with it.

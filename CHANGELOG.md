@@ -28,15 +28,20 @@
   prints the produced counts beside `frameCount` and the mounts per iteration;
   `REFERENCE.md` no longer reads the produced counts as states drawn.
 
-- Certification: a plugin release no longer turns `main` red. `php
-  scripts/ecosystem-plugins.php --check --allow-newer-releases` passes with a
-  warning when the committed plugin list only lags behind newer releases of
-  the same plugins, or behind a change of their pull request CI, and the
-  committed requirements and lock match the list. The warning lists
-  `package old → new` and the update command. Without the option, as on pull
-  requests, the check still fails, and its error now lists the newer
-  releases. A plugin added or removed, or a release that changes a plugin's
-  platforms, fails with and without the option.
+- Certification: a plugin release no longer changes the result of a
+  certification run. `php scripts/ecosystem-plugins.php --check
+  --allow-newer-releases` passes with a warning when the committed plugin list
+  only lags behind newer releases of the same plugins, or behind a change of
+  their pull request CI, and the committed requirements and lock match the
+  list; the warning lists `package old → new` and the update command. The
+  Android certification uses it on pull requests, pushes to `main` and manual
+  runs. A plugin added or removed, or a release that changes a plugin's
+  platforms, still fails. The daily
+  certification proposes the releases it built in the pull request
+  `chore(certification): pin the latest plugin releases`
+  (`scripts/ci-certification-pins-pr.sh`), and
+  `php scripts/ecosystem-plugins.php --changes-from=OLD.json` lists what
+  changed per plugin.
 
 ## 1.58.0 - 2026-12-15
 

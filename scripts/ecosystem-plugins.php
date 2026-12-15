@@ -23,8 +23,12 @@ declare(strict_types=1);
  *   ... --check --allow-newer-releases          also pass, with a warning, when the only
  *                                               difference is newer releases of the listed
  *                                               plugins and the lock matches the committed
- *                                               list (pushes to main: a plugin release
- *                                               must not turn main red)
+ *                                               list (the Android certification CI: a
+ *                                               plugin release must not change the
+ *                                               result of a run)
+ *   ... --changes-from=OLD.json                 print what changed from OLD.json to the
+ *                                               committed plugins.json, one "- " line per
+ *                                               plugin (no network; for the pins pull request)
  *
  * After a rewrite, refresh the lock: composer update --working-dir=certification/ecosystem
  */
@@ -42,9 +46,25 @@ $listPath = $root . '/certification/plugins.json';
 $composerPath = $root . '/certification/ecosystem/composer.json';
 $lockPath = $root . '/certification/ecosystem/composer.lock';
 $options = array_slice($argv, 1);
+const USAGE = "usage: php scripts/ecosystem-plugins.php [--check [--allow-newer-releases] | --changes-from=OLD.json]\n";
+if (count($options) === 1 && str_starts_with($options[0], '--changes-from=')) {
+    $read = static function (string $path): array {
+        $list = json_decode((string) @file_get_contents($path), true);
+        if (!is_array($list)) {
+            fwrite(STDERR, "{$path} is not a plugin list\n");
+            exit(2);
+        }
+
+        return $list;
+    };
+    foreach (ecosystemListChanges($read(substr($options[0], strlen('--changes-from='))), $read($listPath)) as $line) {
+        echo "- {$line}\n";
+    }
+    exit(0);
+}
 $unknown = array_diff($options, ['--check', '--allow-newer-releases']);
 if ($unknown !== []) {
-    fwrite(STDERR, 'unknown option ' . implode(', ', $unknown) . "\nusage: php scripts/ecosystem-plugins.php [--check [--allow-newer-releases]]\n");
+    fwrite(STDERR, 'unknown option ' . implode(', ', $unknown) . "\n" . USAGE);
     exit(2);
 }
 $check = in_array('--check', $options, true);

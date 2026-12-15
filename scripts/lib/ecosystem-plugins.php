@@ -260,9 +260,67 @@ function ecosystemCheck(
 
     $errors = [implode(' and ', $stale) . ' differ from the inventory and the latest releases; run ' . ECOSYSTEM_UPDATE_COMMAND];
     if ($drift !== null && $drift !== []) {
-        $errors[] = 'Only newer releases or pull request CI changes separate them; --allow-newer-releases accepts that on main:';
+        $errors[] = 'Only newer releases or pull request CI changes separate them; --allow-newer-releases (the Android certification CI) accepts that:';
         array_push($errors, ...$driftLines);
     }
 
     return $result(1, $errors, [], $current);
+}
+
+/**
+ * One line per plugin that differs between two rendered lists, for the commit and the pull
+ * request that update the pins: "package added at 0.1.0", "package removed",
+ * "package 0.2.0 → 0.3.0", "prCi false → true", "android true → false". Plugins are matched by
+ * package name; unchanged plugins give no line.
+ *
+ * @param array<mixed> $committed decoded certification/plugins.json
+ * @param array<mixed> $current decoded list rendered from the inventory and Packagist
+ * @return list<string>
+ */
+function ecosystemListChanges(array $committed, array $current): array
+{
+    $byPackage = static function (array $list): array {
+        $plugins = [];
+        foreach (is_array($list['plugins'] ?? null) ? $list['plugins'] : [] as $plugin) {
+            if (is_array($plugin) && isset($plugin['package'])) {
+                $plugins[(string) $plugin['package']] = $plugin;
+            }
+        }
+        ksort($plugins);
+
+        return $plugins;
+    };
+    $before = $byPackage($committed);
+    $after = $byPackage($current);
+    $flag = static fn (mixed $value): string => json_encode($value);
+    $lines = [];
+    foreach ($before + $after as $package => $_) {
+        $old = $before[$package] ?? null;
+        $new = $after[$package] ?? null;
+        if ($old === null) {
+            $lines[$package] = "{$package} added at " . ($new['version'] ?? '?');
+            continue;
+        }
+        if ($new === null) {
+            $lines[$package] = "{$package} removed";
+            continue;
+        }
+        $changes = [];
+        if (($old['version'] ?? null) !== ($new['version'] ?? null)) {
+            $changes[] = ($old['version'] ?? '?') . ' → ' . ($new['version'] ?? '?');
+        } elseif (($old['tag'] ?? null) !== ($new['tag'] ?? null) || ($old['commit'] ?? null) !== ($new['commit'] ?? null)) {
+            $changes[] = ($old['version'] ?? '?') . ' retagged (' . ($old['commit'] ?? '?') . ' → ' . ($new['commit'] ?? '?') . ')';
+        }
+        foreach (['android', 'ios', 'prCi'] as $field) {
+            if (($old[$field] ?? null) !== ($new[$field] ?? null)) {
+                $changes[] = "{$field} " . $flag($old[$field] ?? null) . ' → ' . $flag($new[$field] ?? null);
+            }
+        }
+        if ($changes !== []) {
+            $lines[$package] = "{$package} " . implode(', ', $changes);
+        }
+    }
+    ksort($lines);
+
+    return array_values($lines);
 }

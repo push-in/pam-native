@@ -128,7 +128,7 @@ foreach ([false, true] as $allow) {
 $newer = $with($with($released, 'pam-native-media', ['version' => '0.8.0', 'tag' => 'v0.8.0', 'commit' => 'ddd', 'prCi' => true]), 'pam-native-auth', ['version' => '0.5.1', 'tag' => 'v0.5.1', 'commit' => 'eee']);
 $check('newer releases fail a pull request', $run($newer, false), [
     'status' => 1,
-    'errors' => [$stale, 'Only newer releases or pull request CI changes separate them; --allow-newer-releases accepts that on main:',
+    'errors' => [$stale, 'Only newer releases or pull request CI changes separate them; --allow-newer-releases (the Android certification CI) accepts that:',
         '  pushinbr/pam-native-auth 0.5.0 → 0.5.1', '  pushinbr/pam-native-media 0.7.4 → 0.8.0, prCi false → true'],
     'warnings' => [],
     'plugins' => json_decode(ecosystemPluginList($source, $newer), true)['plugins'],
@@ -195,12 +195,38 @@ $check('newer releases with a list that is not JSON', $run($newer, true, list: '
 $check('drift of equal lists', ecosystemReleaseDrift(json_decode($committedList, true), json_decode($committedList, true)), []);
 $check('drift without plugins', ecosystemReleaseDrift([], json_decode($committedList, true)), null);
 
+// What the pull request that updates the pins lists.
+$entry = static fn (string $name, string $version, array $extra = []): array => [
+    'repository' => "pam-native-{$name}", 'package' => "pushinbr/pam-native-{$name}", 'version' => $version,
+    'tag' => "v{$version}", 'commit' => str_repeat(substr($version, -1), 40), 'android' => true, 'ios' => true, 'prCi' => true, ...$extra,
+];
+$changesBefore = ['plugins' => [$entry('camera', '0.1.2', ['prCi' => false]), $entry('calls', '0.2.4'), $entry('gpu', '0.1.2'), $entry('nfc', '0.2.3')]];
+$changesAfter = ['plugins' => [$entry('auth-session', '0.1.0'), $entry('camera', '0.1.3'), $entry('calls', '0.2.4'), $entry('gpu', '0.1.2', ['ios' => false])]];
+$check('list changes: added, newer, platform, removed, sorted by package', ecosystemListChanges($changesBefore, $changesAfter), [
+    'pushinbr/pam-native-auth-session added at 0.1.0',
+    'pushinbr/pam-native-camera 0.1.2 → 0.1.3, prCi false → true',
+    'pushinbr/pam-native-gpu ios true → false',
+    'pushinbr/pam-native-nfc removed',
+]);
+$check('list changes: a release retagged under the same version', ecosystemListChanges(
+    ['plugins' => [$entry('calls', '0.2.4')]],
+    ['plugins' => [$entry('calls', '0.2.4', ['commit' => str_repeat('a', 40)])]],
+), ['pushinbr/pam-native-calls 0.2.4 retagged (' . str_repeat('4', 40) . ' → ' . str_repeat('a', 40) . ')']);
+$check('list changes: equal lists', ecosystemListChanges($changesBefore, $changesBefore), []);
+$check('list changes: from a malformed file', ecosystemListChanges([], ['plugins' => [$entry('calls', '0.2.4')]]), ['pushinbr/pam-native-calls added at 0.2.4']);
+
 // The options, which the script reads before any network access.
 $script = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/ecosystem-plugins.php');
 foreach (['--allow-newer-releases' => 2, '--check --newer' => 2] as $options => $expected) {
     exec("{$script} {$options} 2>&1", $output, $status);
     $check("php scripts/ecosystem-plugins.php {$options}", $status, $expected);
 }
+$output = [];
+exec("{$script} --changes-from=" . escapeshellarg(dirname(__DIR__) . '/certification/plugins.json') . ' 2>&1', $output, $status);
+$check('--changes-from the committed list itself', [$status, $output], [0, []]);
+$output = [];
+exec("{$script} --changes-from=" . escapeshellarg(__DIR__ . '/missing-plugins.json') . ' 2>&1', $output, $status);
+$check('--changes-from a missing file', $status, 2);
 
 if ($failures > 0) {
     exit(1);
