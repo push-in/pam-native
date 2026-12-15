@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.58.0 - 2026-12-15
 
 - iOS: the host template no longer declares `NSUserActivityTypes`
   (`INSendMessageIntent`) for every application. App Review rejected a
