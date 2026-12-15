@@ -251,6 +251,31 @@ the bundle is extracted and the opcache file cache is warm. Three runs on
 - The platform-native app takes as long either way (1,143 and 1,124 ms), as
   it should: it has no first-launch work.
 - The first draw is longer on the later launch in all three runs (run
-  medians 446–613 against 328–418 ms). The emulator draws on the CPU, and
-  what that frame waits for is not split out yet; it needs a look at the
-  traces before it counts for or against PAM Native.
+  medians 446–613 against 328–418 ms), and the app is not the reason. In
+  the PAM Native launches the system UI redraws the navigation bar
+  (`VRI[NavigationBar0]`, 45–65 frames in the traces opened) from about
+  1 s after the intent until shortly after the first frame; the
+  platform-native app never
+  redraws it. Each of those frames goes through SurfaceFlinger and the
+  composer HAL, which on this emulator compose on the CPU (2 vCPUs). The
+  first launch draws its first frame at ~3 s, mostly after that burst; the
+  later launch draws it at ~2 s, in the middle of it. In the first-draw
+  window (end of `reportFullyDrawn()` to the end of the launch, medians per
+  run):
+
+  | | First launch | Later launch | Native, later launch |
+  | --- | ---: | ---: | ---: |
+  | navigation bar frames | 0–5 | 10–14 | 0 |
+  | composer HAL CPU (ms) | 0–80 | 284–389 | 9–17 |
+  | SurfaceFlinger + system UI CPU (ms) | 5–112 | 230–354 | 15–59 |
+  | app `RenderThread` running / waiting for a CPU (ms) | 227–286 / 9–76 | 265–341 / 111–165 | 265–360 / 27–32 |
+
+  The app's own first frame costs about the same (`RenderThread` running
+  time moves by tens of ms under the same contention); the extra time is
+  `RenderThread` waiting for a CPU. What makes the system UI animate the
+  bar for PAM Native and not for the Compose app is still open. It is not
+  the starting window's opaque navigation bar colour: with it transparent
+  (`workflow_dispatch` run 49549872461, probe branch, not merged) the bar
+  still draws 10 frames in the window and the composer HAL spends 249 ms.
+  A device with GPU composition is where this has to be measured before it
+  becomes a lever.
