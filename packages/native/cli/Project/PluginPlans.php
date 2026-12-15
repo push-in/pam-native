@@ -358,6 +358,10 @@ final class PluginPlans
             $nativeHome,
             $firebaseConfig,
             $project->manifest['ios']['firebase_messaging'],
+            array_combine(
+                array_map(static fn (Plugin $plugin): string => $plugin->package, $project->plugins),
+                array_map(static fn (Plugin $plugin): array => $plugin->enabledOptions($project->manifest), $project->plugins),
+            ),
         );
     }
 
@@ -365,9 +369,15 @@ final class PluginPlans
      * The `PamNativePlugins` Swift package at `$packageRoot`, on the PamNative
      * package of `$nativeHome`.
      *
+     * Each option flag in `$enabledOptions[<package>]` becomes the Swift
+     * compilation condition `PAM_OPTION_<FLAG>` of that plugin's target only,
+     * so a plugin keeps opt-in code (and the frameworks it imports) out of the
+     * binary of apps that did not turn the flag on (ADR 0022).
+     *
      * @param list<Plugin> $plugins
+     * @param array<string, list<string>> $enabledOptions
      */
-    public static function writeIosPackageAt(array $plugins, string $packageRoot, string $minimumVersion, string $nativeHome, ?string $firebaseConfig, bool $firebaseMessaging = true): void
+    public static function writeIosPackageAt(array $plugins, string $packageRoot, string $minimumVersion, string $nativeHome, ?string $firebaseConfig, bool $firebaseMessaging = true, array $enabledOptions = []): void
     {
         if (file_exists($packageRoot)) {
             $error = Fs::removeDirAll($packageRoot);
@@ -440,9 +450,14 @@ final class PluginPlans
                 }
             }
             $frameworks = array_map(static fn (string $framework): string => '.linkedFramework(' . self::swiftString($framework) . ')', $manifest['ios']['frameworks']);
+            $defines = array_map(
+                static fn (string $flag): string => '.define(' . self::swiftString(self::swiftOptionCondition($flag)) . ')',
+                $enabledOptions[$plugin->package] ?? [],
+            );
             $targets .= "        .target(\n            name: " . self::swiftString($target) . ",\n            dependencies: [" . implode(', ', $dependencies)
                 . "],\n            path: " . self::swiftString('Sources/' . $target) . ','
                 . ($manifest['ios']['resource_dirs'] === [] ? '' : "\n            resources: [.process(\"Resources\")],")
+                . ($defines === [] ? '' : "\n            swiftSettings: [" . implode(', ', $defines) . '],')
                 . ($frameworks === [] ? '' : "\n            linkerSettings: [" . implode(', ', $frameworks) . '],')
                 . "\n        ),\n";
         }
@@ -498,6 +513,12 @@ final class PluginPlans
             . ($external === [] ? '' : "\n        " . implode(",\n        ", $external) . ',')
             . "\n    ],\n    targets: [\n" . $targets . "    ]\n)\n",
         );
+    }
+
+    /** `PAM_OPTION_<FLAG>`: the Swift condition of an enabled option flag (`backgroundPlayback` → `PAM_OPTION_BACKGROUND_PLAYBACK`). */
+    public static function swiftOptionCondition(string $flag): string
+    {
+        return 'PAM_OPTION_' . strtoupper((string) preg_replace('/(?<=.)(?=[A-Z])/', '_', $flag));
     }
 
     public static function swiftTargetName(int $index, string $package): string
