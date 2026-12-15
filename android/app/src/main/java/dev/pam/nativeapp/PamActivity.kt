@@ -20,6 +20,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.os.Trace
 import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
@@ -157,176 +158,179 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        PamTrace.section(PamTrace.START_ON_CREATE) { create(savedInstanceState) }
-    }
-
-    private fun create(savedInstanceState: Bundle?) {
-        if (PamWebActivity.required(this)) {
-            webFallback = true
+        // Not [PamTrace.section]: every super.onCreate call stays in this
+        // method (lint MissingSuperCall). Outside a capture it does nothing.
+        Trace.beginSection(PamTrace.START_ON_CREATE)
+        try {
+            if (PamWebActivity.required(this)) {
+                webFallback = true
+                super.onCreate(savedInstanceState)
+                startActivity(Intent(intent).setClass(this, PamWebActivity::class.java))
+                finish()
+                return
+            }
+            if (BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "benchmark") {
+                Log.d(
+                    PERFORMANCE_TAG,
+                    "activityCreateMs=${SystemClock.uptimeMillis() - processStartUptimeMillis()}",
+                )
+            }
+            // Library load and bundle resolution start before anything else so
+            // they overlap the native view setup below.
+            val retainedAtCreate = PamRuntimeHost.runtime?.takeIf(PamRuntime::isRunning)
+            if (retainedAtCreate == null) PamStartup.prepare(applicationContext)
+            // The manifest theme colours the starting window's bars; the running
+            // Activity is edge to edge with transparent bars (theme attributes,
+            // not the deprecated Window bar-colour setters).
+            setTheme(R.style.Theme_PamNative_Content)
             super.onCreate(savedInstanceState)
-            startActivity(Intent(intent).setClass(this, PamWebActivity::class.java))
-            finish()
-            return
-        }
-        if (BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "benchmark") {
-            Log.d(
-                PERFORMANCE_TAG,
-                "activityCreateMs=${SystemClock.uptimeMillis() - processStartUptimeMillis()}",
-            )
-        }
-        // Library load and bundle resolution start before anything else so
-        // they overlap the native view setup below.
-        val retainedAtCreate = PamRuntimeHost.runtime?.takeIf(PamRuntime::isRunning)
-        if (retainedAtCreate == null) PamStartup.prepare(applicationContext)
-        // The manifest theme colours the starting window's bars; the running
-        // Activity is edge to edge with transparent bars (theme attributes,
-        // not the deprecated Window bar-colour setters).
-        setTheme(R.style.Theme_PamNative_Content)
-        super.onCreate(savedInstanceState)
-        dev.pam.nativeapp.text.PamTextProcessors.addListener(textProcessorChanged)
-        appliedConfiguration = Configuration(resources.configuration)
-        PamAppearance.applyPlatformNightMode(this)
-        // Export the effective scheme to PHP before its first frame.
-        PamAppearance.exportEnvironment(this)
-        val host = PamRootHost(this).also { rootHost = it }
-        devTools = PamDevToolsOverlay(this)
-        val renderer = PamRenderer(this, host) { nodeId, kind, payload ->
-            runtime.dispatchEvent(nodeId, kind, payload)
-        }
-        activeRenderer = renderer
-        // One bad prop never takes the tree down: it is skipped by the
-        // renderer and surfaces here as a non-fatal native error.
-        renderer.onPropertyError = { message ->
-            handleRuntimeReport(RuntimeErrorReport.native(message, fatal = false, phase = "render"))
-        }
-        val onFrameCommitted: (RuntimeFrameMetrics) -> Unit = {
-            devTools.update(it)
-            errorOverlay?.onFrameCommitted()
-            if (::rootHost.isInitialized) rootHost.resolvePredictiveBack()
-            recoveryAttempts = 0
-            recoveryRunnable?.let(window.decorView::removeCallbacks)
-            recoveryRunnable = null
-            if (firstFrameUptimeMillis == 0L) {
-                firstFrameUptimeMillis = SystemClock.uptimeMillis()
+            dev.pam.nativeapp.text.PamTextProcessors.addListener(textProcessorChanged)
+            appliedConfiguration = Configuration(resources.configuration)
+            PamAppearance.applyPlatformNightMode(this)
+            // Export the effective scheme to PHP before its first frame.
+            PamAppearance.exportEnvironment(this)
+            val host = PamRootHost(this).also { rootHost = it }
+            devTools = PamDevToolsOverlay(this)
+            val renderer = PamRenderer(this, host) { nodeId, kind, payload ->
+                runtime.dispatchEvent(nodeId, kind, payload)
             }
-            if (!fullyDrawnReported) {
-                fullyDrawnReported = true
-                if (BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "benchmark") {
-                    Log.d(
-                        PERFORMANCE_TAG,
-                        "firstFrameMs=${firstFrameUptimeMillis - processStartUptimeMillis()} " +
-                            "mountNs=${it.mountNanos}",
-                    )
+            activeRenderer = renderer
+            // One bad prop never takes the tree down: it is skipped by the
+            // renderer and surfaces here as a non-fatal native error.
+            renderer.onPropertyError = { message ->
+                handleRuntimeReport(RuntimeErrorReport.native(message, fatal = false, phase = "render"))
+            }
+            val onFrameCommitted: (RuntimeFrameMetrics) -> Unit = {
+                devTools.update(it)
+                errorOverlay?.onFrameCommitted()
+                if (::rootHost.isInitialized) rootHost.resolvePredictiveBack()
+                recoveryAttempts = 0
+                recoveryRunnable?.let(window.decorView::removeCallbacks)
+                recoveryRunnable = null
+                if (firstFrameUptimeMillis == 0L) {
+                    firstFrameUptimeMillis = SystemClock.uptimeMillis()
                 }
-                PamTrace.section(PamTrace.START_FULLY_DRAWN) { reportFullyDrawn() }
-            }
-            // Same Choreographer frame: the traversal that follows draws it.
-            releaseSplash()
-            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) DeferredBundleAssets.resume()
-        }
-        // Embedded PHP lives as long as the process. When the previous
-        // Activity finished (Back at the root, system recreation) while the
-        // process survived, re-attach to that runtime and remount its tree
-        // instead of booting PHP a second time in the same process.
-        val retained = retainedAtCreate?.takeIf(PamRuntime::isRunning)
-        retainedRuntime = retained != null
-        if (retained != null) {
-            runtime = retained
-            retained.attach(
-                context = this,
-                renderer = renderer,
-                reportError = { message -> handleRuntimeError(message) },
-                onFrameCommitted = onFrameCommitted,
-                onDiagnostic = ::recordDiagnostic,
-            )
-        } else {
-            runtime = PamRuntime(
-                context = this,
-                renderer = renderer,
-                reportError = { message -> handleRuntimeError(message) },
-                onFrameCommitted = onFrameCommitted,
-                onDiagnostic = ::recordDiagnostic,
-                installModules = false,
-            )
-            // PHP reads its launch intent while booting.
-            PamDeepLinks.captureInitial(intent?.dataString)
-            HostEvents.initialIntent(this, intent)
-            // API 30+ reports the window bounds and system-bar/cutout insets
-            // before the first layout: PHP boots now, while the rest of the
-            // native surface is built and the window runs its first
-            // traversal. Older releases learn insets from that traversal and
-            // launch from the held pre-draw (see holdSplash).
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) launchRuntime()
-            // Built while PHP boots (~13-19 ms on a Galaxy S10); a module
-            // call that arrives first is queued until they exist. With
-            // appearance.firstFrame "window" they are built right after the
-            // window's first draw instead, off the path to that frame.
-            if (firstFrameWaitsForPhp) {
-                runtime.installModules()
-            } else {
-                window.decorView.post { if (!isDestroyed) runtime.installModules() }
-            }
-        }
-        // Keep one deterministic edge-to-edge contract on every supported
-        // Android version. Insets are consumed by PAM views, never implicitly
-        // by the decor view or an OEM-specific compatibility path. Neither
-        // this nor the bar colours change the metrics PHP booted with.
-        // Bars are transparent from Theme.PamNative.Content: this is
-        // WindowCompat.enableEdgeToEdge without its deprecated colour setters.
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                    } else {
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                if (!fullyDrawnReported) {
+                    fullyDrawnReported = true
+                    if (BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "benchmark") {
+                        Log.d(
+                            PERFORMANCE_TAG,
+                            "firstFrameMs=${firstFrameUptimeMillis - processStartUptimeMillis()} " +
+                                "mountNs=${it.mountNanos}",
+                        )
                     }
+                    PamTrace.section(PamTrace.START_FULLY_DRAWN) { reportFullyDrawn() }
+                }
+                // Same Choreographer frame: the traversal that follows draws it.
+                releaseSplash()
+                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) DeferredBundleAssets.resume()
             }
-        }
-        // Paint the window in the effective scheme before any content exists,
-        // even when the system theme and the persisted override disagree.
-        applyDefaultSystemBars()
-        // While PHP boots (or the retained tree is replayed) the UI thread is
-        // idle: build the first frame's views ahead of its batch.
-        renderer.prewarmViews()
-        val root = FrameLayout(this)
-        root.addView(
-            host,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            ),
-        )
-        root.addView(
-            devTools,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            ),
-        )
-        errorOverlayParent = root
-        errorOverlay?.let(root::addView)
-        setContentView(root)
-        dev.pam.nativeapp.render.PamSafeAreaInspector.attach(window, "Activity")
-        holdSplash(root)
-        val (windowWidth, windowHeight) = resolvedViewportSize()
-        viewportWidth = windowWidth
-        viewportHeight = windowHeight
-        applyDefaultSystemBars()
-        registerBackCallback()
-        registerDevTools()
-        if (retained != null) {
-            // PHP already consumed its launch intent; this one is a new open.
-            intent?.dataString?.let(PamDeepLinks::reportOpened)
-            HostEvents.openedIntent(this, intent)
-            runtimeEntryPath = PamRuntimeHost.entryPath
-            runtimeStarted = true
-            bindRuntimeSurface()
-            // Window metrics, insets or font scale may differ from the
-            // surface that rendered last; relayout once the window settles.
-            scheduleViewportUpdate(force = true)
-            return
+            // Embedded PHP lives as long as the process. When the previous
+            // Activity finished (Back at the root, system recreation) while the
+            // process survived, re-attach to that runtime and remount its tree
+            // instead of booting PHP a second time in the same process.
+            val retained = retainedAtCreate?.takeIf(PamRuntime::isRunning)
+            retainedRuntime = retained != null
+            if (retained != null) {
+                runtime = retained
+                retained.attach(
+                    context = this,
+                    renderer = renderer,
+                    reportError = { message -> handleRuntimeError(message) },
+                    onFrameCommitted = onFrameCommitted,
+                    onDiagnostic = ::recordDiagnostic,
+                )
+            } else {
+                runtime = PamRuntime(
+                    context = this,
+                    renderer = renderer,
+                    reportError = { message -> handleRuntimeError(message) },
+                    onFrameCommitted = onFrameCommitted,
+                    onDiagnostic = ::recordDiagnostic,
+                    installModules = false,
+                )
+                // PHP reads its launch intent while booting.
+                PamDeepLinks.captureInitial(intent?.dataString)
+                HostEvents.initialIntent(this, intent)
+                // API 30+ reports the window bounds and system-bar/cutout insets
+                // before the first layout: PHP boots now, while the rest of the
+                // native surface is built and the window runs its first
+                // traversal. Older releases learn insets from that traversal and
+                // launch from the held pre-draw (see holdSplash).
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) launchRuntime()
+                // Built while PHP boots (~13-19 ms on a Galaxy S10); a module
+                // call that arrives first is queued until they exist. With
+                // appearance.firstFrame "window" they are built right after the
+                // window's first draw instead, off the path to that frame.
+                if (firstFrameWaitsForPhp) {
+                    runtime.installModules()
+                } else {
+                    window.decorView.post { if (!isDestroyed) runtime.installModules() }
+                }
+            }
+            // Keep one deterministic edge-to-edge contract on every supported
+            // Android version. Insets are consumed by PAM views, never implicitly
+            // by the decor view or an OEM-specific compatibility path. Neither
+            // this nor the bar colours change the metrics PHP booted with.
+            // Bars are transparent from Theme.PamNative.Content: this is
+            // WindowCompat.enableEdgeToEdge without its deprecated colour setters.
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                        } else {
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        }
+                }
+            }
+            // Paint the window in the effective scheme before any content exists,
+            // even when the system theme and the persisted override disagree.
+            applyDefaultSystemBars()
+            // While PHP boots (or the retained tree is replayed) the UI thread is
+            // idle: build the first frame's views ahead of its batch.
+            renderer.prewarmViews()
+            val root = FrameLayout(this)
+            root.addView(
+                host,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            root.addView(
+                devTools,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            errorOverlayParent = root
+            errorOverlay?.let(root::addView)
+            setContentView(root)
+            dev.pam.nativeapp.render.PamSafeAreaInspector.attach(window, "Activity")
+            holdSplash(root)
+            val (windowWidth, windowHeight) = resolvedViewportSize()
+            viewportWidth = windowWidth
+            viewportHeight = windowHeight
+            applyDefaultSystemBars()
+            registerBackCallback()
+            registerDevTools()
+            if (retained != null) {
+                // PHP already consumed its launch intent; this one is a new open.
+                intent?.dataString?.let(PamDeepLinks::reportOpened)
+                HostEvents.openedIntent(this, intent)
+                runtimeEntryPath = PamRuntimeHost.entryPath
+                runtimeStarted = true
+                bindRuntimeSurface()
+                // Window metrics, insets or font scale may differ from the
+                // surface that rendered last; relayout once the window settles.
+                scheduleViewportUpdate(force = true)
+                return
+            }
+        } finally {
+            Trace.endSection()
         }
     }
 
