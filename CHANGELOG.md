@@ -234,6 +234,19 @@
   quarantine, a slot over another embedded release, no update) waits for it
   as before (board #886).
 
+- **Security:** on Android, secure mode (`Route::secure()`, `Screen::secure()`)
+  no longer stops at screenshots (push-in/pam-team#305). The screen also drops
+  touches that pass through another app's window drawn over it
+  (`filterTouchesWhenObscured`, tapjacking) and, on Android 14+, is hidden
+  from accessibility services that are not accessibility tools
+  (`accessibilityDataSensitive`); TalkBack and other tools keep working.
+  `Modal` and `Alert` windows opened over a secure screen now get
+  `FLAG_SECURE` too; before, a screenshot taken with one open captured it.
+  New `->sensitive()` on any element (template attribute `sensitive`,
+  extension property 1042) applies the two view layers to that element only;
+  single-line password inputs get them by default. iOS ignores `sensitive`.
+  See "Screen privacy and accessibility" in `docs/native-capabilities.md`.
+
 ## 1.59.1 - 2026-12-17
 
 - Android: content dragged by a native pan (`gestureNativeTransform`) is

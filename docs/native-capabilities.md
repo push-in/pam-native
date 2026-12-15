@@ -30,6 +30,7 @@ table, see the [capability cookbook](examples.md).
 | Sharing files | `System\Share::files()` |
 | Saving to Photos/Gallery | `System\MediaLibrary::save()` |
 | Screenshot protection | `System\Screen::secure()`, `Route::screen(...)->secure()` |
+| Tapjacking and accessibility-service protection | Secure mode, `->sensitive()` on an element |
 | Conversation notifications | `System\Notifications::conversation()`, `Notifications\PushRendering` |
 | Screen-reader announcements | `System\Accessibility::announce()` |
 | Cancellable timers | `System\Timers::timeout()`, `Timers::every()` |
@@ -386,6 +387,30 @@ screen is recorded, mirrored or AirPlayed (`UIScreen.isCaptured`) and while the
 app is inactive, so the app-switcher snapshot never shows protected content.
 The callback receives `true`; the native result also reports
 `screenshotsBlocked: false`.
+
+On Android, secure mode is three layers, applied to the activity window and
+to every dialog it shows (`Modal`, `Alert`):
+
+| Layer | Blocks | Still works |
+| --- | --- | --- |
+| `FLAG_SECURE` | Screenshots, screen recording, casting and the recents thumbnail | Everything on the device itself |
+| `filterTouchesWhenObscured` | Touches that pass through another app's window drawn over the screen (tapjacking) | Normal touches; the system bars and the app's own windows do not count as obscuring |
+| `accessibilityDataSensitive` (Android 14+) | Reading or acting on the screen from accessibility services that do not declare `isAccessibilityTool`, the kind malware uses to read passwords | TalkBack, Switch Access and other accessibility tools |
+
+An overlay that covers the touched point, such as a screen-dimmer or a chat
+head from another app, makes those taps do nothing while secure mode is on.
+That is the protection, not a bug.
+
+The last two layers also exist per element, without blocking screenshots:
+`->sensitive()` on any element (or `sensitive="true"` in a template) protects
+it and everything inside it, for a balance, a card number or a one-time code
+on an ordinary screen. A password field (`Input::make()->secure()`, single
+line) gets them by default. iOS has no equivalent and ignores `sensitive`.
+
+```php
+Text::make($balance)->sensitive();
+View::make(Text::make($cardNumber), Text::make($expiry))->sensitive();
+```
 
 `Accessibility::announce()` sends a polite TalkBack/VoiceOver announcement and
 is a no-op when no screen reader runs; `screenReaderEnabled()` reports state.

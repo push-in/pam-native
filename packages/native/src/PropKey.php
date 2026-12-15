@@ -598,4 +598,6 @@ enum PropKey: int
     case MediaAudioTrack = 1039;
     case MediaTextTrack = 1040;
     case OnMediaTracks = 1041;
+    // Views kept from untrusted accessibility services and obscured touches.
+    case Sensitive = 1042;
 }
