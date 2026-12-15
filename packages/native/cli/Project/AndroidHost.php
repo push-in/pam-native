@@ -156,6 +156,7 @@ final class AndroidHost
             . "\napplicationId=" . $manifest['application_id']
             . "\ndebugApplicationIdSuffix=" . ($android['debug_application_id_suffix'] ?? '')
             . "\ndebugFirebase=" . ($android['debug_firebase'] ? 'true' : 'false')
+            . "\nfirebaseMessaging=" . ($project->firebaseMessaging('android') ? 'true' : 'false')
             . "\nbenchmarkApplicationIdSuffix=" . ($android['benchmark_application_id_suffix'] ?? '')
             . "\napplicationName=" . $value($manifest['name'])
             . "\nminSdk=" . $android['min_sdk']

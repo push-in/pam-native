@@ -19,7 +19,7 @@ final class PluginPlans
 {
     private const int LOCK_VERSION = 1;
     private const string IOS_FIREBASE_BRIDGE = 'ios/Firebase/PamFirebaseMessaging.swift';
-    /** `ios.firebaseMessaging: false`: only configures Firebase; push keeps raw APNs tokens. */
+    /** No plugin asks for Firebase Messaging, or `ios.firebaseMessaging: false`: only configures Firebase; push keeps raw APNs tokens. */
     private const string IOS_FIREBASE_CORE_BRIDGE = 'ios/Firebase/PamFirebaseCore.swift';
     private const array IOS_FIREBASE_PACKAGE = [
         'url' => 'https://github.com/firebase/firebase-ios-sdk.git',
@@ -357,7 +357,7 @@ final class PluginPlans
             $project->manifest['ios']['minimum_version'],
             $nativeHome,
             $firebaseConfig,
-            $project->manifest['ios']['firebase_messaging'],
+            $project->firebaseMessaging('ios'),
             array_combine(
                 array_map(static fn (Plugin $plugin): string => $plugin->package, $project->plugins),
                 array_map(static fn (Plugin $plugin): array => $plugin->enabledOptions($project->manifest), $project->plugins),
@@ -465,10 +465,12 @@ final class PluginPlans
         if ($targetNames !== []) {
             $aggregate .= ', ' . implode(', ', array_map(self::swiftString(...), $targetNames));
         }
-        // GoogleService-Info.plist turns on Firebase Messaging: the aggregate
-        // target compiles the FCM token bridge and bundles the plist. With
-        // `ios.firebaseMessaging: false` it only configures Firebase (for SDKs
-        // such as Analytics) and push keeps reporting raw APNs tokens.
+        // GoogleService-Info.plist configures Firebase: the aggregate target
+        // bundles the plist. Firebase Messaging and its FCM token bridge come
+        // only when a plugin asks for them (ADR 0034) and the app did not set
+        // `ios.firebaseMessaging: false`; otherwise Firebase is only
+        // configured (for SDKs such as Analytics) and push, if any, keeps
+        // reporting raw APNs tokens.
         $aggregateResources = '';
         $registryInstall = '';
         if ($firebaseConfig !== null) {
