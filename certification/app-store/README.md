@@ -36,8 +36,8 @@ An app that offers a capability on purpose passes `--allow <messaging |
 calling | bluetooth | location | contacts | photos | camera |
 advertising-id>`, `--allow-permission <NSCameraUsageDescription |
 android.permission.CAMERA>` or `--allow-background-mode remote-notification`.
-What `--allow` lets through stays in the report as `allowed …` lines, so the
-evidence is not lost. `--declarations-only` reads only the Info.plist and
+What any of the three options lets through stays in the report as `allowed …`
+lines and in `allowedFindings`, so the evidence is not lost. `--declarations-only` reads only the Info.plist and
 entitlements files of a directory: `app-store-audit.sh` uses it on the
 generated Xcode project, whose plugin sources may hold code that `#if` leaves
 out of the binary.

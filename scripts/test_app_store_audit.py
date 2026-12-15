@@ -148,6 +148,9 @@ class Fixture(unittest.TestCase):
     def rules(self, report) -> set[tuple[str, str, str]]:
         return {(finding["capability"], finding["rule"], finding["detail"]) for finding in report.findings}
 
+    def allowed_rules(self, report) -> set[tuple[str, str, str]]:
+        return {(finding["capability"], finding["rule"], finding["detail"]) for finding in report.allowed_findings}
+
 
 class IosTest(Fixture):
     def test_a_plain_app_passes_and_reports_what_it_inspected(self) -> None:
@@ -162,7 +165,14 @@ class IosTest(Fixture):
             {("background", "background-mode", "UIBackgroundModes = remote-notification")},
             self.rules(AUDIT.run("ios", target, [], [])),
         )
-        self.assertEqual([], AUDIT.run("ios", target, [], [], ["remote-notification"]).findings)
+        allowed = AUDIT.run("ios", target, [], [], ["remote-notification"])
+        self.assertEqual([], allowed.findings)
+        # An allowed mode stays in the report as evidence, like --allow.
+        self.assertEqual(
+            {("background", "background-mode", "UIBackgroundModes = remote-notification")},
+            self.allowed_rules(allowed),
+        )
+        self.assertIn("allowed background/background-mode: UIBackgroundModes = remote-notification", AUDIT.render(allowed))
 
     def test_the_message_intent_the_core_host_declared_fails(self) -> None:
         # Board #734: ios-host/App/Info.plist shipped this in every app.
@@ -243,7 +253,9 @@ class IosTest(Fixture):
             {("permissions", "usage-description", "NSCameraUsageDescription")},
             self.rules(AUDIT.run("ios", target, ["messaging", "calling"], [])),
         )
-        self.assertEqual([], AUDIT.run("ios", target, ["messaging", "calling"], ["NSCameraUsageDescription"]).findings)
+        allowed = AUDIT.run("ios", target, ["messaging", "calling"], ["NSCameraUsageDescription"])
+        self.assertEqual([], allowed.findings)
+        self.assertIn(("permissions", "usage-description", "NSCameraUsageDescription"), self.allowed_rules(allowed))
 
     def test_a_call_directory_extension_fails(self) -> None:
         self.app()
@@ -417,8 +429,11 @@ class AndroidTest(Fixture):
         manifest = self.write("AndroidManifest.xml", self.MANIFEST.encode())
         report = AUDIT.run("android", manifest, ["calling", "messaging"], ["android.permission.POST_NOTIFICATIONS"])
         self.assertEqual([], report.findings)
+        self.assertIn(("permissions", "permission", "android.permission.POST_NOTIFICATIONS"), self.allowed_rules(report))
         # The short name works too.
-        self.assertEqual([], AUDIT.run("android", manifest, ["calling", "messaging"], ["POST_NOTIFICATIONS"]).findings)
+        short = AUDIT.run("android", manifest, ["calling", "messaging"], ["POST_NOTIFICATIONS"])
+        self.assertEqual([], short.findings)
+        self.assertIn(("permissions", "permission", "android.permission.POST_NOTIFICATIONS"), self.allowed_rules(short))
 
     def test_an_apk_manifest_in_binary_xml_is_decoded(self) -> None:
         tree = (
@@ -498,6 +513,10 @@ class AndroidTest(Fixture):
         self.assertEqual(
             {("advertising-id", "permission", "android.permission.ACCESS_ADSERVICES_ATTRIBUTION")},
             self.rules(allowed),
+        )
+        self.assertEqual(
+            {("advertising-id", "permission", "com.google.android.gms.permission.AD_ID")},
+            self.allowed_rules(allowed),
         )
         self.assertEqual([], AUDIT.run("android", path, ["advertising-id"], []).findings)
 

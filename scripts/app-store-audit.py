@@ -286,9 +286,10 @@ class Report:
     notes: list[dict[str, str]] = field(default_factory=list)
     inspected: dict[str, int] = field(default_factory=dict)
 
-    def find(self, capability: str, rule: str, resource: str, detail: str) -> None:
+    def find(self, capability: str, rule: str, resource: str, detail: str, *, allowed: bool = False) -> None:
+        """Record a finding; `allowed` is an --allow-permission or --allow-background-mode match."""
         entry = {"capability": capability, "rule": rule, "resource": resource, "detail": detail}
-        target = self.allowed_findings if capability in self.allowed else self.findings
+        target = self.allowed_findings if allowed or capability in self.allowed else self.findings
         if entry not in target:
             target.append(entry)
 
@@ -501,8 +502,14 @@ def _ios_info_plist(data: bytes, resource: str, report: Report) -> None:
     for entry in _strings(info.get("UIBackgroundModes")):
         if entry == "voip":
             report.find("calling", "background-mode", resource, "UIBackgroundModes = voip")
-        elif entry not in report.allowed_background_modes:
-            report.find("background", "background-mode", resource, f"UIBackgroundModes = {entry}")
+        else:
+            report.find(
+                "background",
+                "background-mode",
+                resource,
+                f"UIBackgroundModes = {entry}",
+                allowed=entry in report.allowed_background_modes,
+            )
     extension = info.get("NSExtension")
     if isinstance(extension, dict):
         point = extension.get("NSExtensionPointIdentifier")
@@ -516,8 +523,10 @@ def _ios_info_plist(data: bytes, resource: str, report: Report) -> None:
             capability = "calling" if "callkit" in str(point) else "messaging"
             report.find(capability, "extension", resource, f"NSExtensionPointIdentifier = {point}")
     for key in sorted(info):
-        if key.endswith("UsageDescription") and key not in report.allowed_permissions:
-            report.find("permissions", "usage-description", resource, key)
+        if key.endswith("UsageDescription"):
+            report.find(
+                "permissions", "usage-description", resource, key, allowed=key in report.allowed_permissions
+            )
 
 
 def _ios_privacy_manifest(bundle: Path, root: Path, report: Report) -> None:
@@ -603,16 +612,18 @@ def _android_manifest(manifest: ElementTree.Element, report: Report) -> None:
             continue
         name = element.get(ANDROID + "name", "")
         report.count("permissions")
-        if (name in ANDROID_ADVERTISING or name.startswith(ANDROID_ADVERTISING_PREFIX)) and name not in report.allowed_permissions:
-            report.find("advertising-id", "permission", element.tag, name)
+        if name in ANDROID_ADVERTISING or name.startswith(ANDROID_ADVERTISING_PREFIX):
+            report.find(
+                "advertising-id", "permission", element.tag, name, allowed=name in report.allowed_permissions
+            )
         if not name.startswith("android.permission."):
             continue
         short = _short(name)
         for capability, names in ANDROID_PERMISSIONS.items():
             if short in names:
                 report.find(capability, "permission", element.tag, name)
-        if short in ANDROID_RUNTIME_PERMISSIONS and short not in allowed:
-            report.find("permissions", "permission", element.tag, name)
+        if short in ANDROID_RUNTIME_PERMISSIONS:
+            report.find("permissions", "permission", element.tag, name, allowed=short in allowed)
     application = manifest.find("application")
     if application is None:
         return
