@@ -163,6 +163,57 @@ $assert($fails(static fn () => Audit::parse(['a', 'b'])) !== null, 'audit takes 
 $assert(Tools::javaMajorVersion('openjdk version "17.0.12"') === 17 && Tools::javaMajorVersion('java version "1.8.0_402"') === 8
     && Tools::javaMajorVersion('openjdk version "21"') === 21 && Tools::javaMajorVersion('not java') === null, 'Java major versions');
 
+// doctor_finds_java_like_gradle: JAVA_HOME first, then the PATH (push-in/pam-team#113)
+$javaScratch = sys_get_temp_dir() . '/pam-native-java-' . getmypid() . '-' . bin2hex(random_bytes(4));
+$fakeJdk = static function (string $directory, string $version) use ($javaScratch): string {
+    $home = $javaScratch . '/' . $directory;
+    mkdir($home . '/bin', 0777, true);
+    // Like the JDK: `-version` on stderr; `--version` (Java 9+) exits 0.
+    file_put_contents($home . '/bin/java', "#!/bin/sh\necho 'openjdk version \"" . $version . "\" 2026-11-17 LTS' >&2\necho 'OpenJDK Runtime Environment' >&2\n");
+    chmod($home . '/bin/java', 0755);
+
+    return $home;
+};
+$savedJavaHome = getenv('JAVA_HOME');
+$savedPath = getenv('PATH');
+$javaRow = static function (?string $javaHome, string $path): array {
+    putenv($javaHome === null ? 'JAVA_HOME' : 'JAVA_HOME=' . $javaHome);
+    putenv('PATH=' . $path);
+    ob_start();
+    $ready = Inspect::javaCheck();
+
+    return [$ready, (string) ob_get_clean(), Tools::java()];
+};
+try {
+    $jdk21 = $fakeJdk('jdk-21', '21.0.13');
+    $jdk11 = $fakeJdk('jdk-11', '11.0.25');
+    $empty = $javaScratch . '/empty';
+    mkdir($empty);
+    // JAVA_HOME only, nothing on the PATH: the case Gradle builds and the doctor refused.
+    [$ready, $out, $java] = $javaRow($jdk21, $empty);
+    $assert($ready && $java === ['command' => $jdk21 . '/bin/java', 'source' => 'JAVA_HOME', 'invalid' => null]
+        && str_starts_with($out, '[ok] Java 17+') && str_contains($out, 'openjdk version "21.0.13" 2026-11-17 LTS (JAVA_HOME)')
+        && substr_count($out, "\n") === 1, 'a JDK in JAVA_HOME alone passes, and the row says so: ' . $out);
+    // JAVA_HOME wins over the PATH, as in Gradle: an old JDK there fails even with a new one on the PATH.
+    [$ready, $out] = $javaRow($jdk11 . '/', $jdk21 . '/bin');
+    $assert(!$ready && str_starts_with($out, '[missing] Java 17+') && str_contains($out, '"11.0.25" 2026-11-17 LTS (JAVA_HOME)'), 'JAVA_HOME is the JDK checked: ' . $out);
+    // A JAVA_HOME without bin/java: a warning naming it, then the PATH.
+    [$ready, $out, $java] = $javaRow($empty, $jdk21 . '/bin');
+    $assert($ready && $java['invalid'] === $empty && $java['source'] === 'PATH'
+        && str_contains($out, '[warn] JAVA_HOME') && str_contains($out, $empty . ' has no bin/java')
+        && str_contains($out, '[ok] Java 17+') && str_contains($out, '(PATH)'), 'an invalid JAVA_HOME warns and the PATH is used: ' . $out);
+    // Neither: missing, with the lookup error as before, no warning.
+    [$ready, $out] = $javaRow(null, $empty);
+    $assert(!$ready && str_starts_with($out, '[missing] Java 17+') && str_contains($out, 'No such file or directory')
+        && !str_contains($out, '(PATH)') && !str_contains($out, '[warn]'), 'no Java anywhere is missing as before: ' . $out);
+    [, , $java] = $javaRow('', $empty);
+    $assert($java['invalid'] === null && $java['source'] === 'PATH', 'an empty JAVA_HOME counts as unset');
+} finally {
+    putenv($savedJavaHome === false ? 'JAVA_HOME' : 'JAVA_HOME=' . $savedJavaHome);
+    putenv($savedPath === false ? 'PATH' : 'PATH=' . $savedPath);
+    Fs::removeDirAll($javaScratch);
+}
+
 // generator_names_are_safe_and_human_readable
 $assert(Generators::validName('Checkout') && Generators::validName('HTTPClient2') && !Generators::validName('checkout') && !Generators::validName('../Checkout'), 'generator names');
 $assert(Generators::kebabCase('CheckoutForm') === 'checkout-form' && Generators::kebabCase('HTTPClient') === 'http-client' && Generators::kebabCase('MyHTTPClient2') === 'my-http-client2', 'kebab case');

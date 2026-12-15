@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- CLI: `pam mobile doctor`, and so `pam release --check`, find Java the way
+  Gradle does: `$JAVA_HOME/bin/java` first, then `java` on the PATH
+  (push-in/pam-team#113). A JDK reachable only through `JAVA_HOME` (Android
+  Studio's, SDKMAN's) was reported as `[missing] Java 17+`, and the release
+  check of a new app failed although the app built. The row says where Java
+  came from (`(JAVA_HOME)` or `(PATH)`), and a `JAVA_HOME` without
+  `bin/java` is a `[warn]` row before the PATH is tried.
 - Release bundles (Android and iOS release builds and OTA update bundles)
   also leave out `composer.lock`, `vendor/bin`, the app's test suites (the
   PHPUnit `<testsuite>` paths and `autoload-dev`), and the SDK's JSON schemas
