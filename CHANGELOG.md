@@ -13,6 +13,31 @@
   `scripts/app-store-audit.sh` builds an app the way the store receives it and
   audits it; `certification/app-store/empty` is the app every PAM Native app
   starts from. See `certification/app-store/README.md`.
+- Showcase and benchmarks: the lab screen and the PHP state stream are
+  components, so a counter press or a timer tick renders them again. They were
+  elements returned by route closures, which the stack calls once per route
+  entry: on the CI emulator every `propertyPatches` iteration decoded and
+  mounted nothing (`PamNative.decodeCount` and `mountCount` 0), and the
+  stream would never have finished. `compare.py` and `gate.py` now refuse a
+  PAM report whose iterations decode fewer than 30 batches or mount nothing
+  (`pamMinimums` in the contract, `minimum` budgets), and
+  `packages/native/tests/showcase_benchmark_screens.php` boots the showcase
+  and checks one patch per press and per tick.
+- Benchmarks: a platform-native Compose app (`benchmarks/baseline/android`
+  `:contract`) implements `benchmarks/mobile/contract.json`, and
+  `scripts/ci-native-baseline-benchmark.sh` runs it and the showcase with the
+  same macrobenchmark on one emulator. The contract gains `phpStateStream`
+  (PHP state every 8 ms for 5 s while a list scrolls), `listWithImages` and
+  `idleMemory`. `compare.py --native` no longer needs a React Native report,
+  prints PAM ÷ native and the janky-frame rate, and refuses a report that
+  misses a scenario. The contract and `budgets.json` now use the metric names
+  AndroidX writes (`memoryRssAnonLastKb`, `PamNative.decodeSumMs`,
+  `PamNative.mountSumMs`); the old names matched no report.
+- Benchmarks: `phpStateStream-updates.json` counts the state changes the
+  stream produced (its tick counter), not the ones the screen showed. The
+  scenario now records `PamNative.mountCount`, and `compare.py --native`
+  prints the produced counts beside `frameCount` and the mounts per iteration;
+  `REFERENCE.md` no longer reads the produced counts as states drawn.
 
 ## 1.58.0 - 2026-12-15
 

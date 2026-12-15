@@ -7942,6 +7942,9 @@ require __DIR__.'/memory_bounds.php';
 // Heap measurements need an isolated process, without prior tests' retained fixtures.
 passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/navigation_memory.php'), $navigationMemoryStatus);
 $assert($navigationMemoryStatus === 0, 'Navigation memory regression harness must pass.');
+// Boots the real showcase app (its own autoloader), so it needs a process too.
+passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/showcase_benchmark_screens.php'), $showcaseScreensStatus);
+$assert($showcaseScreensStatus === 0, 'The showcase screens the macrobenchmark drives must render their state changes.');
 require __DIR__.'/media_idle_surface.php';
 require __DIR__.'/media_tracks.php';
 require __DIR__.'/media_autoplay_visible.php';

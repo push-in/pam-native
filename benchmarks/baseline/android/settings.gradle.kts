@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "PamBenchNativeBaseline"
-include(":views", ":compose")
+include(":views", ":compose", ":contract", ":macrobenchmark")

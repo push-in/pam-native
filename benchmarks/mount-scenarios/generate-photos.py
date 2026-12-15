@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
-"""Writes the 32 synthetic 1080x1350 JPEG photos the scenarios load (needs Pillow)."""
+"""Writes the 32 synthetic 1080x1350 JPEG photos the scenarios load (needs Pillow).
+
+The photos go to assets/photos next to this script, or to the directory given
+as the only argument (the listWithImages scenario of benchmarks/mobile).
+"""
 import pathlib
 import random
+import sys
 
 from PIL import Image, ImageDraw, ImageFilter
 
-out = pathlib.Path(__file__).resolve().parent / 'assets' / 'photos'
+out = (
+    pathlib.Path(sys.argv[1])
+    if len(sys.argv) > 1
+    else pathlib.Path(__file__).resolve().parent / 'assets' / 'photos'
+)
 out.mkdir(parents=True, exist_ok=True)
 random.seed(7)
 for i in range(1, 33):

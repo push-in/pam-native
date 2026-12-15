@@ -4,9 +4,11 @@
     "tolerancePolicy": "Reference plus a bounded regression margin for physical release gates.",
     "budgets": [
         { "scenario": "coldStartup", "metric": "timeToFullDisplayMs", "statistic": "median", "maximum": 550.0 },
-        { "scenario": "propertyPatches", "metric": "PamNative.decodeMs", "statistic": "median", "maximum": 2.0 },
-        { "scenario": "propertyPatches", "metric": "PamNative.mountMs", "statistic": "median", "maximum": 35.0 },
-        { "scenario": "propertyPatches", "metric": "memoryRssKb", "statistic": "median", "maximum": 60000.0 },
+        { "scenario": "propertyPatches", "metric": "PamNative.decodeSumMs", "statistic": "median", "maximum": 2.0 },
+        { "scenario": "propertyPatches", "metric": "PamNative.mountSumMs", "statistic": "median", "maximum": 35.0 },
+        { "scenario": "propertyPatches", "metric": "PamNative.decodeCount", "statistic": "minimum", "minimum": 30.0 },
+        { "scenario": "propertyPatches", "metric": "PamNative.mountCount", "statistic": "minimum", "minimum": 1.0 },
+        { "scenario": "propertyPatches", "metric": "memoryRssAnonLastKb", "statistic": "median", "maximum": 60000.0 },
         { "scenario": "propertyPatches", "metric": "frameOverrunMs", "statistic": "P95", "maximum": 2.0 },
         { "scenario": "virtualizedListScroll", "metric": "frameOverrunMs", "statistic": "P95", "maximum": 35.0 },
         { "scenario": "virtualizedListScroll", "metric": "frameOverrunMs", "statistic": "P99", "maximum": 85.0 }

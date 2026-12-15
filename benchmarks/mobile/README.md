@@ -1,7 +1,7 @@
 # Mobile benchmark contract
 
-The comparison harness accepts React Native as the required public baseline and
-optional Flutter and platform-native reports. A matrix is emitted only for
+The comparison harness accepts React Native, Flutter and platform-native
+reports; it needs at least one of them. A matrix is emitted only for
 measurements present in every report, preventing selective claims:
 
 ```bash
@@ -17,6 +17,68 @@ automation-friendly scenarios:
 1. cold startup from clean application state until `reportFullyDrawn()`;
 2. 30 keyed property patches, including memory plus decode/mount trace sections;
 3. repeated flings through 10,000 recycled rows.
+
+The contract adds three more, which run when the instrumentation receives
+`pamContractScenarios=all` (`pam mobile benchmark` and the renderer CI job
+keep the three above):
+
+4. `phpStateStream`: PHP changes a text and a progress bar every 8 ms for 5 s
+   while the 10,000-row list below keeps scrolling. `Timers::every()` stops at
+   16 ms, so the showcase re-arms `Timers::timeout(8, …)`. The state changes
+   the stream produced per iteration (its own tick counter, not what a frame
+   showed) are written to `phpStateStream-updates.json`. A frame shows at most
+   one state, so `frameCount`, and on PAM Native `PamNative.mountCount`, bound
+   what reached the screen; `compare.py --native` prints the three per
+   iteration;
+5. `listWithImages`: 10,000 rows with a local photo each (the 32 photos of
+   `benchmarks/mount-scenarios/generate-photos.py`, cycled);
+6. `idleMemory`: memory of the launch screen 5 s after its first frame,
+   without interaction.
+
+Metric names are the ones AndroidX Macrobenchmark 1.4.1 writes
+(`memoryRssAnonLastKb`, `PamNative.mountSumMs`, …); `fixtures/` keeps a real
+report and `test_compare.py` fails when the contract asks for a name AndroidX
+does not produce. `pamMetrics` are PAM Native's own trace sections: only the
+PAM report must carry them. `pamMinimums` floors their counts in every
+iteration: `propertyPatches` presses the counter 30 times, so each iteration
+decodes at least 30 PHP batches and mounts at least once. A count of 0 means
+the screen never changed and the decode and mount times measured nothing (the
+showcase lab once returned its element from a route closure, which the stack
+builds once per route entry: the counter never rendered again). Screens with
+state are `Component`s; `packages/native/tests/showcase_benchmark_screens.php`
+boots the showcase and fails if the counter or the stream stops committing
+patches.
+
+## Platform-native baseline
+
+`benchmarks/baseline/android` holds `:contract`, the showcase screens the
+benchmark drives (gallery, lab, 10,000-row list, state stream, photo list)
+written with Kotlin, Jetpack Compose and Material 3, shrunk with R8 and with
+the same accessibility targets. Its `:macrobenchmark` compiles
+`android/macrobenchmark/.../PamNativeBenchmark.kt`, so both apps run the same
+steps. The stream comes from a `Flow` that emits every 8 ms off the main
+thread; photos load with Coil.
+
+```bash
+scripts/prepare-android-runtime.sh
+scripts/ci-native-baseline-benchmark.sh build results
+scripts/ci-native-baseline-benchmark.sh measure results   # with one device attached
+scripts/ci-native-baseline-benchmark.sh report results    # results/comparison.md
+```
+
+`build` fails when the native app's dependency tree contains a PAM package.
+`report` runs `compare.py --pam … --native …`, which prints PAM, native and
+PAM ÷ native for every contract metric, plus `jankyFrames` (the percentage of
+frames with a positive overrun). CI runs it on an x86_64 API 34 emulator in
+`.github/workflows/android-native-baseline.yml`. An emulator gives the
+proportion between the two apps, not device values.
+
+### Evaluated packages
+
+| Package | Use | Evaluation |
+| --- | --- | --- |
+| `io.coil-kt.coil3:coil-compose` 3.3.0 | Photo rows of the native app only | Apache-2.0, coil-kt (Instacart origin), the image loader the Compose docs point to; no open advisories. 3.3.0 is the newest release built with Kotlin 2.2, the compiler of this Gradle build (3.4.0 needs 2.3, 3.7.0 needs 2.5). Never part of PAM Native. |
+| `pillow` 13.0.0 (CI only) | Generates the photos | MIT-CMU, python-pillow, latest release (2026); 13.0.0 fixes every OSV advisory against 12.x. It only writes JPEGs from drawn shapes and never opens input files. Pinned so the JPEG bytes stay identical between runs. |
 
 Run Pam Native:
 
@@ -62,8 +124,9 @@ python3 gate.py --report results/pam
 ```
 
 The checked-in `budgets.json` is intentionally stricter than a generic
-"benchmark completed" check: absent metrics fail, and list P95/P99 are gated
-independently so a good median cannot hide visible jank.
+"benchmark completed" check: absent metrics fail, list P95/P99 are gated
+independently so a good median cannot hide visible jank, and a budget with
+`minimum` (the trace section counts) fails when any iteration falls below it.
 
 Use a physical device, release-like non-debuggable targets, a stable thermal
 state and the same compilation mode. Keep raw JSON and Perfetto traces as CI

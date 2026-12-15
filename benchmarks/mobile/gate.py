@@ -36,6 +36,7 @@ def statistic(raw: Any, name: str) -> float | None:
         "P95": ("P95", "p95"),
         "P99": ("P99", "p99"),
         "maximum": ("maximum", "max"),
+        "minimum": ("minimum", "min"),
     }
     for key in aliases.get(name, (name,)):
         value = raw.get(key)
@@ -53,7 +54,7 @@ def measurements(entries: list[dict[str, Any]]) -> dict[tuple[str, str, str], fl
             if not scenario or not isinstance(values, dict):
                 continue
             for metric, raw in values.items():
-                for name in ("median", "P50", "P95", "P99", "maximum"):
+                for name in ("median", "P50", "P95", "P99", "maximum", "minimum"):
                     value = statistic(raw, name)
                     if value is not None:
                         result[(scenario, str(metric), name)] = value
@@ -69,14 +70,18 @@ def evaluate(
         scenario = str(budget["scenario"])
         metric = str(budget["metric"])
         name = str(budget.get("statistic", "median"))
-        maximum = float(budget["maximum"])
         key = (scenario, metric, name)
         actual = values.get(key)
         if actual is None:
             failures.append(f"missing {scenario}.{metric}.{name}")
-        elif actual > maximum:
+        elif "maximum" in budget and actual > float(budget["maximum"]):
             failures.append(
-                f"{scenario}.{metric}.{name}={actual:.3f} exceeds {maximum:.3f}",
+                f"{scenario}.{metric}.{name}={actual:.3f} exceeds {float(budget['maximum']):.3f}",
+            )
+        elif "minimum" in budget and actual < float(budget["minimum"]):
+            # A floor: a trace section count of 0 means nothing was measured.
+            failures.append(
+                f"{scenario}.{metric}.{name}={actual:.3f} is below {float(budget['minimum']):.3f}",
             )
     return failures
 

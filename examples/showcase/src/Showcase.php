@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App;
 
+use Pam\Native\Component;
 use Pam\Native\Element;
 use Pam\Native\Http\Http;
 use Pam\Native\InternalHttp\LocalTransport;
@@ -27,7 +28,12 @@ use Pam\Native\UI\Scroll;
 use Pam\Native\UI\StatusBar;
 use Pam\Native\UI\Text;
 
-final class Showcase
+/**
+ * The technical lab (`home` route). A component, so a press, an input or an
+ * HTTP/storage callback that changes its properties renders it again: a
+ * route closure returning an element is built once per route entry.
+ */
+final class Showcase extends Component
 {
     private int $count = 0;
     private string $name = 'PHP';
@@ -50,7 +56,7 @@ final class Showcase
         $this->localTransport = new LocalTransport($router);
     }
 
-    public function home(): Element
+    public function render(): Element
     {
         return Screen::make(
             StatusBar::make(0xFF0F172A, StatusBarAppearance::Light),
@@ -93,6 +99,22 @@ final class Showcase
                                 Navigation::push('details');
                             }),
                     )->key('actions')->style(new Style(height: 52, gap: 10)),
+                    Row::make(
+                        Button::make('PHP stream')
+                            ->key('stream')
+                            ->accessibilityLabel('benchmark-stream-route')
+                            ->style(new Style(flexGrow: 1, textColor: 0xFFF8FAFC, backgroundColor: 0xFF334155, borderRadius: 10))
+                            ->onPress(static function (): void {
+                                Navigation::push('stream');
+                            }),
+                        Button::make('Photo list')
+                            ->key('images')
+                            ->accessibilityLabel('benchmark-images-route')
+                            ->style(new Style(flexGrow: 1, textColor: 0xFFF8FAFC, backgroundColor: 0xFF334155, borderRadius: 10))
+                            ->onPress(static function (): void {
+                                Navigation::push('images');
+                            }),
+                    )->key('benchmark-routes')->style(new Style(height: 44, gap: 10)),
                     Text::make('PHP logic. Native pixels.')
                         ->key('title')
                         ->style(new Style(
@@ -223,7 +245,7 @@ final class Showcase
         );
     }
 
-    public function details(): Element
+    public static function details(): Element
     {
         $items = array_map(
             static fn (int $index): string => "Virtualized native row #{$index}",
@@ -237,7 +259,7 @@ final class Showcase
                         ->key('back')
                         ->accessibilityLabel('benchmark-back')
                         ->style(new Style(width: 96))
-                        ->onPress(function (): void {
+                        ->onPress(static function (): void {
                             Navigation::back();
                         }),
                     Text::make('10,000 native rows')
