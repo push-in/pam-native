@@ -161,6 +161,48 @@ foreach ($ciJobs as [, $job, $body]) {
         fail("ci.yml job {$job} must not depend on the changed areas");
     }
 }
+// Each half of the iOS job runs on its own area: the Swift contracts on ios,
+// the IPA audit of board #734 on ios-app. A step's area comes from what it
+// runs, so a step gated on the other half's output is caught.
+$iosJob = null;
+foreach ($ciJobs as [, $job, $body]) {
+    if ($job === 'ios') {
+        $iosJob = $body;
+    }
+}
+if ($iosJob === null || !str_contains($iosJob, "\n    steps:\n")) {
+    fail('ci.yml job ios could not be read');
+}
+$halves = ['ios' => 0, 'ios-app' => 0];
+foreach (array_slice(explode("\n      - ", substr($iosJob, (int) strpos($iosJob, "\n    steps:\n"))), 1) as $step) {
+    $area = match (true) {
+        str_contains($step, 'app-store-audit') || str_contains($step, 'shivammathur/setup-php@') => 'ios-app',
+        str_contains($step, 'xcodebuild') || str_contains($step, 'pam-native-ios-tests') => 'ios',
+        default => null,
+    };
+    preg_match_all('/needs\.changes\.outputs\.([a-z-]+)/', $step, $read);
+    $label = strtok($step, "\n");
+    if ($area === null) {
+        if ($read[1] !== []) {
+            fail("ci.yml ios step '{$label}' runs for both halves and must not read the changed areas");
+        }
+        continue;
+    }
+    if (preg_match("/^        if: (?:always\\(\\) && )?needs\\.changes\\.outputs\\.{$area} != 'false'\n/m", $step) !== 1 || $read[1] !== [$area]) {
+        fail("ci.yml ios step '{$label}' must run on if: needs.changes.outputs.{$area} != 'false'");
+    }
+    $halves[$area]++;
+}
+if ($halves['ios'] < 3 || $halves['ios-app'] < 3) {
+    fail('ci.yml ios job must keep the Swift contracts (ios) and the App Store audit of the IPA (ios-app)');
+}
+// The evidence job runs the Android half on Linux when the Swift contracts
+// were skipped, and the cross-platform evidence on macOS otherwise.
+requireFragments($ci, 'ci.yml', [
+    "    if: >-\n      \${{ !cancelled()\n      && needs.android-instrumented.result == 'success'\n      && ((needs.changes.outputs.ios != 'false' && needs.ios.result == 'success')\n      || (needs.changes.outputs.ios == 'false' && needs.changes.outputs.android == 'true')) }}\n",
+    "      - name: Check the Android accessibility results\n        if: needs.changes.outputs.ios == 'false'\n        run: |\n          python3 scripts/accessibility-evidence.py --android-only \\\n",
+    "      - name: Export and aggregate accessibility results\n        if: needs.changes.outputs.ios != 'false'\n",
+]);
 if (preg_match("/outputs\\.ios(?:-app)? == 'true'/", $ci) === 1) {
     fail("ci.yml must fail open on the iOS areas: compare them with != 'false'");
 }

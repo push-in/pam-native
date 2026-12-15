@@ -33,8 +33,9 @@ NEUTRAL_SUFFIXES = (".md",)
 #    (crypto vectors). They never run the PHP SDK or the CLI.
 #  - ios-app: the App Store audit of an empty app's IPA (board #734). The
 #    CLI generates the host from ios-host/ and the SDK in ios/, builds the
-#    engine and bundles the PHP SDK; the audit scripts and the empty app
-#    count too. The SDK's own tests do not reach the IPA.
+#    engine and bundles the PHP SDK; ios:prepare picks the PHP runtime from
+#    runtime/catalog.json; the audit scripts and the empty app count too.
+#    The SDK's own tests do not reach the IPA.
 #  - android: the Android half of the accessibility evidence on Linux: the
 #    renderer, the PHP SDK and CLI the instrumented jobs run, the runtime
 #    catalog they install and the scripts they call.
@@ -52,6 +53,7 @@ AREA_PREFIXES = {
         "ios-host/",
         "packages/native/",
         "certification/app-store/",
+        "runtime/",
         "scripts/app-store-audit.",
     ),
     "android": ("android/", "packages/native/", "runtime/", "scripts/android-", "scripts/ci-"),

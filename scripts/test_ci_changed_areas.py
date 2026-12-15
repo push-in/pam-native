@@ -107,8 +107,9 @@ class ClassifyTests(unittest.TestCase):
             self.areas("examples/showcase/app/Screens/Home.php", "certification/ecosystem/composer.lock", "editors/vscode/extension.js"),
         )
 
-    def test_runtime_catalog_is_android(self):
-        self.assertEqual(expected("android"), self.areas("runtime/catalog.json"))
+    def test_runtime_catalog_is_android_and_the_ipa(self):
+        # ios:prepare resolves the iOS PHP runtime from $PAM_HOME/runtime/catalog.json.
+        self.assertEqual(expected("ios-app", "android"), self.areas("runtime/catalog.json"))
         self.assertEqual(expected("android"), self.areas("scripts/prepare-android-runtime.sh"))
 
 
@@ -166,6 +167,16 @@ class GitRangeTests(unittest.TestCase):
         # Against the old base the Swift change of main would count.
         outputs, _ = self.run_script("--range", base, head)
         self.assertEqual("true", outputs["ios"])
+
+    def test_a_branch_behind_main_counts_only_its_own_changes(self):
+        # GitHub's base SHA is main's tip, which moved after the branch was
+        # cut: diffing base..head would list main's Swift change as reverted.
+        self.git("checkout", "-q", "-b", "feature")
+        head = self.commit({"android/A.kt": "b"}, "kotlin")
+        self.git("checkout", "-q", "main")
+        main = self.commit({"ios/Sources/PamNative/A.swift": "main"}, "swift on main")
+        outputs, _ = self.run_script("--range", main, head)
+        self.assertEqual({"ios": "false", "ios-app": "false", "android": "true"}, outputs)
 
     def test_moving_a_file_out_of_ios_counts_as_an_ios_change(self):
         base = self.git("rev-parse", "HEAD")
