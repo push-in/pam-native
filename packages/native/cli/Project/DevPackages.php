@@ -362,7 +362,7 @@ final class DevPackages
      * never `vendor/composer` or `vendor/bin` themselves, is left out; a path
      * repository installed elsewhere (`../package`) stays.
      */
-    private static function packagePath(string $name, mixed $installPath): ?string
+    public static function packagePath(string $name, mixed $installPath): ?string
     {
         $relative = is_string($installPath) && $installPath !== '' ? 'vendor/composer/' . $installPath : 'vendor/' . $name;
         $parts = [];
