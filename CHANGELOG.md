@@ -13,8 +13,12 @@
   `android.firebaseMessaging` / `ios.firebaseMessaging` in its descriptor
   (ADR 0034); the file alone only configures Firebase. On iOS the app's
   `ios.firebaseMessaging: false` still turns it off. **Migration:** an app
-  that receives FCM pushes updates `pushinbr/pam-native-notifications`
-  together with the core, to the version that asks for Firebase Messaging.
+  that receives FCM pushes updates `pushinbr/pam-native-notifications` to
+  0.4.0, which asks for Firebase Messaging, together with the core
+  (`pam composer update pushinbr/pam-native
+  pushinbr/pam-native-notifications`). The package conflicts with
+  `pushinbr/pam-native-notifications` below 0.4.0, so Composer refuses the
+  partial update instead of building an app whose pushes stop arriving.
 - Plugin options: a flag can carry an entitlements fragment
   (`options.flags.<flag>.ios.entitlements`), merged only into the apps that
   turn the flag on. A capability the provisioning profile must allow, such as
