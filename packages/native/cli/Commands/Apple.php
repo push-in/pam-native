@@ -42,7 +42,7 @@ final class Apple
     public static function build(string $path, string $os, bool $release = false): int
     {
         $project = Project::load($path);
-        self::withCleanup($project->root, static function () use ($project, $os, $release): void {
+        $destination = self::withCleanup($project->root, static function () use ($project, $os, $release): string {
             $app = self::buildIntermediate($project->root, $release, $os);
             $output = Fs::join($project->root, 'dist');
             $error = Fs::makeDirAll($output);
@@ -58,8 +58,10 @@ final class Apple
                 }
             }
             AndroidHost::copyTree($app, $destination, []);
-            echo 'Preserved ' . Fs::display($destination) . "\n";
+
+            return $destination;
         });
+        echo 'Built ' . AndroidBuild::shownPath($destination) . "\n";
 
         return 0;
     }
@@ -88,7 +90,6 @@ final class Apple
         if (!is_dir($app)) {
             throw new Failure('Xcode did not produce ' . Fs::display($app));
         }
-        echo 'Built ' . Fs::display($app) . "\n";
 
         return $app;
     }

@@ -665,6 +665,43 @@ $assert(str_contains($hostInfo, '<key>UILaunchScreen</key>') && !str_contains($h
     && !str_contains($hostInfo, 'UIBackgroundModes'), 'the iOS host declares no intents and no background modes');
 
 
+// build: the `Built` line comes after the cleanup that removes Gradle's own
+// output, and names the dist/ copy with the digest of its .sha256 (board #129).
+$root = $project('deliver', '{"version":1,"applicationId":"app.pam.deliver","name":"Deliver App","entry":"index.php","modules":[],"views":[]}');
+$canonical = (string) realpath($root);
+$gradleApk = $canonical . '/.pam-native/android/app/build/outputs/apk/debug/app-debug.apk';
+$deliver = static function (string $from) use ($root, $canonical, $gradleApk, $write, $quiet): string {
+    $write($gradleApk, 'apk bytes ' . $from);
+    $directory = (string) getcwd();
+    chdir($from);
+    try {
+        return $quiet(static fn () => AndroidBuild::deliver($root, static fn (): array => [
+            'project' => Project::load($canonical), 'path' => $gradleApk, 'release' => false, 'installable' => true,
+        ]));
+    } finally {
+        chdir($directory);
+    }
+};
+$output = $deliver($canonical);
+$lines = explode("\n", rtrim($output, "\n"));
+$builtLine = (string) end($lines);
+$matched = preg_match('/^Built (dist\/deliver-app-[^ ]+-android-debug\.apk) \(sha256 ([0-9a-f]{64})\)$/D', $builtLine, $built) === 1;
+$assert($matched, "build ends with the dist/ APK and its digest:\n{$output}");
+if ($matched) {
+    $artifact = $canonical . '/' . $built[1];
+    $assert(is_file($artifact) && file_get_contents($artifact) === 'apk bytes ' . $canonical, 'the Built path exists after the cleanup');
+    $assert($built[2] === hash_file('sha256', $artifact)
+        && file_get_contents($artifact . '.sha256') === $built[2] . '  ' . basename($artifact) . "\n", 'the Built digest is the one in the .sha256');
+}
+$assert(!file_exists($gradleApk) && !is_dir($canonical . '/.pam-native/android/app/build'), "Gradle's output is cleaned");
+$assert(str_starts_with($output, 'Cleaned ') && count($lines) === 2 && !str_contains($output, '.pam-native'), "the only lines are Cleaned, then Built:\n{$output}");
+// Outside the project, the path is absolute.
+$outside = $temporary('deliver-outside');
+$output = $deliver($outside);
+$assert(str_ends_with(rtrim($output, "\n"), ')') && str_contains($output, "\nBuilt {$canonical}/dist/deliver-app-"), "Built is absolute from another directory:\n{$output}");
+$remove($outside);
+$remove($root);
+
 // Android build helpers (stage 4.4).
 $assert(AndroidBuild::humanBytes(0) === '0 B' && AndroidBuild::humanBytes(1023) === '1023 B' && AndroidBuild::humanBytes(1024) === '1.0 KiB'
     && AndroidBuild::humanBytes(1536) === '1.5 KiB' && AndroidBuild::humanBytes(5 * 1024 * 1024) === '5.0 MiB', 'human byte sizes');

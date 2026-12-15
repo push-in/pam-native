@@ -129,7 +129,20 @@ final class AndroidBuild
     /** `build`: the APK, preserved in `dist/` with its checksum. */
     public static function buildWith(array $options, bool $installable): void
     {
-        self::withCleanup($options['project'], static fn (): array => self::persist(self::buildIntermediate($options, $installable)));
+        self::deliver($options['project'], static fn (): array => self::buildIntermediate($options, $installable));
+    }
+
+    /**
+     * Copies the APK `$intermediate` builds to `dist/`, cleans the build
+     * artifacts (Gradle's output included) and only then names the copy:
+     * the `Built` line points at a file that still exists.
+     *
+     * @param \Closure(): array{project: Project, path: string, release: bool, installable: bool} $intermediate
+     */
+    public static function deliver(string $projectPath, \Closure $intermediate): void
+    {
+        $built = self::withCleanup($projectPath, static fn (): array => self::persist($intermediate()));
+        echo 'Built ' . self::shownPath($built['path']) . ' (sha256 ' . $built['sha256'] . ")\n";
     }
 
     public static function run(array $arguments): int
@@ -204,12 +217,16 @@ final class AndroidBuild
             throw new Failure('Gradle did not produce an APK in ' . Fs::display($outputDirectory));
         }
         self::verifyPageAlignment($apk, $options['release']);
-        echo 'Built ' . Fs::display($apk) . "\n";
 
         return ['project' => $project, 'path' => $apk, 'release' => $options['release'], 'installable' => $installable];
     }
 
-    /** `persist_built_apk`: `dist/<stem>-<version>-android-<variant>.apk` and its checksum. */
+    /**
+     * `persist_built_apk`: `dist/<stem>-<version>-android-<variant>.apk` and its checksum.
+     *
+     * @param array{project: Project, path: string, release: bool, installable: bool} $built
+     * @return array{project: Project, path: string, release: bool, installable: bool, sha256: string}
+     */
     private static function persist(array $built): array
     {
         $project = $built['project'];
@@ -224,7 +241,7 @@ final class AndroidBuild
         if ($error !== null) {
             throw new Failure('cannot copy ' . Fs::display($destination) . ': ' . $error);
         }
-        self::writeChecksum($destination);
+        $built['sha256'] = self::writeChecksum($destination);
         $built['path'] = $destination;
 
         return $built;
@@ -324,8 +341,8 @@ final class AndroidBuild
         return trim($stem, '-');
     }
 
-    /** `write_artifact_checksum`: `<file>.<ext>.sha256` with `<sha256>  <name>`. */
-    public static function writeChecksum(string $path): void
+    /** `write_artifact_checksum`: `<file>.<ext>.sha256` with `<sha256>  <name>`; returns the hex digest. */
+    public static function writeChecksum(string $path): string
     {
         $bytes = Fs::read($path, $error);
         if ($bytes === null) {
@@ -335,9 +352,29 @@ final class AndroidBuild
         $base = $extension === '' ? $path : substr($path, 0, -strlen($extension) - 1);
         $target = $base . '.' . $extension . '.sha256';
         error_clear_last();
-        if (is_dir($target) || @file_put_contents($target, hash('sha256', $bytes) . '  ' . Rust::lossy((string) Fs::fileName($path)) . "\n") === false) {
+        $digest = hash('sha256', $bytes);
+        if (is_dir($target) || @file_put_contents($target, $digest . '  ' . Rust::lossy((string) Fs::fileName($path)) . "\n") === false) {
             throw new Failure('cannot write package checksum: ' . (is_dir($target) ? Fs::osError(21) : Fs::lastError($target)));
         }
+
+        return $digest;
+    }
+
+    /**
+     * A built artifact as the user can reach it: relative to the working
+     * directory when it is below it (`dist/app-1.0.0-android-debug.apk`),
+     * absolute otherwise.
+     */
+    public static function shownPath(string $path): string
+    {
+        $directory = getcwd();
+        if ($directory !== false && Fs::startsWith($path, $directory) && !Fs::same($path, $directory)) {
+            $relative = array_slice(Fs::components($path), count(Fs::components($directory)));
+
+            return Fs::display(implode('/', array_map(static fn (array $component): string => $component[1], $relative)));
+        }
+
+        return Fs::display($path);
     }
 
     /** `android_gradle_user_home`. */
