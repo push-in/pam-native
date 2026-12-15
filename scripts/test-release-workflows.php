@@ -141,6 +141,32 @@ requireFragments($ci, 'ci.yml', [
     "        value: \${{ jobs.accessibility-evidence.outputs.artifact-id }}\n",
     "      artifact-id: \${{ steps.upload.outputs.artifact-id }}\n",
 ]);
+// Pull requests skip the macOS work by changed area (board #321). Only
+// ci.yml's own pull_request trigger may classify: a release (workflow_call),
+// a push to main and a manual run take --all. A failed classification runs
+// everything (!= 'false'), and only the iOS job and the accessibility
+// evidence read the areas: every Linux contract job always runs.
+requireFragments($ci, 'ci.yml', [
+    "          OWN_PULL_REQUEST: \${{ github.event_name == 'pull_request' && startsWith(github.workflow_ref, format('{0}/.github/workflows/ci.yml@', github.repository)) }}\n",
+    "          if [ \"\${OWN_PULL_REQUEST}\" = true ]; then\n            python3 scripts/ci-changed-areas.py --range \"\${BASE_SHA}\" \"\${HEAD_SHA}\"\n          else\n            python3 scripts/ci-changed-areas.py --all\n          fi\n",
+    "    name: Swift and UIKit contracts\n    needs: changes\n",
+    "    if: \${{ !cancelled() && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.ios-app != 'false') }}\n",
+    "    runs-on: \${{ needs.changes.outputs.ios != 'false' && 'macos-26' || 'ubuntu-24.04' }}\n",
+    "      - id: upload\n        if: needs.changes.outputs.ios != 'false'\n",
+    "python3 -m unittest scripts/test_ci_changed_areas.py\n",
+]);
+preg_match_all('/^  ([a-z][a-z0-9-]*):\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\z)/ms', substr($ci, (int) strpos($ci, "\njobs:\n")), $ciJobs, PREG_SET_ORDER);
+foreach ($ciJobs as [, $job, $body]) {
+    if (str_contains($body, 'needs.changes.') && !in_array($job, ['ios', 'accessibility-evidence'], true)) {
+        fail("ci.yml job {$job} must not depend on the changed areas");
+    }
+}
+if (preg_match("/outputs\\.ios(?:-app)? == 'true'/", $ci) === 1) {
+    fail("ci.yml must fail open on the iOS areas: compare them with != 'false'");
+}
+if (count($ciJobs) < 7) {
+    fail('ci.yml jobs could not be read');
+}
 if (!str_contains($ci, "python3 -m unittest scripts/test_release_assets.py\n")) {
     fail('ci.yml must run scripts/test_release_assets.py');
 }
