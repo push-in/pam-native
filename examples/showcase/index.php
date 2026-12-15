@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\BenchmarkScenarios;
+use App\BenchmarkStream;
 use App\Showcase;
 use App\TemplateShowcase;
 use App\Gallery;
@@ -40,8 +42,13 @@ $navigator = Route::stack(
         Route::screen('finance', $finance);
         Route::screen('chat', $chat);
         Route::screen('field', $field);
-        Route::screen('home', $showcase->home(...));
-        Route::screen('details', $showcase->details(...));
+        // Screens with state are components: a closure route is a factory,
+        // called once per route entry, so the element it returns never
+        // renders again.
+        Route::screen('home', $showcase);
+        Route::screen('details', Showcase::details(...));
+        Route::screen('stream', BenchmarkStream::class);
+        Route::screen('images', BenchmarkScenarios::images(...));
         Route::screen('tags', $template);
     },
     transition: NavigationTransition::PlatformDefault,
