@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+SPEC = importlib.util.spec_from_file_location("xcresult_metrics", HERE / "xcresult_metrics.py")
+subject = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(subject)
+
+CONTRACT = json.loads((HERE / "contract.json").read_text(encoding="utf-8"))
+FIXTURE = json.loads((HERE / "fixtures" / "xcresulttool-metrics.json").read_text(encoding="utf-8"))
+
+
+def scaled(document, factors):
+    """A copy of the fixture with (test, display name) measurements scaled."""
+    result = copy.deepcopy(document)
+    for test in result:
+        method = subject.method(test["testIdentifier"])
+        for run in test["testRuns"]:
+            for metric in run["metrics"]:
+                factor = factors.get((method, metric["displayName"]), 1.0)
+                metric["measurements"] = [value * factor for value in metric["measurements"]]
+    return result
+
+
+class ConvertTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.directory = Path(self.temporary.name)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def write(self, name, document):
+        path = self.directory / name
+        path.write_text(json.dumps(document), encoding="utf-8")
+        return path
+
+    def convert(self, *documents):
+        files = [self.write(f"r{index}.json", document) for index, document in enumerate(documents)]
+        return {entry["name"]: entry["metrics"] for entry in subject.convert(files, CONTRACT)["benchmarks"]}
+
+    def test_maps_tests_to_scenarios_in_contract_units(self):
+        report = self.convert(FIXTURE)
+        self.assertEqual(
+            {
+                "ContractBenchmarkTests.coldStartup",
+                "ContractBenchmarkTests.idleMemory",
+                "ContractBenchmarkTests.propertyPatches",
+                "ContractBenchmarkTests.virtualizedListScroll",
+            },
+            set(report),
+        )
+        startup = report["ContractBenchmarkTests.coldStartup"]
+        # Seconds become milliseconds; the launch-to-content clock is the
+        # contract's time to full display.
+        self.assertAlmostEqual(408.5, startup["launchDurationMs"]["median"])
+        self.assertAlmostEqual(1203.0, startup["timeToFullDisplayMs"]["median"])
+        self.assertNotIn("clockMs", startup)
+        self.assertAlmostEqual(3050.0, report["ContractBenchmarkTests.propertyPatches"]["clockMs"]["median"])
+        self.assertEqual(61002.0, report["ContractBenchmarkTests.idleMemory"]["memoryPeakPhysicalKb"]["median"])
+        scroll = report["ContractBenchmarkTests.virtualizedListScroll"]
+        self.assertEqual(1.4, scroll["hitchTimeRatioMsPerS"]["median"])
+        self.assertEqual(3.9, scroll["hitchTimeRatioMsPerS"]["maximum"])
+        self.assertEqual([1.0, 0.0, 1.0, 2.0, 1.0], scroll["hitchCount"]["runs"])
+
+    def test_p90_is_the_nearest_rank(self):
+        startup = self.convert(FIXTURE)["ContractBenchmarkTests.coldStartup"]
+        # 10 launches: the 9th smallest, not the slowest one.
+        self.assertAlmostEqual(431.0, startup["launchDurationMs"]["P90"])
+        self.assertAlmostEqual(470.0, startup["launchDurationMs"]["maximum"])
+        self.assertEqual(300.0, subject.percentile([100.0, 200.0, 300.0], 0.9))
+
+    def test_rounds_are_merged(self):
+        report = self.convert(FIXTURE, FIXTURE)
+        runs = report["ContractBenchmarkTests.coldStartup"]["launchDurationMs"]["runs"]
+        self.assertEqual(20, len(runs))
+
+    def test_unknown_metrics_are_kept_under_their_own_name(self):
+        patches = self.convert(FIXTURE)["ContractBenchmarkTests.propertyPatches"]
+        self.assertIn("cpuCyclesKC", patches)
+
+    def test_refuses_a_scenario_that_did_not_run(self):
+        document = [test for test in FIXTURE if subject.method(test["testIdentifier"]) != "testIdleMemory"]
+        with self.assertRaisesRegex(ValueError, r"idleMemory\.memoryPeakPhysicalKb has 0 of 5 runs"):
+            self.convert(document)
+
+    def test_refuses_a_round_with_too_few_runs(self):
+        short = copy.deepcopy(FIXTURE)
+        short[0]["testRuns"][0]["metrics"][0]["measurements"] = [0.4, 0.4, 0.4]
+        # Merged with a full round there are 13 launches: still refused per file.
+        with self.assertRaisesRegex(ValueError, r"r1\.json: coldStartup\.launchDurationMs has 3 of 10 runs"):
+            self.convert(FIXTURE, short)
+
+    def test_refuses_a_metric_without_its_hitch_ratio(self):
+        document = copy.deepcopy(FIXTURE)
+        for test in document:
+            for run in test["testRuns"]:
+                run["metrics"] = [m for m in run["metrics"] if not m["displayName"].startswith("Hitch Time Ratio")]
+        with self.assertRaisesRegex(ValueError, "virtualizedListScroll.hitchTimeRatioMsPerS has 0 of 5"):
+            self.convert(document)
+
+    def test_refuses_a_known_metric_in_an_unknown_unit(self):
+        document = copy.deepcopy(FIXTURE)
+        document[0]["testRuns"][0]["metrics"][0]["unitOfMeasurement"] = "min"
+        with self.assertRaisesRegex(ValueError, "Duration \\(AppLaunch\\).*'min'"):
+            self.convert(document)
+
+    def test_command_line_and_compare_render_the_ios_table(self):
+        pam = self.write("pam.json", FIXTURE)
+        # The UIKit app: half the launch time, and the patches mutant of the
+        # card (usleep(50_000) in the counter handler: +1.5 s per 30 presses).
+        native = self.write("native.json", scaled(FIXTURE, {
+            ("testColdStartup", "Duration (AppLaunch)"): 0.5,
+            ("testPropertyPatches", "Clock Monotonic Time"): 1.5,
+        }))
+        for name, source in (("pam-report.json", pam), ("native-report.json", native)):
+            done = subprocess.run(
+                [sys.executable, str(HERE / "xcresult_metrics.py"), str(source), "--output", str(self.directory / name)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(0, done.returncode, done.stderr)
+        output = self.directory / "comparison.md"
+        done = subprocess.run(
+            [
+                sys.executable, str(ROOT / "benchmarks" / "mobile" / "compare.py"),
+                "--contract", str(HERE / "contract.json"),
+                "--pam", str(self.directory / "pam-report.json"),
+                "--native", str(self.directory / "native-report.json"),
+                "--output", str(output),
+            ],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(0, done.returncode, done.stderr)
+        table = output.read_text(encoding="utf-8")
+        self.assertIn("| `coldStartup` | `launchDurationMs` | `median` | 408.500 | 204.250 | 2.00× |", table)
+        self.assertIn("| `coldStartup` | `launchDurationMs` | `P90` | 431.000 | 215.500 | 2.00× |", table)
+        self.assertIn("| `propertyPatches` | `clockMs` | `median` | 3050.000 | 4575.000 | 0.67× |", table)
+        self.assertIn("| `idleMemory` | `memoryPeakPhysicalKb` | `median` |", table)
+        self.assertIn("| `virtualizedListScroll` | `hitchTimeRatioMsPerS` | `median` |", table)
+        # Only the contract's metrics and statistics.
+        self.assertNotIn("cpuCyclesKC", table)
+        self.assertNotIn("`minimum`", table)
+
+    def test_command_line_fails_on_a_missing_scenario(self):
+        document = [test for test in FIXTURE if subject.method(test["testIdentifier"]) != "testVirtualizedListScroll"]
+        source = self.write("pam.json", document)
+        done = subprocess.run(
+            [sys.executable, str(HERE / "xcresult_metrics.py"), str(source), "--output", str(self.directory / "out.json")],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(1, done.returncode)
+        self.assertIn("virtualizedListScroll.hitchTimeRatioMsPerS has 0 of 5 runs", done.stderr)
+        self.assertFalse((self.directory / "out.json").exists())
+
+
+class ContractTests(unittest.TestCase):
+    """The iOS contract, the UI tests and the script say the same thing."""
+
+    swift = (HERE / "UITests" / "ContractBenchmarkTests.swift").read_text(encoding="utf-8")
+
+    def constant(self, name):
+        match = re.search(rf"static let {name}(?:: TimeInterval)? = ([0-9_]+)", self.swift)
+        self.assertIsNotNone(match, name)
+        return int(match.group(1).replace("_", ""))
+
+    def test_scenarios_keep_the_mobile_contract_parameters(self):
+        mobile = {
+            scenario["id"]: scenario
+            for scenario in json.loads((ROOT / "benchmarks" / "mobile" / "contract.json").read_text(encoding="utf-8"))["scenarios"]
+        }
+        for scenario in CONTRACT["scenarios"]:
+            self.assertIn(scenario["id"], mobile)
+            for key in ("iterations", "items", "operationsPerIteration", "idleAfterFirstFrameMs"):
+                if key in scenario or key in mobile[scenario["id"]]:
+                    self.assertEqual(mobile[scenario["id"]].get(key), scenario.get(key), f"{scenario['id']}.{key}")
+
+    def test_ui_tests_run_the_contract_parameters(self):
+        scenarios = {scenario["id"]: scenario for scenario in CONTRACT["scenarios"]}
+        self.assertEqual(scenarios["coldStartup"]["iterations"], self.constant("startupIterations"))
+        self.assertEqual(scenarios["propertyPatches"]["iterations"], self.constant("interactionIterations"))
+        self.assertEqual(scenarios["virtualizedListScroll"]["iterations"], self.constant("interactionIterations"))
+        self.assertEqual(scenarios["idleMemory"]["iterations"], self.constant("interactionIterations"))
+        self.assertEqual(scenarios["propertyPatches"]["operationsPerIteration"], self.constant("patchesPerIteration"))
+        self.assertEqual(scenarios["virtualizedListScroll"]["operationsPerIteration"], self.constant("scrollsPerIteration"))
+        self.assertEqual(scenarios["idleMemory"]["idleAfterFirstFrameMs"], 1000 * self.constant("idleAfterFirstFrame"))
+
+    def test_every_ui_test_is_a_contract_scenario_and_run_by_the_script(self):
+        methods = set(re.findall(r"func (test\w+)\(\)", self.swift))
+        self.assertEqual(set(subject.SCENARIOS), methods)
+        self.assertEqual({scenario["id"] for scenario in CONTRACT["scenarios"]}, set(subject.SCENARIOS.values()))
+        script = (ROOT / "scripts" / "ci-ios-native-baseline-benchmark.sh").read_text(encoding="utf-8")
+        listed = re.search(r"^tests=\(([^)]*)\)$", script, re.M)
+        self.assertIsNotNone(listed)
+        self.assertEqual(sorted(methods), sorted(listed.group(1).split()))
+
+    def test_targets_are_the_mobile_contract_targets(self):
+        mobile = json.loads((ROOT / "benchmarks" / "mobile" / "contract.json").read_text(encoding="utf-8"))
+        for key, value in CONTRACT["accessibilityTargets"].items():
+            self.assertEqual(mobile["accessibilityTargets"][key], value)
+            self.assertIn(f'"{value}"', self.swift)
+        app = (HERE / "App" / "ContractApp.swift").read_text(encoding="utf-8")
+        for value in [*CONTRACT["accessibilityTargets"].values(), "Open the technical lab"]:
+            self.assertIn(f'accessibilityLabel = "{value}"', app)
+
+    def test_the_native_app_does_not_import_pam(self):
+        app = (HERE / "App" / "ContractApp.swift").read_text(encoding="utf-8")
+        self.assertEqual(["UIKit"], re.findall(r"^import (\w+)", app, re.M))
+        project = (HERE / "ContractBaseline.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
+        self.assertNotRegex(project, r"(?i)packageReferences|xcframework|PamNative")
+
+
+if __name__ == "__main__":
+    unittest.main()

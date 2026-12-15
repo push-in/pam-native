@@ -1,0 +1,52 @@
+{
+    "version": 1,
+    "description": "iOS metrics for scenarios of benchmarks/mobile/contract.json (same ids, iterations and payloads), measured with XCTest metrics by UITests/ContractBenchmarkTests.swift.",
+    "scenarios": [
+        {
+            "id": "coldStartup",
+            "iterations": 10,
+            "metrics": [
+                "launchDurationMs",
+                "timeToFullDisplayMs"
+            ]
+        },
+        {
+            "id": "propertyPatches",
+            "iterations": 5,
+            "operationsPerIteration": 30,
+            "metrics": [
+                "clockMs",
+                "cpuTimeMs",
+                "memoryPeakPhysicalKb"
+            ]
+        },
+        {
+            "id": "virtualizedListScroll",
+            "iterations": 5,
+            "items": 10000,
+            "operationsPerIteration": 6,
+            "metrics": [
+                "hitchTimeRatioMsPerS",
+                "cpuTimeMs"
+            ]
+        },
+        {
+            "id": "idleMemory",
+            "iterations": 5,
+            "idleAfterFirstFrameMs": 5000,
+            "metrics": [
+                "memoryPeakPhysicalKb"
+            ]
+        }
+    ],
+    "statistics": [
+        "median",
+        "P90",
+        "maximum"
+    ],
+    "accessibilityTargets": {
+        "counter": "benchmark-counter",
+        "listRoute": "benchmark-list-route",
+        "largeList": "benchmark-large-list"
+    }
+}

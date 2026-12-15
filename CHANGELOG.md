@@ -36,6 +36,14 @@
   scenarios (`PamUpdateStagesMetric`). The contract adds `phpStateStreamBare`,
   the same stream without the 10,000-row list. `benchmarks/mobile/stages.py`
   writes the per-stage table (median, P95, mean) to the CI job summary.
+- Benchmarks: an iOS platform-native baseline. `benchmarks/ios-native-baseline`
+  holds the showcase's gallery, lab and 10,000-row list in plain UIKit and
+  XCTest UI tests that measure it and the showcase on one simulator
+  (launch, launch to content, 30 property patches, scroll hitch ratio, idle
+  memory). `scripts/ci-ios-native-baseline-benchmark.sh build|run|report`
+  runs both apps in ABBA order, and `xcresult_metrics.py` turns the XCTest
+  metrics into reports for `compare.py --native`. A contract can now choose
+  the statistics of that table (`statistics`; the iOS one adds P90).
 - Showcase and benchmarks: the lab screen and the PHP state stream are
   components, so a counter press or a timer tick renders them again. They were
   elements returned by route closures, which the stack calls once per route
