@@ -103,6 +103,12 @@
   plugin can keep opt-in code, and the frameworks it imports, out of the
   binary of the other applications. `pam-native plugin:harness` compiles with
   every flag on. See "Options an application turns on" in `docs/plugins.md`.
+- iOS (debug builds): the hot reload client no longer ends the app when it
+  is closed in the middle of a sync, between two of its downloads (a reload,
+  a dev server switch, the owning screen going away). The next download
+  created its task on the invalidated `URLSession`, an Objective-C exception
+  Swift cannot catch. Tasks are now created only while the client is open,
+  under the lock `close()` takes, and that sync ends as unavailable.
 - Release bundles (Android and iOS release builds and OTA update bundles)
   also leave out `composer.lock`, `vendor/bin`, the app's test suites (the
   PHPUnit `<testsuite>` paths and `autoload-dev`), and the SDK's JSON schemas

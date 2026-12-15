@@ -197,6 +197,19 @@ final class PamHotReloadClient {
         return closed
     }
 
+    /// Creates and resumes a task unless the client is closed (`false`).
+    /// `close()` sets `closed` under the same lock before it invalidates the
+    /// session, so no task is ever created on an invalidated session: that
+    /// raises an Objective-C exception Swift cannot catch, which ended the
+    /// app when `close()` ran between two downloads of one sync. A task
+    /// created just before `close()` is cancelled by it and fails as usual.
+    private func resumeUnlessClosed(_ makeTask: (URLSession) -> URLSessionTask) -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard !closed else { return false }
+        makeTask(session).resume()
+        return true
+    }
+
     /// The runtime committed (or failed) the first frame of the last reload.
     func reportReloaded(durationNanos: Int64, failed: Bool) {
         reportQueue.async { [weak self] in
@@ -216,21 +229,22 @@ final class PamHotReloadClient {
 
     /// Runs on `reportQueue`; the session answers on its own queue.
     private func sendReport(_ request: URLRequest, attempt: Int) {
-        guard !isClosed else { return }
-        session.dataTask(with: request) { [weak self] _, response, error in
-            guard let self else { return }
-            let failure = error.map { error -> String in
-                let error = error as NSError
-                return "\(error.domain) \(error.code)"
+        _ = resumeUnlessClosed { session in
+            session.dataTask(with: request) { [weak self] _, response, error in
+                guard let self else { return }
+                let failure = error.map { error -> String in
+                    let error = error as NSError
+                    return "\(error.domain) \(error.code)"
+                }
+                self.onActivity?(.reportAttempt(attempt, failure: failure))
+                // An answer, even an error status, means the server has the
+                // report: only a transport error with no answer is sent again.
+                guard error != nil, response == nil, attempt < Self.reportAttempts, !self.isClosed else { return }
+                self.reportQueue.asyncAfter(deadline: .now() + 0.5 * Double(attempt)) { [weak self] in
+                    self?.sendReport(request, attempt: attempt + 1)
+                }
             }
-            self.onActivity?(.reportAttempt(attempt, failure: failure))
-            // An answer, even an error status, means the server has the
-            // report: only a transport error with no answer is sent again.
-            guard error != nil, response == nil, attempt < Self.reportAttempts, !self.isClosed else { return }
-            self.reportQueue.asyncAfter(deadline: .now() + 0.5 * Double(attempt)) { [weak self] in
-                self?.sendReport(request, attempt: attempt + 1)
-            }
-        }.resume()
+        }
     }
 
     /// The reload `version` the next `reportReloaded` describes.
@@ -382,31 +396,33 @@ final class PamHotReloadClient {
     private func download(_ request: URLRequest) throws -> (URL, HTTPURLResponse) {
         var result: Result<(URL, HTTPURLResponse), Error> = .failure(PamHotReloadTransport.unavailable)
         let done = DispatchSemaphore(value: 0)
-        let task = session.downloadTask(with: request) { location, response, error in
-            defer { done.signal() }
-            guard error == nil, let location, let response = response as? HTTPURLResponse else {
-                result = .failure(PamHotReloadTransport.unavailable)
-                return
-            }
-            if response.statusCode == 409 {
-                result = .failure(PamHotReloadTransport.versionChanged)
-                return
-            }
-            guard (200...299).contains(response.statusCode) else {
-                result = .failure(PamHotReloadSyncError.invalidManifest)
-                return
-            }
-            // The system deletes `location` when this handler returns.
-            let kept = FileManager.default.temporaryDirectory
-                .appendingPathComponent("pam-hot-reload-\(UUID().uuidString)", isDirectory: false)
-            do {
-                try FileManager.default.moveItem(at: location, to: kept)
-                result = .success((kept, response))
-            } catch {
-                result = .failure(error)
+        let started = resumeUnlessClosed { session in
+            session.downloadTask(with: request) { location, response, error in
+                defer { done.signal() }
+                guard error == nil, let location, let response = response as? HTTPURLResponse else {
+                    result = .failure(PamHotReloadTransport.unavailable)
+                    return
+                }
+                if response.statusCode == 409 {
+                    result = .failure(PamHotReloadTransport.versionChanged)
+                    return
+                }
+                guard (200...299).contains(response.statusCode) else {
+                    result = .failure(PamHotReloadSyncError.invalidManifest)
+                    return
+                }
+                // The system deletes `location` when this handler returns.
+                let kept = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("pam-hot-reload-\(UUID().uuidString)", isDirectory: false)
+                do {
+                    try FileManager.default.moveItem(at: location, to: kept)
+                    result = .success((kept, response))
+                } catch {
+                    result = .failure(error)
+                }
             }
         }
-        task.resume()
+        guard started else { throw PamHotReloadTransport.unavailable }
         done.wait()
         return try result.get()
     }
