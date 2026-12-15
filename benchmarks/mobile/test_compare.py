@@ -577,14 +577,30 @@ class ColdStartStagesTest(unittest.TestCase):
     )
     LAUNCH = 1705
 
-    def report(self, root: Path, name: str, iterations: list[dict[str, float]]) -> Path:
+    def report(
+        self,
+        root: Path,
+        name: str,
+        iterations: list[dict[str, float]],
+        installed: list[dict[str, float]] | None = None,
+    ) -> Path:
         directory = root / name
         directory.mkdir()
-        metrics: dict[str, dict[str, list[float]]] = {}
-        for iteration in iterations:
-            for metric, value in iteration.items():
-                metrics.setdefault(metric, {"runs": []})["runs"].append(value)
-        payload = {"benchmarks": [{"name": "coldStartup", "metrics": metrics}]}
+
+        def metrics(of: list[dict[str, float]]) -> dict[str, dict[str, list[float]]]:
+            result: dict[str, dict[str, list[float]]] = {}
+            for iteration in of:
+                for metric, value in iteration.items():
+                    result.setdefault(metric, {"runs": []})["runs"].append(value)
+            return result
+
+        benchmarks = [{"name": "dev.pam.nativeapp.benchmark.PamNativeBenchmark.coldStartup", "metrics": metrics(iterations)}]
+        if installed is not None:
+            benchmarks.insert(
+                0,
+                {"name": "dev.pam.nativeapp.benchmark.PamNativeBenchmark.coldStartupInstalled", "metrics": metrics(installed)},
+            )
+        payload = {"benchmarks": benchmarks}
         (directory / "dev.pam.nativeapp.benchmark-benchmarkData.json").write_text(json.dumps(payload))
         return directory
 
@@ -681,6 +697,30 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertNotIn("Of the gap", text)
         self.assertNotIn("Platform stages in both apps", text)
         self.assertIn("| **launch** | — | intent to first frame drawn | 1,705 | | 100% |", text)
+
+    def test_each_cold_start_scenario_reads_only_its_own_iterations(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            # The second launch skips most of the bundle wait: 300 ms earlier.
+            second = self.pam_iteration()
+            second["PamNative.start.awaitBundleMs"] = 10
+            for stage, started, _ in self.ITERATION:
+                if started > 250:
+                    second[f"PamNative.start.{stage}AtMs"] = started - 150
+            second["PamNative.start.launchMs"] = self.LAUNCH - 150
+            pam = [self.report(Path(temporary), "pam", [self.pam_iteration()], installed=[second])]
+            first_launch = startup.report(pam, [])
+            installed = startup.report(pam, [], "coldStartupInstalled")
+            with self.assertRaisesRegex(ValueError, "No coldStartupInstalled results"):
+                startup.report([self.report(Path(temporary), "old", [self.pam_iteration()])], [], "coldStartupInstalled")
+
+        self.assertIn("`coldStartup`, the first launch after an install", first_launch)
+        self.assertIn("| **launch** | — | intent to first frame drawn | 1,705 | | 100% |", first_launch)
+        self.assertIn("`coldStartupInstalled`, a cold start of an app that has run before", installed)
+        self.assertIn("| **launch** | — | intent to first frame drawn | 1,555 | | 100% |", installed)
+        self.assertIn("| `awaitBundle` | launch | waits for the engine library and the bundle | 10.0 |", installed)
+
 
 if __name__ == "__main__":
     unittest.main()

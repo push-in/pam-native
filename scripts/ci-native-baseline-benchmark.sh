@@ -15,7 +15,8 @@
 #            emulator, into results-dir/comparison.md (and the job summary),
 #            and stages.py --pam (time per stream update, by stage; #730)
 #            into results-dir/stages.md and startup.py (the cold-start path
-#            to the first full frame; #731) into results-dir/startup.md,
+#            to the first full frame; #731) into results-dir/startup.md
+#            (first launch) and startup-installed.md (a later launch),
 #            appended to the summary.
 #
 # An emulator measures proportions, not absolute device numbers.
@@ -114,10 +115,13 @@ report() {
   python3 "$root/benchmarks/mobile/stages.py" --pam "$results/pam" --output "$results/stages.md"
   python3 "$root/benchmarks/mobile/startup.py" \
     --pam "$results/pam" --native "$results/native" --output "$results/startup.md"
+  python3 "$root/benchmarks/mobile/startup.py" --scenario coldStartupInstalled \
+    --pam "$results/pam" --native "$results/native" --output "$results/startup-installed.md"
+  local reports=(comparison stages startup startup-installed)
   if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
-    cat "$results/comparison.md" "$results/stages.md" "$results/startup.md" >> "$GITHUB_STEP_SUMMARY"
+    for report in "${reports[@]}"; do cat "$results/$report.md"; done >> "$GITHUB_STEP_SUMMARY"
   fi
-  cat "$results/comparison.md" "$results/stages.md" "$results/startup.md"
+  for report in "${reports[@]}"; do cat "$results/$report.md"; done
 }
 
 case ${1:-} in

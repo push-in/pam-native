@@ -2,8 +2,9 @@
 """Where a PAM Native cold start spends its time until the first full frame (board #731).
 
 Reads the ``PamNative.start.*`` metrics that ``PamStartupStagesMetric`` adds
-to the ``coldStartup`` scenario (when each stage started and how long it
-took, from the start of the platform's ``launching: <package>`` slice, and
+to the ``coldStartup`` scenario, the first launch after an install, and to
+``coldStartupInstalled``, a cold start of an app that has run before (when
+each stage started and how long it took, from the start of the platform's ``launching: <package>`` slice, and
 that slice's length) and writes a Markdown table of the path to the first
 frame.
 
@@ -32,6 +33,10 @@ from pathlib import Path
 from typing import Any
 
 SCENARIO = "coldStartup"
+SCENARIOS = {
+    "coldStartup": "the first launch after an install (`pm clear` before every iteration)",
+    "coldStartupInstalled": "a cold start of an app that has run before (bundle extracted, opcache file cache warm)",
+}
 PREFIX = "PamNative.start."
 TTFD = "timeToFullDisplayMs"
 LAUNCH = "launch"
@@ -79,18 +84,19 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--pam", required=True, type=Path, nargs="+", help="PAM report directories (runs)")
     parser.add_argument("--native", type=Path, nargs="*", default=[], help="platform-native report directories")
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--scenario", choices=sorted(SCENARIOS), default=SCENARIO)
     return parser.parse_args()
 
 
-def cold_start(path: Path) -> dict[str, list[float]]:
-    """Metric name → per-iteration values of the coldStartup scenario in one run directory."""
+def cold_start(path: Path, scenario: str = SCENARIO) -> dict[str, list[float]]:
+    """Metric name → per-iteration values of a cold-start scenario in one run directory."""
     files = sorted(path.rglob("*.json")) if path.is_dir() else [path]
     for file in files:
         payload = json.loads(file.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             continue
         for entry in payload.get("benchmarks", []):
-            if not isinstance(entry, dict) or str(entry.get("name", "")).split(".")[-1] != SCENARIO:
+            if not isinstance(entry, dict) or str(entry.get("name", "")).split(".")[-1] != scenario:
                 continue
             metrics = entry.get("metrics", {})
             return {
@@ -98,7 +104,7 @@ def cold_start(path: Path) -> dict[str, list[float]]:
                 for name, raw in metrics.items()
                 if isinstance(raw, dict)
             }
-    raise ValueError(f"No {SCENARIO} results in {path}")
+    raise ValueError(f"No {scenario} results in {path}")
 
 
 def iterations(metrics: dict[str, list[float]]) -> list[dict[str, float]]:
@@ -144,16 +150,16 @@ def fmt(value: float) -> str:
     return f"{value:,.0f}" if abs(value) >= 100 else f"{value:.1f}"
 
 
-def report(pam: list[Path], native: list[Path]) -> str:
-    runs = [iterations(cold_start(path)) for path in pam]
+def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO) -> str:
+    runs = [iterations(cold_start(path, scenario)) for path in pam]
     if not all(runs):
-        raise ValueError("A PAM run has no coldStartup iterations")
+        raise ValueError(f"A PAM run has no {scenario} iterations")
     per_run = [[segments(iteration) for iteration in run] for run in runs]
     pooled = [segment for run in per_run for segment in run]
     flat = [iteration for run in runs for iteration in run]
     launch = median([iteration[f"{PREFIX}{LAUNCH}Ms"] for iteration in flat])
     ttfd = median([iteration[TTFD] for iteration in flat if TTFD in iteration])
-    native_runs = [iterations(cold_start(path)) for path in native]
+    native_runs = [iterations(cold_start(path, scenario)) for path in native]
     native_flat = [iteration for run in native_runs for iteration in run]
     native_launches = [it[f"{PREFIX}{LAUNCH}Ms"] for it in native_flat if f"{PREFIX}{LAUNCH}Ms" in it]
     gap = launch - median(native_launches) if native_launches else None
@@ -161,7 +167,7 @@ def report(pam: list[Path], native: list[Path]) -> str:
     lines = [
         "# PAM Native cold start: the path to the first full frame",
         "",
-        f"`{SCENARIO}`, {len(pooled)} iterations in {len(runs)} runs (milliseconds; the range is the",
+        f"`{scenario}`, {SCENARIOS[scenario]}: {len(pooled)} iterations in {len(runs)} runs (milliseconds; the range is the",
         "lowest and highest median of a run). The segments add up to the launch, from the intent to the",
         "first frame drawn.",
         "",
@@ -237,7 +243,7 @@ def report(pam: list[Path], native: list[Path]) -> str:
 
 def main() -> int:
     options = arguments()
-    options.output.write_text(report(options.pam, options.native), encoding="utf-8")
+    options.output.write_text(report(options.pam, options.native, options.scenario), encoding="utf-8")
     print(options.output)
     return 0
 
