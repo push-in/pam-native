@@ -1033,8 +1033,8 @@ $assert($pushEntitlements(true, false, null, false, true) === $aps + $signInEnti
 putenv('PATH=' . $pushPath);
 $remove($pushRoot);
 // Project::firebaseMessaging: each platform follows the plugins that ask for
-// FCM there (pam-native.properties firebaseMessaging= on Android); only iOS has
-// the app-level off switch.
+// FCM there; only iOS has the app-level off switch. Android is read from the
+// firebaseMessaging= line of pam-native.properties, the only thing Gradle sees.
 $fcmProject = static function (array $android, array $ios, ?bool $appIos) use ($project, $write, $remove): array {
     $manifest = ['version' => 1, 'applicationId' => 'app.pam.fcm', 'name' => 'Fcm', 'entry' => 'index.php'] + ($appIos === null ? [] : ['ios' => ['firebaseMessaging' => $appIos]]);
     $root = $project('fcm-app', (string) json_encode($manifest));
@@ -1047,8 +1047,11 @@ $fcmProject = static function (array $android, array $ios, ?bool $appIos) use ($
     ]], JSON_UNESCAPED_SLASHES));
     try {
         $loaded = Project::load($root);
+        // The Gradle build sees only the properties line, not Project.
+        $properties = AndroidHost::nativeProperties($loaded, '/native', '/runtime', 'arm64-v8a', '');
+        $androidFcm = preg_match('/^firebaseMessaging=(true|false)$/m', $properties, $match) === 1 ? $match[1] === 'true' : null;
 
-        return [$loaded->firebaseMessaging('android'), $loaded->firebaseMessaging('ios')];
+        return [$androidFcm, $loaded->firebaseMessaging('ios')];
     } finally {
         $remove($root);
     }
