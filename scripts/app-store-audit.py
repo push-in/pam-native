@@ -17,7 +17,8 @@ plugin or a vendor SDK fails CI before it reaches a review.
 
     app-store-audit.py android <app.apk | AndroidManifest.xml> [options]
         The (merged) manifest: permissions, foreground service types and the
-        intent filters and bind permissions of telephony and SMS components.
+        intent filters and bind permissions of telephony and SMS components,
+        and the SMS schemes the app queries.
 
 Options:
     --allow CAPABILITY            The app offers this capability on purpose:
@@ -239,6 +240,10 @@ ANDROID_ACTIONS: dict[str, tuple[str, ...]] = {
 ANDROID_ADVERTISING = ("com.google.android.gms.permission.AD_ID",)
 ANDROID_ADVERTISING_PREFIX = "android.permission.ACCESS_ADSERVICES_"
 ANDROID_SCHEMES = {"tel": "calling", "sms": "messaging", "smsto": "messaging", "mms": "messaging", "mmsto": "messaging"}
+# Schemes an app only queries (<queries>, Android 11+ package visibility) when it
+# opens an SMS composer. tel: stays out: the host queries VIEW tel: so Linking
+# can open the dialer, which is not calling functionality.
+ANDROID_QUERY_SCHEMES = {"sms": "messaging", "smsto": "messaging", "mms": "messaging", "mmsto": "messaging"}
 ANDROID_SERVICE_TYPES = {"phoneCall": "calling"}
 # android:foregroundServiceType flags (android.R.attr), as aapt2 writes them
 # into an APK: an integer, not the "phoneCall|microphone" of the source XML.
@@ -624,6 +629,11 @@ def _android_manifest(manifest: ElementTree.Element, report: Report) -> None:
                 report.find(capability, "permission", element.tag, name)
         if short in ANDROID_RUNTIME_PERMISSIONS:
             report.find("permissions", "permission", element.tag, name, allowed=short in allowed)
+    for queries in manifest.iter("queries"):
+        for data in queries.iter("data"):
+            scheme = data.get(ANDROID + "scheme", "")
+            if scheme in ANDROID_QUERY_SCHEMES:
+                report.find(ANDROID_QUERY_SCHEMES[scheme], "query", "queries", f"scheme {scheme}:")
     application = manifest.find("application")
     if application is None:
         return

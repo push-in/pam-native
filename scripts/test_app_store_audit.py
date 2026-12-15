@@ -494,6 +494,28 @@ class AndroidTest(Fixture):
         self.assertEqual(["specialUse"], AUDIT.service_types(str(0x40000000)))
         self.assertEqual([], AUDIT.service_types(""))
 
+    def test_querying_an_sms_composer_is_messaging_but_link_schemes_are_not(self) -> None:
+        # Board #737 (A1): pam-native-contacts merged a SENDTO smsto: query into every app.
+        manifest = f"""<manifest xmlns:android="{ANDROID_NS}">
+            <queries>
+                <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="tel" /></intent>
+                <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="mailto" /></intent>
+                <intent><action android:name="android.intent.action.SENDTO" /><data android:scheme="smsto" /></intent>
+                <intent><action android:name="android.intent.action.SENDTO" /><data android:scheme="mms" /></intent>
+                <package android:name="com.example.other" />
+            </queries>
+        </manifest>"""
+        path = self.write("AndroidManifest.xml", manifest.encode())
+        report = AUDIT.run("android", path, [], [])
+        self.assertEqual(
+            {("messaging", "query", "scheme smsto:"), ("messaging", "query", "scheme mms:")},
+            self.rules(report),
+        )
+        self.assertTrue(all(finding["resource"] == "queries" for finding in report.findings))
+        allowed = AUDIT.run("android", path, ["messaging"], [])
+        self.assertEqual([], allowed.findings)
+        self.assertIn(("messaging", "query", "scheme smsto:"), self.allowed_rules(allowed))
+
     def test_the_advertising_id_needs_an_explicit_permission(self) -> None:
         # Board #739 (A4): AD_ID and AdServices come in through AARs.
         manifest = f"""<manifest xmlns:android="{ANDROID_NS}">
