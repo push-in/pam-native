@@ -62,7 +62,28 @@ there yet.
    queued job only delays the release; nothing is public yet.
 4. Check the draft: download its assets and run
    `python3 scripts/release-assets.py <dir> X.Y.Z` (exactly the 18 release
-   assets) and `sha256sum --check --strict -- *.sha256`.
+   assets) and `sha256sum --check --strict -- *.sha256`. Names and checksums
+   do not prove which commit built the assets: a second dispatch of the same
+   version moves the draft's target before it uploads, so an upload that
+   fails halfway leaves assets of the first commit under the new target.
+   Check the target and the provenance of every attested asset:
+
+   ```bash
+   commit=<the full SHA passed to the workflow>
+   test "$(gh release view vX.Y.Z -R push-in/pam-native \
+     --json targetCommitish -q .targetCommitish)" = "$commit"
+   for f in <dir>/*; do
+     case "$f" in *.sha256 | *.spdx.json) continue ;; esac
+     gh attestation verify "$f" -R push-in/pam-native \
+       --signer-workflow push-in/pam-native/.github/workflows/release.yml \
+       --source-digest "$commit" || echo "NOT FROM $commit: $f"
+   done
+   ```
+
+   The provenance records the `main` commit the workflow was dispatched on,
+   which is the release commit when step 2 passed `origin/main`. Any
+   `NOT FROM` line means: do not publish; dispatch the version again and
+   wait for every job to finish.
 5. Publish it, which creates the tag on the release commit:
 
    ```bash
