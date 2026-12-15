@@ -24,8 +24,12 @@ keep the three above):
 
 4. `phpStateStream`: PHP changes a text and a progress bar every 8 ms for 5 s
    while the 10,000-row list below keeps scrolling. `Timers::every()` stops at
-   16 ms, so the showcase re-arms `Timers::timeout(8, …)`. The updates the
-   screen applied per iteration are written to `phpStateStream-updates.json`;
+   16 ms, so the showcase re-arms `Timers::timeout(8, …)`. The state changes
+   the stream produced per iteration (its own tick counter, not what a frame
+   showed) are written to `phpStateStream-updates.json`. A frame shows at most
+   one state, so `frameCount`, and on PAM Native `PamNative.mountCount`, bound
+   what reached the screen; `compare.py --native` prints the three per
+   iteration;
 5. `listWithImages`: 10,000 rows with a local photo each (the 32 photos of
    `benchmarks/mount-scenarios/generate-photos.py`, cycled);
 6. `idleMemory`: memory of the launch screen 5 s after its first frame,

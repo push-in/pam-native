@@ -47,16 +47,28 @@ frame of both apps overruns, and absolute times are not device times.
 | idle, 5 s after first frame | anonymous RSS | 71,264 KiB | 42,340 KiB | 1.66–1.71× (+28.2 MiB) |
 | idle, 5 s after first frame | Java heap | 11,065 KiB | 5,167 KiB | 2.14–2.16× |
 | 30 property patches | anonymous RSS | 51,004 KiB | 46,316 KiB | 1.10–1.12× |
-| PHP state every 8 ms, 5 s | updates the screen applied | 82–124 (median 92) | 365–424 (median 394) | 0.23× |
+| PHP state every 8 ms, 5 s | state changes produced (8 ms ticks completed) | 82–124 (median 92) | 365–424 (median 394) | — |
+| PHP state every 8 ms, 5 s | frames drawn (`frameCount`) | 137–188 (median 154) | 149–207 (median 164) | 0.90–0.98× |
+| PHP state every 8 ms, 5 s | screen patches applied (`PamNative.mount`) | 67–97 (median 77) | — | — |
 | PHP state every 8 ms, 5 s | frame overrun P95 | 97.5 ms | 95.8 ms | 0.95–1.03× |
 | 10,000-row list | frame overrun P99 | 86.5 ms | 86.1 ms | 1.00–1.05× |
 | list with photos | frame overrun P99 | 83.7 ms | 91.7 ms | 0.83–1.12× |
 
 - Startup and idle memory are stable across runs and well above the #702
   targets (at most 1.2× startup, native + 15 MB idle RAM).
-- The state stream asks for 625 updates in 5 s. The Compose app applies about
-  400 (one per frame it draws); PAM Native applies 82–124, so equal frame
-  times there mean PAM Native drew a quarter of the state changes, not that it
-  kept up. `phpStateStream-updates.json` holds the per-iteration counts.
+- The state stream asks for 625 state changes in 5 s. The produced counts are
+  the producers' own counters (PHP ticks, values the Compose flow wrote into
+  its state), not what reached the screen: a frame shows at most one state.
+  The Compose app produces about 400 but draws 149–207 frames, so more than
+  half of its states are overwritten before a frame shows them, and every
+  frame can show a new one. PAM Native completes 82–124 PHP ticks and
+  mounts 67–97 patches (batches join ticks) in about as many frames, so about
+  half of its frames show a new state. The frame times of this scenario are
+  comparable; the number of states shown is not. `phpStateStream-updates.json`
+  holds the produced counts, and the summary of `compare.py --native` puts
+  them beside `frameCount` and `PamNative.mountCount` per iteration. The
+  `PamNative.mount` counts above come from the traces of the three runs
+  (`trace_processor_shell` v59.1); the reports carry `PamNative.mountCount`
+  from the next run on.
 - List frame times are within noise of each other on the emulator; the S23
   Ultra numbers above remain the device reference.

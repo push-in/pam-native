@@ -22,6 +22,11 @@
   misses a scenario. The contract and `budgets.json` now use the metric names
   AndroidX writes (`memoryRssAnonLastKb`, `PamNative.decodeSumMs`,
   `PamNative.mountSumMs`); the old names matched no report.
+- Benchmarks: `phpStateStream-updates.json` counts the state changes the
+  stream produced (its tick counter), not the ones the screen showed. The
+  scenario now records `PamNative.mountCount`, and `compare.py --native`
+  prints the produced counts beside `frameCount` and the mounts per iteration;
+  `REFERENCE.md` no longer reads the produced counts as states drawn.
 
 ## 1.58.0 - 2026-12-15
 

@@ -311,6 +311,85 @@ def render_native(
 
 STATISTICS = ("median", "P50", "P95", "P99", "maximum", "percent")
 
+STREAM = "phpStateStream"
+
+
+def iteration_runs(entries: list[dict[str, Any]], scenario: str, metric: str) -> list[float] | None:
+    """Per-iteration values of one scenario metric, in iteration order."""
+    for entry in entries:
+        if str(entry.get("name", "")).split(".")[-1] != scenario:
+            continue
+        raw = entry.get("metrics", {}).get(metric) if isinstance(entry.get("metrics"), dict) else None
+        if isinstance(raw, dict) and isinstance(raw.get("runs"), list):
+            return [float(value) for value in raw["runs"] if isinstance(value, (int, float))]
+    return None
+
+
+def produced_states(path: Path) -> list[int] | None:
+    """The ``Done: N updates`` counts the benchmark wrote per iteration.
+
+    N is the producer's counter (PHP ticks, or values the Compose flow wrote
+    into its state), not the number of states a frame showed.
+    """
+    files = sorted(path.rglob(f"{STREAM}-updates.json")) if path.is_dir() else []
+    if not files:
+        return None
+    payload = json.loads(files[0].read_text(encoding="utf-8"))
+    values = payload.get("updates") if isinstance(payload, dict) else None
+    return [int(value) for value in values] if isinstance(values, list) else None
+
+
+def render_stream(
+    pam_path: Path,
+    native_path: Path,
+    pam_entries: list[dict[str, Any]],
+    native_entries: list[dict[str, Any]],
+) -> str:
+    """Per-iteration counts of the PHP state stream, side by side.
+
+    A frame shows at most one state, so ``frameCount`` caps what reached the
+    screen. ``PamNative.mount`` counts the patches PAM Native applied to its
+    views; the native app has no such section.
+    """
+
+    def cell(values: list[float] | list[int] | None) -> str:
+        return ", ".join(f"{value:g}" for value in values) if values else "missing"
+
+    rows = [
+        (
+            "state changes produced (8 ms ticks completed)",
+            produced_states(pam_path),
+            cell(produced_states(native_path)),
+        ),
+        (
+            "frames drawn (`frameCount`)",
+            iteration_runs(pam_entries, STREAM, "frameCount"),
+            cell(iteration_runs(native_entries, STREAM, "frameCount")),
+        ),
+        (
+            "screen patches applied (`PamNative.mountCount`)",
+            iteration_runs(pam_entries, STREAM, "PamNative.mountCount"),
+            "—",
+        ),
+    ]
+    lines = [
+        f"## `{STREAM}` per iteration",
+        "",
+        "| Count | Pam Native | Native |",
+        "| --- | --- | --- |",
+    ]
+    for label, pam_values, native_cell in rows:
+        lines.append(f"| {label} | {cell(pam_values)} | {native_cell} |")
+    lines.extend(
+        [
+            "",
+            "A frame shows at most one state: produced changes above the frame count",
+            "were overwritten before any frame drew them. The 5 s stream asks for 625.",
+            "",
+        ],
+    )
+    return "\n".join(lines)
+
 
 def main() -> None:
     options = arguments()
@@ -333,6 +412,10 @@ def main() -> None:
         output = render(pam, frameworks["React Native"])
     elif list(frameworks) == ["PAM Native", "Platform native"]:
         output = render_native(pam, frameworks["Platform native"], contract)
+        if STREAM in contract_scenarios(contract):
+            output += "\n" + render_stream(
+                options.pam, options.native, reports(options.pam), reports(options.native),
+            )
     else:
         output = render_matrix(frameworks)
     options.output.parent.mkdir(parents=True, exist_ok=True)

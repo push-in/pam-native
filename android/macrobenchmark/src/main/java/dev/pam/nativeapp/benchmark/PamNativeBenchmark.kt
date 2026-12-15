@@ -96,8 +96,10 @@ class PamNativeBenchmark {
 
     /**
      * PHP changes a text and a progress bar every 8 ms for 5 s while the
-     * list below keeps scrolling. The updates the screen applied per
-     * iteration go to `phpStateStream-updates.json` next to the report.
+     * list below keeps scrolling. The state changes produced per iteration
+     * (the stream's own tick counter, not what a frame showed) go to
+     * `phpStateStream-updates.json` next to the report; `frameCount` and
+     * `PamNative.mountCount` say how many of them reached the screen.
      */
     @Test
     fun phpStateStream() {
@@ -105,7 +107,7 @@ class PamNativeBenchmark {
         val updates = mutableListOf<Int>()
         benchmarkRule.measureRepeated(
             packageName = BuildConfig.TARGET_PACKAGE,
-            metrics = listOf(FrameTimingMetric()),
+            metrics = listOf(FrameTimingMetric(), TraceSectionMetric("PamNative.mount")),
             compilationMode = CompilationMode.Full(),
             iterations = INTERACTION_ITERATIONS,
             setupBlock = {

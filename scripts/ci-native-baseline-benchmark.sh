@@ -96,12 +96,6 @@ measure() {
   return "$failed"
 }
 
-updates() {
-  local file
-  file=$(find "$1" -name phpStateStream-updates.json -print -quit)
-  [[ -n $file ]] && cat "$file" || echo "missing"
-}
-
 report() {
   python3 "$root/benchmarks/mobile/compare.py" \
     --pam "$results/pam" --native "$results/native" --output "$results/comparison.md"
@@ -110,7 +104,6 @@ report() {
     echo "## Run"
     echo
     echo "- Emulator: \`$(head -1 "$results/device.txt")\` ($(sed -n 2p "$results/device.txt"))"
-    echo "- Stream updates applied per iteration (5 s, one every 8 ms asked): PAM \`$(updates "$results/pam")\`, native \`$(updates "$results/native")\`"
     echo "- Benchmark time in seconds: $(tr '\n' ' ' < "$results/durations.txt")"
     echo "- Native app dependencies: \`native-dependencies.txt\` in the artifact (no PAM package)."
   } >> "$results/comparison.md"

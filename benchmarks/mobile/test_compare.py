@@ -419,7 +419,9 @@ class CompareReportsTest(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(run.returncode, 0, run.stderr)
-            self.assertIn("Pam Native vs platform native", (root / "out.md").read_text())
+            output = (root / "out.md").read_text()
+            self.assertIn("Pam Native vs platform native", output)
+            self.assertIn("## `phpStateStream` per iteration", output)
 
             (root / "native" / "benchmarkData.json").write_text(json.dumps({"benchmarks": [
                 {"name": "coldStartup", "metrics": {"timeToFullDisplayMs": {"median": 1.0}}},
@@ -432,6 +434,39 @@ class CompareReportsTest(unittest.TestCase):
             self.assertNotEqual(refused.returncode, 0)
             self.assertIn("missing contract scenarios", refused.stderr)
             self.assertFalse((root / "refused.md").exists())
+
+    def test_stream_section_puts_produced_states_beside_frames_drawn(self) -> None:
+        import json
+        import tempfile
+
+        # Run 49387488879: the producers' counters exceed what frames showed.
+        pam_entries = [{"name": "phpStateStream", "metrics": {
+            "frameCount": {"runs": [194.0, 174.0, 175.0, 173.0, 181.0]},
+            "PamNative.mountCount": {"runs": [91.0, 95.0, 92.0, 94.0, 95.0]},
+        }}]
+        native_entries = [{"name": "phpStateStream", "metrics": {
+            "frameCount": {"runs": [177.0, 181.0, 182.0, 196.0, 186.0]},
+            "PamNative.mountCount": {"runs": [0.0, 0.0, 0.0, 0.0, 0.0]},
+        }}]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name, updates in (("pam", [109, 115, 113, 110, 113]), ("native", [374, 372, 397, 395, 406])):
+                device = root / name / "benchmark" / "connected" / "emulator-5554 - 14"
+                device.mkdir(parents=True)
+                (device / "phpStateStream-updates.json").write_text(json.dumps({"updates": updates}))
+            (root / "empty").mkdir()
+
+            section = compare.render_stream(root / "pam", root / "native", pam_entries, native_entries)
+            missing = compare.render_stream(root / "empty", root / "empty", [], [])
+
+        self.assertIn(
+            "| state changes produced (8 ms ticks completed) | 109, 115, 113, 110, 113 | 374, 372, 397, 395, 406 |",
+            section,
+        )
+        self.assertIn("| frames drawn (`frameCount`) | 194, 174, 175, 173, 181 | 177, 181, 182, 196, 186 |", section)
+        self.assertIn("| screen patches applied (`PamNative.mountCount`) | 91, 95, 92, 94, 95 | — |", section)
+        self.assertNotIn("applied per iteration", section)
+        self.assertEqual(missing.count("missing"), 5)
 
 
 if __name__ == "__main__":
