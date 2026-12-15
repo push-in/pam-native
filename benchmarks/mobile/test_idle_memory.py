@@ -67,6 +67,52 @@ class SmapsTest(unittest.TestCase):
         self.assertEqual(9700, totals["OPcache shared memory"]["Shmem"])
         self.assertEqual(4, totals["Other files"]["Rss"])
 
+    def test_libraries_mapped_from_inside_the_apk(self) -> None:
+        apk = "/data/app/~~a==/dev.pam.showcase-b==/base.apk"
+        text = "".join(
+            [
+                smaps_entry(0x7000_0000_0000, 2048, "rw-p", "[anon:zend_alloc]", 1500),
+                # The engine (extractNativeLibs=false): text, gap, relro, .bss, gap, .data, .bss.
+                smaps_entry(0x7000_0020_0000, 8200, "r-xp", apk, 0, rss=3000),
+                smaps_entry(0x7000_00a0_2000, 12, "---p", "", 0),
+                smaps_entry(0x7000_00a0_5000, 564, "r--p", apk, 564),
+                smaps_entry(0x7000_00a9_2000, 8, "r--p", "[anon:.bss]", 0),
+                smaps_entry(0x7000_00a9_4000, 4, "---p", "", 0),
+                smaps_entry(0x7000_00a9_5000, 720, "rw-p", apk, 16),
+                smaps_entry(0x7000_00b4_9000, 128, "rw-p", "[anon:.bss]", 56),
+                smaps_entry(0x7000_00b6_9000, 4, "---p", "", 0),
+                # Plugins' smaller libraries from the same APK, listed right
+                # after: text only, then text and data, then rodata, text, data.
+                smaps_entry(0x7000_00c0_0000, 64, "r-xp", apk, 0, rss=5),
+                smaps_entry(0x7000_0100_0000, 1024, "r-xp", apk, 0, rss=100),
+                smaps_entry(0x7000_0110_0000, 64, "rw-p", apk, 8),
+                smaps_entry(0x7000_0111_0000, 16, "rw-p", "[anon:.bss]", 4),
+                smaps_entry(0x7000_0120_0000, 16, "r--p", apk, 0, rss=16),
+                smaps_entry(0x7000_0120_4000, 512, "r-xp", apk, 0, rss=50),
+                smaps_entry(0x7000_0128_4000, 16, "rw-p", apk, 2),
+                # The APK's dex and resources, never executable.
+                smaps_entry(0x7000_0200_0000, 256, "r--p", apk, 0, rss=200),
+                smaps_entry(0x7000_0300_0000, 16, "r--s", apk, 0, rss=16),
+                smaps_entry(0x7000_0400_0000, 64, "rw-p", "/system/lib64/libc.so", 40),
+            ]
+        )
+        mappings = idle_memory.parse_smaps(text)
+
+        pam = idle_memory.group_totals(mappings, engine_in_apk=True)
+        self.assertEqual(636, pam["PAM engine .so (.data, .bss, relro)"]["Anonymous"])
+        self.assertEqual(3000, pam["PAM engine .so (.data, .bss, relro)"]["Rss"] - 564 - 16 - 56)
+        self.assertEqual(8 + 4 + 2 + 40, pam["Other .so (.data, .bss, relro)"]["Anonymous"])
+        self.assertEqual(216, pam["Dex, OAT, ART files"]["Rss"])
+        self.assertEqual(0, pam["Dex, OAT, ART files"]["Anonymous"])
+        self.assertEqual(1500, pam["Zend MM chunks (PHP heap)"]["Anonymous"])
+        self.assertEqual(0, pam["Other unnamed anonymous"].get("Anonymous", 0))
+        self.assertEqual(5 + 100 + 8 + 4 + 16 + 50 + 2 + 40, pam["Other .so (.data, .bss, relro)"]["Rss"])
+
+        # Without PAM in the app, no library from the APK is the engine.
+        native = idle_memory.group_totals(mappings)
+        self.assertEqual(0, native["PAM engine .so (.data, .bss, relro)"].get("Anonymous", 0))
+        self.assertEqual(636 + 8 + 4 + 2 + 40, native["Other .so (.data, .bss, relro)"]["Anonymous"])
+
     def test_empty_smaps_is_an_error(self) -> None:
         with self.assertRaisesRegex(ValueError, "without root"):
             idle_memory.parse_smaps("cat: /proc/123/smaps: Permission denied\n")
@@ -234,13 +280,16 @@ class ReportTest(unittest.TestCase):
         # One idle launch of each app (run 49388698495, API 34 emulator), smaps
         # trimmed to the mappings with resident memory: the groups must still
         # add up to /proc/<pid>/status and name where PAM's extra memory goes.
-        pam = idle_memory.summarize(FIXTURES / "pam")
+        # The engine is mapped from base.apk (extractNativeLibs=false).
+        pam = idle_memory.summarize(FIXTURES / "pam", engine_in_apk=True)
         native = idle_memory.summarize(FIXTURES / "native")
         report = idle_memory.markdown(pam, native)
 
         self.assertIn("| Native malloc (scudo) | 16,652 | 14,192 | +2,460 |", report)
         self.assertIn("| Zend MM chunks (PHP heap) | 2,468 | 0 | +2,468 |", report)
-        self.assertIn("| Dex, OAT, ART files | 604 | 12 | +592 |", report)
+        self.assertIn("| PAM engine .so (.data, .bss, relro) | 636 | 0 | +636 |", report)
+        self.assertIn("| Other .so (.data, .bss, relro) | 2,120 | 2,088 | +32 |", report)
+        self.assertIn("| Dex, OAT, ART files | 24 | 12 | +12 |", report)
         self.assertIn("| **RssAnon (/proc status)** | 47,448 | 42,128 | +5,320 |", report)
         self.assertIn("OPcache shared memory resident 8,728 KiB", report)
         for summary in (pam, native):

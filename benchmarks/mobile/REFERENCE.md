@@ -106,10 +106,11 @@ range of the three runs:
 | --- | ---: | ---: | ---: |
 | Native malloc (scudo) | 16,900 | 14,196 | +2,664 to +2,736 |
 | Zend MM chunks (PHP heap) | 2,424 | 0 | +2,424 |
-| Dex, OAT, ART files | 604 | 12 | +592 |
+| PAM engine .so (.data, .bss, relro) | 636 | 0 | +636 |
 | Java heap (ART spaces) | 4,388 | 4,064 | +308 to +328 |
 | Thread stacks | 504 | 416 | +76 to +116 |
-| Other .so (.data, .bss, relro) | 2,176 | 2,088 | +84 to +88 |
+| Other .so (.data, .bss, relro) | 2,120 | 2,088 | +28 to +32 |
+| Dex, OAT, ART files | 24 | 12 | +12 |
 | ART runtime (other dalvik-*) | 19,644 | 19,724 | −80 to −72 |
 | Other | 608 | 596 | +8 to +12 |
 | **smaps Anonymous** | 47,312 | 41,076 | +6,096 to +6,236 |
@@ -118,6 +119,13 @@ range of the three runs:
 The named groups explain 102–103% of the RssAnon difference (smaps sums a
 few pages more than `/proc` status). The idle gap on the launch screen is
 about 6 MiB, under the #702 target of native + 15 MB.
+
+The engine is mapped straight from `base.apk` (`extractNativeLibs=false`), so
+smaps names its segments after the APK, not `libpam_native_android.so`.
+`idle_memory.py` counts the run of APK mappings around an executable one,
+with its `.bss`, as the engine. Its 636 KiB are mostly the relocated relro
+(564 KiB): fewer relocations in the engine (phase 6, package; #707) shrink
+them.
 
 Outside RssAnon, the OPcache shared memory is resident at 8,728 KiB
 (`RssShmem` 9,592 KiB against 868 KiB; `Other dev` in `dumpsys meminfo`). It

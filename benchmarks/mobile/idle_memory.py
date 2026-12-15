@@ -98,11 +98,14 @@ def parse_smaps(text: str) -> list[Mapping]:
     return mappings
 
 
-def classify(mappings: list[Mapping]) -> list[tuple[str, Mapping]]:
+def classify(mappings: list[Mapping], engine_in_apk: bool = False) -> list[tuple[str, Mapping]]:
     """The group of each mapping.
 
     Android names the ``.bss`` of a library ``[anon:.bss]`` right after the
-    library's own mappings: it goes with that library. Zend MM maps 2 MiB
+    library's own mappings: it goes with that library. A library the linker
+    maps straight from the APK (``extractNativeLibs=false``, AGP's default)
+    has no ``.so`` name: its segments carry the APK's path, see
+    ``apk_libraries``. Zend MM maps 2 MiB
     chunks aligned to 2 MiB without a name; adjacent chunks merge into one
     mapping, so an unnamed private mapping of whole aligned chunks counts as
     the PHP heap (the ``phpHeapKb`` counter checks it). PHP 8.3+ names
@@ -110,11 +113,14 @@ def classify(mappings: list[Mapping]) -> list[tuple[str, Mapping]]:
     ``opcache_shm``; the alignment rule is the fallback for unnamed ones.
     """
     result: list[tuple[str, Mapping]] = []
+    in_apk = apk_libraries(mappings, engine_in_apk)
     last_file = ""
-    for mapping in mappings:
+    for index, mapping in enumerate(mappings):
         name = mapping.name
         group: str
-        if name.startswith("[anon:zend_alloc"):
+        if index in in_apk:
+            group = in_apk[index]
+        elif name.startswith("[anon:zend_alloc"):
             group = "Zend MM chunks (PHP heap)"
         elif "opcache_shm" in name or name.startswith("[anon:opcache"):
             group = "OPcache shared memory"
@@ -156,6 +162,71 @@ def classify(mappings: list[Mapping]) -> list[tuple[str, Mapping]]:
     return result
 
 
+def apk_libraries(mappings: list[Mapping], engine_in_apk: bool) -> dict[int, str]:
+    """The group of each mapping of an ELF library loaded from inside an APK.
+
+    Such a library is a run of private mappings of the same ``.apk``, one of
+    them executable (its text; a dex mapped from the APK never is), with the
+    linker's ``---p`` gaps and the library's ``[anon:.bss]`` in between:
+
+        r-xp 01a14000 .../base.apk   text
+        ---p 00000000                gap
+        r--p 02215000 .../base.apk   relro (relocated: anonymous pages)
+        r--p 00000000 [anon:.bss]
+        rw-p 022a1000 .../base.apk   .data
+        rw-p 00000000 [anon:.bss]
+
+    The mapping names no library. With ``engine_in_apk`` (the PAM Native
+    app), the run with the largest text is the engine: the core links only
+    ``libpam_native_android.so`` (static STL), 8 MB of text, so a plugin's
+    library is smaller. Every other run is an other library.
+    """
+    runs: list[tuple[int, list[int]]] = []
+    index = 0
+    while index < len(mappings):
+        first = mappings[index]
+        if not (first.name.endswith(".apk") and first.perms[3:4] == "p"):
+            index += 1
+            continue
+        members = [index]
+        text = 0
+        writable = False
+        cursor = index
+        while cursor < len(mappings):
+            mapping = mappings[cursor]
+            if mapping.name == first.name and mapping.perms[3:4] == "p":
+                # Segments come read-only, text, relro, data: a second text,
+                # or a read-only segment after the data, starts the next
+                # library of the same APK.
+                if cursor != index and (
+                    ("x" == mapping.perms[2:3] and text) or (writable and "w" != mapping.perms[1:2])
+                ):
+                    break
+                if "x" == mapping.perms[2:3]:
+                    text = mapping.size
+                writable = writable or "w" == mapping.perms[1:2]
+            elif not (
+                (mapping.name == "" and mapping.perms == "---p")
+                or mapping.name in ("[anon:.bss]", "[anon:.bss]:")
+            ):
+                break
+            if cursor != index:
+                members.append(cursor)
+            cursor += 1
+        # A trailing gap belongs to whatever follows.
+        while members and mappings[members[-1]].name == "" and len(members) > 1:
+            members.pop()
+        if text:
+            runs.append((text, members))
+        index = cursor
+    engine = max(runs, key=lambda run: run[0], default=None) if engine_in_apk else None
+    return {
+        member: "PAM engine .so (.data, .bss, relro)" if run is engine else "Other .so (.data, .bss, relro)"
+        for run in runs
+        for member in run[1]
+    }
+
+
 def library_group(path: str) -> str:
     return (
         "PAM engine .so (.data, .bss, relro)"
@@ -181,9 +252,9 @@ def is_zend_chunk_run(mapping: Mapping) -> bool:
     )
 
 
-def group_totals(mappings: list[Mapping]) -> dict[str, dict[str, int]]:
+def group_totals(mappings: list[Mapping], engine_in_apk: bool = False) -> dict[str, dict[str, int]]:
     totals: dict[str, dict[str, int]] = {group: defaultdict(int) for group in GROUPS}
-    for group, mapping in classify(mappings):
+    for group, mapping in classify(mappings, engine_in_apk):
         for key in ("Anonymous", "Rss", "Pss", "Shmem", "Swap", "SwapPss", "Private_Dirty"):
             totals[group][key] += mapping.fields.get(key, 0)
         # A shared anonymous page is Shmem, not Anonymous: smaps has no
@@ -385,7 +456,7 @@ def php_metrics(root: Path) -> dict[str, float]:
     return result
 
 
-def iterations(root: Path) -> list[dict[str, Any]]:
+def iterations(root: Path, engine_in_apk: bool = False) -> list[dict[str, Any]]:
     result = []
     for status in sorted(root.rglob("idleMemory-*-status.txt"), key=lambda path: iteration_index(path)):
         prefix = status.name.removesuffix("-status.txt")
@@ -394,7 +465,7 @@ def iterations(root: Path) -> list[dict[str, Any]]:
         result.append(
             {
                 "status": parse_status(status.read_text(encoding="utf-8")),
-                "groups": group_totals(parse_smaps(smaps.read_text(encoding="utf-8"))),
+                "groups": group_totals(parse_smaps(smaps.read_text(encoding="utf-8")), engine_in_apk),
                 "meminfo": parse_meminfo(meminfo.read_text(encoding="utf-8")),
             }
         )
@@ -413,8 +484,9 @@ def median(values: Iterable[float]) -> float:
     return float(statistics.median(numbers)) if numbers else 0.0
 
 
-def summarize(root: Path) -> dict[str, Any]:
-    runs = iterations(root)
+def summarize(root: Path, engine_in_apk: bool = False) -> dict[str, Any]:
+    """``engine_in_apk``: the app is PAM Native (see ``apk_libraries``)."""
+    runs = iterations(root, engine_in_apk)
     groups = {
         group: {
             key: median(run["groups"][group].get(key, 0) for run in runs)
@@ -462,7 +534,7 @@ def markdown(pam: dict[str, Any], native: dict[str, Any], top: int = 12) -> str:
         "",
         f"Medians of {pam['iterations']} (PAM) and {native['iterations']} (native) idle launches,"
         " 5 s after the first frame. KiB of anonymous memory (`Anonymous` of smaps,"
-        " which sums to `RssAnon`).",
+        " close to `RssAnon`, a few pages above it).",
         "",
         "| Group | PAM Native | Native | PAM − native |",
         "| --- | ---: | ---: | ---: |",
@@ -521,7 +593,7 @@ def main() -> None:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--json", type=Path)
     options = parser.parse_args()
-    pam = summarize(options.pam)
+    pam = summarize(options.pam, engine_in_apk=True)
     native = summarize(options.native)
     options.output.write_text(markdown(pam, native), encoding="utf-8")
     if options.json:
