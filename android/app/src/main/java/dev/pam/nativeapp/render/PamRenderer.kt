@@ -5335,6 +5335,7 @@ class PamRenderer(
                 configureAccessibilityDelegate(view, state)
             }
             PropKey.TEST_ID -> view.transitionName = value.text(key)
+            PropKey.SENSITIVE -> applySensitivity(view, state, value.flag())
             PropKey.SHARED_TRANSITION_TAG ->
                 view.setTag(dev.pam.nativeapp.R.id.pam_shared_transition_tag, value.text(key))
             PropKey.SHARED_TRANSITION_CONFIG ->
@@ -6500,6 +6501,7 @@ class PamRenderer(
             PropKey.SAFE_AREA_MODE,
             -> applySafeAreaLayout(view, state)
             PropKey.TEST_ID -> view.transitionName = null
+            PropKey.SENSITIVE -> applySensitivity(view, state, sensitive = false)
             PropKey.SHARED_TRANSITION_TAG ->
                 view.setTag(dev.pam.nativeapp.R.id.pam_shared_transition_tag, null)
             PropKey.SHARED_TRANSITION_CONFIG ->
@@ -11945,6 +11947,23 @@ class PamRenderer(
             else -> InputType.TYPE_CLASS_TEXT
         }
 
+    /**
+     * The `sensitive` property, on by default for a password field (a
+     * single-line `secure` input): touches through another app's window are
+     * dropped and, on API 34+, accessibility services that are not tools
+     * cannot read the view. See [PamSecureContent].
+     */
+    private fun applySensitivity(
+        view: View,
+        state: NodeState,
+        sensitive: Boolean = state.flag(PropKey.SENSITIVE, false),
+    ) {
+        val password = view is PamEditText &&
+            state.flag(PropKey.SECURE, false) &&
+            !state.flag(PropKey.MULTILINE, false)
+        PamSecureContent.setSensitive(view, sensitive || password)
+    }
+
     private fun applyInputConfiguration(
         input: PamEditText,
         state: NodeState,
@@ -12009,6 +12028,7 @@ class PamRenderer(
         applyTypeface(input, state)
         input.transformationMethod =
             if (secure) PasswordTransformationMethod.getInstance() else null
+        applySensitivity(input, state)
         input.setHorizontallyScrolling(!multiline)
         input.minLines = if (multiline) {
             state.integer(PropKey.INPUT_MIN_LINES, 1L).toInt().coerceAtLeast(1)
@@ -13173,6 +13193,8 @@ class PamRenderer(
             PropKey.REFRESH_PROGRESS_VIEW_OFFSET,
             PropKey.REFRESH_INDICATOR_SIZE,
             PropKey.TEST_ID,
+            // The sensitive layers live on the node's own view.
+            PropKey.SENSITIVE,
             PropKey.RIPPLE_COLOR,
             PropKey.RIPPLE_BORDERLESS,
             PropKey.RIPPLE_RADIUS,

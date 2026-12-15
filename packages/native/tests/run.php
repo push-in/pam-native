@@ -7944,6 +7944,7 @@ passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/navigation_memo
 $assert($navigationMemoryStatus === 0, 'Navigation memory regression harness must pass.');
 require __DIR__.'/media_idle_surface.php';
 require __DIR__.'/media_tracks.php';
+require __DIR__.'/sensitive.php';
 require __DIR__.'/media_autoplay_visible.php';
 require __DIR__.'/native_time.php';
 require __DIR__.'/arch_v2_signals.php';

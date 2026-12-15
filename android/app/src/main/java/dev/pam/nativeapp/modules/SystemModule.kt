@@ -26,6 +26,7 @@ import dev.pam.nativeapp.PamActivity
 import dev.pam.nativeapp.R
 import dev.pam.nativeapp.protocol.WireMap
 import dev.pam.nativeapp.protocol.WireValue
+import dev.pam.nativeapp.render.PamSecureContent
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.TimeZone
 
@@ -111,12 +112,17 @@ internal class SystemModule(private val context: Context) : AutoCloseable {
             return
         }
         main.post {
-            AlertDialog.Builder(activity)
+            val dialog = AlertDialog.Builder(activity)
                 .setTitle(title)
                 .setMessage(message)
                 .setPositiveButton(android.R.string.ok) { dialog, _ -> dialog.dismiss() }
-                .setOnDismissListener { completion.success() }
-                .show()
+                .create()
+            dialog.setOnDismissListener {
+                PamSecureContent.unfollow(activity, dialog)
+                completion.success()
+            }
+            PamSecureContent.follow(activity, dialog)
+            dialog.show()
         }
     }
 
@@ -144,12 +150,14 @@ internal class SystemModule(private val context: Context) : AutoCloseable {
         val dialog = builder.create()
         dialog.setOnDismissListener {
             openDialogs.remove(dialog)
+            PamSecureContent.unfollow(activity, dialog)
             completion.complete(
                 ModuleResultStatus.SUCCESS,
                 WireMap.encode(mapOf("index" to WireValue.Integer(pressed.toLong()))),
             )
         }
         openDialogs += dialog
+        PamSecureContent.follow(activity, dialog)
         dialog.show()
         listOf(
             slots.positive to AlertDialog.BUTTON_POSITIVE,
