@@ -626,14 +626,43 @@ $backgroundModes = static function (string $config) use ($optionsRoot, $write, $
 
     return $info instanceof JsonObject ? $info->get('UIBackgroundModes') : null;
 };
-$hostModes = $backgroundModes('{}');
-$assert(is_array($hostModes) && !in_array('audio', $hostModes, true), 'option off: no audio background mode');
+// The host declares no background mode: apps get one only from a plugin.
+$assert($backgroundModes('{}') === null, 'option off: no background mode');
 $onModes = $backgroundModes('{"audio":{"backgroundPlayback":true}}');
-$assert(is_array($onModes) && $onModes === [...$hostModes, 'audio'], 'option on: the fragment is unioned into UIBackgroundModes');
+$assert($onModes === ['audio'], 'option on: the fragment adds UIBackgroundModes');
 $assert($backgroundModes('{"audio":{"backgroundPlayback":true,"lockScreenOnly":true}}') === $onModes, 'two options with the same key merge once');
 putenv('PATH=' . $previousPath);
 $remove($plutilBin);
 $remove($optionsRoot);
+
+// iOS: an enabled option is a Swift compilation condition of that plugin's
+// target only, so opt-in code stays out of the binary of other apps (#734).
+$assert(PluginPlans::swiftOptionCondition('conversation') === 'PAM_OPTION_CONVERSATION'
+    && PluginPlans::swiftOptionCondition('backgroundPlayback') === 'PAM_OPTION_BACKGROUND_PLAYBACK'
+    && PluginPlans::swiftOptionCondition('aBC') === 'PAM_OPTION_A_B_C' && PluginPlans::swiftOptionCondition('aBc') === 'PAM_OPTION_A_BC'
+    && PluginPlans::swiftOptionCondition('http2Push') === 'PAM_OPTION_HTTP2_PUSH', 'option flags map one-to-one to Swift conditions');
+$swiftOptions = static function (string $config) use ($optionsPlugin, $background, $write, $remove): string {
+    $root = $optionsPlugin($background, $config, ['ios/Sources/Audio.swift' => "#if PAM_OPTION_BACKGROUND_PLAYBACK\nimport AVFoundation\n#endif\n"]);
+    $manifest = json_decode((string) file_get_contents($root . '/vendor/vendor/audio/plugin.json'), true);
+    $manifest['ios'] = ['sourceDirs' => ['ios/Sources']];
+    $write($root . '/vendor/vendor/audio/plugin.json', json_encode($manifest));
+    try {
+        PluginPlans::writeIosPackage(Project::load($root), dirname(__DIR__, 4));
+        return (string) file_get_contents($root . '/.pam-native/ios/PamNativePlugins/Package.swift');
+    } finally {
+        $remove($root);
+    }
+};
+$offPackage = $swiftOptions('{}');
+$assert(str_contains($offPackage, 'name: "PamPlugin0VendorAudio"') && !str_contains($offPackage, 'swiftSettings'), 'option off: the plugin target has no Swift condition');
+$onPackage = $swiftOptions('{"audio":{"lockScreenOnly":true,"backgroundPlayback":true}}');
+$assert(str_contains($onPackage, "path: \"Sources/PamPlugin0VendorAudio\",\n            swiftSettings: [.define(\"PAM_OPTION_BACKGROUND_PLAYBACK\"), .define(\"PAM_OPTION_LOCK_SCREEN_ONLY\")],\n        ),")
+    && substr_count($onPackage, 'swiftSettings') === 1, 'options on: their conditions apply to the plugin target alone: ' . $onPackage);
+// The host template declares no messaging capability (App Store 2.5.19,
+// "hidden features"): a plugin option adds NSUserActivityTypes when an app needs it.
+$hostInfo = (string) file_get_contents(dirname(__DIR__, 4) . '/ios-host/App/Info.plist');
+$assert(str_contains($hostInfo, '<key>UILaunchScreen</key>') && !str_contains($hostInfo, 'NSUserActivityTypes') && !str_contains($hostInfo, 'Intent')
+    && !str_contains($hostInfo, 'UIBackgroundModes'), 'the iOS host declares no intents and no background modes');
 
 
 // Android build helpers (stage 4.4).

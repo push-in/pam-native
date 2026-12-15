@@ -13,12 +13,45 @@
   `scripts/app-store-audit.sh` builds an app the way the store receives it and
   audits it; `certification/app-store/empty` is the app every PAM Native app
   starts from. See `certification/app-store/README.md`.
+
+## 1.58.0 - 2026-12-15
+
+- iOS: the host template no longer declares `NSUserActivityTypes`
+  (`INSendMessageIntent`) for every application. App Review rejected a
+  payments app built with PAM Native under guideline 2.5.19 ("hidden
+  features: messaging and calling functionality"); an app now declares
+  messaging only through a plugin option that needs it
+  (`pushinbr/pam-native-notifications` 0.3.0 with
+  `plugins.notifications.conversation: true`). With an older notifications
+  plugin, conversation notifications still show, without the sender avatar
+  layout of iOS communication notifications.
+- iOS: the host template no longer declares the `remote-notification`
+  background mode for every application either; the plugin that receives
+  pushes declares it (`pushinbr/pam-native-notifications` 0.2.2 and later,
+  as `pushinbr/pam-native-calls` already does). **Migration:** an app with
+  `pushinbr/pam-native-notifications` 0.2.1 or older updates it together with
+  the core (`pam composer update pushinbr/pam-native
+  pushinbr/pam-native-notifications`); otherwise iOS stops waking the app for
+  data-only pushes in the background. The package conflicts with
+  `pushinbr/pam-native-notifications` below 0.2.2, so Composer refuses the
+  partial update instead.
+- Plugin options: each flag an application turns on becomes the Swift
+  compilation condition `PAM_OPTION_<FLAG>` of that plugin's target, so a
+  plugin can keep opt-in code, and the frameworks it imports, out of the
+  binary of the other applications. `pam-native plugin:harness` compiles with
+  every flag on. See "Options an application turns on" in `docs/plugins.md`.
 - Release bundles (Android and iOS release builds and OTA update bundles)
   also leave out `composer.lock`, `vendor/bin`, the app's test suites (the
   PHPUnit `<testsuite>` paths and `autoload-dev`), and the SDK's JSON schemas
   and editor data. `installed.json` keeps only the runtime packages and the
   fields the device reads. A new native app's staged bundle shrinks by
   261 KB (8%). Debug bundles are unchanged. See `docs/bundling.md`.
+- Android: the host library stores its relative relocations packed
+  (`-Wl,--pack-dyn-relocs=android`, read by Android's loader from API 23).
+  With the PAM runtime built without the OPcache JIT (PAM 2.2.39 and later),
+  an empty app's arm64 library goes from 9,708,368 to 7,605,696 bytes and
+  its APK from 11,988,325 to 9,885,653 bytes. On older runtimes the 2 MiB
+  code alignment absorbs the difference and the library keeps its size.
 - Benchmarks: `benchmarks/package/android-composition.md` measures what an
   empty application's APK is made of (11.99 MB for one ABI, against 0.76 MB
   for the same screen in Compose and 0.02 MB in Views), with

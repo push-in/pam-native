@@ -19,6 +19,9 @@
     "require": {
         "php": "^8.5"
     },
+    "conflict": {
+        "pushinbr/pam-native-notifications": "<0.2.2"
+    },
     "suggest": {
         "pushinbr/pam-native-audio": "Voice recorder (moved out of the core in 1.46: Pam\\Native\\Audio\\AudioRecorder) and the headless audio player.",
         "pushinbr/pam-native-contacts": "Device contacts and the SMS composer (moved out of the core in 1.46: Pam\\Native\\Contacts\\Contacts, Sms).",
