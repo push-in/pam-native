@@ -515,7 +515,8 @@ internal fun isSafeBundlePath(path: String): Boolean {
  * supplies compressed chunks (one sequential read, no per-file AssetManager
  * open); [threads] workers inflate them, verify every file's size and
  * SHA-256 against the index and write it. Plain APK assets are copied on
- * their own thread meanwhile. At most [MAX_PACK_BYTES_IN_FLIGHT] chunk bytes
+ * their own thread meanwhile, unsynced like the chunks: the caller fsyncs
+ * the whole tree before marking it complete. At most [MAX_PACK_BYTES_IN_FLIGHT] chunk bytes
  * are buffered ahead of the workers.
  */
 internal fun installPackedBundle(
@@ -541,7 +542,7 @@ internal fun installPackedBundle(
         PamTrace.section(PamTrace.BUNDLE_PLAIN) {
             index.plain.filterNot { deferAssets != null && isDeferredBundleAsset(it.path) }.forEach { file ->
                 check(!Thread.currentThread().isInterrupted) { "Pam Native bundle install was cancelled" }
-                installPlainBundleFile(destination, file, openAsset)
+                installPlainBundleFile(destination, file, sync = false, open = openAsset)
             }
         }
     }
@@ -600,8 +601,20 @@ internal fun readPackedBundleIndex(input: java.io.DataInputStream): PackedBundle
 // Runtime metadata outside assets/ stays synchronous, including Composer JSON.
 internal fun isDeferredBundleAsset(path: String): Boolean = path.startsWith("assets/")
 
-/** Stream, verify, then publish atomically; retries never expose a partial file. */
-internal fun installPlainBundleFile(destination: File, file: PackedBundleFile, open: (String) -> InputStream) {
+private val RELEASE_NAME = Regex("[a-f0-9]{64}")
+
+/**
+ * Stream, verify, then publish atomically; retries never expose a partial
+ * file. [sync] fsyncs the file before it is published: an asset added to a
+ * live release needs it, a file of a tree fsynced as a whole later does not
+ * (one serial fsync per plain asset was 0.5 s of the first launch, #798).
+ */
+internal fun installPlainBundleFile(
+    destination: File,
+    file: PackedBundleFile,
+    sync: Boolean = true,
+    open: (String) -> InputStream,
+) {
     val target = File(destination, file.path)
     fun matches(candidate: File): Boolean = candidate.isFile && candidate.length() == file.size.toLong() &&
         candidate.inputStream().use { input ->
@@ -620,7 +633,7 @@ internal fun installPlainBundleFile(destination: File, file: PackedBundleFile, o
         // Reuse unchanged assets from the previous release by digest, without
         // reopening/decompressing their APK entries on an application update.
         val previous = destination.parentFile?.listFiles().orEmpty().asSequence()
-            .filter { it != destination && it.name.matches(Regex("[a-f0-9]{64}")) }
+            .filter { it != destination && it.name.matches(RELEASE_NAME) }
             .map { File(it, file.path) }.firstOrNull(::matches)
         val digest = MessageDigest.getInstance("SHA-256")
         var copied = 0L
@@ -636,7 +649,7 @@ internal fun installPlainBundleFile(destination: File, file: PackedBundleFile, o
                     digest.update(buffer, 0, count)
                     output.write(buffer, 0, count)
                 }
-                output.fd.sync()
+                if (sync) output.fd.sync()
             }
         }
         require(copied == file.size.toLong() && MessageDigest.isEqual(digest.digest(), file.sha256)) {

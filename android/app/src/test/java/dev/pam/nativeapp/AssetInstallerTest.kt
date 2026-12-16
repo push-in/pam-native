@@ -315,18 +315,26 @@ class AssetInstallerTest {
     fun installReturnsOnlyOnceTheReleaseIsSealed() {
         val root = Files.createTempDirectory("pam-seal-sync").toFile()
         try {
-            val bundle = PackedTestBundle(mapOf("index.php" to "<?php echo 1;"))
+            val bundle = PackedTestBundle(
+                mapOf("index.php" to "<?php echo 1;"),
+                plain = mapOf("vendor/composer/installed.json" to "{\"packages\":[]}"),
+            )
             val entry = AssetInstaller(root, bundle::open, { emptyArray() }).install()
+            val release = checkNotNull(entry.parentFile)
 
             assertEquals("<?php echo 1;", entry.readText())
-            assertTrue(ReleaseIntegrity.isComplete(checkNotNull(entry.parentFile), bundle.version))
+            assertEquals("{\"packages\":[]}", File(release, "vendor/composer/installed.json").readText())
+            assertTrue(ReleaseIntegrity.isComplete(release, bundle.version))
+            // Plain assets are written unsynced: the seal covers them, so its marker must list them.
+            File(release, "vendor/composer/installed.json").writeText("")
+            assertFalse("The seal lists the plain assets it fsynced", ReleaseIntegrity.isComplete(release, bundle.version))
         } finally {
             root.deleteRecursively()
         }
     }
 
     /** A `PNB1` bundle of [files] (plus its `manifest.sha256`) in one chunk, served like the APK assets. */
-    private class PackedTestBundle(files: Map<String, String>) {
+    private class PackedTestBundle(files: Map<String, String>, private val plain: Map<String, String> = emptyMap()) {
         val version: String = hexDigest(sha256(files.keys.sorted().joinToString("\n").toByteArray()))
         var packOpens = 0
             private set
@@ -344,6 +352,9 @@ class AssetInstallerTest {
                 deflater.end()
             }.toByteArray()
             val index = buildString {
+                plain.forEach { (path, text) ->
+                    append("${hexDigest(sha256(text.toByteArray()))} ${text.toByteArray().size} a $path\n")
+                }
                 append("c ${compressed.size} ${raw.size}\n")
                 contents.forEach { (path, text) ->
                     append("${hexDigest(sha256(text.toByteArray()))} ${text.toByteArray().size} p $path\n")
@@ -360,7 +371,7 @@ class AssetInstallerTest {
         fun open(path: String): java.io.InputStream = when (path) {
             "pam/manifest.sha256" -> "$version\n".byteInputStream()
             "pam-bundle.pnb" -> pack.inputStream().also { packOpens++ }
-            else -> throw java.io.FileNotFoundException(path)
+            else -> plain[path.removePrefix("pam/")]?.byteInputStream() ?: throw java.io.FileNotFoundException(path)
         }
 
         private fun sha256(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
