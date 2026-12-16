@@ -50,11 +50,13 @@ class PamRuntimeInteractionPriorityInstrumentedTest {
                 // Handle0 is never registered with the native batch owner, so
                 // closing this synthetic queue cannot call JNI release.
                 val pendingClass = Class.forName("dev.pam.nativeapp.PendingBatch")
-                val constructor = pendingClass.declaredConstructors.single { it.parameterTypes.size == 5 }
+                // The primary constructor: mutations, handle, decodeNanos,
+                // remount, keepViewState, queueTrace (0: no trace slice).
+                val constructor = pendingClass.declaredConstructors.single { it.parameterTypes.size == 6 }
                     .apply { isAccessible = true }
                 val batch = constructor.newInstance(
                     List(40) { Mutation.Update(100L + it, PropKey.TEXT, PropValue.Text("changed")) },
-                    0L, 0L, false, true,
+                    0L, 0L, false, true, 0,
                 )
                 @Suppress("UNCHECKED_CAST")
                 val queue = PamRuntime::class.java.getDeclaredField("pendingBatches")

@@ -1,0 +1,880 @@
+{
+  "context": {
+    "build": {
+      "model": "sdk_gphone64_x86_64",
+      "fingerprint": "fixture"
+    },
+    "artifacts": []
+  },
+  "benchmarks": [
+    {
+      "name": "phpStateStream",
+      "params": {},
+      "className": "dev.pam.nativeapp.benchmark.PamNativeBenchmark",
+      "totalRunTimeNs": 1,
+      "metrics": {
+        "PamNative.php.resultCount": {
+          "minimum": 92,
+          "maximum": 95,
+          "median": 95,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            92,
+            95
+          ]
+        },
+        "PamNative.php.flushCount": {
+          "minimum": 90,
+          "maximum": 93,
+          "median": 93,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            90,
+            93
+          ]
+        },
+        "PamNative.engine.commitCount": {
+          "minimum": 90,
+          "maximum": 93,
+          "median": 93,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            90,
+            93
+          ]
+        },
+        "PamNative.mountCount": {
+          "minimum": 60,
+          "maximum": 62,
+          "median": 62,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            60,
+            62
+          ]
+        },
+        "PamNative.php.themeCount": {
+          "minimum": 0,
+          "maximum": 0,
+          "median": 0,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            0,
+            0
+          ]
+        },
+        "PamNative.php.eventCount": {
+          "minimum": 1,
+          "maximum": 1,
+          "median": 1,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            1,
+            1
+          ]
+        },
+        "PamNative.queue.eventCount": {
+          "minimum": 1,
+          "maximum": 1,
+          "median": 1,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            1,
+            1
+          ]
+        },
+        "frameCount": {
+          "minimum": 300,
+          "maximum": 310,
+          "median": 310,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            300,
+            310
+          ]
+        },
+        "PamNative.streamWindowMs": {
+          "minimum": 5000,
+          "maximum": 5010,
+          "median": 5010,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            5000,
+            5010
+          ]
+        },
+        "PamNative.thread.workerRunningMs": {
+          "minimum": 900,
+          "maximum": 950,
+          "median": 950,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            900,
+            950
+          ]
+        },
+        "PamNative.thread.workerRunnableMs": {
+          "minimum": 1200,
+          "maximum": 1250,
+          "median": 1250,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            1200,
+            1250
+          ]
+        },
+        "PamNative.thread.mainRunningMs": {
+          "minimum": 210,
+          "maximum": 220,
+          "median": 220,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            210,
+            220
+          ]
+        },
+        "PamNative.thread.mainRunnableMs": {
+          "minimum": 650,
+          "maximum": 660,
+          "median": 660,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            650,
+            660
+          ]
+        },
+        "PamNative.thread.renderThreadRunningMs": {
+          "minimum": 2800,
+          "maximum": 2900,
+          "median": 2900,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            2800,
+            2900
+          ]
+        },
+        "PamNative.thread.renderThreadRunnableMs": {
+          "minimum": 1400,
+          "maximum": 1450,
+          "median": 1450,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            1400,
+            1450
+          ]
+        },
+        "PamNative.thread.mainInFrameMs": {
+          "minimum": 4250,
+          "maximum": 4300,
+          "median": 4300,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            4250,
+            4300
+          ]
+        }
+      },
+      "sampledMetrics": {
+        "PamNative.timerMs": {
+          "P50": 12,
+          "P90": 30,
+          "P95": 30,
+          "P99": 30,
+          "runs": [
+            [
+              10,
+              12,
+              30
+            ],
+            [
+              11,
+              13
+            ]
+          ]
+        },
+        "PamNative.queue.resultMs": {
+          "P50": 24,
+          "P90": 40,
+          "P95": 40,
+          "P99": 40,
+          "runs": [
+            [
+              20,
+              25,
+              40
+            ],
+            [
+              22,
+              24
+            ]
+          ]
+        },
+        "PamNative.php.resultMs": {
+          "P50": 1,
+          "P90": 2,
+          "P95": 2,
+          "P99": 2,
+          "runs": [
+            [
+              1,
+              1,
+              2
+            ],
+            [
+              1,
+              1
+            ]
+          ]
+        },
+        "PamNative.resultIntervalMs": {
+          "P50": 37,
+          "P90": 70,
+          "P95": 70,
+          "P99": 70,
+          "runs": [
+            [
+              33,
+              37,
+              70
+            ],
+            [
+              35,
+              38
+            ]
+          ]
+        },
+        "PamNative.php.flushMs": {
+          "P50": 34,
+          "P90": 60,
+          "P95": 60,
+          "P99": 60,
+          "runs": [
+            [
+              30,
+              34,
+              60
+            ],
+            [
+              32,
+              34
+            ]
+          ]
+        },
+        "PamNative.php.detectMs": {
+          "P50": 2,
+          "P90": 3,
+          "P95": 3,
+          "P99": 3,
+          "runs": [
+            [
+              2,
+              2,
+              3
+            ],
+            [
+              2,
+              2
+            ]
+          ]
+        },
+        "PamNative.php.renderMs": {
+          "P50": 9,
+          "P90": 15,
+          "P95": 15,
+          "P99": 15,
+          "runs": [
+            [
+              8,
+              9,
+              15
+            ],
+            [
+              8,
+              9
+            ]
+          ]
+        },
+        "PamNative.php.encodeMs": {
+          "P50": 13,
+          "P90": 25,
+          "P95": 25,
+          "P99": 25,
+          "runs": [
+            [
+              12,
+              13,
+              25
+            ],
+            [
+              12,
+              14
+            ]
+          ]
+        },
+        "PamNative.engine.commitMs": {
+          "P50": 3,
+          "P90": 5,
+          "P95": 5,
+          "P99": 5,
+          "runs": [
+            [
+              3,
+              3,
+              5
+            ],
+            [
+              3,
+              3
+            ]
+          ]
+        },
+        "PamNative.decodeMs": {
+          "P50": 1,
+          "P90": 2,
+          "P95": 2,
+          "P99": 2,
+          "runs": [
+            [
+              1,
+              1,
+              2
+            ],
+            [
+              1,
+              1
+            ]
+          ]
+        },
+        "PamNative.queue.batchMs": {
+          "P50": 10,
+          "P90": 20,
+          "P95": 20,
+          "P99": 20,
+          "runs": [
+            [
+              9,
+              10,
+              20
+            ],
+            [
+              9,
+              11
+            ]
+          ]
+        },
+        "PamNative.mountMs": {
+          "P50": 5,
+          "P90": 9,
+          "P95": 9,
+          "P99": 9,
+          "runs": [
+            [
+              4,
+              5,
+              9
+            ],
+            [
+              4,
+              5
+            ]
+          ]
+        },
+        "PamNative.frameBytes": {
+          "P50": 180,
+          "P90": 181,
+          "P95": 181,
+          "P99": 181,
+          "runs": [
+            [
+              180,
+              181
+            ],
+            [
+              180
+            ]
+          ]
+        },
+        "PamNative.batchBytes": {
+          "P50": 96,
+          "P90": 97,
+          "P95": 97,
+          "P99": 97,
+          "runs": [
+            [
+              96,
+              96
+            ],
+            [
+              97
+            ]
+          ]
+        },
+        "frameOverrunMs": {
+          "P50": 5.0,
+          "P90": 7.5,
+          "P95": 7.5,
+          "P99": 7.5,
+          "runs": [
+            [
+              5.0,
+              -2.0
+            ],
+            [
+              7.5
+            ]
+          ]
+        }
+      },
+      "warmupIterations": 0,
+      "repeatIterations": 2,
+      "thermalThrottleSleepSeconds": 0,
+      "profilerOutputs": []
+    },
+    {
+      "name": "phpStateStreamBare",
+      "params": {},
+      "className": "dev.pam.nativeapp.benchmark.PamNativeBenchmark",
+      "totalRunTimeNs": 1,
+      "metrics": {
+        "PamNative.php.resultCount": {
+          "minimum": 400,
+          "maximum": 410,
+          "median": 410,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            400,
+            410
+          ]
+        },
+        "PamNative.php.flushCount": {
+          "minimum": 398,
+          "maximum": 409,
+          "median": 409,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            398,
+            409
+          ]
+        },
+        "PamNative.engine.commitCount": {
+          "minimum": 398,
+          "maximum": 409,
+          "median": 409,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            398,
+            409
+          ]
+        },
+        "PamNative.mountCount": {
+          "minimum": 280,
+          "maximum": 290,
+          "median": 290,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            280,
+            290
+          ]
+        },
+        "PamNative.php.themeCount": {
+          "minimum": 0,
+          "maximum": 0,
+          "median": 0,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            0,
+            0
+          ]
+        },
+        "PamNative.php.eventCount": {
+          "minimum": 1,
+          "maximum": 1,
+          "median": 1,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            1,
+            1
+          ]
+        },
+        "PamNative.queue.eventCount": {
+          "minimum": 1,
+          "maximum": 1,
+          "median": 1,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            1,
+            1
+          ]
+        },
+        "frameCount": {
+          "minimum": 300,
+          "maximum": 310,
+          "median": 310,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            300,
+            310
+          ]
+        },
+        "PamNative.streamWindowMs": {
+          "minimum": 5000,
+          "maximum": 5004,
+          "median": 5004,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            5000,
+            5004
+          ]
+        },
+        "PamNative.thread.workerRunningMs": {
+          "minimum": 300,
+          "maximum": 310,
+          "median": 310,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            300,
+            310
+          ]
+        },
+        "PamNative.thread.workerRunnableMs": {
+          "minimum": 100,
+          "maximum": 110,
+          "median": 110,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            100,
+            110
+          ]
+        },
+        "PamNative.thread.mainRunningMs": {
+          "minimum": 400,
+          "maximum": 410,
+          "median": 410,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            400,
+            410
+          ]
+        },
+        "PamNative.thread.mainRunnableMs": {
+          "minimum": 200,
+          "maximum": 210,
+          "median": 210,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            200,
+            210
+          ]
+        },
+        "PamNative.thread.renderThreadRunningMs": {
+          "minimum": 1500,
+          "maximum": 1550,
+          "median": 1550,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            1500,
+            1550
+          ]
+        },
+        "PamNative.thread.renderThreadRunnableMs": {
+          "minimum": 500,
+          "maximum": 510,
+          "median": 510,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            500,
+            510
+          ]
+        },
+        "PamNative.thread.mainInFrameMs": {
+          "minimum": 4100,
+          "maximum": 4150,
+          "median": 4150,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            4100,
+            4150
+          ]
+        }
+      },
+      "sampledMetrics": {
+        "PamNative.timerMs": {
+          "P50": 9,
+          "P90": 10,
+          "P95": 10,
+          "P99": 10,
+          "runs": [
+            [
+              9,
+              9,
+              10
+            ],
+            [
+              9,
+              10
+            ]
+          ]
+        },
+        "PamNative.queue.resultMs": {
+          "P50": 0.5,
+          "P90": 1,
+          "P95": 1,
+          "P99": 1,
+          "runs": [
+            [
+              0.5,
+              0.5,
+              1
+            ],
+            [
+              0.5,
+              0.5
+            ]
+          ]
+        },
+        "PamNative.php.resultMs": {
+          "P50": 0.5,
+          "P90": 0.5,
+          "P95": 0.5,
+          "P99": 0.5,
+          "runs": [
+            [
+              0.5,
+              0.5,
+              0.5
+            ],
+            [
+              0.5,
+              0.5
+            ]
+          ]
+        },
+        "PamNative.resultIntervalMs": {
+          "P50": 10,
+          "P90": 12,
+          "P95": 12,
+          "P99": 12,
+          "runs": [
+            [
+              10,
+              10,
+              12
+            ],
+            [
+              10,
+              11
+            ]
+          ]
+        },
+        "PamNative.php.flushMs": {
+          "P50": 1,
+          "P90": 2,
+          "P95": 2,
+          "P99": 2,
+          "runs": [
+            [
+              1,
+              1,
+              2
+            ],
+            [
+              1,
+              1
+            ]
+          ]
+        },
+        "PamNative.php.detectMs": {
+          "P50": 0.1,
+          "P90": 0.1,
+          "P95": 0.1,
+          "P99": 0.1,
+          "runs": [
+            [
+              0.1,
+              0.1,
+              0.1
+            ],
+            [
+              0.1,
+              0.1
+            ]
+          ]
+        },
+        "PamNative.php.renderMs": {
+          "P50": 0.3,
+          "P90": 0.4,
+          "P95": 0.4,
+          "P99": 0.4,
+          "runs": [
+            [
+              0.3,
+              0.3,
+              0.4
+            ],
+            [
+              0.3,
+              0.3
+            ]
+          ]
+        },
+        "PamNative.php.encodeMs": {
+          "P50": 0.2,
+          "P90": 0.3,
+          "P95": 0.3,
+          "P99": 0.3,
+          "runs": [
+            [
+              0.2,
+              0.2,
+              0.3
+            ],
+            [
+              0.2,
+              0.2
+            ]
+          ]
+        },
+        "PamNative.engine.commitMs": {
+          "P50": 0.2,
+          "P90": 0.2,
+          "P95": 0.2,
+          "P99": 0.2,
+          "runs": [
+            [
+              0.2,
+              0.2,
+              0.2
+            ],
+            [
+              0.2,
+              0.2
+            ]
+          ]
+        },
+        "PamNative.decodeMs": {
+          "P50": 0.1,
+          "P90": 0.1,
+          "P95": 0.1,
+          "P99": 0.1,
+          "runs": [
+            [
+              0.1,
+              0.1,
+              0.1
+            ],
+            [
+              0.1,
+              0.1
+            ]
+          ]
+        },
+        "PamNative.queue.batchMs": {
+          "P50": 7,
+          "P90": 8,
+          "P95": 8,
+          "P99": 8,
+          "runs": [
+            [
+              6,
+              7,
+              8
+            ],
+            [
+              6,
+              7
+            ]
+          ]
+        },
+        "PamNative.mountMs": {
+          "P50": 0.5,
+          "P90": 0.6,
+          "P95": 0.6,
+          "P99": 0.6,
+          "runs": [
+            [
+              0.5,
+              0.5,
+              0.6
+            ],
+            [
+              0.5,
+              0.5
+            ]
+          ]
+        },
+        "PamNative.frameBytes": {
+          "P50": 180,
+          "P90": 181,
+          "P95": 181,
+          "P99": 181,
+          "runs": [
+            [
+              180,
+              181
+            ],
+            [
+              180
+            ]
+          ]
+        },
+        "PamNative.batchBytes": {
+          "P50": 96,
+          "P90": 97,
+          "P95": 97,
+          "P99": 97,
+          "runs": [
+            [
+              96,
+              96
+            ],
+            [
+              97
+            ]
+          ]
+        },
+        "frameOverrunMs": {
+          "P50": 5.0,
+          "P90": 7.5,
+          "P95": 7.5,
+          "P99": 7.5,
+          "runs": [
+            [
+              5.0,
+              -2.0
+            ],
+            [
+              7.5
+            ]
+          ]
+        }
+      },
+      "warmupIterations": 0,
+      "repeatIterations": 2,
+      "thermalThrottleSleepSeconds": 0,
+      "profilerOutputs": []
+    },
+    {
+      "name": "coldStartup",
+      "params": {},
+      "className": "x",
+      "totalRunTimeNs": 1,
+      "metrics": {
+        "timeToFullDisplayMs": {
+          "minimum": 2900,
+          "maximum": 2950,
+          "median": 2950,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            2900,
+            2950
+          ]
+        }
+      },
+      "sampledMetrics": {},
+      "warmupIterations": 0,
+      "repeatIterations": 2,
+      "thermalThrottleSleepSeconds": 0,
+      "profilerOutputs": []
+    }
+  ]
+}

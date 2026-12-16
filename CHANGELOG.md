@@ -13,6 +13,17 @@
   `scripts/app-store-audit.sh` builds an app the way the store receives it and
   audits it; `certification/app-store/empty` is the app every PAM Native app
   starts from. See `certification/app-store/README.md`.
+- Android: trace sections for each stage of a PHP state update, shown in
+  Perfetto and Android Studio. They cover a timer from arm to fire, a module
+  result or UI event waiting for the PHP worker, PHP handling it, and the
+  render pass. The pass is split into state check, `render()`, theme, encode,
+  engine commit and decode. They also cover the decoded batch waiting for a
+  frame and the mount, plus the frame and batch size of each commit. They run
+  only while a trace is being captured (`ATrace_isEnabled()` /
+  `Trace.isEnabled()`). The macrobenchmark reports them for the stream
+  scenarios (`PamUpdateStagesMetric`). The contract adds `phpStateStreamBare`,
+  the same stream without the 10,000-row list. `benchmarks/mobile/stages.py`
+  writes the per-stage table (median, P95, mean) to the CI job summary.
 - Showcase and benchmarks: the lab screen and the PHP state stream are
   components, so a counter press or a timer tick renders them again. They were
   elements returned by route closures, which the stack calls once per route
@@ -38,6 +49,21 @@
   scenario now records `PamNative.mountCount`, and `compare.py --native`
   prints the produced counts beside `frameCount` and the mounts per iteration;
   `REFERENCE.md` no longer reads the produced counts as states drawn.
+- iOS: the core references Camera, Microphone, Photos, Contacts, Location and
+  Bluetooth APIs only when the app declares their usage description
+  (`ios.usageDescriptions`, or a plugin's). App Store review rejects a binary
+  that references a protected API without one (ITMS-90683); until now every
+  app carried `CBCentralManager`, `CLLocationManager`, `CNContactStore`,
+  `PHPhotoLibrary` and `AVCaptureDevice`. `pam mobile ios:prepare` sets one
+  Swift condition per declared key (`PAM_PERMISSION_CAMERA`, ...) on the
+  PamNative target. Without the key, `Permissions` answers `Unavailable` (5)
+  for that kind, and `phasset://` sources and `Files::importUri()` (Photos)
+  and the `files.capture` call behind `MediaCapture::capture()` (Camera) fail
+  with a message naming the key. Apps that ask for a permission already
+  declare its key, because iOS ends an app that asks without one;
+  `pushinbr/pam-native-media` brings the camera key and links Photos, which
+  keeps the public `PamPhotoAssetURI.asset(_:)`/`primaryResource(for:)` API
+  built. See `docs/native-capabilities.md#permissions`.
 
 ## 1.58.0 - 2026-12-15
 

@@ -791,6 +791,31 @@ Settings) and `PhoneState` (9, `READ_PHONE_STATE`). `PermissionStatus::Unavailab
 `PhoneState` on iOS). Declare the Android permissions in `pam-native.json`
 `android.permissions`; generation adds only declared permissions.
 
+On iOS, the code behind a permission is built into the app only when the app
+declares its usage description in `ios.usageDescriptions` (or a plugin
+declares it): App Store review rejects a binary that references a protected
+API without one (ITMS-90683), and lists permissions the app never asks for.
+Without the key, the kind answers `Unavailable` (5), like a permission Android
+generation left out of the manifest.
+
+| `PermissionKind` | iOS usage description |
+| --- | --- |
+| `Camera` (1) | `NSCameraUsageDescription` |
+| `Microphone` (2) | `NSMicrophoneUsageDescription` |
+| `Photos` (3) | `NSPhotoLibraryUsageDescription` |
+| `LocationWhenInUse` (5) | `NSLocationWhenInUseUsageDescription` |
+| `Contacts` (6) | `NSContactsUsageDescription` |
+| `BluetoothConnect` (7) | `NSBluetoothAlwaysUsageDescription` |
+
+The same keys gate the rest of the core's use of those APIs: `phasset://`
+sources in `Image` and `Video` and `Files::importUri()` need
+`NSPhotoLibraryUsageDescription` (or a plugin that links Photos, such as
+`pushinbr/pam-native-media`), and the `files.capture` call behind
+`MediaCapture::capture()` needs `NSCameraUsageDescription`; without them they
+fail with a message naming the key. The system photo and document pickers need no key. `pam mobile
+ios:prepare` writes the list into the staged `PamNativeSDK/ios/Package.swift`
+(`pamPermissionConditions`); the package itself builds every permission.
+
 `PermissionKind::Notifications` on Android follows the app's notification
 switch in system settings (`NotificationManagerCompat.areNotificationsEnabled()`).
 Below Android 13 there is no runtime permission: the status is `Granted` while
