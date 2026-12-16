@@ -437,10 +437,9 @@ jobs:
           PAM_NATIVE_HOME: ${{ github.workspace }}
         run: |
           composer install --working-dir=certification/app-store/empty --no-interaction --no-progress
-          # The core still links these device APIs (board #738); each --allow
-          # goes with its fix. They stay in the report as "allowed" lines.
-          scripts/app-store-audit.sh ios certification/app-store/empty "${RUNNER_TEMP}/app-store" \
-            --allow bluetooth --allow location --allow contacts --allow photos --allow camera
+          # No --allow: since board #738 an app without usage descriptions
+          # links none of the device APIs.
+          scripts/app-store-audit.sh ios certification/app-store/empty "${RUNNER_TEMP}/app-store"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
