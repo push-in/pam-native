@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Android and iOS: PHP timers (`Timers::timeout` / `interval`) fire on a
+  thread of their own (Android `pam-timers`, display priority) or a serial
+  queue (iOS `dev.pam.native.timers`, user-interactive), not on the main
+  thread. On the main looper an 8 ms timer waited for the frame being drawn
+  and fired after 34–41 ms in the CI stream benchmark. Mounting still happens
+  on the main thread. The thread starts with the first timer and sleeps while
+  none is pending. On iOS, `cancel` now stops the pending timer (it used to
+  fire anyway) and fails its wait, as on Android, and closing the runtime
+  cancels every pending timer.
 - Android: trace sections for each stage of a cold start, shown in Perfetto
   and Android Studio. They cover the embedded bundle install,
   `PamActivity.onCreate`, the engine library load, the bundle resolution,
