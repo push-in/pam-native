@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import dev.pam.nativeapp.PamActivity
 import dev.pam.nativeapp.protocol.WireMap
@@ -49,21 +50,23 @@ internal class PermissionsModule(private val activity: PamActivity) : NativeModu
             requestFullScreenIntent(completion)
             return
         }
+        // Only what the merged manifest declares: Android denies an undeclared
+        // permission without a dialog, and the denial lands in the system log.
+        val permissions = declaredRuntimePermissions(kind, Build.VERSION.SDK_INT, declaredPermissions())
+        if (permissions == null) {
+            unavailable(kind, completion)
+            return
+        }
         if (kind == KIND_PHOTOS) {
             history.edit().putBoolean("photos", true).apply()
-            activity.requestPamPermissions(photoPermissions()) {
+            activity.requestPamPermissions(permissions.toTypedArray()) {
                 result(kind, completion)
             }
             return
         }
         if (kind == KIND_LOCATION) {
             history.edit().putBoolean("location", true).apply()
-            activity.requestPamPermissions(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                ),
-            ) { result(kind, completion) }
+            activity.requestPamPermissions(permissions.toTypedArray()) { result(kind, completion) }
             return
         }
         val permission = permission(kind)
@@ -75,13 +78,23 @@ internal class PermissionsModule(private val activity: PamActivity) : NativeModu
         activity.requestPamPermission(permission) { result(kind, completion) }
     }
 
+    private fun unavailable(kind: Int, completion: ModuleCompletion) {
+        Log.w(TAG, missingDeclarationMessage(kind, Build.VERSION.SDK_INT))
+        completion.decision(STATUS_UNAVAILABLE, false)
+    }
+
     private fun result(kind: Int, completion: ModuleCompletion) {
         if (kind == KIND_FULL_SCREEN_INTENT) {
             fullScreenIntentResult(completion)
             return
         }
+        val permissions = declaredRuntimePermissions(kind, Build.VERSION.SDK_INT, declaredPermissions())
+        if (permissions == null) {
+            completion.decision(STATUS_UNAVAILABLE, false) // request() logs the missing lines; status() may poll
+            return
+        }
         if (kind == KIND_PHOTOS) {
-            photosResult(completion)
+            photosResult(permissions, completion)
             return
         }
         if (kind == KIND_LOCATION) {
@@ -159,48 +172,22 @@ internal class PermissionsModule(private val activity: PamActivity) : NativeModu
         Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
             activity.getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent()
 
-    private fun declares(permission: String): Boolean = runCatching {
+    private fun declares(permission: String): Boolean = declaredPermissions().contains(permission)
+
+    /** The merged manifest's `<uses-permission>` entries that apply to this Android release. */
+    private fun declaredPermissions(): Set<String> = runCatching {
         @Suppress("DEPRECATION")
         activity.packageManager.getPackageInfo(activity.packageName, PackageManager.GET_PERMISSIONS)
-            .requestedPermissions.orEmpty().contains(permission)
-    }.getOrDefault(false)
+            .requestedPermissions.orEmpty().toSet()
+    }.getOrDefault(emptySet())
 
-    private fun photosResult(completion: ModuleCompletion) {
-        val permissions = photoPermissions()
-        val granted = permissions.count {
+    private fun photosResult(permissions: List<String>, completion: ModuleCompletion) {
+        val granted = permissions.filterTo(mutableSetOf()) {
             activity.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
-        }
-        val full = when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
-                activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) ==
-                    PackageManager.PERMISSION_GRANTED &&
-                    activity.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) ==
-                    PackageManager.PERMISSION_GRANTED
-            }
-            else -> granted == permissions.size
         }
         val asked = history.getBoolean("photos", false)
         val canAskAgain = !asked || permissions.any(activity::shouldShowRequestPermissionRationale)
-        val status = when {
-            full -> STATUS_GRANTED
-            granted > 0 -> STATUS_LIMITED
-            canAskAgain -> STATUS_DENIED
-            else -> STATUS_BLOCKED
-        }
-        completion.decision(status, canAskAgain)
-    }
-
-    private fun photoPermissions(): Array<String> = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
-            Manifest.permission.READ_MEDIA_IMAGES,
-            Manifest.permission.READ_MEDIA_VIDEO,
-            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
-        )
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
-            Manifest.permission.READ_MEDIA_IMAGES,
-            Manifest.permission.READ_MEDIA_VIDEO,
-        )
-        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        completion.decision(photosStatus(Build.VERSION.SDK_INT, permissions, granted, canAskAgain), canAskAgain)
     }
 
     private fun permission(kind: Int): String? = when (kind) {
@@ -245,6 +232,63 @@ internal class PermissionsModule(private val activity: PamActivity) : NativeModu
     }
 
     internal companion object {
+        private const val TAG = "PamNativePermissions"
+
+        /**
+         * The runtime permissions a request for [kind] asks for: the kind's
+         * permissions on this release ([sdk]) that the merged manifest
+         * declares ([declared]). Empty when the kind needs no runtime
+         * permission on this release (notifications below 13, Bluetooth below
+         * 12); null when it needs some and the app declares none, so the kind
+         * is Unavailable and nothing is requested. Location with only
+         * ACCESS_COARSE_LOCATION declared asks for that one alone.
+         */
+        internal fun declaredRuntimePermissions(kind: Int, sdk: Int, declared: Set<String>): List<String>? {
+            val runtime = PermissionRationalePermissions.forKind(kind, sdk)
+            val permissions = runtime.filter(declared::contains)
+            return if (runtime.isNotEmpty() && permissions.isEmpty()) null else permissions
+        }
+
+        /**
+         * Photos are Granted when every declared full-library permission is:
+         * READ_MEDIA_IMAGES and READ_MEDIA_VIDEO on 13+ (an app that declares
+         * only images is Granted with images), READ_EXTERNAL_STORAGE before.
+         * Some of them, or the partial READ_MEDIA_VISUAL_USER_SELECTED of 14+,
+         * is Limited.
+         */
+        // Permission names are plain strings; the 13+ ones are used only when [sdk] is 13+.
+        @android.annotation.SuppressLint("InlinedApi")
+        internal fun photosStatus(sdk: Int, permissions: List<String>, granted: Set<String>, canAskAgain: Boolean): Int {
+            val library = if (sdk >= Build.VERSION_CODES.TIRAMISU) {
+                permissions.filter { it == Manifest.permission.READ_MEDIA_IMAGES || it == Manifest.permission.READ_MEDIA_VIDEO }
+            } else {
+                permissions
+            }
+            return when {
+                library.isNotEmpty() && granted.containsAll(library) -> STATUS_GRANTED
+                permissions.any(granted::contains) -> STATUS_LIMITED
+                canAskAgain -> STATUS_DENIED
+                else -> STATUS_BLOCKED
+            }
+        }
+
+        internal fun missingDeclarationMessage(kind: Int, sdk: Int): String {
+            val name = when (kind) {
+                KIND_CAMERA -> "Camera"
+                KIND_MICROPHONE -> "Microphone"
+                KIND_PHOTOS -> "Photos"
+                KIND_NOTIFICATIONS -> "Notifications"
+                KIND_LOCATION -> "LocationWhenInUse"
+                KIND_CONTACTS -> "Contacts"
+                KIND_BLUETOOTH_CONNECT -> "BluetoothConnect"
+                KIND_PHONE_STATE -> "PhoneState"
+                else -> "kind $kind"
+            }
+            val lines = PermissionRationalePermissions.forKind(kind, sdk).joinToString(", ") { "\"$it\"" }
+            return "PermissionKind::$name is unavailable: the app does not declare $lines. " +
+                "Add the ones it uses to android.permissions in pam-native.json (or install the plugin that declares them)."
+        }
+
         /**
          * Notifications are granted only while the app's notifications are on
          * in system settings. Below Android 13 there is no runtime permission
@@ -276,5 +320,6 @@ internal class PermissionsModule(private val activity: PamActivity) : NativeModu
         const val STATUS_DENIED = 2
         const val STATUS_BLOCKED = 3
         const val STATUS_LIMITED = 4
+        const val STATUS_UNAVAILABLE = 5
     }
 }
