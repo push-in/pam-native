@@ -10,7 +10,9 @@
   for all rows instead of once per row (10,000 rows: 2.9 → 1.0 ms on x86).
   In the showcase `phpStateStream` screen (10,000 rows, a state change every
   8 ms), PHP `render` per tick went from 2.43 to 0.17 ms (median) and from
-  5.0 to 0.23 ms (P95).
+  5.0 to 0.23 ms (P95). On the Android emulator baseline, the stream with the
+  list went from 0.73 to 0.91 states on screen per frame drawn, the same as
+  without the list (`benchmarks/mobile/REFERENCE.md`).
 
 - CI: `scripts/app-store-audit.py` audits what a built app ships for the
   capability an App Store reviewer flags as hidden features (guideline
