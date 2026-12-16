@@ -120,6 +120,19 @@ SharedPreferences (`pam.appearance`) with a synchronous commit.
   few frames. Set `"legacyStartingWindow": "none"` to skip that window on
   Android 8–11: the launcher stays visible until the correctly themed window
   is ready, and no mismatched frame is ever drawn.
+- `"defaultMode": "dark"` (1.60.0): the system draws the starting window
+  before the app has set any per-app night mode: on the first launch after
+  install or `pm clear` on Android 12+, and on every launch on Android 8–11.
+  On a light system that window would be light. So PamActivity starts with
+  `Theme.PamNative.Starting` (`values/pam_starting_theme.xml`), which the
+  build generates with the dark palette (and `darkLogo`) in every
+  configuration. On Android 13+, choosing Light or System with
+  `Appearance::set()` switches the next launches back to the DayNight theme
+  (`SplashScreen.setSplashScreenTheme`), and Dark switches them to the dark
+  theme again. Android 8–12L has no such API: there, a user who picked Light in
+  a dark-default app sees the dark starting window before the light first
+  frame. With `light`, `system` or no `defaultMode`, the starting window theme
+  is `Theme.PamNative` unchanged.
 
 **iOS.** The mode is stored in `UserDefaults` (`pam.appearance.mode`) and
 applied as the window's `overrideUserInterfaceStyle` before
