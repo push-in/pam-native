@@ -1039,11 +1039,20 @@ packages as the sources do. The test bundle links the SDK's stand-ins for the
 C engine (`PamNativeHarnessTestShims`), so a test runs the Swift side of a
 module without PHP; other C files under `ios/Tests` are not built.
 
+A plugin that also ships its own Swift package can keep that package's module
+name in its tests: when `ios/Tests` `@testable import` one name that no target
+of the harness or of the SDK has (`PamNativeToast`), the test target gets it
+as a module alias of the plugin target (`-module-alias
+PamNativeToast=PamPlugin0PushinbrPamNativeToast`). A module has one alias,
+and an aliased module cannot be imported by its real name too, so
+`plugin:harness` stops with the files to change when the tests use two names
+for the plugin module, or an alias and the real name.
+
 Add `.pam-native/` to the package's `.gitignore`. `plugin:harness
 path/to/app` builds the plugins an application installed in the same way,
 without their tests and harness scripts.
 
-Official plugins have no macOS job of their own. The `Plugin Swift tests`
+Most official plugins have no macOS job of their own. The `Plugin Swift tests`
 workflow of push-in/pam-native (`plugin-ios-tests.yml`) runs the Swift tests
 of every official plugin each night, and for one plugin and ref on demand
 (`plugin: toast`, `ref: refs/pull/23/head`). A pull request that changes a

@@ -1672,6 +1672,27 @@ try {
     $remove($nested . '/ios/Tests/EchoModuleTests.swift');
     $assert(PluginHarness::writeIos([Plugin::fromPackage($nested)], $harnessRoot . '/nested-harness', '17.0', $harnessSdk, true) === ['PamPlugin0PamCommunityHarnessPluginTests']
         && is_file($harnessRoot . '/nested-harness/Tests/PamPlugin0PamCommunityHarnessPluginTests/Parity/EchoParityTests.swift'), 'tests only in a subdirectory of ios/Tests still get their target');
+    $assert(!str_contains((string) file_get_contents($harnessRoot . '/nested-harness/Package.swift'), 'module-alias'), 'tests that import the plugin target by its name get no module alias');
+    // Tests written for the plugin's own Swift package import its module
+    // name (pam-native-toast: PamNativeToast): it becomes a module alias.
+    $aliased = $harnessRoot . '/aliased';
+    AndroidHost::copyTree($harnessPlugin, $aliased, ['.pam-native']);
+    $write($aliased . '/ios/Tests/EchoModuleTests.swift', "import XCTest\n@testable import PamNative\n// @testable import Commented\nimport struct Foundation.URL\n@preconcurrency @testable import PamCommunityHarness\n");
+    $write($aliased . '/ios/Tests/Parity/EchoParityTests.swift', "import XCTest\n@testable import PamCommunityHarness\n");
+    $assert(PluginHarness::writeIos([Plugin::fromPackage($aliased)], $harnessRoot . '/aliased-harness', '17.0', $harnessSdk, true) === ['PamPlugin0PamCommunityHarnessPluginTests']
+        && str_contains((string) file_get_contents($harnessRoot . '/aliased-harness/Package.swift'), "path: \"Tests/PamPlugin0PamCommunityHarnessPluginTests\",\n"
+            . "            swiftSettings: [.unsafeFlags([\"-module-alias\", \"PamCommunityHarness=PamPlugin0PamCommunityHarnessPlugin\"])]\n        ),"),
+        'tests that @testable import the plugin under its own package name get that name as a module alias');
+    $write($aliased . '/ios/Tests/Parity/EchoParityTests.swift', "@testable import PamPlugin0PamCommunityHarnessPlugin\n");
+    $assert($fails(static fn () => PluginHarness::writeIos([Plugin::fromPackage($aliased)], $harnessRoot . '/mixed-harness', '17.0', $harnessSdk, true))
+        === 'the ios/Tests of pam-community/harness-plugin import the plugin module both as PamCommunityHarness (EchoModuleTests.swift) and as '
+        . 'PamPlugin0PamCommunityHarnessPlugin (Parity/EchoParityTests.swift); an aliased module cannot be imported by its real name. Import it under one name',
+        'mixing the alias and the real module name fails before Xcode');
+    $write($aliased . '/ios/Tests/Parity/EchoParityTests.swift', "@testable import PamCommunityHarnessKit\n");
+    $assert($fails(static fn () => PluginHarness::writeIos([Plugin::fromPackage($aliased)], $harnessRoot . '/two-names-harness', '17.0', $harnessSdk, true))
+        === 'the ios/Tests of pam-community/harness-plugin import the plugin module under 2 names: PamCommunityHarness (EchoModuleTests.swift), '
+        . 'PamCommunityHarnessKit (Parity/EchoParityTests.swift); the harness compiles it as PamPlugin0PamCommunityHarnessPlugin, with one alias at most. Import it under one name',
+        'two unknown @testable module names fail before Xcode');
     $assert($fails(static fn () => PluginHarness::writeIos([$plugin, $plugin], $harnessRoot . '/twice', '17.0', $harnessSdk))
         === 'plugin pam-community/harness-plugin declares the iOS extension PamHarnessWidget, which another target already uses', 'two extensions cannot share a target');
 

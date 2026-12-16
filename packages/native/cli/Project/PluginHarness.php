@@ -45,6 +45,10 @@ final class PluginHarness
     /** The SDK's stand-ins for the C engine, copied into the harness: SwiftPM only shares products across packages. */
     public const string IOS_TEST_SHIMS = 'PamNativeHarnessTestShims';
     private const string SDK_TEST_SHIMS = 'ios/Sources/PamNativeTestRuntimeShims';
+    /** The SDK's Swift modules, which plugin tests also import. */
+    private const array SDK_MODULES = ['PamNative', 'PamNativeTestRuntimeShims'];
+    /** `[attributes] import [kind] Module[.Submodule]` at the start of a line. */
+    private const string SWIFT_IMPORT = '/^[ \t]*((?:@[A-Za-z_]\w*(?:\([^)\n]*\))?[ \t]+)*)import[ \t]+(?:(?:typealias|struct|class|enum|protocol|let|var|func)[ \t]+)?([A-Za-z_]\w*)/m';
     private const array TEST_SOURCES = ['java' => 'android/src/test/java', 'kotlin' => 'android/src/test/kotlin', 'resources' => 'android/src/test/resources'];
     private const array TASKS = [
         'harnessAssemble' => ['assembleDebug', "Compiles every plugin's debug library."],
@@ -178,14 +182,16 @@ final class PluginHarness
         }
         Fs::writeAtomic(Fs::join($directory, 'Sources/PamNativeHarness/PamNativeHarness.swift'), "import PamNativePlugins\n\npublic enum PamNativeHarness {}\n");
         $dependencies = ['.product(name: "PamNativePlugins", package: "PamNativePlugins")', ...array_map(PluginPlans::swiftString(...), $names)];
-        $testTargets = $ownTests ? self::writeIosTests($plugins, $directory, $nativeHome) : [];
+        $testTargets = $ownTests ? self::writeIosTests($plugins, $directory, $nativeHome, [self::IOS_DIRECTORY, ...$names]) : [];
         $tests = '';
         if ($testTargets !== []) {
             $tests = "        .target(\n            name: " . PluginPlans::swiftString(self::IOS_TEST_SHIMS) . ",\n            path: " . PluginPlans::swiftString('Sources/' . self::IOS_TEST_SHIMS)
                 . ",\n            publicHeadersPath: \"include\"\n        ),\n";
-            foreach ($testTargets as $testTarget) {
+            foreach ($testTargets as $testTarget => [$target, $alias]) {
                 $tests .= "        .testTarget(\n            name: " . PluginPlans::swiftString($testTarget) . ",\n            dependencies: [\"PamNativeHarness\", "
-                    . PluginPlans::swiftString(self::IOS_TEST_SHIMS) . "],\n            path: " . PluginPlans::swiftString('Tests/' . $testTarget) . "\n        ),\n";
+                    . PluginPlans::swiftString(self::IOS_TEST_SHIMS) . "],\n            path: " . PluginPlans::swiftString('Tests/' . $testTarget)
+                    . ($alias === null ? '' : ",\n            swiftSettings: [.unsafeFlags([\"-module-alias\", " . PluginPlans::swiftString($alias . '=' . $target) . "])]")
+                    . "\n        ),\n";
             }
         }
         Fs::writeAtomic(
@@ -197,33 +203,48 @@ final class PluginHarness
             . "],\n            path: \"Sources/PamNativeHarness\"\n        ),\n" . $tests . "    ]\n)\n",
         );
 
-        return $testTargets;
+        return array_keys($testTargets);
     }
 
     /**
      * `ios/Tests` of each plugin becomes `Tests/<plugin target>Tests`, named
-     * after the target the plugin's sources compile in (the one its tests
-     * `@testable import`). Only `.swift` files: SwiftPM builds a target in one
-     * language, and the test bundle links the SDK's runtime shims instead of
-     * a plugin's own copy.
+     * after the target the plugin's sources compile in. Only `.swift` files:
+     * SwiftPM builds a target in one language, and the test bundle links the
+     * SDK's runtime shims instead of a plugin's own copy.
+     *
+     * Tests that `@testable import` the plugin under another name (the module
+     * of a plugin's own Swift package, such as `PamNativeToast`) get that
+     * name as a module alias of the plugin target. A module has one alias, and
+     * an aliased module cannot also be imported by its real name, so mixing
+     * names fails here instead of in Xcode.
      *
      * @param list<Plugin> $plugins
-     * @return list<string>
+     * @param list<string> $harnessModules the harness and extension targets
+     * @return array<string, array{string, string|null}> test target => [plugin target, module alias]
      */
-    private static function writeIosTests(array $plugins, string $directory, string $nativeHome): array
+    private static function writeIosTests(array $plugins, string $directory, string $nativeHome, array $harnessModules): array
     {
         $testTargets = [];
         // The index PluginPlans gives each target: plugins without an iOS
         // payload get no target and take no index.
         $iosPlugins = array_values(array_filter($plugins, static fn (Plugin $plugin): bool => PluginPlans::hasIosPayload($plugin->manifest)));
+        $known = [...self::SDK_MODULES, 'PamNativePlugins', self::IOS_TEST_SHIMS, ...$harnessModules];
+        foreach ($iosPlugins as $index => $plugin) {
+            $known[] = PluginPlans::swiftTargetName($index, $plugin->package);
+            // A Swift package product usually names its module too.
+            foreach ($plugin->manifest['ios']['swift_packages'] as $package) {
+                array_push($known, ...$package['products']);
+            }
+        }
         foreach ($iosPlugins as $index => $plugin) {
             if (!is_dir(Fs::join($plugin->root, self::IOS_TESTS))) {
                 continue;
             }
-            $testTarget = PluginPlans::swiftTargetName($index, $plugin->package) . 'Tests';
-            $copied = self::copySwiftSources(PluginPlans::canonicalPath($plugin, self::IOS_TESTS), Fs::join($directory, 'Tests/' . $testTarget));
+            $target = PluginPlans::swiftTargetName($index, $plugin->package);
+            $imports = [];
+            $copied = self::copySwiftSources(PluginPlans::canonicalPath($plugin, self::IOS_TESTS), Fs::join($directory, 'Tests/' . $target . 'Tests'), '', $imports);
             if ($copied > 0) {
-                $testTargets[] = $testTarget;
+                $testTargets[$target . 'Tests'] = [$target, self::testModuleAlias($plugin, $target, $imports, $known)];
             }
         }
         if ($testTargets !== []) {
@@ -233,13 +254,47 @@ final class PluginHarness
         return $testTargets;
     }
 
-    /** @return int the `.swift` files copied, with their subdirectories */
-    private static function copySwiftSources(string $source, string $destination): int
+    /**
+     * @param array<string, array{testable: bool, files: list<string>}> $imports module => how and where the tests import it
+     * @param list<string> $known
+     */
+    private static function testModuleAlias(Plugin $plugin, string $target, array $imports, array $known): ?string
+    {
+        $aliases = [];
+        foreach ($imports as $module => $import) {
+            if ($import['testable'] && !in_array($module, $known, true)) {
+                $aliases[$module] = $import['files'];
+            }
+        }
+        if ($aliases === []) {
+            return null;
+        }
+        $describe = static fn (string $module, array $files): string => $module . ' (' . implode(', ', $files) . ')';
+        $alias = (string) array_key_first($aliases);
+        if (count($aliases) > 1) {
+            throw new Failure('the ' . self::IOS_TESTS . ' of ' . $plugin->package . ' import the plugin module under ' . count($aliases) . ' names: '
+                . implode(', ', array_map($describe, array_keys($aliases), $aliases)) . '; the harness compiles it as ' . $target . ', with one alias at most. Import it under one name');
+        }
+        if (isset($imports[$target])) {
+            throw new Failure('the ' . self::IOS_TESTS . ' of ' . $plugin->package . ' import the plugin module both as ' . $describe($alias, $aliases[$alias])
+                . ' and as ' . $describe($target, $imports[$target]['files']) . '; an aliased module cannot be imported by its real name. Import it under one name');
+        }
+
+        return $alias;
+    }
+
+    /**
+     * @param array<string, array{testable: bool, files: list<string>}> $imports receives the modules each file imports
+     * @return int the `.swift` files copied, with their subdirectories
+     */
+    private static function copySwiftSources(string $source, string $destination, string $relative, array &$imports): int
     {
         $names = Fs::readDir($source, $error);
         if ($names === null) {
             throw new Failure('cannot read ' . Fs::display($source) . ': ' . $error);
         }
+        // Sorted: the import errors name files in the same order on every file system.
+        sort($names, SORT_STRING);
         $copied = 0;
         foreach ($names as $name) {
             $path = Fs::join($source, $name);
@@ -248,7 +303,7 @@ final class PluginHarness
                 throw new Failure('refusing symlink in plugin tests: ' . Fs::display($path));
             }
             if ($type === 'dir') {
-                $copied += self::copySwiftSources($path, Fs::join($destination, $name));
+                $copied += self::copySwiftSources($path, Fs::join($destination, $name), $relative . $name . '/', $imports);
             } elseif ($type === 'file' && str_ends_with($name, '.swift')) {
                 $error = Fs::makeDirAll($destination);
                 if ($error === null) {
@@ -256,6 +311,15 @@ final class PluginHarness
                 }
                 if ($error !== null) {
                     throw new Failure('cannot copy plugin test ' . Fs::display($path) . ': ' . $error);
+                }
+                preg_match_all(self::SWIFT_IMPORT, self::read($path), $matches, PREG_SET_ORDER);
+                foreach ($matches as $match) {
+                    $import = $imports[$match[2]] ?? ['testable' => false, 'files' => []];
+                    $import['testable'] = $import['testable'] || preg_match('/(?:^|\s)@testable\s/', ' ' . $match[1]) === 1;
+                    if (!in_array($relative . $name, $import['files'], true)) {
+                        $import['files'][] = $relative . $name;
+                    }
+                    $imports[$match[2]] = $import;
                 }
                 $copied++;
             }

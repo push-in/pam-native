@@ -5,8 +5,12 @@
 - `pam-native plugin:harness` on a plugin's own checkout turns the `.swift`
   files under `ios/Tests` into the XCTest target `PamPlugin0<Package>Tests`
   of the `PamNativeHarness` package, linked with the SDK's runtime shims, so
-  `xcodebuild test` runs a plugin's Swift tests without an application. An
-  application's harness still runs no test of its packages. The new `Plugin
+  `xcodebuild test` runs a plugin's Swift tests without an application.
+  Tests that `@testable import` the module of a plugin's own Swift package
+  (`PamNativeToast`, `PamMobileUi`) get that name as a module alias, and
+  using two names for the plugin module fails in `plugin:harness`, with the
+  files to change, instead of in Xcode. An application's harness still runs
+  no test of its packages. The new `Plugin
   Swift tests` workflow (`scripts/plugin-ios-tests.sh`) runs them for every
   official plugin in one macOS job, nightly and on demand for one plugin and
   ref. See `docs/plugins.md#build-and-test-a-plugin-on-its-own`.
