@@ -11,6 +11,10 @@
   none is pending. On iOS, `cancel` now stops the pending timer (it used to
   fire anyway) and fails its wait, as on Android, and closing the runtime
   cancels every pending timer.
+- iOS: a native module result that completes off the main thread (timers,
+  HTTP, app modules) is handed to the PHP worker under the runtime's state
+  lock, as on Android. Closing or reloading the runtime while such a result
+  was in flight could free the native state under it (use-after-free).
 - Android: trace sections for each stage of a cold start, shown in Perfetto
   and Android Studio. They cover the embedded bundle install,
   `PamActivity.onCreate`, the engine library load, the bundle resolution,
