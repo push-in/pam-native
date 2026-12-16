@@ -51,6 +51,7 @@ final class AppleHost
     /** `prepare_apple`: the Xcode workspace of `$os` (`ios` or `tvos`). */
     public static function prepare(Project $project, string $os): string
     {
+        $project->requireIosPluginMinimum();
         $nativeHome = Runtime::nativeHome();
         $runtime = Runtime::resolve($project->manifest, Runtime::pamHome());
         $slot = $os === 'ios' ? $runtime->iosRoot : $runtime->tvosRoot;

@@ -481,11 +481,8 @@ final class Plugin
         if ($pluginIos === null) {
             throw new Failure('plugin ' . $package . ' has invalid iOS minimumVersion ' . Rust::debug($ios['minimum_version']) . '; expected major.minor');
         }
-        $appIos = Validate::iosVersion($app['ios']['minimum_version']);
-        if ($pluginIos > $appIos) {
-            throw new Failure('plugin ' . $package . ' requires iOS ' . $ios['minimum_version'] . ', but the app minimum is '
-                . $app['ios']['minimum_version'] . '; raise ios.minimumVersion in ' . Project::MANIFEST_NAME);
-        }
+        // An iOS minimum above the app's only blocks iOS work (Project::requireIosPluginMinimum):
+        // Android builds and the doctors go on, and `doctor --fix` raises it (#785).
         $directories = [...$ios['source_dirs'], ...$ios['resource_dirs']];
         foreach ($ios['extensions'] as $extension) {
             array_push($directories, ...$extension['source_dirs'], ...$extension['resource_dirs']);
