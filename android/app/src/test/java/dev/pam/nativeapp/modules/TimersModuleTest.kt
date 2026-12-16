@@ -45,6 +45,29 @@ class TimersModuleTest {
     }
 
     @Test
+    fun threadSetupRunsOnceOnTheTimerThread() {
+        val setupThreads = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val timers = TimersModule(threadSetup = { setupThreads += Thread.currentThread().name })
+        val first = timers.call("after", after(1))
+        val second = timers.call("after", after(1))
+
+        assertTrue(first.done.await(2, TimeUnit.SECONDS))
+        assertTrue(second.done.await(2, TimeUnit.SECONDS))
+        assertEquals(listOf(TimersModule.THREAD_NAME), setupThreads.toList())
+        timers.close()
+    }
+
+    @Test
+    fun aFailingThreadSetupStillFiresTimers() {
+        val timers = TimersModule(threadSetup = { throw SecurityException("no priority change") })
+        val result = timers.call("after", after(1))
+
+        assertTrue(result.done.await(2, TimeUnit.SECONDS))
+        assertEquals(ModuleResultStatus.SUCCESS, result.status.get())
+        timers.close()
+    }
+
+    @Test
     fun firesOnItsOwnThreadWhileTheCallingThreadIsBlocked() {
         val timers = module()
         val armed = CountDownLatch(1)
@@ -94,14 +117,14 @@ class TimersModuleTest {
     @Test
     fun rearmingAnIdReplacesTheEarlierTimer() {
         val timers = module()
-        val first = timers.call("after", after(100, timer = 3))
+        val first = timers.call("after", after(5_000, timer = 3))
         val second = timers.call("after", after(10, timer = 3))
 
         assertTrue(second.done.await(2, TimeUnit.SECONDS))
-        Thread.sleep(250)
         assertEquals(ModuleResultStatus.SUCCESS, second.status.get())
+        // Checked long before the replaced timer's deadline: it must have left the queue, not wait to wake the thread.
+        assertEquals("replaced timer still queued", 0, timers.queuedTimers())
         assertEquals("replaced timer fired", 1L, first.done.count)
-        assertEquals(0, timers.queuedTimers())
         timers.close()
     }
 
