@@ -10,8 +10,8 @@ use Pam\Native\UI\Concerns\HasScrollPhaseEvents;
 use InvalidArgumentException;
 use Pam\Native\Element;
 use Pam\Native\EventKind;
-use Pam\Native\Internal\BinaryValue;
 use Pam\Native\Internal\LazyRows;
+use Pam\Native\Internal\PackedLists;
 use Pam\Native\Internal\Wire;
 use Pam\Native\NodeKind;
 use Pam\Native\PropKey;
@@ -51,20 +51,24 @@ final class VirtualizedList extends Element
             }
         }
         if (count($items) === 1 && is_array($items[0])) {
-            $strings = [];
-            foreach ($items[0] as $item) {
-                if (!is_string($item)) {
-                    throw new InvalidArgumentException(
-                        'Legacy VirtualizedList array items must be strings; '
-                        .'pass renderable elements as variadic arguments for rich cells.',
-                    );
-                }
-                $strings[] = $item;
-            }
+            $source = $items[0];
 
             return (new self(NodeKind::List))->withProperty(
                 PropKey::Items,
-                new BinaryValue(Wire::stringList($strings)),
+                PackedLists::reuse('list', $source, static function () use ($source): string {
+                    $strings = [];
+                    foreach ($source as $item) {
+                        if (!is_string($item)) {
+                            throw new InvalidArgumentException(
+                                'Legacy VirtualizedList array items must be strings; '
+                                .'pass renderable elements as variadic arguments for rich cells.',
+                            );
+                        }
+                        $strings[] = $item;
+                    }
+
+                    return Wire::stringList($strings);
+                }),
             );
         }
 

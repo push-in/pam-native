@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Performance (board #822, epic #702): a component that renders a string list
+  (`FlatList`, `SectionList`, `NativeList`, the legacy `VirtualizedList`
+  array) and re-renders on every state change no longer validates and packs
+  every row each time: the same array reuses the previous packed rows, and
+  their encoded property is built once. Packing a new list checks UTF-8 once
+  for all rows instead of once per row (10,000 rows: 2.9 → 1.0 ms on x86).
+  In the showcase `phpStateStream` screen (10,000 rows, a state change every
+  8 ms), PHP `render` per tick went from 2.43 to 0.17 ms (median) and from
+  5.0 to 0.23 ms (P95).
+
 - CI: `scripts/app-store-audit.py` audits what a built app ships for the
   capability an App Store reviewer flags as hidden features (guideline
   2.5.19): messaging and calling intents, symbols, entitlements, linked
