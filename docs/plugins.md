@@ -1055,9 +1055,12 @@ without their tests and harness scripts.
 Most official plugins have no macOS job of their own. The `Plugin Swift tests`
 workflow of push-in/pam-native (`plugin-ios-tests.yml`) runs the Swift tests
 of every official plugin each night, and for one plugin and ref on demand
-(`plugin: toast`, `ref: refs/pull/23/head`). A pull request that changes a
-plugin's `ios/**` merges only with a green run of that workflow on its head,
-linked in the pull request.
+(`plugin: toast`, `ref: <branch>`). The ref is a branch or a tag of the
+push-in repository, never a commit id or `refs/pull/<n>/head`: the job runs
+with the cache scope of the SDK branch it was dispatched on, so a pull request
+from a fork runs there only after its reviewed head is pushed to a push-in
+branch. A pull request that changes a plugin's `ios/**` merges only with a
+green run of that workflow on its head, linked in the pull request.
 
 ## Compatibility policy
 

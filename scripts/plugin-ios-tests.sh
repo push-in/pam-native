@@ -5,7 +5,7 @@
 #
 #   scripts/plugin-ios-tests.sh                # every official plugin
 #   scripts/plugin-ios-tests.sh media          # push-in/pam-native-media, default branch
-#   scripts/plugin-ios-tests.sh media refs/pull/23/head
+#   scripts/plugin-ios-tests.sh media pam-team/825-media-test-imports
 #
 # The official plugins are the ones certification/ecosystem installs, plus
 # EXTRA_PLUGINS (published, not in that app yet). A plugin without `.swift`
@@ -29,6 +29,16 @@ if [[ -n "$only" && ! "$only" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
 fi
 if [[ -n "$ref" && ( ! "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ || "$ref" == *..* ) ]]; then
   echo "invalid ref: $ref" >&2
+  exit 2
+fi
+# Only a branch or a tag of the push-in repository: never a commit id or
+# refs/pull/<n>/head, which GitHub also serves for pull requests from forks.
+# This job runs with the cache scope and runtime token of the SDK branch it
+# was dispatched on; an external pull request runs here only after its head
+# was reviewed and pushed to a push-in branch.
+if [[ "$ref" == refs/* && "$ref" != refs/heads/* && "$ref" != refs/tags/* ]] \
+    || [[ "$ref" =~ ^[0-9a-fA-F]{7,64}$ ]]; then
+  echo "invalid ref: $ref (a branch or a tag of the plugin repository)" >&2
   exit 2
 fi
 if [[ -n "$ref" && -z "$only" ]]; then
@@ -76,7 +86,14 @@ for plugin in "${plugins[@]}"; do
   log="$work/results/$plugin.log"
   mkdir -p "$source"
   git -C "$source" init -q
-  if ! git -C "$source" fetch -q --depth 1 "https://github.com/push-in/pam-native-$plugin" "${ref:-HEAD}" \
+  url="https://github.com/push-in/pam-native-$plugin"
+  fetch=HEAD
+  if [[ -n "$ref" ]]; then
+    # Fully qualified, so `pull/<n>/head` cannot resolve to refs/pull/<n>/head.
+    fetch=$(git ls-remote "$url" "refs/heads/${ref#refs/heads/}" "refs/tags/${ref#refs/tags/}" | awk 'NR == 1 { print $2 }')
+    fetch=${fetch:-refs/heads/${ref#refs/heads/}}
+  fi
+  if ! git -C "$source" fetch -q --depth 1 "$url" "$fetch" \
       || ! git -C "$source" -c advice.detachedHead=false checkout -q FETCH_HEAD; then
     echo "- **pam-native-$plugin**: cannot fetch \`${ref:-HEAD}\`" >> "$summary"
     failed+=("$plugin")
