@@ -333,8 +333,57 @@ class AssetInstallerTest {
         }
     }
 
+    @Test
+    fun aFirstLaunchRefusesABundleWithOneCorruptedByteAndActivatesNothing() {
+        val root = Files.createTempDirectory("pam-seal-corrupt").toFile()
+        try {
+            val bundle = PackedTestBundle(
+                mapOf("index.php" to "<?php require __DIR__.'/src/App.php';", "src/App.php" to "<?php final class App {}"),
+                corrupt = true,
+            )
+            val pending = ArrayList<Runnable>()
+            val launch = runCatching { AssetInstaller(root, bundle::open, { emptyArray() }, sealer = { pending += it }).launch() }
+
+            assertTrue("A chunk that differs from the index is refused", launch.isFailure)
+            assertFalse("No release is activated for PHP to read", File(root, "pam/releases/${bundle.version}").exists())
+            assertTrue("Nothing is left to seal", pending.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun anUpdateLaunchesTheNewReleaseWithoutTheOldOnesFiles() {
+        val root = Files.createTempDirectory("pam-seal-update").toFile()
+        try {
+            val pending = ArrayList<Runnable>()
+            val old = PackedTestBundle(mapOf("index.php" to "<?php echo 1;", "src/Removed.php" to "<?php // v1 only"))
+            val oldEntry = AssetInstaller(root, old::open, { emptyArray() }, sealer = { pending += it }).launch().entry
+            pending.removeAt(0).run()
+
+            val new = PackedTestBundle(mapOf("index.php" to "<?php echo 2;", "src/Added.php" to "<?php // v2 only"))
+            val launch = AssetInstaller(root, new::open, { emptyArray() }, sealer = { pending += it }).launch()
+            val release = checkNotNull(launch.entry.parentFile)
+
+            assertNotEquals(oldEntry.parentFile, release)
+            assertEquals("<?php echo 2;", launch.entry.readText())
+            assertTrue(File(release, "src/Added.php").isFile)
+            assertFalse("No file of the previous version in the new release", File(release, "src/Removed.php").exists())
+            assertEquals("The running release is left as it was", "<?php echo 1;", oldEntry.readText())
+            pending.single().run()
+            assertTrue(ReleaseIntegrity.isComplete(release, new.version))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     /** A `PNB1` bundle of [files] (plus its `manifest.sha256`) in one chunk, served like the APK assets. */
-    private class PackedTestBundle(files: Map<String, String>, private val plain: Map<String, String> = emptyMap()) {
+    private class PackedTestBundle(
+        files: Map<String, String>,
+        private val plain: Map<String, String> = emptyMap(),
+        /** Flips one byte of the chunk after the index digests are taken. */
+        corrupt: Boolean = false,
+    ) {
         val version: String = hexDigest(sha256(files.keys.sorted().joinToString("\n").toByteArray()))
         var packOpens = 0
             private set
@@ -343,6 +392,7 @@ class AssetInstallerTest {
         init {
             val contents = files + ("manifest.sha256" to "$version\n")
             val raw = contents.values.joinToString("").toByteArray()
+                .also { if (corrupt) it[it.size / 2] = (it[it.size / 2].toInt() xor 1).toByte() }
             val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true)
             val compressed = java.io.ByteArrayOutputStream().also { output ->
                 deflater.setInput(raw)
