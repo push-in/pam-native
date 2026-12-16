@@ -13,6 +13,18 @@
   `scripts/app-store-audit.sh` builds an app the way the store receives it and
   audits it; `certification/app-store/empty` is the app every PAM Native app
   starts from. See `certification/app-store/README.md`.
+- Android: trace sections for each stage of a cold start, shown in Perfetto
+  and Android Studio. They cover the embedded bundle install,
+  `PamActivity.onCreate`, the engine library load, the bundle resolution,
+  the launch thread waiting for it, the runtime start, `php_embed_init`,
+  the app's entry script and `reportFullyDrawn()`. Like the update stages,
+  they run only while a trace is being captured. The `coldStartup`
+  macrobenchmark reports when each one started and how long it took from
+  the launch intent (`PamStartupStagesMetric`, with the platform stages for
+  the platform-native app too), and `benchmarks/mobile/startup.py` writes the
+  path to the first full frame to the CI job summary. The new
+  `coldStartupInstalled` scenario measures a later launch (bundle extracted,
+  opcache file cache warm) next to the first one after an install.
 - Android: trace sections for each stage of a PHP state update, shown in
   Perfetto and Android Studio. They cover a timer from arm to fire, a module
   result or UI event waiting for the PHP worker, PHP handling it, and the
