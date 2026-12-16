@@ -12,5 +12,8 @@
         "targetSdk": 36
     },
     "modules": [],
-    "views": []
+    "views": [],
+    "appearance": {
+        "defaultMode": "dark"
+    }
 }
