@@ -1,0 +1,56 @@
+name: Plugin Swift tests
+
+# The Swift tests (`ios/Tests`) of the pam-native-* plugins, in the plugin
+# harness of this SDK, on one iOS Simulator. Most plugin repositories have
+# no macOS job: one job here runs every plugin, nightly in the idle window,
+# and on demand for a plugin branch pushed to push-in before its merge
+# (board #825).
+on:
+  schedule:
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+    inputs:
+      plugin:
+        description: 'Plugin repository without the pam-native- prefix (media, toast, ...); empty runs every official plugin'
+        required: false
+        type: string
+      ref:
+        description: 'Branch or tag of that plugin in push-in (never a fork pull request); empty takes its default branch'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-ios-tests-${{ github.event_name }}-${{ inputs.plugin || 'all' }}-${{ inputs.ref || 'default' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Swift tests of ${{ inputs.plugin && format('pam-native-{0}', inputs.plugin) || 'every official plugin' }}
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          coverage: none
+      # Inputs reach the script as data: it accepts names and refs only.
+      - name: Run the plugin Swift tests
+        env:
+          PLUGIN: ${{ inputs.plugin }}
+          PLUGIN_REF: ${{ inputs.ref }}
+        run: scripts/plugin-ios-tests.sh "$PLUGIN" "$PLUGIN_REF"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: plugin-ios-tests
+          path: |
+            ${{ runner.temp }}/plugin-ios-tests/results/*.log
+            ${{ runner.temp }}/plugin-ios-tests/results/*.xcresult
+          if-no-files-found: warn
+          retention-days: 7
