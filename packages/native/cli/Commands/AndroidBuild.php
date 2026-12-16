@@ -7,6 +7,7 @@ namespace Pam\Native\Cli\Commands;
 use Pam\Native\Cli\Failure;
 use Pam\Native\Cli\Json\JsonObject;
 use Pam\Native\Cli\Json\Writer;
+use Pam\Native\Cli\Project\AndroidHost;
 use Pam\Native\Cli\Project\Bundle;
 use Pam\Native\Cli\Project\Engine;
 use Pam\Native\Cli\Project\PageAlignment;
@@ -507,11 +508,13 @@ final class AndroidBuild
         if ($sdk === null) {
             throw new Failure((string) $error);
         }
-        $targetSdk = $project->manifest['android']['target_sdk'];
+        // Gradle compiles against AndroidHost::COMPILE_SDK whatever the app
+        // targets, so that platform is the one to install.
+        $platform = AndroidHost::COMPILE_SDK_PLATFORM;
         $ndk = $runtime->release['ndk_version'];
         clearstatcache();
         if (is_file(Fs::join($sdk, 'platform-tools/adb'))
-            && is_dir(Fs::join($sdk, 'platforms/android-' . $targetSdk))
+            && is_dir(Fs::join($sdk, 'platforms/' . $platform))
             && is_dir(Fs::join(Fs::join($sdk, 'ndk'), $ndk))
             && is_dir(Fs::join($sdk, 'cmake/3.22.1'))) {
             return;
@@ -529,7 +532,7 @@ final class AndroidBuild
                 throw new Failure('Android SDK licenses were not accepted');
             }
         }
-        $packages = ['platform-tools', 'platforms;android-' . $targetSdk, 'ndk;' . $ndk, 'cmake;3.22.1'];
+        $packages = ['platform-tools', 'platforms;' . $platform, 'ndk;' . $ndk, 'cmake;3.22.1'];
         echo "Installing the Android components required by PAM Native...\n";
         $status = Process::status($manager, $packages, false, null, ['ANDROID_SDK_ROOT' => $sdk]);
         if (is_string($status)) {

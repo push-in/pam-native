@@ -166,8 +166,8 @@ final class Project
         if ($android['min_sdk'] < self::ANDROID_MIN_SDK_FLOOR || $android['min_sdk'] > $android['target_sdk']) {
             throw new Failure('Android minSdk must be at least ' . self::ANDROID_MIN_SDK_FLOOR . ' and no greater than targetSdk');
         }
-        if ($android['target_sdk'] > 36) {
-            throw new Failure('this Pam Native release supports targetSdk up to 36');
+        if ($android['target_sdk'] > AndroidHost::COMPILE_SDK) {
+            throw new Failure('this Pam Native release supports targetSdk up to ' . AndroidHost::COMPILE_SDK . ' (Android 17)');
         }
         $iosVersion = Validate::iosVersion($manifest['ios']['minimum_version']);
         if ($iosVersion === null) {

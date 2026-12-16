@@ -18,6 +18,14 @@ use Pam\Native\Cli\Support\Rust;
  */
 final class AndroidHost
 {
+    /**
+     * The SDK platform the host, the plugin modules and the macrobenchmark
+     * compile against (`compileSdk = 37`): Android 17, whose SDK package is
+     * `platforms;android-37.0`. Apps may target 37 or lower.
+     */
+    public const int COMPILE_SDK = 37;
+    public const string COMPILE_SDK_PLATFORM = 'android-37.0';
+
     private const array TEMPLATE_IGNORED = ['.gradle', 'build', '.cxx', 'local.properties'];
     private const string MANIFEST = 'app/src/main/AndroidManifest.xml';
     private const string ACTIVITY = "<activity\n            android:name=\".PamActivity\"";

@@ -426,6 +426,26 @@ foreach ([[24, true], [25, true], [23, false]] as [$minSdk, $valid]) {
     $write($root . '/pam-native.json', json_encode($written));
     $assert(($fails(static fn () => Project::load($root)) === null) === $valid, "minSdk {$minSdk}");
 }
+// Android 17 (#55): the host compiles against API 37, so an app may target
+// 37; 38 is refused until a release compiles against it.
+foreach ([[36, null], [37, null], [38, 'this Pam Native release supports targetSdk up to 37 (Android 17)']] as [$targetSdk, $error]) {
+    $written['android'] = ['targetSdk' => $targetSdk];
+    $write($root . '/pam-native.json', json_encode($written));
+    $assert($fails(static fn () => Project::load($root)) === $error, "targetSdk {$targetSdk}");
+}
+$schema = json_decode((string) file_get_contents(dirname(__DIR__, 2) . '/resources/pam-native.schema.json'), true);
+$assert(
+    ($schema['properties']['android']['properties']['targetSdk']['maximum'] ?? null) === AndroidHost::COMPILE_SDK
+        && ($schema['properties']['android']['properties']['minSdk']['maximum'] ?? null) === AndroidHost::COMPILE_SDK
+        && ($schema['properties']['android']['properties']['targetSdk']['default'] ?? null) === 36,
+    'the JSON schema accepts the targetSdk the CLI accepts and defaults to 36',
+);
+unset($written['android']);
+$write($root . '/pam-native.json', json_encode($written));
+$assert(Project::load($root)->manifest['android']['target_sdk'] === 36, 'targetSdk still defaults to 36');
+foreach (['android/app/build.gradle.kts', 'android/plugin-api/build.gradle.kts', 'android/macrobenchmark/build.gradle.kts'] as $script) {
+    $assert(str_contains((string) file_get_contents(dirname(__DIR__, 4) . '/' . $script), "compileSdk = " . AndroidHost::COMPILE_SDK . "\n"), $script . ' compiles against AndroidHost::COMPILE_SDK');
+}
 $remove($root);
 
 // composer_plugins_are_discovered_locked_and_autolinked (discovery, lock and audit)

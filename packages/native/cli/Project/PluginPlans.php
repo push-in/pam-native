@@ -134,7 +134,7 @@ final class PluginPlans
         $android = $plugin->manifest['android'];
         $manifest = $android['manifest'] !== null ? self::canonicalPath($plugin, $android['manifest']) : $generatedManifest;
         $source = "plugins {\n    id(\"com.android.library\")\n}\n\nandroid {\n    namespace = " . self::kotlinString($namespace)
-            . "\n    compileSdk = 36\n\n    defaultConfig {\n        minSdk = " . $android['min_sdk'] . "\n";
+            . "\n    compileSdk = " . AndroidHost::COMPILE_SDK . "\n\n    defaultConfig {\n        minSdk = " . $android['min_sdk'] . "\n";
         if ($android['consumer_rules'] !== null) {
             $source .= '        consumerProguardFiles(' . self::kotlinString(Rust::lossy(self::canonicalPath($plugin, $android['consumer_rules']))) . ")\n";
         }
@@ -168,7 +168,7 @@ final class PluginPlans
     private static function optionBuildScript(Plugin $plugin, string $namespace, string $manifest): string
     {
         return "plugins {\n    id(\"com.android.library\")\n}\n\nandroid {\n    namespace = " . self::kotlinString($namespace)
-            . "\n    compileSdk = 36\n\n    defaultConfig {\n        minSdk = " . $plugin->manifest['android']['min_sdk'] . "\n    }\n\n"
+            . "\n    compileSdk = " . AndroidHost::COMPILE_SDK . "\n\n    defaultConfig {\n        minSdk = " . $plugin->manifest['android']['min_sdk'] . "\n    }\n\n"
             . "    sourceSets {\n        getByName(\"main\") {\n            manifest.srcFile(" . self::kotlinString(Rust::lossy($manifest)) . ")\n        }\n    }\n}\n";
     }
 
