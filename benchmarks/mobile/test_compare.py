@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -8,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compare
 import evidence
 import gate
+import stages
+import startup
 
 
 class CompareReportsTest(unittest.TestCase):
@@ -233,6 +236,7 @@ class CompareReportsTest(unittest.TestCase):
                 "propertyPatches",
                 "virtualizedListScroll",
                 "phpStateStream",
+                "phpStateStreamBare",
                 "listWithImages",
                 "idleMemory",
             ],
@@ -422,6 +426,7 @@ class CompareReportsTest(unittest.TestCase):
             output = (root / "out.md").read_text()
             self.assertIn("Pam Native vs platform native", output)
             self.assertIn("## `phpStateStream` per iteration", output)
+            self.assertIn("## `phpStateStreamBare` per iteration", output)
 
             (root / "native" / "benchmarkData.json").write_text(json.dumps({"benchmarks": [
                 {"name": "coldStartup", "metrics": {"timeToFullDisplayMs": {"median": 1.0}}},
@@ -467,6 +472,254 @@ class CompareReportsTest(unittest.TestCase):
         self.assertIn("| screen patches applied (`PamNative.mountCount`) | 91, 95, 92, 94, 95 | — |", section)
         self.assertNotIn("applied per iteration", section)
         self.assertEqual(missing.count("missing"), 5)
+
+
+
+
+class StreamStagesTest(unittest.TestCase):
+    """benchmarks/mobile/stages.py: the per-update stage table of board #730."""
+
+    FIXTURE = Path(__file__).resolve().parent / "fixtures" / "stream-stages.json"
+
+    def test_pools_the_samples_of_every_iteration_by_stage(self) -> None:
+        pooled = stages.collect([self.FIXTURE])
+
+        self.assertEqual(["phpStateStream", "phpStateStreamBare"], sorted(pooled))
+        self.assertEqual([10.0, 12.0, 30.0, 11.0, 13.0], pooled["phpStateStream"]["timerMs"])
+        self.assertEqual([92.0, 95.0], pooled["phpStateStream"]["php.resultCount"])
+        self.assertNotIn("frameOverrunMs", pooled["phpStateStream"])
+
+    def test_pools_the_runs_given(self) -> None:
+        pooled = stages.collect([self.FIXTURE, self.FIXTURE])
+
+        self.assertEqual(10, len(pooled["phpStateStream"]["timerMs"]))
+
+    def test_renders_median_p95_and_mean_of_each_stage(self) -> None:
+        report = stages.render(stages.collect([self.FIXTURE]))
+
+        self.assertIn(
+            "| `timer` | main | timer armed by PHP until it fires (8 ms asked) | 12.00 | 30.00 | 15.20 | 5 |",
+            report,
+        )
+        self.assertIn("| `queue.result` | worker | timer result waiting for the PHP worker | 24.00 | 40.00 | 26.20 | 5 |", report)
+        self.assertIn("| **interval** | — | one handled update to the next | 37.00 | 70.00 | 42.60 | 5 |", report)
+        # php.flush 38.00 minus detect 2.20, render 9.80, encode 15.20, commit 3.40, decode 1.20.
+        self.assertIn("↳ `php.flush` minus its parts (mean) | — | — | 6.20 |", report)
+        self.assertIn("`php.result` 92, `php.flush` 90, `engine.commit` 90, `mount` 60", report)
+        self.assertLess(report.index("## `phpStateStream`"), report.index("## `phpStateStreamBare`"))
+
+    def test_tick_loop_stages_add_up_to_the_interval(self) -> None:
+        pooled = stages.collect([self.FIXTURE])
+
+        measured, total, ratio = stages.loop_check(pooled["phpStateStream"])
+        self.assertAlmostEqual(42.6, measured)
+        self.assertAlmostEqual(42.6, total)
+        self.assertIn("(1.00×, within ±15%)", stages.render(pooled))
+
+    def test_flags_a_tick_loop_that_does_not_add_up(self) -> None:
+        pooled = stages.collect([self.FIXTURE])
+        pooled["phpStateStream"]["queue.resultMs"] = [1.0]
+
+        self.assertIn("**outside** ±15%", stages.render(pooled))
+
+    def test_refuses_a_report_without_a_loop_stage(self) -> None:
+        pooled = stages.collect([self.FIXTURE])
+        del pooled["phpStateStream"]["timerMs"]
+
+        with self.assertRaisesRegex(ValueError, "Stage samples missing: timer"):
+            stages.render(pooled)
+
+    def test_refuses_reports_without_stage_metrics(self) -> None:
+        # The platform-native app has no PamNative sections.
+        with self.assertRaisesRegex(ValueError, "No phpStateStream stage metrics"):
+            stages.render(stages.collect([self.FIXTURE.with_name("androidx-macrobenchmark-1.4.1.json")]))
+
+    def test_renders_running_and_runnable_time_of_each_thread(self) -> None:
+        report = stages.render(stages.collect([self.FIXTURE]))
+
+        self.assertIn("median 5000 ms per iteration", report)
+        self.assertIn("| PHP worker | 900 ms | 1200 ms | 18% | 24% |", report)
+        self.assertIn("| RenderThread | 2800 ms | 1400 ms | 56% | 28% |", report)
+        self.assertIn("inside `Choreographer#doFrame` for 4250 ms (85%) of the stream", report)
+
+    def test_nearest_rank_percentiles(self) -> None:
+        values = [float(value) for value in range(1, 21)]
+
+        self.assertEqual(10.0, stages.percentile(values, 0.5))
+        self.assertEqual(19.0, stages.percentile(values, 0.95))
+        self.assertEqual(7.0, stages.percentile([7.0], 0.95))
+
+
+class ColdStartStagesTest(unittest.TestCase):
+    """benchmarks/mobile/startup.py: the cold-start path of board #731."""
+
+    # One iteration (ms from the launch intent): (stage, started at, duration).
+    ITERATION = (
+        ("ActivityThreadMain", 60, 30),
+        ("bindApplication", 100, 40),
+        ("bundleInstall", 105, 300),
+        ("activityStart", 160, 200),
+        ("activityResume", 400, 20),
+        ("onCreate", 170, 120),
+        ("library", 190, 50),
+        ("bundleResolve", 240, 170),
+        ("awaitBundle", 250, 160),
+        ("runtime", 410, 20),
+        ("php", 430, 200),
+        ("entry", 635, 900),
+        ("php.flush", 1500, 30),
+        ("php.render", 1505, 20),
+        ("engine.commit", 1528, 1),
+        ("decode", 1529, 1),
+        ("queue.batch", 1530, 60),
+        ("mount", 1590, 10),
+        ("reportFullyDrawn", 1600, 5),
+    )
+    LAUNCH = 1705
+
+    def report(
+        self,
+        root: Path,
+        name: str,
+        iterations: list[dict[str, float]],
+        installed: list[dict[str, float]] | None = None,
+    ) -> Path:
+        directory = root / name
+        directory.mkdir()
+
+        def metrics(of: list[dict[str, float]]) -> dict[str, dict[str, list[float]]]:
+            result: dict[str, dict[str, list[float]]] = {}
+            for iteration in of:
+                for metric, value in iteration.items():
+                    result.setdefault(metric, {"runs": []})["runs"].append(value)
+            return result
+
+        benchmarks = [{"name": "dev.pam.nativeapp.benchmark.PamNativeBenchmark.coldStartup", "metrics": metrics(iterations)}]
+        if installed is not None:
+            benchmarks.insert(
+                0,
+                {"name": "dev.pam.nativeapp.benchmark.PamNativeBenchmark.coldStartupInstalled", "metrics": metrics(installed)},
+            )
+        payload = {"benchmarks": benchmarks}
+        (directory / "dev.pam.nativeapp.benchmark-benchmarkData.json").write_text(json.dumps(payload))
+        return directory
+
+    def pam_iteration(self, shift: float = 0.0) -> dict[str, float]:
+        iteration: dict[str, float] = {}
+        for stage, started, duration in self.ITERATION:
+            moved = started if stage in ("ActivityThreadMain", "bindApplication") else started + shift
+            iteration[f"PamNative.start.{stage}AtMs"] = moved
+            iteration[f"PamNative.start.{stage}Ms"] = duration
+        iteration["PamNative.start.launchMs"] = self.LAUNCH + shift
+        iteration["timeToFullDisplayMs"] = self.LAUNCH + shift + 12
+        return iteration
+
+    def native_iteration(self, launch: float) -> dict[str, float]:
+        return {
+            "PamNative.start.ActivityThreadMainAtMs": 50,
+            "PamNative.start.ActivityThreadMainMs": 10,
+            "PamNative.start.bindApplicationAtMs": 70,
+            "PamNative.start.bindApplicationMs": 30,
+            "PamNative.start.launchMs": launch,
+            "timeToFullDisplayMs": launch + 12,
+        }
+
+    def test_segments_add_up_to_the_launch(self) -> None:
+        segments = startup.segments(self.pam_iteration())
+
+        self.assertEqual(
+            {
+                "process": 100, "bindApplication": 40, "toActivity": 30, "onCreate": 80,
+                "awaitBundle": 160, "runtime": 20, "php": 200, "toEntry": 5, "entry": 900,
+                # The first pass started inside the entry: only what ends after it.
+                "firstPass": 0, "batchWait": 55, "mount": 10, "fullyDrawn": 5, "firstDraw": 100,
+            },
+            segments,
+        )
+        self.assertEqual(self.LAUNCH, sum(segments.values()))
+
+    def test_a_render_pass_after_the_entry_is_its_own_segment(self) -> None:
+        iteration = self.pam_iteration()
+        iteration["PamNative.start.entryMs"] = 800  # ends at 1435, before the pass
+        segments = startup.segments(iteration)
+
+        self.assertEqual(800, segments["entry"])
+        self.assertEqual(95, segments["firstPass"])  # 1435 → decode end at 1530
+        self.assertEqual(self.LAUNCH, sum(segments.values()))
+
+    def test_a_missing_stage_fails_instead_of_shrinking_the_path(self) -> None:
+        iteration = self.pam_iteration()
+        del iteration["PamNative.start.phpMs"]
+        with self.assertRaisesRegex(ValueError, "Stage php missing"):
+            startup.segments(iteration)
+        del iteration["PamNative.start.launchMs"]
+        with self.assertRaisesRegex(ValueError, "launchMs missing"):
+            startup.segments(iteration)
+
+    def test_the_native_app_has_only_the_platform_path(self) -> None:
+        segments = startup.segments(self.native_iteration(600), startup.NATIVE_PATH)
+
+        self.assertEqual({"process": 70, "bindApplication": 30, "activity": 500}, segments)
+
+    def test_report_gives_medians_run_ranges_and_the_share_of_the_gap(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pam = [
+                self.report(root, "pam1", [self.pam_iteration(0), self.pam_iteration(20)]),
+                self.report(root, "pam2", [self.pam_iteration(40), self.pam_iteration(60)]),
+            ]
+            native = [self.report(root, "native", [self.native_iteration(600), self.native_iteration(700)])]
+            text = startup.report(pam, native)
+
+        # entry is 900 in every iteration; launch median 1735, native 650, gap 1085.
+        self.assertIn("| `entry` | worker |", text)
+        self.assertIn("| 900 | 900–900 | 52% | 83% |", text)
+        # Everything after bindApplication moves by the shift, so toActivity
+        # grows: 30 and 50 in run 1, 70 and 90 in run 2.
+        self.assertIn("| `toActivity` | main | bindApplication until PamActivity.onCreate | 60.0 | 40.0–80.0 | 3% | 6% |", text)
+        self.assertIn("Segments against the launch: 1,735 against 1,735 ms (1.00×); `timeToFullDisplayMs` 1,747 ms.", text)
+        self.assertIn("PAM Native takes 1,085 ms more (2.67×)", text)
+        # Gaps: toActivity 60 (median of 30, 50, 70, 90), toEntry 5, fullyDrawn 5.
+        self.assertIn("gaps between sections 4.0% of the launch.", text)
+        self.assertIn("| `process` | launch intent until the new process binds | 100 | 70.0 | 30.0 |", text)
+        self.assertIn("| ↳ `ActivityThreadMain` | in `process`: the new process before it binds | 30.0 | 10.0 | 20.0 |", text)
+        self.assertIn("| `bundleInstall` | asset-install |", text)
+
+    def test_report_without_native_runs_has_no_gap_column(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            pam = [self.report(Path(temporary), "pam", [self.pam_iteration()])]
+            text = startup.report(pam, [])
+
+        self.assertNotIn("Of the gap", text)
+        self.assertNotIn("Platform stages in both apps", text)
+        self.assertIn("| **launch** | — | intent to first frame drawn | 1,705 | | 100% |", text)
+
+    def test_each_cold_start_scenario_reads_only_its_own_iterations(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            # The second launch skips most of the bundle wait: 300 ms earlier.
+            second = self.pam_iteration()
+            second["PamNative.start.awaitBundleMs"] = 10
+            for stage, started, _ in self.ITERATION:
+                if started > 250:
+                    second[f"PamNative.start.{stage}AtMs"] = started - 150
+            second["PamNative.start.launchMs"] = self.LAUNCH - 150
+            pam = [self.report(Path(temporary), "pam", [self.pam_iteration()], installed=[second])]
+            first_launch = startup.report(pam, [])
+            installed = startup.report(pam, [], "coldStartupInstalled")
+            with self.assertRaisesRegex(ValueError, "No coldStartupInstalled results"):
+                startup.report([self.report(Path(temporary), "old", [self.pam_iteration()])], [], "coldStartupInstalled")
+
+        self.assertIn("`coldStartup`, the first launch after an install", first_launch)
+        self.assertIn("| **launch** | — | intent to first frame drawn | 1,705 | | 100% |", first_launch)
+        self.assertIn("`coldStartupInstalled`, a cold start of an app that has run before", installed)
+        self.assertIn("| **launch** | — | intent to first frame drawn | 1,555 | | 100% |", installed)
+        self.assertIn("| `awaitBundle` | launch | waits for the engine library and the bundle | 10.0 |", installed)
 
 
 if __name__ == "__main__":

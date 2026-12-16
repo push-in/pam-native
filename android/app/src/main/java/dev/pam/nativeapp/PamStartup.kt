@@ -40,9 +40,11 @@ internal object PamStartup {
             val loaded = SystemClock.elapsedRealtime()
             // The embedded install already started with the process
             // (PamBundleInstallProvider); this only waits for it.
-            val entry = ActiveUpdateInstaller(application).resolve(
-                PamBundleBootstrap.embeddedEntry(application),
-            )
+            val entry = PamTrace.section(PamTrace.START_BUNDLE_RESOLVE) {
+                ActiveUpdateInstaller(application).resolve(
+                    PamBundleBootstrap.embeddedEntry(application),
+                )
+            }
             if (BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "benchmark") {
                 Log.d(
                     LOG_TAG,
@@ -78,7 +80,7 @@ internal object PamStartup {
         if (libraryLoaded) return
         synchronized(libraryLock) {
             if (libraryLoaded) return
-            System.loadLibrary(LIBRARY)
+            PamTrace.section(PamTrace.START_LIBRARY) { System.loadLibrary(LIBRARY) }
             libraryLoaded = true
         }
     }

@@ -18,7 +18,7 @@ automation-friendly scenarios:
 2. 30 keyed property patches, including memory plus decode/mount trace sections;
 3. repeated flings through 10,000 recycled rows.
 
-The contract adds three more, which run when the instrumentation receives
+The contract adds four more, which run when the instrumentation receives
 `pamContractScenarios=all` (`pam mobile benchmark` and the renderer CI job
 keep the three above):
 
@@ -29,7 +29,11 @@ keep the three above):
    showed) are written to `phpStateStream-updates.json`. A frame shows at most
    one state, so `frameCount`, and on PAM Native `PamNative.mountCount`, bound
    what reached the screen; `compare.py --native` prints the three per
-   iteration;
+   iteration.
+   `phpStateStreamBare` is the same stream started with
+   `benchmark-stream-start-bare`, with the list off the screen (text and
+   progress bar only, same swipes): the fixed cost of an update, apart from
+   the cost of a large tree. Both report the stages of every update (below);
 5. `listWithImages`: 10,000 rows with a local photo each (the 32 photos of
    `benchmarks/mount-scenarios/generate-photos.py`, cycled);
 6. `idleMemory`: memory of the launch screen 5 s after its first frame,
@@ -48,6 +52,66 @@ builds once per route entry: the counter never rendered again). Screens with
 state are `Component`s; `packages/native/tests/showcase_benchmark_screens.php`
 boots the showcase and fails if the counter or the stream stops committing
 patches.
+
+## Stages of a PHP state update
+
+The stream scenarios add `PamUpdateStagesMetric`
+(`android/macrobenchmark/.../PamUpdateStagesMetric.kt`), which reads every
+`PamNative.*` trace section of the app from the Perfetto trace and reports,
+per stage, `PamNative.<stage>Ms` (one sample per section) and
+`PamNative.<stage>Count` (per iteration):
+
+| Stage | Thread | Emitted by | What |
+| --- | --- | --- | --- |
+| `timer` | main | `TimersModule` (async) | a PHP timer from arm to fire |
+| `queue.result` / `queue.event` | worker | C bridge (async) | a module result / UI event waiting for the PHP worker |
+| `php.result` / `php.event` | worker | C bridge | PHP handling it (the stream's tick) |
+| `php.flush` | worker | C bridge | the render pass, containing the rows below |
+| `php.detect`, `php.render`, `php.theme`, `php.encode` | worker | SDK (`Runtime::phase()`) | state snapshot check, `render()`, app theme, diff and encode |
+| `engine.commit` | worker | C bridge | the engine applies the frame and builds the batch |
+| `decode` | worker | host | batch decode |
+| `queue.batch` | main | host (async) | the decoded batch waiting for the frame that mounts it |
+| `mount` | main | host | the batch applied to the views |
+
+Plus `PamNative.resultIntervalMs` (one handled module result to the next:
+the stream's update interval) and the `PamNative.frameBytes` /
+`PamNative.batchBytes` counters of each commit. Every section is behind
+`ATrace_isEnabled()` / `Trace.isEnabled()` (the SDK asks the bridge, which
+answers false outside a capture), so a normal run pays one atomic load per
+section. `report` runs `stages.py --pam …` into `stages.md`: median, P95 and
+mean of each stage for both stream scenarios, and whether the tick loop
+(`php.result` + `timer` + `queue.result`) adds up to the interval (±15 %).
+
+### Cold-start stages
+
+`coldStartup` also runs `PamStartupStagesMetric` (board #731): for each stage
+of a cold start, when it started and how long it took, from the start of the
+platform's `launching: <package>` slice (`PamNative.start.<stage>AtMs` /
+`…Ms`), and that slice's length (`PamNative.start.launchMs`: intent to first
+frame drawn). The platform stages (`ActivityThreadMain`, `bindApplication`,
+`activityStart`, `activityResume`) are reported for the platform-native app
+too. Every iteration starts after `pm clear`, so PAM Native extracts the
+bundle and compiles PHP like on the first launch after an install.
+
+| Stage | Thread | Emitted by | What |
+| --- | --- | --- | --- |
+| `ActivityThreadMain`, `bindApplication`, `activityStart`, `activityResume` | main | platform | the new process before it binds, the bind (providers, `Application.onCreate`), the Activity's create and resume |
+| `bundleInstall` | `pam-asset-install` | host | the embedded bundle extracted and verified (starts with the process) |
+| `onCreate` | main | host | all of `PamActivity.onCreate` |
+| `library` | `pam-startup` | host | `System.loadLibrary` of the engine |
+| `bundleResolve` | `pam-startup` | host | the embedded or OTA entry (waits for the install) |
+| `awaitBundle` | `pam-runtime-launch` | host | the launch thread waiting for `pam-startup` |
+| `runtime` | `pam-runtime-launch` | host | environment, opcache stamp and `nativeStart` |
+| `php` | worker | C bridge | `php_embed_init`: SAPI, modules, opcache, request startup |
+| `entry` | worker | C bridge | the app's entry script: Composer autoload, bootstrap, what it renders |
+| `reportFullyDrawn` | main | host | `reportFullyDrawn()` after the first frame commits |
+
+With the first `php.flush`, `php.render`, `engine.commit`, `decode`,
+`queue.batch` and `mount` of the launch, `report` runs `startup.py --pam …
+--native …` into `startup.md`: the path to the first full frame as segments
+that add up to the launch (median, range of the run medians, share of the
+launch and of the gap to the platform-native app), the platform stages of
+both apps side by side, and the stages off that path.
 
 ## Platform-native baseline
 

@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Where a PAM Native cold start spends its time until the first full frame (board #731).
+
+Reads the ``PamNative.start.*`` metrics that ``PamStartupStagesMetric`` adds
+to the ``coldStartup`` scenario, the first launch after an install, and to
+``coldStartupInstalled``, a cold start of an app that has run before (when
+each stage started and how long it took, from the start of the platform's ``launching: <package>`` slice, and
+that slice's length) and writes a Markdown table of the path to the first
+frame.
+
+The path is a chain of boundaries, each one waiting for the one before it:
+the launch until the new process runs ``bindApplication``, the Activity's
+``onCreate`` until it launches PHP, the launch thread waiting for the
+library and the bundle, the runtime start, ``php_embed_init``, the app's
+entry script, the first render pass that ends after it, the first batch
+waiting for the main thread, its mount, ``reportFullyDrawn()`` and the
+window drawing that frame (the end of the launch). A segment is the time
+from the latest boundary reached so far to the next one (zero when that
+boundary was already behind, e.g. a first render inside the entry script),
+so the segments add up to the launch. Each segment is a PAM Native section,
+a platform phase (the process start, the bind, the first draw: platform
+trace slices bound them) or a gap between two sections. The platform-native reports
+give the same platform stages for the baseline app, and each PAM segment is
+also given as a share of the gap between the two apps' launches.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+SCENARIO = "coldStartup"
+SCENARIOS = {
+    "coldStartup": "the first launch after an install (`pm clear` before every iteration)",
+    "coldStartupInstalled": "a cold start of an app that has run before (bundle extracted, opcache file cache warm)",
+}
+PREFIX = "PamNative.start."
+TTFD = "timeToFullDisplayMs"
+LAUNCH = "launch"
+
+# (segment, ends at boundary, thread, kind, what it is). A boundary is
+# "<stage>@start" or "<stage>@end" of the first section of that stage, or
+# "launch@end".
+PATH = (
+    ("process", "bindApplication@start", "system", "platform", "launch intent until the new process binds (fork, zygote, ActivityThread.main)"),
+    ("bindApplication", "bindApplication@end", "main", "platform", "platform binds the application (providers, Application.onCreate)"),
+    ("toActivity", "onCreate@start", "main", "gap", "bindApplication until PamActivity.onCreate"),
+    ("onCreate", "awaitBundle@start", "main", "pam", "onCreate until it launches PHP (native views, theme, renderer)"),
+    ("awaitBundle", "awaitBundle@end", "launch", "pam", "waits for the engine library and the bundle"),
+    ("runtime", "php@start", "launch", "pam", "runtime start: environment, opcache stamp, nativeStart, worker thread"),
+    ("php", "php@end", "worker", "pam", "php_embed_init: SAPI, modules, opcache, request startup"),
+    ("toEntry", "entry@start", "worker", "gap", "php_embed_init until the entry script runs"),
+    ("entry", "entry@end", "worker", "pam", "entry script: Composer autoload, app bootstrap, what it renders"),
+    ("firstPass", "decode@end", "worker", "pam", "first render pass after the entry: render, encode, commit, decode"),
+    ("batchWait", "mount@start", "main", "pam", "first batch waits for the main thread"),
+    ("mount", "mount@end", "main", "pam", "host mounts the first batch"),
+    ("fullyDrawn", "reportFullyDrawn@end", "main", "gap", "mount until reportFullyDrawn() returns"),
+    ("firstDraw", "launch@end", "main", "platform", "the window draws that frame (end of the launch)"),
+)
+
+# The platform-native app has only the platform stages.
+NATIVE_PATH = (
+    ("process", "bindApplication@start", "launch intent until the new process binds"),
+    ("bindApplication", "bindApplication@end", "platform binds the application"),
+    ("activity", "launch@end", "bindApplication until the first frame is drawn"),
+)
+
+# Off the path or inside a segment above, reported for where the time went.
+DETAILS = (
+    ("bundleInstall", "asset-install", "embedded bundle extracted and verified (starts with the process)"),
+    ("library", "startup", "System.loadLibrary of the engine"),
+    ("bundleResolve", "startup", "embedded or OTA entry resolved (waits for the install)"),
+    ("php.flush", "worker", "first render pass"),
+    ("php.render", "worker", "↳ render() of the first screen"),
+    ("engine.commit", "worker", "↳ C engine commits the first frame"),
+)
+
+
+def arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--pam", required=True, type=Path, nargs="+", help="PAM report directories (runs)")
+    parser.add_argument("--native", type=Path, nargs="*", default=[], help="platform-native report directories")
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--scenario", choices=sorted(SCENARIOS), default=SCENARIO)
+    return parser.parse_args()
+
+
+def cold_start(path: Path, scenario: str = SCENARIO) -> dict[str, list[float]]:
+    """Metric name → per-iteration values of a cold-start scenario in one run directory."""
+    files = sorted(path.rglob("*.json")) if path.is_dir() else [path]
+    for file in files:
+        payload = json.loads(file.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            continue
+        for entry in payload.get("benchmarks", []):
+            if not isinstance(entry, dict) or str(entry.get("name", "")).split(".")[-1] != scenario:
+                continue
+            metrics = entry.get("metrics", {})
+            return {
+                str(name): [float(value) for value in raw.get("runs", []) if isinstance(value, (int, float))]
+                for name, raw in metrics.items()
+                if isinstance(raw, dict)
+            }
+    raise ValueError(f"No {scenario} results in {path}")
+
+
+def iterations(metrics: dict[str, list[float]]) -> list[dict[str, float]]:
+    """One {metric: value} per iteration (metrics without a value that iteration are left out)."""
+    count = max((len(values) for values in metrics.values()), default=0)
+    return [
+        {name: values[index] for name, values in metrics.items() if index < len(values)}
+        for index in range(count)
+    ]
+
+
+def boundary(iteration: dict[str, float], name: str) -> float:
+    stage, edge = name.split("@")
+    if stage == LAUNCH:
+        return iteration[f"{PREFIX}{LAUNCH}Ms"]
+    started = iteration.get(f"{PREFIX}{stage}AtMs")
+    duration = iteration.get(f"{PREFIX}{stage}Ms")
+    if started is None or duration is None:
+        raise ValueError(f"Stage {stage} missing in an iteration")
+    return started if edge == "start" else started + duration
+
+
+def segments(iteration: dict[str, float], path: tuple[tuple[Any, ...], ...] = PATH) -> dict[str, float]:
+    """Segment → milliseconds on the path to the first full frame, for one iteration."""
+    if f"{PREFIX}{LAUNCH}Ms" not in iteration:
+        raise ValueError(f"{PREFIX}{LAUNCH}Ms missing in an iteration")
+    result = {}
+    reached = 0.0
+    for name, end, *_ in path:
+        at = boundary(iteration, end)
+        result[name] = max(0.0, at - reached)
+        reached = max(reached, at)
+    return result
+
+
+def median(values: list[float]) -> float:
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    return ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+
+
+def fmt(value: float) -> str:
+    return f"{value:,.0f}" if abs(value) >= 100 else f"{value:.1f}"
+
+
+def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO) -> str:
+    runs = [iterations(cold_start(path, scenario)) for path in pam]
+    if not all(runs):
+        raise ValueError(f"A PAM run has no {scenario} iterations")
+    per_run = [[segments(iteration) for iteration in run] for run in runs]
+    pooled = [segment for run in per_run for segment in run]
+    flat = [iteration for run in runs for iteration in run]
+    launch = median([iteration[f"{PREFIX}{LAUNCH}Ms"] for iteration in flat])
+    ttfd = median([iteration[TTFD] for iteration in flat if TTFD in iteration])
+    native_runs = [iterations(cold_start(path, scenario)) for path in native]
+    native_flat = [iteration for run in native_runs for iteration in run]
+    native_launches = [it[f"{PREFIX}{LAUNCH}Ms"] for it in native_flat if f"{PREFIX}{LAUNCH}Ms" in it]
+    gap = launch - median(native_launches) if native_launches else None
+
+    lines = [
+        "# PAM Native cold start: the path to the first full frame",
+        "",
+        f"`{scenario}`, {SCENARIOS[scenario]}: {len(pooled)} iterations in {len(runs)} runs (milliseconds; the range is the",
+        "lowest and highest median of a run). The segments add up to the launch, from the intent to the",
+        "first frame drawn.",
+        "",
+    ]
+    header = "| Segment | Thread | What | Median | Range | Share |"
+    rule = "| --- | --- | --- | ---: | ---: | ---: |"
+    if gap is not None:
+        header += " Of the gap |"
+        rule += " ---: |"
+    lines += [header, rule]
+    by_kind = {"pam": 0.0, "platform": 0.0, "gap": 0.0}
+    for name, _, thread, kind, what in PATH:
+        values = [segment[name] for segment in pooled]
+        value = median(values)
+        run_medians = [median([segment[name] for segment in run]) for run in per_run]
+        row = (
+            f"| `{name}` | {thread} | {what} | {fmt(value)} | {fmt(min(run_medians))}–{fmt(max(run_medians))} "
+            f"| {100 * value / launch:.0f}% |"
+        )
+        if gap is not None:
+            row += f" {100 * value / gap:.0f}% |"
+        lines.append(row)
+        by_kind[kind] += sum(values)
+    summed = [sum(segment.values()) for segment in pooled]
+    row = f"| **launch** | — | intent to first frame drawn | {fmt(launch)} | | 100% |"
+    if gap is not None:
+        row += " |"
+    lines.append(row)
+    lines += [
+        "",
+        f"- Segments against the launch: {fmt(median(summed))} against {fmt(launch)} ms"
+        f" ({median(summed) / launch:.2f}×); `{TTFD}` {fmt(ttfd)} ms.",
+        f"- PAM Native sections {100 * by_kind['pam'] / sum(summed):.0f}%, platform phases"
+        f" {100 * by_kind['platform'] / sum(summed):.0f}% (process start, bind, first draw), gaps between"
+        f" sections {100 * by_kind['gap'] / sum(summed):.1f}% of the launch.",
+    ]
+    if gap is not None:
+        native_segments = [segments(iteration, NATIVE_PATH) for iteration in native_flat]
+        lines.append(
+            f"- Platform-native app: {fmt(median(native_launches))} ms in median ({len(native_launches)} iterations);"
+            f" PAM Native takes {fmt(gap)} ms more ({launch / median(native_launches):.2f}×)."
+        )
+        lines += [
+            "",
+            "Platform stages in both apps (median):",
+            "",
+            "| Stage | What | PAM Native | Native | Difference |",
+            "| --- | --- | ---: | ---: | ---: |",
+        ]
+        pam_platform = [segments(iteration, NATIVE_PATH) for iteration in flat]
+        for name, _, what in NATIVE_PATH:
+            mine = median([segment[name] for segment in pam_platform])
+            theirs = median([segment[name] for segment in native_segments])
+            lines.append(f"| `{name}` | {what} | {fmt(mine)} | {fmt(theirs)} | {fmt(mine - theirs)} |")
+        for stage in ("ActivityThreadMain",):
+            mine_values = [it[f"{PREFIX}{stage}Ms"] for it in flat if f"{PREFIX}{stage}Ms" in it]
+            theirs_values = [it[f"{PREFIX}{stage}Ms"] for it in native_flat if f"{PREFIX}{stage}Ms" in it]
+            if mine_values and theirs_values:
+                mine, theirs = median(mine_values), median(theirs_values)
+                lines.append(
+                    f"| ↳ `{stage}` | in `process`: the new process before it binds | {fmt(mine)} | {fmt(theirs)}"
+                    f" | {fmt(mine - theirs)} |"
+                )
+    lines += ["", "Where else the time went (median duration; off the path or inside a segment above):", ""]
+    lines += ["| Stage | Thread | What | Median | Started at |", "| --- | --- | --- | ---: | ---: |"]
+    for stage, thread, what in DETAILS:
+        durations = [it[f"{PREFIX}{stage}Ms"] for it in flat if f"{PREFIX}{stage}Ms" in it]
+        starts = [it[f"{PREFIX}{stage}AtMs"] for it in flat if f"{PREFIX}{stage}AtMs" in it]
+        if durations:
+            lines.append(f"| `{stage}` | {thread} | {what} | {fmt(median(durations))} | {fmt(median(starts))} |")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    options = arguments()
+    options.output.write_text(report(options.pam, options.native, options.scenario), encoding="utf-8")
+    print(options.output)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -13,8 +13,13 @@
 #   measure  inside the emulator: both benchmarks, reports in results-dir,
 #            then idleMemory again with the memory detail (rooted adb);
 #   report   compare.py --pam --native, plus the stream updates and the
-#            emulator, and idle_memory.py, into results-dir/comparison.md (and
-#            the job summary).
+#            emulator, into results-dir/comparison.md (and the job summary),
+#            idle_memory.py (where the idle RAM goes; #732) into
+#            results-dir/idle-memory.md, stages.py --pam (time per stream
+#            update, by stage; #730) into results-dir/stages.md and startup.py
+#            (the cold-start path to the first full frame; #731) into
+#            results-dir/startup.md (first launch) and startup-installed.md
+#            (a later launch), appended to the summary.
 #
 # An emulator measures proportions, not absolute device numbers.
 set -euo pipefail
@@ -136,15 +141,19 @@ report() {
     echo "- Benchmark time in seconds: $(tr '\n' ' ' < "$results/durations.txt")"
     echo "- Native app dependencies: \`native-dependencies.txt\` in the artifact (no PAM package)."
   } >> "$results/comparison.md"
-  echo >> "$results/comparison.md"
   python3 "$root/benchmarks/mobile/idle_memory.py" \
     --pam "$results/pam-idle-memory" --native "$results/native-idle-memory" \
     --output "$results/idle-memory.md" --json "$results/idle-memory.json"
-  cat "$results/idle-memory.md" >> "$results/comparison.md"
+  python3 "$root/benchmarks/mobile/stages.py" --pam "$results/pam" --output "$results/stages.md"
+  python3 "$root/benchmarks/mobile/startup.py" \
+    --pam "$results/pam" --native "$results/native" --output "$results/startup.md"
+  python3 "$root/benchmarks/mobile/startup.py" --scenario coldStartupInstalled \
+    --pam "$results/pam" --native "$results/native" --output "$results/startup-installed.md"
+  local reports=(comparison idle-memory stages startup startup-installed)
   if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
-    cat "$results/comparison.md" >> "$GITHUB_STEP_SUMMARY"
+    for report in "${reports[@]}"; do cat "$results/$report.md"; done >> "$GITHUB_STEP_SUMMARY"
   fi
-  cat "$results/comparison.md"
+  for report in "${reports[@]}"; do cat "$results/$report.md"; done
 }
 
 case ${1:-} in

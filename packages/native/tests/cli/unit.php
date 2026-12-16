@@ -631,6 +631,45 @@ $assert($backgroundModes('{}') === null, 'option off: no background mode');
 $onModes = $backgroundModes('{"audio":{"backgroundPlayback":true}}');
 $assert($onModes === ['audio'], 'option on: the fragment adds UIBackgroundModes');
 $assert($backgroundModes('{"audio":{"backgroundPlayback":true,"lockScreenOnly":true}}') === $onModes, 'two options with the same key merge once');
+
+// iOS: a device permission's code builds into PamNative only with its usage
+// description, or for Photos with a plugin that links it (board #738).
+$allPermissions = ['PAM_PERMISSION_BLUETOOTH', 'PAM_PERMISSION_CAMERA', 'PAM_PERMISSION_CONTACTS', 'PAM_PERMISSION_LOCATION', 'PAM_PERMISSION_MICROPHONE', 'PAM_PERMISSION_PHOTOS'];
+$permissionsOf = static fn (array $keys, array $plugins = []): array => AppleHost::permissionConditions(ApplePlist::object(array_fill_keys($keys, 'Why')), $plugins);
+$hostInfo = ApplePlist::read(dirname(__DIR__, 4) . '/ios-host/App/Info.plist');
+$assert($hostInfo instanceof JsonObject && AppleHost::permissionConditions($hostInfo, []) === [], 'the host Info.plist builds no device permission');
+$assert($permissionsOf(['NSCameraUsageDescription', 'NSLocationWhenInUseUsageDescription']) === ['PAM_PERMISSION_CAMERA', 'PAM_PERMISSION_LOCATION'], 'each usage description builds its permission');
+$assert($permissionsOf(['NSBluetoothAlwaysUsageDescription', 'NSCameraUsageDescription', 'NSContactsUsageDescription', 'NSLocationWhenInUseUsageDescription', 'NSMicrophoneUsageDescription', 'NSPhotoLibraryUsageDescription']) === $allPermissions, 'every usage description builds every permission');
+$assert($permissionsOf(['NSPhotoLibraryAddUsageDescription', 'NSLocationAlwaysAndWhenInUseUsageDescription', 'NSFaceIDUsageDescription']) === [], 'add-only photos, always-only location and other keys build nothing (the core asks read-write and when-in-use)');
+$galleryRoot = $project('permissions', '{"version":1,"applicationId":"app.pam.permissions","name":"Permissions","entry":"index.php","ios":{"usageDescriptions":{"NSMicrophoneUsageDescription":"Voice notes"}}}');
+$write($galleryRoot . '/vendor/composer/installed.json', '{"packages":[{"name":"pushinbr/pam-native","version":"1.58.0","install-path":"../pushinbr/pam-native"},{"name":"vendor/gallery","version":"1.0.0","install-path":"../vendor/gallery","extra":{"pam-native":{"plugin":"plugin.json"}}}]}');
+$write($galleryRoot . '/vendor/vendor/gallery/plugin.json', '{"version":1,"protocol":1,"pamNative":{"minimum":"1.0.0","maximumExclusive":"9.0.0"},"ios":{"sourceDirs":["ios"],"frameworks":["Photos","CoreLocation"],"usageDescriptions":{"NSContactsUsageDescription":"Find friends"}}}');
+$write($galleryRoot . '/vendor/vendor/gallery/ios/Gallery.swift', "public enum Gallery {}\n");
+$galleryProject = Project::load($galleryRoot);
+$assert($permissionsOf([], $galleryProject->plugins) === ['PAM_PERMISSION_PHOTOS'], 'a plugin that links Photos builds the photo library (PamPhotoAssetURI); CoreLocation alone builds no location prompt');
+@mkdir($galleryRoot . '/ios-workspace/App', 0755, true);
+copy(dirname(__DIR__, 4) . '/ios-host/App/Info.plist', $galleryRoot . '/ios-workspace/App/Info.plist');
+$mergedInfo = null;
+(new ReflectionMethod(AppleHost::class, 'mergeAppMetadata'))->invokeArgs(null, [$galleryProject, $galleryRoot . '/ios-workspace', &$mergedInfo]);
+$assert($mergedInfo instanceof JsonObject && AppleHost::permissionConditions($mergedInfo, $galleryProject->plugins) === ['PAM_PERMISSION_CONTACTS', 'PAM_PERMISSION_MICROPHONE', 'PAM_PERMISSION_PHOTOS'], 'the merged Info.plist: app and plugin usage descriptions, plus Photos from the plugin');
+$corePackage = (string) file_get_contents(dirname(__DIR__, 4) . '/ios/Package.swift');
+$assert(preg_match('/^let pamPermissionConditions: \[String\] = \[(.*)\]$/m', $corePackage, $match) === 1 && $match[1] === '"' . implode('", "', $allPermissions) . '"', 'the PamNative package builds every permission by default');
+$stagedPackage = $galleryRoot . '/Package.swift';
+$write($stagedPackage, $corePackage);
+AppleHost::writePermissionConditions($stagedPackage, ['PAM_PERMISSION_CAMERA', 'PAM_PERMISSION_PHOTOS']);
+$staged = (string) file_get_contents($stagedPackage);
+$assert(str_contains($staged, "\nlet pamPermissionConditions: [String] = [\"PAM_PERMISSION_CAMERA\", \"PAM_PERMISSION_PHOTOS\"]\n")
+    && str_replace('let pamPermissionConditions: [String] = ["PAM_PERMISSION_CAMERA", "PAM_PERMISSION_PHOTOS"]', $match[0], $staged) === $corePackage, 'ios:prepare rewrites only the permission list of the staged package');
+AppleHost::writePermissionConditions($stagedPackage, []);
+$assert(str_contains((string) file_get_contents($stagedPackage), "\nlet pamPermissionConditions: [String] = []\n"), 'an app without usage descriptions builds no device permission');
+$write($stagedPackage, str_replace($match[0], '', $corePackage));
+try {
+    AppleHost::writePermissionConditions($stagedPackage, []);
+    $assert(false, 'a package without the permission list is refused');
+} catch (Failure $failure) {
+    $assert(str_contains($failure->getMessage(), 'must declare `pamPermissionConditions` once on one line'), 'a package without the permission list is refused');
+}
+$remove($galleryRoot);
 putenv('PATH=' . $previousPath);
 $remove($plutilBin);
 $remove($optionsRoot);

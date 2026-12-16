@@ -38,7 +38,7 @@ class PamNativeBenchmark {
     @Test
     fun coldStartup() = benchmarkRule.measureRepeated(
         packageName = BuildConfig.TARGET_PACKAGE,
-        metrics = listOf(StartupTimingMetric()),
+        metrics = listOf(StartupTimingMetric(), PamStartupStagesMetric()),
         compilationMode = CompilationMode.None(),
         startupMode = StartupMode.COLD,
         iterations = STARTUP_ITERATIONS,
@@ -48,6 +48,36 @@ class PamNativeBenchmark {
         },
         measureBlock = { startActivityAndWait() },
     )
+
+    /**
+     * A cold start of an app that has run before: the process is new, but
+     * its data stays (an extracted bundle, a warm opcache file cache), as on
+     * every launch after the first one. One launch after `pm clear` before
+     * the first iteration; `coldStartup` measures the first launch.
+     */
+    @Test
+    fun coldStartupInstalled() {
+        assumeContractScenarios()
+        var launchedOnce = false
+        benchmarkRule.measureRepeated(
+            packageName = BuildConfig.TARGET_PACKAGE,
+            metrics = listOf(StartupTimingMetric(), PamStartupStagesMetric()),
+            compilationMode = CompilationMode.None(),
+            startupMode = StartupMode.COLD,
+            iterations = STARTUP_ITERATIONS,
+            setupBlock = {
+                pressHome()
+                if (!launchedOnce) {
+                    device.executeShellCommand("pm clear ${BuildConfig.TARGET_PACKAGE}")
+                    startActivityAndWait()
+                    pressHome()
+                    killProcess()
+                    launchedOnce = true
+                }
+            },
+            measureBlock = { startActivityAndWait() },
+        )
+    }
 
     @Test
     fun propertyPatches() = benchmarkRule.measureRepeated(
@@ -104,12 +134,22 @@ class PamNativeBenchmark {
      * `PamNative.mountCount` say how many of them reached the screen.
      */
     @Test
-    fun phpStateStream() {
+    fun phpStateStream() = stateStream("benchmark-stream-start", "phpStateStream")
+
+    /**
+     * The same stream without the 10,000-row list on screen (text and
+     * progress bar only, the same swipes): the fixed cost of one update,
+     * apart from the cost of a large tree (board #730).
+     */
+    @Test
+    fun phpStateStreamBare() = stateStream("benchmark-stream-start-bare", "phpStateStreamBare")
+
+    private fun stateStream(start: String, scenario: String) {
         assumeContractScenarios()
         val updates = mutableListOf<Int>()
         benchmarkRule.measureRepeated(
             packageName = BuildConfig.TARGET_PACKAGE,
-            metrics = listOf(FrameTimingMetric(), TraceSectionMetric("PamNative.mount")),
+            metrics = listOf(FrameTimingMetric(), PamUpdateStagesMetric()),
             compilationMode = CompilationMode.Full(),
             iterations = INTERACTION_ITERATIONS,
             setupBlock = {
@@ -127,7 +167,7 @@ class PamNativeBenchmark {
                 // accessibility events, 10 s at most): the status would be
                 // looked up only after the 5 s stream had already ended.
                 withoutIdleWait {
-                    device.requireObject("benchmark-stream-start").click()
+                    device.requireObject(start).click()
                     // Only shown while a stream runs (or before the first one):
                     // the previous iteration left "benchmark-stream-done".
                     device.requireObject("benchmark-stream-status")
@@ -143,7 +183,7 @@ class PamNativeBenchmark {
                 }
             },
         )
-        writeOutput("phpStateStream-updates.json", updates.joinToString(",", "{\"updates\":[", "]}"))
+        writeOutput("$scenario-updates.json", updates.joinToString(",", "{\"updates\":[", "]}"))
     }
 
     @Test

@@ -81,6 +81,8 @@ struct Event {
     std::int64_t first;
     std::int32_t second;
     std::string payload;
+    // Async trace slice from enqueue() to the worker taking the event (0: none).
+    std::int32_t trace_cookie = 0;
 };
 
 struct RuntimeState {
@@ -200,6 +202,102 @@ inline void log_frame_trace(const char* message) {
     __android_log_print(ANDROID_LOG_VERBOSE, kLogTag, "%s", message);
 }
 #endif
+
+// Trace sections of one PHP state update, from the timer or input that
+// starts it to the batch it publishes (board #730; Perfetto/systrace, read
+// by the phpStateStream macrobenchmark), and of the PHP boot on a cold start
+// (board #731, read by the coldStartup macrobenchmark). ATrace_isEnabled()
+// is a single atomic load: outside a trace capture (every normal run) no
+// section, slice or counter call is made. A null name traces nothing.
+class TraceSection {
+public:
+    explicit TraceSection(const char* name) : active_(name != nullptr && ATrace_isEnabled()) {
+        if (active_) {
+            ATrace_beginSection(name);
+        }
+    }
+    ~TraceSection() {
+        if (active_) {
+            ATrace_endSection();
+        }
+    }
+    TraceSection(const TraceSection&) = delete;
+    TraceSection& operator=(const TraceSection&) = delete;
+
+private:
+    bool active_;
+};
+
+std::atomic<std::int32_t> next_trace_cookie{1};
+
+// Async slices and counters are API 29+ and minSdk is 26: looked up in
+// libandroid once instead of linked (null below API 29).
+struct AsyncTraceApi {
+    void (*begin)(const char*, std::int32_t) = nullptr;
+    void (*end)(const char*, std::int32_t) = nullptr;
+    void (*counter)(const char*, std::int64_t) = nullptr;
+};
+
+const AsyncTraceApi& async_trace_api() {
+    static const AsyncTraceApi api = [] {
+        AsyncTraceApi found;
+        found.begin = reinterpret_cast<void (*)(const char*, std::int32_t)>(
+            dlsym(RTLD_DEFAULT, "ATrace_beginAsyncSection"));
+        found.end = reinterpret_cast<void (*)(const char*, std::int32_t)>(
+            dlsym(RTLD_DEFAULT, "ATrace_endAsyncSection"));
+        found.counter = reinterpret_cast<void (*)(const char*, std::int64_t)>(
+            dlsym(RTLD_DEFAULT, "ATrace_setCounter"));
+        return found;
+    }();
+    return api;
+}
+
+std::int32_t begin_async_trace(const char* name) {
+    if (name == nullptr || !ATrace_isEnabled()) {
+        return 0;
+    }
+    const AsyncTraceApi& api = async_trace_api();
+    if (api.begin == nullptr || api.end == nullptr) {
+        return 0;
+    }
+    std::int32_t cookie = next_trace_cookie.fetch_add(1, std::memory_order_relaxed);
+    if (cookie == 0) {
+        cookie = next_trace_cookie.fetch_add(1, std::memory_order_relaxed);
+    }
+    api.begin(name, cookie);
+    return cookie;
+}
+
+void end_async_trace(const char* name, std::int32_t cookie) {
+    if (cookie == 0 || name == nullptr) {
+        return;
+    }
+    // A non-zero cookie means begin_async_trace() found both functions.
+    async_trace_api().end(name, cookie);
+}
+
+void trace_counter(const char* name, std::int64_t value) {
+    if (!ATrace_isEnabled()) {
+        return;
+    }
+    const AsyncTraceApi& api = async_trace_api();
+    if (api.counter != nullptr) {
+        api.counter(name, value);
+    }
+}
+
+// The wait between a native thread queueing an event and the PHP worker
+// taking it: a busy worker (a long render) shows up here.
+const char* queue_trace_name(EventType type) {
+    switch (type) {
+        case EventType::Ui:
+            return "PamNative.queue.event";
+        case EventType::ModuleResult:
+            return "PamNative.queue.result";
+        default:
+            return nullptr;
+    }
+}
 
 // PHP error_log()/log_errors output. The embed SAPI writes it to stderr,
 // which Android discards; route it to logcat for the whole process lifetime
@@ -528,6 +626,7 @@ PHP_FUNCTION(pam_native_commit) {
     PamStatus status;
     std::string detail;
     {
+        TraceSection section("PamNative.engine.commit");
         std::lock_guard<std::mutex> lock(state->engine_mutex);
         status = pam_native_engine_commit(
             state->engine,
@@ -567,6 +666,9 @@ PHP_FUNCTION(pam_native_commit) {
         }
         RETURN_FALSE;
     }
+    // The PHP frame (props/patches) and the engine's batch for the host.
+    trace_counter("PamNative.frameBytes", static_cast<std::int64_t>(frame_length));
+    trace_counter("PamNative.batchBytes", static_cast<std::int64_t>(batch.length));
     publish_batch(state, batch);
     RETURN_TRUE;
 }
@@ -748,12 +850,41 @@ PHP_FUNCTION(pam_native_error) {
     }
 }
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_pam_native_trace_begin, 0, 1, _IS_BOOL, 0)
+    ZEND_ARG_TYPE_INFO(0, section, IS_STRING, 0)
+ZEND_END_ARG_INFO()
+
+// Opens a trace section on the PHP worker for the SDK's render phases
+// (Runtime::render). False, and nothing opened, outside a trace capture;
+// every true must be closed with pam_native_trace_end() on the same turn.
+PHP_FUNCTION(pam_native_trace_begin) {
+    zend_string* section = nullptr;
+    ZEND_PARSE_PARAMETERS_START(1, 1)
+        Z_PARAM_STR(section)
+    ZEND_PARSE_PARAMETERS_END();
+    if (!ATrace_isEnabled()) {
+        RETURN_FALSE;
+    }
+    ATrace_beginSection(ZSTR_VAL(section));
+    RETURN_TRUE;
+}
+
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(arginfo_pam_native_trace_end, 0, 0, IS_VOID, 0)
+ZEND_END_ARG_INFO()
+
+PHP_FUNCTION(pam_native_trace_end) {
+    ZEND_PARSE_PARAMETERS_NONE();
+    ATrace_endSection();
+}
+
 const zend_function_entry pam_native_functions[] = {
     PHP_FE(pam_native_commit, arginfo_pam_native_commit)
     PHP_FE(pam_native_call, arginfo_pam_native_call)
     PHP_FE(pam_native_call_typed, arginfo_pam_native_call_typed)
     PHP_FE(pam_native_error, arginfo_pam_native_error)
     PHP_FE(pam_native_crypto, arginfo_pam_native_crypto)
+    PHP_FE(pam_native_trace_begin, arginfo_pam_native_trace_begin)
+    PHP_FE(pam_native_trace_end, arginfo_pam_native_trace_end)
     PHP_FE_END
 };
 
@@ -888,6 +1019,7 @@ bool call_runtime(
 
 void dispatch_event(RuntimeState* state, const Event& event) {
     if (event.type == EventType::Ui) {
+        TraceSection section("PamNative.php.event");
         zval arguments[3];
         ZVAL_LONG(&arguments[0], event.first);
         ZVAL_LONG(&arguments[1], event.second);
@@ -899,6 +1031,7 @@ void dispatch_event(RuntimeState* state, const Event& event) {
         if (pending == state->module_requests.end()) return;
         const auto request_id = pending->second;
         state->module_requests.erase(pending);
+        TraceSection section("PamNative.php.result");
         zval arguments[3];
         ZVAL_LONG(&arguments[0], request_id);
         ZVAL_LONG(&arguments[1], event.second);
@@ -1203,7 +1336,9 @@ bool await_reload(RuntimeState* state) {
     }
 }
 
-RequestOutcome run_php_request(RuntimeState* state) {
+// `first`: the request the runtime starts with (a cold start), not one a
+// hot reload restarts; only that one is traced as a start stage.
+RequestOutcome run_php_request(RuntimeState* state, bool first) {
     // Shutdown can still invoke native cleanup. Its queued or delayed results
     // belong to the old PHP request, even when the new SDK starts IDs at one.
     state->module_requests.clear();
@@ -1213,7 +1348,11 @@ RequestOutcome run_php_request(RuntimeState* state) {
     // or exit() in the entry returns here with the request already over.
     LastErrorMark entry_mark = mark_last_error();
     CG(unclean_shutdown) = 0;
-    const bool executed = php_execute_script(&file_handle);
+    bool executed = false;
+    {
+        TraceSection trace(first ? "PamNative.start.entry" : nullptr);
+        executed = php_execute_script(&file_handle);
+    }
     log_debug("PHP entry execution returned.");
     if (CG(unclean_shutdown) || (!executed && !EG(exception))) {
         report_bailout(state, "the app entry", entry_mark);
@@ -1278,6 +1417,7 @@ RequestOutcome run_php_request(RuntimeState* state) {
                 has_event = true;
                 event = std::move(state->events.front());
                 state->events.pop_front();
+                end_async_trace(queue_trace_name(event.type), event.trace_cookie);
             }
             queue_empty = state->events.empty();
         }
@@ -1325,7 +1465,10 @@ RequestOutcome run_php_request(RuntimeState* state) {
             // Preserve queue order, but do not make the response to a
             // discrete input wait for the remaining progress/result traffic.
             if (!run_guarded(state, "Runtime::flush", [&] {
-                    call_runtime("flush", 0, nullptr);
+                    {
+                        TraceSection section("PamNative.php.flush");
+                        call_runtime("flush", 0, nullptr);
+                    }
                     pending_work = false;
                     if (supports_continuation && !EG(exception)) {
                         call_runtime("hasPendingWork", 0, nullptr, &pending_work);
@@ -1431,8 +1574,15 @@ void runtime_loop(RuntimeState* state) {
     const bool worker_attached =
         state->vm->GetEnv(reinterpret_cast<void**>(&worker_env), JNI_VERSION_1_6) != JNI_OK
         && state->vm->AttachCurrentThread(&worker_env, nullptr) == JNI_OK;
-    if (initialize_php(state)) {
-        RequestOutcome outcome = run_php_request(state);
+    bool initialized = false;
+    {
+        // php_embed_init: SAPI and module startup (extensions, opcache) and
+        // the first request startup.
+        TraceSection trace("PamNative.start.php");
+        initialized = initialize_php(state);
+    }
+    if (initialized) {
+        RequestOutcome outcome = run_php_request(state, true);
         while (
             outcome != RequestOutcome::Stop
             && !state->stopping.load(std::memory_order_acquire)
@@ -1476,7 +1626,7 @@ void runtime_loop(RuntimeState* state) {
             SG(headers_sent) = 1;
             SG(request_info).no_headers = 1;
             php_register_variable("PHP_SELF", "-", nullptr);
-            outcome = run_php_request(state);
+            outcome = run_php_request(state, false);
         }
         pam_tree_encoder_shutdown();
         php_embed_shutdown();
@@ -1533,6 +1683,7 @@ void enqueue(RuntimeState* state, Event event, bool coalesce) {
                 ++disposable;
             }
             if (disposable != state->events.end()) {
+                end_async_trace(queue_trace_name(disposable->type), disposable->trace_cookie);
                 state->events.erase(disposable);
             } else if (priority == 0) {
                 return;
@@ -1547,6 +1698,7 @@ void enqueue(RuntimeState* state, Event event, bool coalesce) {
         ) {
             ++insertion;
         }
+        event.trace_cookie = begin_async_trace(queue_trace_name(event.type));
         state->events.insert(insertion, std::move(event));
     }
     state->queue_ready.notify_one();
