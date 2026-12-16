@@ -73,7 +73,7 @@
                 "minSdk": {
                     "type": "integer",
                     "minimum": 24,
-                    "maximum": 36,
+                    "maximum": 37,
                     "default": 24
                 },
                 "permissions": {

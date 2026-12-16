@@ -12,7 +12,7 @@ val pamApplicationId = pamProperties.getProperty("applicationId", "dev.pam.nativ
 
 android {
     namespace = "dev.pam.nativeapp.benchmark"
-    compileSdk = 36
+    compileSdk = 37
     targetProjectPath = ":app"
     experimentalProperties["android.experimental.self-instrumenting"] = true
 
