@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "0128da36eda62273589c2ce20d6d4f8b",
+    "content-hash": "a53be9eaeac74b798cf6a9442bd3005e",
     "packages": [
         {
             "name": "pushinbr/pam-native",
@@ -1662,16 +1662,16 @@
         },
         {
             "name": "pushinbr/pam-native-notifications",
-            "version": "v0.3.0",
+            "version": "v0.3.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-notifications.git",
-                "reference": "035dd09cd06e39d32afd683309ec219b8372385f"
+                "reference": "6bce6e71d1c34b6a54b53dc66c1407457279c279"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-notifications/zipball/035dd09cd06e39d32afd683309ec219b8372385f",
-                "reference": "035dd09cd06e39d32afd683309ec219b8372385f",
+                "url": "https://api.github.com/repos/push-in/pam-native-notifications/zipball/6bce6e71d1c34b6a54b53dc66c1407457279c279",
+                "reference": "6bce6e71d1c34b6a54b53dc66c1407457279c279",
                 "shasum": ""
             },
             "require": {
@@ -1706,9 +1706,9 @@
             "support": {
                 "docs": "https://pamphp.com/native/notifications/",
                 "issues": "https://github.com/push-in/pam-native-notifications/issues",
-                "source": "https://github.com/push-in/pam-native-notifications/tree/v0.3.0"
+                "source": "https://github.com/push-in/pam-native-notifications/tree/v0.3.1"
             },
-            "time": "2026-12-15T11:10:16+00:00"
+            "time": "2026-12-15T22:03:07+00:00"
         },
         {
             "name": "pushinbr/pam-native-observability",
