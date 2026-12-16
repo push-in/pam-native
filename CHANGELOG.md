@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.59.0 - 2026-12-16
 
 - CI: `scripts/app-store-audit.py` audits what a built app ships for the
   capability an App Store reviewer flags as hidden features (guideline
