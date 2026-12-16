@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import struct
@@ -112,6 +113,25 @@ class SmapsTest(unittest.TestCase):
         native = idle_memory.group_totals(mappings)
         self.assertEqual(0, native["PAM engine .so (.data, .bss, relro)"].get("Anonymous", 0))
         self.assertEqual(636 + 8 + 4 + 2 + 40, native["Other .so (.data, .bss, relro)"]["Anonymous"])
+
+    def test_a_plugin_library_right_before_the_engine_stays_out_of_it(self) -> None:
+        # A smaller library of the same APK with only text, listed just before
+        # the engine: its second text segment starts the engine's own run.
+        apk = "/data/app/~~a==/dev.pam.showcase-b==/base.apk"
+        text = "".join(
+            [
+                smaps_entry(0x7000_0010_0000, 64, "r-xp", apk, 0, rss=40),
+                smaps_entry(0x7000_0020_0000, 8200, "r-xp", apk, 0, rss=3000),
+                smaps_entry(0x7000_00a0_2000, 12, "---p", "", 0),
+                smaps_entry(0x7000_00a0_5000, 564, "r--p", apk, 564),
+                smaps_entry(0x7000_00a9_5000, 720, "rw-p", apk, 16),
+                smaps_entry(0x7000_00b4_9000, 128, "rw-p", "[anon:.bss]", 56),
+            ]
+        )
+        pam = idle_memory.group_totals(idle_memory.parse_smaps(text), engine_in_apk=True)
+        self.assertEqual(636, pam["PAM engine .so (.data, .bss, relro)"]["Anonymous"])
+        self.assertEqual(3000 + 564 + 16 + 56, pam["PAM engine .so (.data, .bss, relro)"]["Rss"])
+        self.assertEqual(40, pam["Other .so (.data, .bss, relro)"]["Rss"])
 
     def test_empty_smaps_is_an_error(self) -> None:
         with self.assertRaisesRegex(ValueError, "without root"):
@@ -300,6 +320,24 @@ class ReportTest(unittest.TestCase):
             self.assertLess(abs(summary["smapsAnonymousKb"] - summary["rssAnonKb"]), summary["rssAnonKb"] * 0.02)
         self.assertEqual(47956, pam["smapsAnonymousKb"])
         self.assertEqual(42308, native["smapsAnonymousKb"])
+
+    def test_command_line_treats_the_first_app_as_pam_native(self) -> None:
+        # main() is what CI runs: --pam must count the engine mapped from the APK.
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "idle-memory.md"
+            data = Path(temporary) / "idle-memory.json"
+            argv = sys.argv
+            sys.argv = ["idle_memory.py", "--pam", str(FIXTURES / "pam"), "--native", str(FIXTURES / "native"),
+                        "--output", str(output), "--json", str(data)]
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    idle_memory.main()
+            finally:
+                sys.argv = argv
+            report = output.read_text(encoding="utf-8")
+            self.assertTrue(data.read_text(encoding="utf-8"))
+        self.assertIn("| PAM engine .so (.data, .bss, relro) | 636 | 0 | +636 |", report)
+        self.assertIn("| Dex, OAT, ART files | 24 | 12 | +12 |", report)
 
     def test_missing_snapshots_fail(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
