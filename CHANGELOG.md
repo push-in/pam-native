@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Android: trace sections inside the embedded bundle install (manifest,
+  release reuse check, pack index, chunk read, inflate, SHA-256 check and
+  write on each worker, plain assets, fsync of files and directories,
+  activation). The `coldStartup` macrobenchmark reports each step's span,
+  its sum over threads and its count, and `benchmarks/mobile/startup.py`
+  adds the table. Every file of a packed chunk is now checked before the
+  first one is written, so a chunk that fails verification leaves none of
+  its files behind.
 - Android: trace sections for each stage of a cold start, shown in Perfetto
   and Android Studio. They cover the embedded bundle install,
   `PamActivity.onCreate`, the engine library load, the bundle resolution,

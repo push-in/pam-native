@@ -133,6 +133,21 @@ class AssetInstallerTest {
                 "Packed contents that differ from the index must fail",
                 runCatching { installPackedBundle(tampered.inputStream(), destination.toFile(), 2, openAsset = open) }.isFailure,
             )
+            // The last file of the second chunk is wrong: none of that chunk's files is written.
+            val fresh = Files.createTempDirectory("pam-pack-tampered")
+            try {
+                val lastTampered = pack(packed, packed.values.joinToString("").replace("line 39999", "line 39998"))
+                assertTrue(
+                    "A chunk whose last file differs from the index must fail",
+                    runCatching { installPackedBundle(lastTampered.inputStream(), fresh.toFile(), 2, openAsset = open) }.isFailure,
+                )
+                assertTrue(
+                    "No file of a chunk that fails verification is written",
+                    !fresh.resolve("src/Components/Row.pam").toFile().exists(),
+                )
+            } finally {
+                fresh.toFile().deleteRecursively()
+            }
             val truncated = pack(packed).let { it.copyOf(it.size - 3) }
             assertTrue(
                 "A truncated pack must fail",
