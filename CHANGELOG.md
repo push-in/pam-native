@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Android: the first launch after an install or update starts PHP as soon
+  as the embedded bundle is extracted and verified. The fsync of every file
+  and directory and the completion marker now run on a background thread
+  (`pam-release-seal`) instead of before the first frame. A release is still
+  reused only once its marker is written, so a process killed before that
+  extracts the bundle again on the next launch. The OPcache stamp of that
+  first launch keys on the installation id staged in `.pam-installation`.
 - Android: trace sections inside the embedded bundle install (manifest,
   release reuse check, pack index, chunk read, inflate, SHA-256 check and
   write on each worker, plain assets, fsync of files and directories,

@@ -111,10 +111,11 @@ class PamStartupStagesMetric : TraceMetric() {
             "write",
             "plain",
             "drain",
+            "activate",
             "inventory",
             "syncFiles",
             "syncDirectories",
-            "activate",
+            "seal",
         )
         const val NS_PER_MS = 1_000_000.0
         const val ACTIVITY_START = "activityStart"

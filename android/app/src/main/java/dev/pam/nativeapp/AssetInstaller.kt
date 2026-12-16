@@ -14,6 +14,16 @@ internal class AssetInstaller(
     private val openAsset: (String) -> InputStream,
     /** Lists an APK asset directory (empty for a file or a missing path). */
     private val listAssets: (String) -> Array<out String>,
+    /** Runs [launch]'s sealing (fsync and completion marker) off the caller's thread. */
+    private val sealer: (Runnable) -> Unit = { work ->
+        Thread({
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            work.run()
+        }, "pam-release-seal").apply {
+            isDaemon = true
+            start()
+        }
+    },
 ) {
     constructor(context: Context) : this(
         context.filesDir,
@@ -21,7 +31,32 @@ internal class AssetInstaller(
         { path -> context.assets.list(path).orEmpty() },
     )
 
+    /** An extracted release ready to run, and its sealing (done once a later launch may reuse it). */
+    class Installation(val entry: File, val sealed: Future<*>)
+
+    /** Installs the embedded bundle and returns once the release is sealed (durable and marked complete). */
     fun install(): File {
+        val installation = launch()
+        try {
+            installation.sealed.get()
+        } catch (error: java.util.concurrent.ExecutionException) {
+            throw error.cause ?: error
+        }
+        return installation.entry
+    }
+
+    /**
+     * Installs the embedded bundle and returns as soon as PHP can run it
+     * (board #798). An extraction is renamed to its release right after the
+     * last file is verified and written; the fsync of every file and
+     * directory and the completion marker (written last) follow on the
+     * sealing thread, off the first launch's path to its first frame. The
+     * release is reused on a later launch only once that marker is there: a
+     * process killed before the seal finished leaves a release without one,
+     * which the next launch discards and extracts again, exactly as an
+     * extraction killed halfway.
+     */
+    fun launch(): Installation {
         val version = PamTrace.section(PamTrace.BUNDLE_MANIFEST) {
             openAsset("$ASSET_ROOT/manifest.sha256").bufferedReader().use {
                 it.readLine()?.trim().orEmpty()
@@ -38,7 +73,7 @@ internal class AssetInstaller(
         if (PamTrace.section(PamTrace.BUNDLE_REUSE) { ReleaseIntegrity.isComplete(release, version) }) {
             prepareDeferredAssets(release)
             scheduleReleaseCleanup(release)
-            return entry
+            return Installation(entry, java.util.concurrent.CompletableFuture.completedFuture(Unit))
         }
         // Android may purge cacheDir while a large Composer tree is being
         // copied, producing a valid entry path whose nested templates vanish
@@ -72,14 +107,11 @@ internal class AssetInstaller(
                 verifyManifest(staging, version)
             }
         }
-        // Data and directory entries durable before the tree becomes visible
-        // under its release name (writers do not fsync: one wide batch lets
-        // the filesystem merge the flushes).
-        val files = PamTrace.section(PamTrace.BUNDLE_INVENTORY) { ReleaseIntegrity.inventory(staging) }
-        PamTrace.section(PamTrace.BUNDLE_SYNC_FILES) { ReleaseIntegrity.syncFiles(staging, files) }
-        PamTrace.section(PamTrace.BUNDLE_SYNC_DIRECTORIES) { ReleaseIntegrity.syncDirectories(staging, files) }
+        // The id the completion marker will carry, readable before it is
+        // written: the OPcache stamp of this first launch keys on it.
+        val installation = ReleaseIntegrity.stageInstallationId(staging)
+        val releases = checkNotNull(release.parentFile)
         PamTrace.section(PamTrace.BUNDLE_ACTIVATE) {
-            val releases = checkNotNull(release.parentFile)
             releases.mkdirs()
             if (release.exists()) {
                 check(release.deleteRecursively()) {
@@ -87,14 +119,29 @@ internal class AssetInstaller(
                 }
             }
             check(staging.renameTo(release)) { "Cannot activate Pam Native application bundle" }
-            ReleaseIntegrity.syncDirectory(releases)
             require(entry.isFile) { "Pam Native bundle does not contain index.php" }
-            // Last: only a fully durable tree is ever marked complete.
-            ReleaseIntegrity.write(release, version, files)
         }
-        if (deferred.isNotEmpty()) enqueueDeferredAssets(release, deferred)
-        scheduleReleaseCleanup(release)
-        return entry
+        val seal = java.util.concurrent.FutureTask {
+            try {
+                // Writers do not fsync: one wide batch lets the filesystem merge the flushes.
+                val files = PamTrace.section(PamTrace.BUNDLE_INVENTORY) { ReleaseIntegrity.inventory(release) }
+                PamTrace.section(PamTrace.BUNDLE_SYNC_FILES) { ReleaseIntegrity.syncFiles(release, files) }
+                PamTrace.section(PamTrace.BUNDLE_SYNC_DIRECTORIES) {
+                    ReleaseIntegrity.syncDirectories(release, files)
+                    ReleaseIntegrity.syncDirectory(releases)
+                }
+                // Last: only a fully durable tree is ever marked complete.
+                PamTrace.section(PamTrace.BUNDLE_SEAL) { ReleaseIntegrity.write(release, version, files, installation) }
+            } catch (error: Throwable) {
+                // No marker: the next launch extracts again. Say why, once per launch.
+                runCatching { android.util.Log.w("PamNative", "Cannot seal the application bundle", error) }
+                throw error
+            }
+            if (deferred.isNotEmpty()) enqueueDeferredAssets(release, deferred)
+            runCatching { pruneReleases(release) }
+        }
+        sealer(seal)
+        return Installation(entry, seal)
     }
 
     private fun prepareDeferredAssets(release: File) {

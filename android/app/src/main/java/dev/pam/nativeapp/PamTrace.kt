@@ -32,10 +32,11 @@ internal object PamTrace {
      * Inside `bundleInstall` (board #798), by thread: `pam-asset-install`
      * reads the manifest, checks for a complete release (`reuse`), reads the
      * pack `index`, then each compressed chunk (`read`, after `backpressure`
-     * when the workers are 16 MiB behind), waits for the workers (`drain`),
-     * lists the tree (`inventory`), fsyncs files and directories
-     * (`syncFiles`, `syncDirectories`) and renames and marks the release
-     * (`activate`). Each `pam-asset-install-worker` chunk is `inflate`,
+     * when the workers are 16 MiB behind), waits for the workers (`drain`)
+     * and renames staging to the release (`activate`); PHP can start from
+     * there. `pam-release-seal` then lists the tree (`inventory`), fsyncs
+     * files and directories (`syncFiles`, `syncDirectories`) and writes the
+     * completion marker (`seal`). Each `pam-asset-install-worker` chunk is `inflate`,
      * `verify` (SHA-256 of its files) and `write`; `pam-asset-install-plain`
      * copies the plain APK assets (`plain`).
      */
@@ -49,6 +50,7 @@ internal object PamTrace {
     const val BUNDLE_SYNC_FILES = "PamNative.bundle.syncFiles"
     const val BUNDLE_SYNC_DIRECTORIES = "PamNative.bundle.syncDirectories"
     const val BUNDLE_ACTIVATE = "PamNative.bundle.activate"
+    const val BUNDLE_SEAL = "PamNative.bundle.seal"
     const val BUNDLE_INFLATE = "PamNative.bundle.inflate"
     const val BUNDLE_VERIFY = "PamNative.bundle.verify"
     const val BUNDLE_WRITE = "PamNative.bundle.write"

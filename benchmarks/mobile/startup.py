@@ -95,10 +95,11 @@ BUNDLE_STEPS = (
     ("write", "workers", "writes the files of a chunk"),
     ("plain", "plain", "copies the plain APK assets (not deferred), each verified"),
     ("drain", "asset-install", "waits for the workers and the plain copy after the last chunk"),
-    ("inventory", "asset-install", "lists the staged tree with sizes"),
-    ("syncFiles", "asset-install + sync", "fsyncs every file (16 threads)"),
-    ("syncDirectories", "asset-install", "fsyncs every directory, deepest first"),
-    ("activate", "asset-install", "renames staging to the release and writes the marker"),
+    ("activate", "asset-install", "renames staging to the release: PHP can start (end of `bundleInstall`)"),
+    ("inventory", "seal", "after `bundleInstall`: lists the release with sizes"),
+    ("syncFiles", "seal + sync", "after `bundleInstall`: fsyncs every file (16 threads)"),
+    ("syncDirectories", "seal", "after `bundleInstall`: fsyncs every directory, deepest first"),
+    ("seal", "seal", "after `bundleInstall`: writes the completion marker"),
 )
 
 

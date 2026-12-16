@@ -15,7 +15,9 @@ import java.util.concurrent.FutureTask
  * Installs the embedded application bundle once per process, starting as
  * early as the process does (see [PamBundleInstallProvider]): on the first
  * launch after an install or update the extraction overlaps Application and
- * Activity creation instead of starting after them.
+ * Activity creation instead of starting after them. The release is sealed
+ * (fsynced and marked complete) on its own thread after the entry is
+ * returned ([AssetInstaller.launch]).
  */
 internal object PamBundleBootstrap {
     private var pending: FutureTask<File>? = null
@@ -29,7 +31,7 @@ internal object PamBundleBootstrap {
             val application = context.applicationContext ?: context
             FutureTask {
                 val started = SystemClock.elapsedRealtime()
-                PamTrace.section(PamTrace.START_BUNDLE_INSTALL) { AssetInstaller(application).install() }.also {
+                PamTrace.section(PamTrace.START_BUNDLE_INSTALL) { AssetInstaller(application).launch().entry }.also {
                     lastInstallMillis = SystemClock.elapsedRealtime() - started
                 }
             }.also { task ->

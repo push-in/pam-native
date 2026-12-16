@@ -742,7 +742,7 @@ class ColdStartStagesTest(unittest.TestCase):
         # bundleInstall is 300 ms: inflate spans 100 (median of 80, 100, 120) on 12 chunks.
         self.assertIn("Inside `bundleInstall` (300 ms in median), step by step", steps)
         self.assertIn("| `inflate` | workers | inflates the chunks | 100 | 33% | 200 | 12 |", steps)
-        self.assertIn("| `syncFiles` | asset-install + sync | fsyncs every file (16 threads) | 150 | 50% | 150 | 1 |", steps)
+        self.assertIn("| `syncFiles` | seal + sync | after `bundleInstall`: fsyncs every file (16 threads) | 150 | 50% | 150 | 1 |", steps)
         self.assertIn("| `backpressure` | asset-install |", steps)
         self.assertNotIn("Inside `bundleInstall`", plain)
 

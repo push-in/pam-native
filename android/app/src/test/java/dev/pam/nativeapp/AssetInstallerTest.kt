@@ -8,7 +8,10 @@ import kotlin.io.path.createFile
 import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeText
 import java.nio.file.attribute.FileTime
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -258,5 +261,108 @@ class AssetInstallerTest {
         } finally {
             files.toFile().deleteRecursively()
         }
+    }
+
+    @Test
+    fun aFirstLaunchRunsBeforeTheReleaseIsSealedAndAnUnsealedOneIsExtractedAgain() {
+        val root = Files.createTempDirectory("pam-seal").toFile()
+        try {
+            val bundle = PackedTestBundle(
+                mapOf(
+                    "index.php" to "<?php require __DIR__.'/vendor/autoload.php';",
+                    "vendor/autoload.php" to "<?php // autoload",
+                    "src/App.php" to "<?php final class App {}",
+                ),
+            )
+            val pending = ArrayList<Runnable>()
+            val installer = AssetInstaller(root, bundle::open, { emptyArray() }, sealer = { pending += it })
+
+            val first = installer.launch()
+            val release = checkNotNull(first.entry.parentFile)
+            assertEquals(File(root, "pam/releases/${bundle.version}/index.php"), first.entry)
+            assertEquals("<?php // autoload", File(release, "vendor/autoload.php").readText())
+            assertEquals(1, pending.size)
+            assertFalse("Sealing is left to the sealer", first.sealed.isDone)
+            assertFalse("A release is not reused before it is sealed", ReleaseIntegrity.isComplete(release, bundle.version))
+            val staged = checkNotNull(ReleaseIntegrity.installationId(release))
+            assertTrue("The first launch keys OPcache on the staged id", OpcacheStamp.stamp(first.entry).endsWith("|$staged"))
+
+            // That process died before its seal ran: the next launch extracts again, with a new id.
+            val second = installer.launch()
+            assertEquals(2, pending.size)
+            assertEquals(2, bundle.packOpens)
+            val restaged = checkNotNull(ReleaseIntegrity.installationId(release))
+            assertNotEquals(staged, restaged)
+
+            pending.last().run()
+            assertTrue(second.sealed.isDone)
+            assertTrue(ReleaseIntegrity.isComplete(release, bundle.version))
+            assertEquals("The marker keeps the id OPcache was keyed on", restaged, ReleaseIntegrity.installationId(release))
+
+            // Sealed: a later launch reuses it and seals nothing.
+            val index = File(release, "index.php").lastModified()
+            val third = installer.launch()
+            assertTrue(third.sealed.isDone)
+            assertEquals(2, pending.size)
+            assertEquals(restaged, ReleaseIntegrity.installationId(release))
+            assertEquals(index, File(release, "index.php").lastModified())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun installReturnsOnlyOnceTheReleaseIsSealed() {
+        val root = Files.createTempDirectory("pam-seal-sync").toFile()
+        try {
+            val bundle = PackedTestBundle(mapOf("index.php" to "<?php echo 1;"))
+            val entry = AssetInstaller(root, bundle::open, { emptyArray() }).install()
+
+            assertEquals("<?php echo 1;", entry.readText())
+            assertTrue(ReleaseIntegrity.isComplete(checkNotNull(entry.parentFile), bundle.version))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    /** A `PNB1` bundle of [files] (plus its `manifest.sha256`) in one chunk, served like the APK assets. */
+    private class PackedTestBundle(files: Map<String, String>) {
+        val version: String = hexDigest(sha256(files.keys.sorted().joinToString("\n").toByteArray()))
+        var packOpens = 0
+            private set
+        private val pack: ByteArray
+
+        init {
+            val contents = files + ("manifest.sha256" to "$version\n")
+            val raw = contents.values.joinToString("").toByteArray()
+            val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true)
+            val compressed = java.io.ByteArrayOutputStream().also { output ->
+                deflater.setInput(raw)
+                deflater.finish()
+                val buffer = ByteArray(1024)
+                while (!deflater.finished()) output.write(buffer, 0, deflater.deflate(buffer))
+                deflater.end()
+            }.toByteArray()
+            val index = buildString {
+                append("c ${compressed.size} ${raw.size}\n")
+                contents.forEach { (path, text) ->
+                    append("${hexDigest(sha256(text.toByteArray()))} ${text.toByteArray().size} p $path\n")
+                }
+            }.toByteArray()
+            pack = java.io.ByteArrayOutputStream().apply {
+                write("PNB1".toByteArray())
+                write(java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(index.size).array())
+                write(index)
+                write(compressed)
+            }.toByteArray()
+        }
+
+        fun open(path: String): java.io.InputStream = when (path) {
+            "pam/manifest.sha256" -> "$version\n".byteInputStream()
+            "pam-bundle.pnb" -> pack.inputStream().also { packOpens++ }
+            else -> throw java.io.FileNotFoundException(path)
+        }
+
+        private fun sha256(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
     }
 }
