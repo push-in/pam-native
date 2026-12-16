@@ -27,6 +27,21 @@
   scenario now records `PamNative.mountCount`, and `compare.py --native`
   prints the produced counts beside `frameCount` and the mounts per iteration;
   `REFERENCE.md` no longer reads the produced counts as states drawn.
+- iOS: the core references Camera, Microphone, Photos, Contacts, Location and
+  Bluetooth APIs only when the app declares their usage description
+  (`ios.usageDescriptions`, or a plugin's). App Store review rejects a binary
+  that references a protected API without one (ITMS-90683); until now every
+  app carried `CBCentralManager`, `CLLocationManager`, `CNContactStore`,
+  `PHPhotoLibrary` and `AVCaptureDevice`. `pam mobile ios:prepare` sets one
+  Swift condition per declared key (`PAM_PERMISSION_CAMERA`, ...) on the
+  PamNative target. Without the key, `Permissions` answers `Unavailable` (5)
+  for that kind, and `phasset://` sources and `Files::importUri()` (Photos)
+  and the `files.capture` call behind `MediaCapture::capture()` (Camera) fail
+  with a message naming the key. Apps that ask for a permission already
+  declare its key, because iOS ends an app that asks without one;
+  `pushinbr/pam-native-media` brings the camera key and links Photos, which
+  keeps the public `PamPhotoAssetURI.asset(_:)`/`primaryResource(for:)` API
+  built. See `docs/native-capabilities.md#permissions`.
 
 ## 1.58.0 - 2026-12-15
 

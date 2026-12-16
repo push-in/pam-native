@@ -1,6 +1,5 @@
 import Foundation
 import ImageIO
-import Photos
 import UIKit
 
 private enum PamKeyboardKind: Int64 {
@@ -6381,57 +6380,48 @@ public final class PamRenderer: @unchecked Sendable {
         state.imageGeneration += 1
         state.imageLoading = true
         let generation = state.imageGeneration
-        // Video assets draw their poster frame, like Android's MediaStore thumbnail.
-        guard let asset = PamPhotoAssetURI.asset(source),
-              asset.mediaType == .image || asset.mediaType == .video else {
-            state.imageLoading = false
-            if state.properties[PamConstants.onImageError] != nil {
-                let payload = (try? WireMap.encode([
-                    "error": .text("Photo asset is unavailable or is not an image or video"),
-                ])) ?? Data()
-                dispatchEvent(nodeId, EventKind.imageError.rawValue, payload)
-            }
-            return
-        }
-        if state.properties[PamConstants.onImageLoadStart] != nil {
-            dispatchEvent(nodeId, EventKind.imageLoadStart.rawValue, Data())
-        }
-        let options = PHImageRequestOptions()
-        options.isNetworkAccessAllowed = true
-        options.deliveryMode = .highQualityFormat
         let scale = UIScreen.main.scale
         let layout = frames[nodeId]
         let size = CGSize(
             width: min(4_096, max(256, max(imageView.bounds.width, CGFloat(layout?.width ?? 0)) * scale)),
             height: min(4_096, max(256, max(imageView.bounds.height, CGFloat(layout?.height ?? 0)) * scale))
         )
-        state.photoTargetPixels = size
-        state.photoRequestId = PHImageManager.default().requestImage(
-            for: asset,
-            targetSize: size,
-            contentMode: .aspectFit,
-            options: options
-        ) { [weak self, weak imageView] image, info in
-            if info?[PHImageResultIsDegradedKey] as? Bool == true { return }
-            DispatchQueue.main.async {
-                guard let self, let current = self.nodes[nodeId],
-                      current.imageGeneration == generation else { return }
-                current.photoRequestId = PHInvalidImageRequestID
-                current.imageLoading = false
-                if let image, let imageView {
-                    imageView.image = image
-                    self.notifyDrawingImageChanged(nodeId: nodeId)
-                    self.dispatchCachedImageLoad(nodeId: nodeId, source: source, image: image)
-                } else if current.properties[PamConstants.onImageError] != nil {
-                    let message = (info?[PHImageErrorKey] as? Error)?.localizedDescription
-                        ?? "Photo asset could not be loaded"
-                    let payload = (try? WireMap.encode(["error": .text(message)])) ?? Data()
-                    self.dispatchEvent(nodeId, EventKind.imageError.rawValue, payload)
-                }
-                if image == nil && current.properties[PamConstants.onImageLoadEnd] != nil {
-                    self.dispatchEvent(nodeId, EventKind.imageLoadEnd.rawValue, Data())
-                }
+        // Video assets draw their poster frame, like Android's MediaStore thumbnail.
+        let request = PamPhotoLibrary.requestImage(
+            source, targetPixels: size, fill: false
+        ) { [weak self, weak imageView] image, reason in
+            guard let self, let current = self.nodes[nodeId],
+                  current.imageGeneration == generation else { return }
+            current.photoRequestId = PamPhotoLibrary.noRequest
+            current.imageLoading = false
+            if let image, let imageView {
+                imageView.image = image
+                self.notifyDrawingImageChanged(nodeId: nodeId)
+                self.dispatchCachedImageLoad(nodeId: nodeId, source: source, image: image)
+            } else if current.properties[PamConstants.onImageError] != nil {
+                let message = reason ?? "Photo asset could not be loaded"
+                let payload = (try? WireMap.encode(["error": .text(message)])) ?? Data()
+                self.dispatchEvent(nodeId, EventKind.imageError.rawValue, payload)
             }
+            if image == nil && current.properties[PamConstants.onImageLoadEnd] != nil {
+                self.dispatchEvent(nodeId, EventKind.imageLoadEnd.rawValue, Data())
+            }
+        }
+        guard let request else {
+            state.imageLoading = false
+            if state.properties[PamConstants.onImageError] != nil {
+                let message = PamPhotoLibrary.isBuilt
+                    ? "Photo asset is unavailable or is not an image or video"
+                    : PamPhotoLibrary.unavailableMessage
+                let payload = (try? WireMap.encode(["error": .text(message)])) ?? Data()
+                dispatchEvent(nodeId, EventKind.imageError.rawValue, payload)
+            }
+            return
+        }
+        state.photoTargetPixels = size
+        state.photoRequestId = request
+        if state.properties[PamConstants.onImageLoadStart] != nil {
+            dispatchEvent(nodeId, EventKind.imageLoadStart.rawValue, Data())
         }
     }
 
@@ -6816,9 +6806,9 @@ public final class PamRenderer: @unchecked Sendable {
         state.imagePlaceholderWork = PamImageDecodeWork()
         state.imagePlaceholderTask?.cancel()
         state.imagePlaceholderTask = nil
-        if state.photoRequestId != PHInvalidImageRequestID {
-            PHImageManager.default().cancelImageRequest(state.photoRequestId)
-            state.photoRequestId = PHInvalidImageRequestID
+        if state.photoRequestId != PamPhotoLibrary.noRequest {
+            PamPhotoLibrary.cancel(state.photoRequestId)
+            state.photoRequestId = PamPhotoLibrary.noRequest
         }
         if let task = state.imageTask {
             task.cancel()
@@ -8971,7 +8961,7 @@ private final class NodeState {
     var imagePlaceholderTask: URLSessionTask?
     var imageDecodeWork = PamImageDecodeWork()
     var imagePlaceholderWork = PamImageDecodeWork()
-    var photoRequestId: PHImageRequestID = PHInvalidImageRequestID
+    var photoRequestId: PamPhotoLibrary.RequestID = PamPhotoLibrary.noRequest
     var photoTargetPixels: CGSize = .zero
     var childrenNeedRethrow: UIView?
     var imageGeneration: Int
