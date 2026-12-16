@@ -43,6 +43,13 @@
   HTTP, app modules) is handed to the PHP worker under the runtime's state
   lock, as on Android. Closing or reloading the runtime while such a result
   was in flight could free the native state under it (use-after-free).
+- `examples/community-plugin`: the `CommunityBadge` template component now
+  sends only the `label` and `enabled` props to the `community.badge` view.
+  It forwarded every scalar prop, including the renderer's internal ones
+  (`__pamNodePath` and others), so `<CommunityBadge label="..." />` in a
+  template failed with "Wire map keys must use the portable identifier
+  format". The PHP tests now render it in a template. `examples/tv` and
+  `examples/community-plugin` have a README.
 
 ## 1.59.1 - 2026-12-17
 

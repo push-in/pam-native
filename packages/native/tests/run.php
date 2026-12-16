@@ -8106,5 +8106,6 @@ require __DIR__.'/arch_v2_navigation_modes.php';
 require __DIR__.'/arch_v2_focus_order.php';
 require __DIR__.'/navigation_press_prewarm.php';
 require __DIR__.'/component_model.php';
+require __DIR__.'/community_plugin_example.php';
 
 echo "Pam Native PHP SDK tests passed.\n";

@@ -15,12 +15,19 @@ final class ExamplePluginProvider implements PluginProvider
         TemplateRegistry::component(
             'CommunityBadge',
             static function (array $props, array $_children, ?object $_scope): CustomView {
+                // Name the props the native view reads: the renderer also hands
+                // every component internal props (node path, styles, slots),
+                // which are not view properties.
                 $values = [];
-
-                foreach ($props as $key => $value) {
-                    if (is_string($value) || is_int($value) || is_float($value) || is_bool($value)) {
-                        $values[$key] = $value;
-                    }
+                $label = $props['label'] ?? null;
+                if (is_string($label) || is_int($label) || is_float($label)) {
+                    $values['label'] = (string) $label;
+                }
+                $enabled = $props['enabled'] ?? null;
+                if (is_bool($enabled)) {
+                    $values['enabled'] = $enabled;
+                } elseif ($enabled === 'true' || $enabled === 'false') {
+                    $values['enabled'] = $enabled === 'true';
                 }
 
                 return CustomView::make('community.badge', $values);
