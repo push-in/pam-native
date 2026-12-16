@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- CI: `scripts/app-store-audit.py` audits what a built app ships for the
+  capability an App Store reviewer flags as hidden features (guideline
+  2.5.19): messaging and calling intents, symbols, entitlements, linked
+  frameworks (`CallKit`, `PushKit`, `MessageUI`), device APIs the app never
+  asks permission for (bluetooth, location, contacts, photos, camera),
+  background modes, usage descriptions and missing privacy manifests in an
+  IPA, `.app` or Xcode project, and telephony and SMS permissions, services,
+  intent filters and the advertising ID in an Android manifest or APK.
+  `scripts/app-store-audit.sh` builds an app the way the store receives it and
+  audits it; `certification/app-store/empty` is the app every PAM Native app
+  starts from. See `certification/app-store/README.md`.
 - Android: trace sections for each stage of a cold start, shown in Perfetto
   and Android Studio. They cover the embedded bundle install,
   `PamActivity.onCreate`, the engine library load, the bundle resolution,
