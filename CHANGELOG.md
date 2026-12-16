@@ -172,6 +172,17 @@
   coming back for the first, and a focus restore of the first remount could
   cancel the second one's, leaving the rebuilt input without its keyboard (or
   focus) (board #921).
+- Android: `Permissions::requestKind()` asks only for the permissions the
+  app's merged manifest declares. `LocationWhenInUse` with only the
+  approximate location declared (`pushinbr/pam-native-location` 0.2.0) no
+  longer asks for `ACCESS_FINE_LOCATION`, which Android denied on the spot and
+  logged. A kind the app declares none of (`Photos` without the media lines
+  that `pushinbr/pam-native-media` 0.8.0 leaves to the app) answers
+  `Unavailable` from `status()` and `requestKind()` instead of `Blocked`,
+  which sent the user to a Settings page without that permission, and logcat
+  names the `android.permissions` lines to add. `Photos` is `Granted` once
+  every declared library permission is, so an images-only app is no longer
+  `Limited` forever.
 
 ## 1.59.1 - 2026-12-17
 
