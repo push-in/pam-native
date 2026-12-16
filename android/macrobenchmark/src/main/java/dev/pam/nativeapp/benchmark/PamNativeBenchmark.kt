@@ -36,7 +36,7 @@ class PamNativeBenchmark {
     @Test
     fun coldStartup() = benchmarkRule.measureRepeated(
         packageName = BuildConfig.TARGET_PACKAGE,
-        metrics = listOf(StartupTimingMetric()),
+        metrics = listOf(StartupTimingMetric(), PamStartupStagesMetric()),
         compilationMode = CompilationMode.None(),
         startupMode = StartupMode.COLD,
         iterations = STARTUP_ITERATIONS,
@@ -46,6 +46,36 @@ class PamNativeBenchmark {
         },
         measureBlock = { startActivityAndWait() },
     )
+
+    /**
+     * A cold start of an app that has run before: the process is new, but
+     * its data stays (an extracted bundle, a warm opcache file cache), as on
+     * every launch after the first one. One launch after `pm clear` before
+     * the first iteration; `coldStartup` measures the first launch.
+     */
+    @Test
+    fun coldStartupInstalled() {
+        assumeContractScenarios()
+        var launchedOnce = false
+        benchmarkRule.measureRepeated(
+            packageName = BuildConfig.TARGET_PACKAGE,
+            metrics = listOf(StartupTimingMetric(), PamStartupStagesMetric()),
+            compilationMode = CompilationMode.None(),
+            startupMode = StartupMode.COLD,
+            iterations = STARTUP_ITERATIONS,
+            setupBlock = {
+                pressHome()
+                if (!launchedOnce) {
+                    device.executeShellCommand("pm clear ${BuildConfig.TARGET_PACKAGE}")
+                    startActivityAndWait()
+                    pressHome()
+                    killProcess()
+                    launchedOnce = true
+                }
+            },
+            measureBlock = { startActivityAndWait() },
+        )
+    }
 
     @Test
     fun propertyPatches() = benchmarkRule.measureRepeated(

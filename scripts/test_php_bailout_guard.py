@@ -58,7 +58,7 @@ def unguarded_php_calls(body: str) -> list[str]:
 
 def guard_section(text: str) -> str:
     start = text.index("enum class RequestOutcome")
-    end = text.index("RequestOutcome run_php_request(RuntimeState* state)")
+    end = text.index("RequestOutcome run_php_request(")
     without_comments = re.sub(r"//[^\n]*", "", text[start:end])
     return "\n".join(line.strip() for line in without_comments.splitlines() if line.strip())
 

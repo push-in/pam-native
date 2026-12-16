@@ -138,3 +138,144 @@ Fine-grained reactivity (phase 2: skip the unchanged list) alone brings the
 list variant to the bare one: interval 52.9 → about 40 ms (+31% ticks),
 states on screen 76 → about 83 per iteration (+9%). It closes the list
 penalty, not the 2× gap. With both, the list variant matches the bare one.
+
+### Cold start, stage by stage
+
+Board #731. Every stage of a cold start is a trace section in the same
+Perfetto trace (`PamNative.start.*`, `PamStartupStagesMetric`,
+`benchmarks/mobile/startup.py`), timed from the platform's
+`launching: <package>` slice, which runs from the intent to the first frame
+drawn. Three runs of `android-native-baseline.yml` on 2026-12-14 (pam-native
+runs 49410365304, 49410370677 and 49410375398, head `49ce3c59`), 30 launches
+per app. Every launch follows `pm clear`, so PAM Native extracts its bundle
+and compiles PHP the way it does on the first launch after an install or an
+update. Milliseconds; the range runs from the lowest to the highest median of
+a run.
+
+| Segment (on the path to the first frame) | Thread | Median | Range | Of the gap |
+| --- | --- | ---: | ---: | ---: |
+| process start: intent to `bindApplication` (platform) | system | 401 | 282–642 | 23% |
+| `bindApplication` (platform) | main | 361 | 270–434 | 21% |
+| `PamActivity.onCreate` until it launches PHP | main | 125 | 92–159 | 7% |
+| `awaitBundle`: launch thread waits for the library and the bundle | launch | 1,079 | 630–1,516 | 63% |
+| `runtime`: environment, opcache stamp, `nativeStart` | launch | 12 | 8–13 | 1% |
+| `php`: `php_embed_init` | worker | 36 | 26–66 | 2% |
+| `entry`: Composer autoload, bootstrap, first `render()` (24 ms) | worker | 216 | 167–308 | 13% |
+| first batch waits for the main thread, then mounts | main | 27 | 21–35 | 2% |
+| first draw of that frame (platform) | main | 419 | 365–471 | 24% |
+| gaps between sections | — | 31 | | 2% |
+| **launch** (intent to first frame drawn) | — | **2,788** | | |
+
+| Platform stages | PAM Native | Native | Difference |
+| --- | ---: | ---: | ---: |
+| process start (intent to `bindApplication`) | 401 | 389 | +12 |
+| `bindApplication` | 361 | 175 | +186 |
+| `bindApplication` to first frame drawn | 2,040 | 552 | +1,488 |
+| **launch** | **2,788** | **1,077** | **+1,711 (2.59×)** |
+
+- Nothing is missing. The segments add up to the launch (2,788 against
+  2,788 ms, 1.00×; `timeToFullDisplayMs` 2,797 ms). PAM Native sections
+  cover 55%, the platform phases they sit between cover 43%, and gaps cover
+  2%, so 98% of the launch is in a named stage.
+- Off the path, `bundleInstall` (thread `pam-asset-install`) takes 1,236 ms
+  and starts 775 ms into the launch, from the content provider in
+  `bindApplication`. `System.loadLibrary` takes 169 ms in parallel.
+  `bundleResolve` (1,042 ms) is mostly the wait for the install.
+- The first frame draws in 419 ms. That is the emulator rendering on the
+  CPU: the Compose app's first `Choreographer#doFrame` and `DrawFrames` take
+  just as long in its own traces. It is not a PAM Native cost.
+
+**Conclusion and the three levers.** The bundle install dominates: the
+launch thread waits 1,079 ms for it, which is 63% of the 1,711 ms gap to
+Compose. The PHP side proper is small (`php_embed_init` 36 ms, the entry
+script 216 ms), and the bridge to the first mount takes 27 ms.
+
+1. **No bundle extraction on the path to the first frame** (phase 5; phase 6
+   makes the bundle smaller). A later launch already finds the bundle
+   extracted (measured below): the wait drops from 1,015 to 105 ms, the tail
+   of the library load, and the launch from 2.54× to 1.86×. What is left is
+   the first launch after an install or update, which needs the bundle read
+   in place, from an uncompressed APK asset or a mapped archive, or verified
+   lazily: about −910 ms on that launch.
+2. **A lighter APK for `bindApplication`** (phase 6). The bind takes 186 ms
+   more than in Compose. Inside it, the platform's `base.apk` slice (opening
+   the APK) has a median of 318 ms in PAM Native against 170 ms in Compose
+   (10 launches each in run 49410365304; both vary widely, 5–528 ms). A
+   local `pam mobile build` APK is about 42 MB, with four ABIs and 227 loose
+   asset entries. Per-ABI APKs or AABs and the bundle as one asset are
+   estimated to save 100–190 ms.
+3. **No PHP bootstrap on the path** (phase 5: boot image or snapshot). The
+   entry script takes 216 ms with an empty opcache file cache: Composer
+   autoload and the app bootstrap, plus `render()` of the first screen
+   (24 ms). A boot snapshot saves up to ~190 ms (everything except the first
+   render). Precompiled bytecode alone does not: with the opcache file cache
+   warm (below), the PHP side of the path stays where it was (411 against
+   399 ms).
+
+On a later launch, levers 2 and 3 bring PAM Native from 2.1 s to about 1.8 s
+(~1.6×). The 1.2× target of #702 also needs a smaller bind and the work
+between `onCreate` and the first frame that only a boot snapshot removes;
+lever 1 is what keeps the first launch after an install or update in line.
+
+#### A later launch
+
+`coldStartupInstalled` launches the app once after `pm clear`, then measures
+cold starts that keep the app's data, like every launch after the first one:
+the bundle is extracted and the opcache file cache is warm. Three runs on
+2026-12-15 (pam-native runs 49442780590, 49442791299 and 49442801831, head
+`2531ede6`), 30 launches per app and scenario, next to the same runs'
+`coldStartup`. Milliseconds, medians.
+
+| Segment | First launch | Later launch | Difference |
+| --- | ---: | ---: | ---: |
+| process start (platform) | 472 | 463 | −9 |
+| `bindApplication` (platform) | 286 | 305 | +19 |
+| `PamActivity.onCreate` until it launches PHP | 198 | 74 | −124 |
+| `awaitBundle` | 1,015 | 105 | **−910** |
+| `runtime` + `php_embed_init` | 14 + 47 | 49 + 81 | +69 |
+| `entry` (with the first `render()`) | 307 (30) | 237 (68) | −70 |
+| first batch waits, mounts | 32 | 45 | +13 |
+| first draw (platform) | 334 | 500 | +166 |
+| **launch** PAM Native | **2,909** | **2,094** | **−815** |
+| launch, platform-native app | 1,143 | 1,124 | −19 |
+| PAM ÷ native | 2.54× | 1.86× | |
+
+- The bundle is the whole difference between the two launches: the
+  `bundleInstall` check of an extracted bundle takes 138 ms off the path
+  (1,288 ms when it extracts), and `bundleResolve` no longer waits (0.1 ms).
+- The PHP side does not shrink. `runtime`, `php_embed_init` and the entry
+  script add up to 411 ms on the first launch and 399 ms on a later one (per
+  launch, median). The bootstrap without the first render drops from 270 to
+  185 ms with the warm file cache, but `php_embed_init`, the runtime start
+  (opcache stamp) and the first `render()` take that back.
+- The platform-native app takes as long either way (1,143 and 1,124 ms), as
+  it should: it has no first-launch work.
+- The first draw is longer on the later launch in all three runs (run
+  medians 446–613 against 328–418 ms), and the app is not the reason. In
+  the PAM Native launches the system UI redraws the navigation bar
+  (`VRI[NavigationBar0]`, 45–65 frames in the traces opened) from about
+  1 s after the intent until shortly after the first frame; the
+  platform-native app never
+  redraws it. Each of those frames goes through SurfaceFlinger and the
+  composer HAL, which on this emulator compose on the CPU (2 vCPUs). The
+  first launch draws its first frame at ~3 s, mostly after that burst; the
+  later launch draws it at ~2 s, in the middle of it. In the first-draw
+  window (end of `reportFullyDrawn()` to the end of the launch, medians per
+  run):
+
+  | | First launch | Later launch | Native, later launch |
+  | --- | ---: | ---: | ---: |
+  | navigation bar frames | 0–5 | 10–14 | 0 |
+  | composer HAL CPU (ms) | 0–80 | 284–389 | 9–17 |
+  | SurfaceFlinger + system UI CPU (ms) | 5–112 | 230–354 | 15–59 |
+  | app `RenderThread` running / waiting for a CPU (ms) | 227–286 / 9–76 | 265–341 / 111–165 | 265–360 / 27–32 |
+
+  The app's own first frame costs about the same (`RenderThread` running
+  time moves by tens of ms under the same contention); the extra time is
+  `RenderThread` waiting for a CPU. What makes the system UI animate the
+  bar for PAM Native and not for the Compose app is still open. It is not
+  the starting window's opaque navigation bar colour: with it transparent
+  (`workflow_dispatch` run 49549872461, probe branch, not merged) the bar
+  still draws 10 frames in the window and the composer HAL spends 249 ms.
+  A device with GPU composition is where this has to be measured before it
+  becomes a lever.

@@ -82,6 +82,37 @@ section. `report` runs `stages.py --pam …` into `stages.md`: median, P95 and
 mean of each stage for both stream scenarios, and whether the tick loop
 (`php.result` + `timer` + `queue.result`) adds up to the interval (±15 %).
 
+### Cold-start stages
+
+`coldStartup` also runs `PamStartupStagesMetric` (board #731): for each stage
+of a cold start, when it started and how long it took, from the start of the
+platform's `launching: <package>` slice (`PamNative.start.<stage>AtMs` /
+`…Ms`), and that slice's length (`PamNative.start.launchMs`: intent to first
+frame drawn). The platform stages (`ActivityThreadMain`, `bindApplication`,
+`activityStart`, `activityResume`) are reported for the platform-native app
+too. Every iteration starts after `pm clear`, so PAM Native extracts the
+bundle and compiles PHP like on the first launch after an install.
+
+| Stage | Thread | Emitted by | What |
+| --- | --- | --- | --- |
+| `ActivityThreadMain`, `bindApplication`, `activityStart`, `activityResume` | main | platform | the new process before it binds, the bind (providers, `Application.onCreate`), the Activity's create and resume |
+| `bundleInstall` | `pam-asset-install` | host | the embedded bundle extracted and verified (starts with the process) |
+| `onCreate` | main | host | all of `PamActivity.onCreate` |
+| `library` | `pam-startup` | host | `System.loadLibrary` of the engine |
+| `bundleResolve` | `pam-startup` | host | the embedded or OTA entry (waits for the install) |
+| `awaitBundle` | `pam-runtime-launch` | host | the launch thread waiting for `pam-startup` |
+| `runtime` | `pam-runtime-launch` | host | environment, opcache stamp and `nativeStart` |
+| `php` | worker | C bridge | `php_embed_init`: SAPI, modules, opcache, request startup |
+| `entry` | worker | C bridge | the app's entry script: Composer autoload, bootstrap, what it renders |
+| `reportFullyDrawn` | main | host | `reportFullyDrawn()` after the first frame commits |
+
+With the first `php.flush`, `php.render`, `engine.commit`, `decode`,
+`queue.batch` and `mount` of the launch, `report` runs `startup.py --pam …
+--native …` into `startup.md`: the path to the first full frame as segments
+that add up to the launch (median, range of the run medians, share of the
+launch and of the gap to the platform-native app), the platform stages of
+both apps side by side, and the stages off that path.
+
 ## Platform-native baseline
 
 `benchmarks/baseline/android` holds `:contract`, the showcase screens the
