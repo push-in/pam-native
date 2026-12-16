@@ -21,7 +21,8 @@ use Pam\Native\UI\View;
  * The `phpStateStream` screen of `benchmarks/mobile/contract.json`
  * (`benchmarks/baseline/android/contract` draws it with Jetpack Compose).
  * A component: each timer tick changes its properties, and that is what
- * renders it again.
+ * renders it again. "Bare" (`phpStateStreamBare`) streams with the list
+ * off the screen, the text and the progress bar only.
  */
 final class BenchmarkStream extends Component
 {
@@ -35,6 +36,9 @@ final class BenchmarkStream extends Component
     private float $progress = 0.0;
     private bool $streaming = false;
     private bool $streamed = false;
+
+    /** The list is left out of the tree while a bare stream runs. */
+    private bool $bare = false;
 
     /** @var list<string>|null */
     private ?array $rows = null;
@@ -53,7 +57,12 @@ final class BenchmarkStream extends Component
                         ->key('stream-start')
                         ->accessibilityLabel('benchmark-stream-start')
                         ->style(new Style(flexGrow: 1))
-                        ->onPress($this->start(...)),
+                        ->onPress(fn () => $this->start(false)),
+                    Button::make('Bare')
+                        ->key('stream-start-bare')
+                        ->accessibilityLabel('benchmark-stream-start-bare')
+                        ->style(new Style(flexGrow: 1))
+                        ->onPress(fn () => $this->start(true)),
                 )->key('stream-actions')->style(new Style(height: 52, gap: 12)),
                 Text::make($status)
                     ->key('stream-status')
@@ -67,12 +76,14 @@ final class BenchmarkStream extends Component
                         ->key('stream-progress-left')
                         ->style(new Style(flexGrow: 1.0 - $this->progress)),
                 )->key('stream-progress')->style(new Style(height: 8, backgroundColor: 0xFFE2E8F0)),
-                NativeList::make($this->rows())
-                    ->key('stream-list')
-                    ->accessibilityLabel('benchmark-stream-list')
-                    ->rowHeight(48)
-                    ->prefetch(12)
-                    ->style(new Style(flexGrow: 1)),
+                $this->streaming && $this->bare
+                    ? View::make()->key('stream-bare')->style(new Style(flexGrow: 1))
+                    : NativeList::make($this->rows())
+                        ->key('stream-list')
+                        ->accessibilityLabel('benchmark-stream-list')
+                        ->rowHeight(48)
+                        ->prefetch(12)
+                        ->style(new Style(flexGrow: 1)),
             )->style(new Style(flexGrow: 1, padding: 16, gap: 8, backgroundColor: 0xFFFFFFFF)))
                 ->style(new Style(flexGrow: 1, backgroundColor: 0xFFFFFFFF)),
         );
@@ -83,11 +94,12 @@ final class BenchmarkStream extends Component
      * (60 Hz), so the stream re-arms a one-shot timer, as an app that wants
      * 120 Hz has to.
      */
-    private function start(): void
+    private function start(bool $bare): void
     {
         if ($this->streaming) {
             return;
         }
+        $this->bare = $bare;
         $this->streaming = true;
         $this->streamed = false;
         $this->updates = 0;

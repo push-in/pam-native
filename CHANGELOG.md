@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Android: trace sections for each stage of a PHP state update, shown in
+  Perfetto and Android Studio. They cover a timer from arm to fire, a module
+  result or UI event waiting for the PHP worker, PHP handling it, and the
+  render pass. The pass is split into state check, `render()`, theme, encode,
+  engine commit and decode. They also cover the decoded batch waiting for a
+  frame and the mount, plus the frame and batch size of each commit. They run
+  only while a trace is being captured (`ATrace_isEnabled()` /
+  `Trace.isEnabled()`). The macrobenchmark reports them for the stream
+  scenarios (`PamUpdateStagesMetric`). The contract adds `phpStateStreamBare`,
+  the same stream without the 10,000-row list. `benchmarks/mobile/stages.py`
+  writes the per-stage table (median, P95, mean) to the CI job summary.
 - Showcase and benchmarks: the lab screen and the PHP state stream are
   components, so a counter press or a timer tick renders them again. They were
   elements returned by route closures, which the stack calls once per route

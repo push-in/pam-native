@@ -2,6 +2,7 @@ package dev.pam.nativeapp.modules
 
 import android.os.Handler
 import android.os.Looper
+import dev.pam.nativeapp.PamTrace
 import dev.pam.nativeapp.protocol.WireMap
 import dev.pam.nativeapp.protocol.WireValue
 import java.util.concurrent.ConcurrentHashMap
@@ -46,7 +47,10 @@ internal class TimersModule : NativeModule, AutoCloseable {
             val delay = ((values["milliseconds"] as? WireValue.Integer)?.value ?: 0L)
                 .coerceIn(0L, 86_400_000L)
             lateinit var entry: Pair<Runnable, ModuleCompletion>
+            // Arm to fire: the delay plus however long the main thread was busy.
+            val trace = PamTrace.beginAsync(PamTrace.TIMER)
             val runnable = Runnable {
+                PamTrace.endAsync(PamTrace.TIMER, trace)
                 if (timer != null && !pending.remove(timer, entry)) return@Runnable
                 if (!closed.get()) {
                     completion.complete(ModuleResultStatus.SUCCESS, ByteArray(0))

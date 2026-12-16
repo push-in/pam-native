@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compare
 import evidence
 import gate
+import stages
 
 
 class CompareReportsTest(unittest.TestCase):
@@ -233,6 +234,7 @@ class CompareReportsTest(unittest.TestCase):
                 "propertyPatches",
                 "virtualizedListScroll",
                 "phpStateStream",
+                "phpStateStreamBare",
                 "listWithImages",
                 "idleMemory",
             ],
@@ -422,6 +424,7 @@ class CompareReportsTest(unittest.TestCase):
             output = (root / "out.md").read_text()
             self.assertIn("Pam Native vs platform native", output)
             self.assertIn("## `phpStateStream` per iteration", output)
+            self.assertIn("## `phpStateStreamBare` per iteration", output)
 
             (root / "native" / "benchmarkData.json").write_text(json.dumps({"benchmarks": [
                 {"name": "coldStartup", "metrics": {"timeToFullDisplayMs": {"median": 1.0}}},
@@ -468,6 +471,81 @@ class CompareReportsTest(unittest.TestCase):
         self.assertNotIn("applied per iteration", section)
         self.assertEqual(missing.count("missing"), 5)
 
+
+
+
+class StreamStagesTest(unittest.TestCase):
+    """benchmarks/mobile/stages.py: the per-update stage table of board #730."""
+
+    FIXTURE = Path(__file__).resolve().parent / "fixtures" / "stream-stages.json"
+
+    def test_pools_the_samples_of_every_iteration_by_stage(self) -> None:
+        pooled = stages.collect([self.FIXTURE])
+
+        self.assertEqual(["phpStateStream", "phpStateStreamBare"], sorted(pooled))
+        self.assertEqual([10.0, 12.0, 30.0, 11.0, 13.0], pooled["phpStateStream"]["timerMs"])
+        self.assertEqual([92.0, 95.0], pooled["phpStateStream"]["php.resultCount"])
+        self.assertNotIn("frameOverrunMs", pooled["phpStateStream"])
+
+    def test_pools_the_runs_given(self) -> None:
+        pooled = stages.collect([self.FIXTURE, self.FIXTURE])
+
+        self.assertEqual(10, len(pooled["phpStateStream"]["timerMs"]))
+
+    def test_renders_median_p95_and_mean_of_each_stage(self) -> None:
+        report = stages.render(stages.collect([self.FIXTURE]))
+
+        self.assertIn(
+            "| `timer` | main | timer armed by PHP until it fires (8 ms asked) | 12.00 | 30.00 | 15.20 | 5 |",
+            report,
+        )
+        self.assertIn("| `queue.result` | worker | timer result waiting for the PHP worker | 24.00 | 40.00 | 26.20 | 5 |", report)
+        self.assertIn("| **interval** | — | one handled update to the next | 37.00 | 70.00 | 42.60 | 5 |", report)
+        # php.flush 38.00 minus detect 2.20, render 9.80, encode 15.20, commit 3.40, decode 1.20.
+        self.assertIn("↳ `php.flush` minus its parts (mean) | — | — | 6.20 |", report)
+        self.assertIn("`php.result` 92, `php.flush` 90, `engine.commit` 90, `mount` 60", report)
+        self.assertLess(report.index("## `phpStateStream`"), report.index("## `phpStateStreamBare`"))
+
+    def test_tick_loop_stages_add_up_to_the_interval(self) -> None:
+        pooled = stages.collect([self.FIXTURE])
+
+        measured, total, ratio = stages.loop_check(pooled["phpStateStream"])
+        self.assertAlmostEqual(42.6, measured)
+        self.assertAlmostEqual(42.6, total)
+        self.assertIn("(1.00×, within ±15%)", stages.render(pooled))
+
+    def test_flags_a_tick_loop_that_does_not_add_up(self) -> None:
+        pooled = stages.collect([self.FIXTURE])
+        pooled["phpStateStream"]["queue.resultMs"] = [1.0]
+
+        self.assertIn("**outside** ±15%", stages.render(pooled))
+
+    def test_refuses_a_report_without_a_loop_stage(self) -> None:
+        pooled = stages.collect([self.FIXTURE])
+        del pooled["phpStateStream"]["timerMs"]
+
+        with self.assertRaisesRegex(ValueError, "Stage samples missing: timer"):
+            stages.render(pooled)
+
+    def test_refuses_reports_without_stage_metrics(self) -> None:
+        # The platform-native app has no PamNative sections.
+        with self.assertRaisesRegex(ValueError, "No phpStateStream stage metrics"):
+            stages.render(stages.collect([self.FIXTURE.with_name("androidx-macrobenchmark-1.4.1.json")]))
+
+    def test_renders_running_and_runnable_time_of_each_thread(self) -> None:
+        report = stages.render(stages.collect([self.FIXTURE]))
+
+        self.assertIn("median 5000 ms per iteration", report)
+        self.assertIn("| PHP worker | 900 ms | 1200 ms | 18% | 24% |", report)
+        self.assertIn("| RenderThread | 2800 ms | 1400 ms | 56% | 28% |", report)
+        self.assertIn("inside `Choreographer#doFrame` for 4250 ms (85%) of the stream", report)
+
+    def test_nearest_rank_percentiles(self) -> None:
+        values = [float(value) for value in range(1, 21)]
+
+        self.assertEqual(10.0, stages.percentile(values, 0.5))
+        self.assertEqual(19.0, stages.percentile(values, 0.95))
+        self.assertEqual(7.0, stages.percentile([7.0], 0.95))
 
 if __name__ == "__main__":
     unittest.main()

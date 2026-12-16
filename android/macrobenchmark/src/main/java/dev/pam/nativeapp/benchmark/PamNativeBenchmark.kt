@@ -102,12 +102,22 @@ class PamNativeBenchmark {
      * `PamNative.mountCount` say how many of them reached the screen.
      */
     @Test
-    fun phpStateStream() {
+    fun phpStateStream() = stateStream("benchmark-stream-start", "phpStateStream")
+
+    /**
+     * The same stream without the 10,000-row list on screen (text and
+     * progress bar only, the same swipes): the fixed cost of one update,
+     * apart from the cost of a large tree (board #730).
+     */
+    @Test
+    fun phpStateStreamBare() = stateStream("benchmark-stream-start-bare", "phpStateStreamBare")
+
+    private fun stateStream(start: String, scenario: String) {
         assumeContractScenarios()
         val updates = mutableListOf<Int>()
         benchmarkRule.measureRepeated(
             packageName = BuildConfig.TARGET_PACKAGE,
-            metrics = listOf(FrameTimingMetric(), TraceSectionMetric("PamNative.mount")),
+            metrics = listOf(FrameTimingMetric(), PamUpdateStagesMetric()),
             compilationMode = CompilationMode.Full(),
             iterations = INTERACTION_ITERATIONS,
             setupBlock = {
@@ -125,7 +135,7 @@ class PamNativeBenchmark {
                 // accessibility events, 10 s at most): the status would be
                 // looked up only after the 5 s stream had already ended.
                 withoutIdleWait {
-                    device.requireObject("benchmark-stream-start").click()
+                    device.requireObject(start).click()
                     // Only shown while a stream runs (or before the first one):
                     // the previous iteration left "benchmark-stream-done".
                     device.requireObject("benchmark-stream-status")
@@ -141,7 +151,7 @@ class PamNativeBenchmark {
                 }
             },
         )
-        writeOutput("phpStateStream-updates.json", updates.joinToString(",", "{\"updates\":[", "]}"))
+        writeOutput("$scenario-updates.json", updates.joinToString(",", "{\"updates\":[", "]}"))
     }
 
     @Test
