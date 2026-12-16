@@ -1581,6 +1581,10 @@ $write($harnessPlugin . '/ios/Sources/EchoModule.swift', "public final class Ech
 $write($harnessPlugin . '/ios/WidgetExtension/Widget.swift', "struct HarnessWidget {}\n");
 $write($harnessPlugin . '/ios/WidgetExtension/Info.plist', "<plist/>\n");
 $write($harnessPlugin . '/ios/Shared/Shared.swift', "struct Shared {}\n");
+$write($harnessPlugin . '/ios/Tests/EchoModuleTests.swift', "@testable import PamPlugin0PamCommunityHarnessPlugin\n");
+$write($harnessPlugin . '/ios/Tests/Parity/EchoParityTests.swift', "import XCTest\n");
+$write($harnessPlugin . '/ios/Tests/Shims/include/shims.h', "#pragma once\n");
+$write($harnessPlugin . '/ios/Tests/Shims/shims.c', "int shim;\n");
 try {
     $plugin = Plugin::fromPackage($harnessPlugin);
     $assert($plugin->package === 'pam-community/harness-plugin' && $plugin->root === realpath($harnessPlugin), 'a plugin package loads its own descriptor');
@@ -1649,6 +1653,25 @@ try {
         }
     }
     $assert($distinctPackages && count($swiftPackages) === 3, 'the iOS harness, its plugin package and the SDK package have distinct SwiftPM identities');
+    // The plugin's Swift tests: one XCTest target named after the target its
+    // sources compile in, linked with the SDK's stand-ins for the C engine.
+    $iosTests = $harness . '/' . PluginHarness::IOS_DIRECTORY . '/Tests/PamPlugin0PamCommunityHarnessPluginTests';
+    $assert(str_contains($iosHarness, ".target(\n            name: \"PamNativeHarnessTestShims\",\n            path: \"Sources/PamNativeHarnessTestShims\",\n            publicHeadersPath: \"include\"\n        ),")
+        && str_contains($iosHarness, ".testTarget(\n            name: \"PamPlugin0PamCommunityHarnessPluginTests\",\n            dependencies: [\"PamNativeHarness\", \"PamNativeHarnessTestShims\"],\n            path: \"Tests/PamPlugin0PamCommunityHarnessPluginTests\"\n        ),"),
+        'the iOS harness runs the plugin Swift tests against the SDK runtime shims');
+    $assert(file_get_contents($iosTests . '/EchoModuleTests.swift') === "@testable import PamPlugin0PamCommunityHarnessPlugin\n" && is_file($iosTests . '/Parity/EchoParityTests.swift')
+        && !file_exists($iosTests . '/Shims'), 'the Swift test target gets every .swift file under ios/Tests and nothing else');
+    $assert(file_get_contents($harness . '/' . PluginHarness::IOS_DIRECTORY . '/Sources/PamNativeHarnessTestShims/runtime_shims.c') === file_get_contents($harnessSdk . '/ios/Sources/PamNativeTestRuntimeShims/runtime_shims.c')
+        && is_file($harness . '/' . PluginHarness::IOS_DIRECTORY . '/Sources/PamNativeHarnessTestShims/include/runtime_shims.h'), 'the shims are the SDK ones');
+    $assert(PluginHarness::writeIos([$plugin], $harnessRoot . '/no-tests', '17.0', $harnessSdk) === []
+        && !file_exists($harnessRoot . '/no-tests/Tests') && !str_contains((string) file_get_contents($harnessRoot . '/no-tests/Package.swift'), 'testTarget')
+        && !file_exists($harnessRoot . '/no-tests/Sources/PamNativeHarnessTestShims'), 'without ownTests the iOS harness has no test target');
+    // pam-native-ui-php keeps its tests one directory down (ios/Tests/PamMobileUiTests).
+    $nested = $harnessRoot . '/nested';
+    AndroidHost::copyTree($harnessPlugin, $nested, ['.pam-native']);
+    $remove($nested . '/ios/Tests/EchoModuleTests.swift');
+    $assert(PluginHarness::writeIos([Plugin::fromPackage($nested)], $harnessRoot . '/nested-harness', '17.0', $harnessSdk, true) === ['PamPlugin0PamCommunityHarnessPluginTests']
+        && is_file($harnessRoot . '/nested-harness/Tests/PamPlugin0PamCommunityHarnessPluginTests/Parity/EchoParityTests.swift'), 'tests only in a subdirectory of ios/Tests still get their target');
     $assert($fails(static fn () => PluginHarness::writeIos([$plugin, $plugin], $harnessRoot . '/twice', '17.0', $harnessSdk))
         === 'plugin pam-community/harness-plugin declares the iOS extension PamHarnessWidget, which another target already uses', 'two extensions cannot share a target');
 
@@ -1672,11 +1695,13 @@ try {
         putenv($previousNativeHome === false ? 'PAM_NATIVE_HOME' : 'PAM_NATIVE_HOME=' . $previousNativeHome);
     }
     $assert(str_starts_with($output, "Pam Native plugin harness for pam-community/harness-plugin\n  SDK: " . $harnessSdk . " (pushinbr/pam-native not installed by Composer)\n  Android: :pam-plugin-0\n")
-        && str_contains($output, ' -p ' . realpath($harness) . '/android harnessAssemble harnessTest harnessLint'), 'plugin:harness reports the SDK and the Gradle command');
+        && str_contains($output, ' -p ' . realpath($harness) . '/android harnessAssemble harnessTest harnessLint')
+        && str_contains($output, "CODE_SIGNING_ALLOWED=NO test\n"), 'plugin:harness reports the SDK, the Gradle command and the Swift tests');
     $installedModule = (string) file_get_contents($harnessApp . '/.pam-native/harness/android/pam-plugins/plugin-0/build.gradle.kts');
     $assert(str_starts_with($appOutput, "Pam Native plugin harness for Harness App\n  SDK: " . $harnessSdk . ' (pushinbr/pam-native v' . Protocol::SDK_VERSION . ")\n")
         && str_contains($installedModule, 'getByName("debug")') && !str_contains($installedModule, 'src/test') && !str_contains($installedModule, 'harness.gradle.kts')
-        && !str_contains($installedModule, 'testImplementation'), 'an application harness runs no build script or test of its packages');
+        && !str_contains($installedModule, 'testImplementation') && !file_exists($harnessApp . '/.pam-native/harness/' . PluginHarness::IOS_DIRECTORY . '/Tests')
+        && !str_contains($appOutput, 'CODE_SIGNING_ALLOWED=NO test'), 'an application harness runs no build script or test of its packages');
 
     $remove($harnessPlugin . '/android/src/test');
     $remove($harnessPlugin . '/android/harness.gradle.kts');

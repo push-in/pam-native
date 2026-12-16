@@ -988,6 +988,9 @@ vendor/pushinbr/pam-native/android/gradlew -p .pam-native/harness/android \
 # macOS
 cd .pam-native/harness/PamNativeHarness && xcodebuild -scheme PamNativeHarness \
     -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+# macOS, with Swift tests in ios/Tests
+xcodebuild -scheme PamNativeHarness \
+    -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO test
 ```
 
 `plugin:harness` reads the package's `composer.json` and
@@ -1025,9 +1028,27 @@ dependencies {
 }
 ```
 
+Swift tests live in `ios/Tests` (subdirectories included) and use XCTest.
+The harness copies their `.swift` files into the test target
+`PamPlugin0<Package>Tests`, where `<Package>` is the Composer name in
+PascalCase (`pushinbr/pam-native-toast` → `PushinbrPamNativeToast`). A test
+reaches the plugin's internal declarations with
+`@testable import PamPlugin0PushinbrPamNativeToast`, the target that the CLI
+generates for applications, and imports `PamNative` and the plugin's Swift
+packages as the sources do. The test bundle links the SDK's stand-ins for the
+C engine (`PamNativeHarnessTestShims`), so a test runs the Swift side of a
+module without PHP; other C files under `ios/Tests` are not built.
+
 Add `.pam-native/` to the package's `.gitignore`. `plugin:harness
 path/to/app` builds the plugins an application installed in the same way,
 without their tests and harness scripts.
+
+Official plugins have no macOS job of their own. The `Plugin Swift tests`
+workflow of push-in/pam-native (`plugin-ios-tests.yml`) runs the Swift tests
+of every official plugin each night, and for one plugin and ref on demand
+(`plugin: toast`, `ref: refs/pull/23/head`). A pull request that changes a
+plugin's `ios/**` merges only with a green run of that workflow on its head,
+linked in the pull request.
 
 ## Compatibility policy
 

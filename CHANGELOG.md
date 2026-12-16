@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `pam-native plugin:harness` on a plugin's own checkout turns the `.swift`
+  files under `ios/Tests` into the XCTest target `PamPlugin0<Package>Tests`
+  of the `PamNativeHarness` package, linked with the SDK's runtime shims, so
+  `xcodebuild test` runs a plugin's Swift tests without an application. An
+  application's harness still runs no test of its packages. The new `Plugin
+  Swift tests` workflow (`scripts/plugin-ios-tests.sh`) runs them for every
+  official plugin in one macOS job, nightly and on demand for one plugin and
+  ref. See `docs/plugins.md#build-and-test-a-plugin-on-its-own`.
+
 - CI: `scripts/app-store-audit.py` audits what a built app ships for the
   capability an App Store reviewer flags as hidden features (guideline
   2.5.19): messaging and calling intents, symbols, entitlements, linked

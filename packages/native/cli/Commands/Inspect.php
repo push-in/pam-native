@@ -367,6 +367,9 @@ final class Inspect
         echo '    ' . Fs::display(Fs::join($nativeHome, 'android/gradlew')) . ' -p ' . Fs::display(Fs::join($directory, 'android')) . " harnessAssemble harnessTest harnessLint\n";
         echo "  iOS (macOS):\n";
         echo '    cd ' . Fs::display(Fs::join($directory, PluginHarness::IOS_DIRECTORY)) . " && xcodebuild -scheme PamNativeHarness -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build\n";
+        if (is_dir(Fs::join($directory, PluginHarness::IOS_DIRECTORY . '/Tests'))) {
+            echo "    xcodebuild -scheme PamNativeHarness -destination 'platform=iOS Simulator,name=<an installed iPhone simulator>' CODE_SIGNING_ALLOWED=NO test\n";
+        }
 
         return 0;
     }
