@@ -31,6 +31,13 @@ internal class AssetInstaller(
         { path -> context.assets.list(path).orEmpty() },
     )
 
+    constructor(context: Context, sealer: (Runnable) -> Unit) : this(
+        context.filesDir,
+        { path -> context.assets.open(path, AssetManager.ACCESS_STREAMING) },
+        { path -> context.assets.list(path).orEmpty() },
+        sealer,
+    )
+
     /** An extracted release ready to run, and its sealing (done once a later launch may reuse it). */
     class Installation(val entry: File, val sealed: Future<*>)
 
