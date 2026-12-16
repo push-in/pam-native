@@ -2775,6 +2775,82 @@ try {
 $assert($tooManyPackedItemsRejected, 'Packed string lists must reject item 100,001.');
 unset($maximumPackedItems);
 
+// Board #822: one UTF-8 check for the whole packed list must still reject
+// every malformed item, also when two halves would join into valid text.
+$assert(
+    Wire::stringList(['olá', '', '日本', 'x']) === pack('V', 4).pack('V', 4).'olá'.pack('V', 0).pack('V', 6).'日本'.pack('V', 1).'x',
+    'Packed string lists must keep the count, length and bytes of each item.',
+);
+foreach ([["\xc3", "\xa9"], ['ok', "\xa9"], ["\xe6\x97", "\xa5"], ["ok\xc3"]] as $malformedItems) {
+    $malformedRejected = false;
+    try {
+        Wire::stringList($malformedItems);
+    } catch (InvalidArgumentException) {
+        $malformedRejected = true;
+    }
+    $assert($malformedRejected, 'Packed string lists must reject a malformed item next to another one: '.bin2hex(implode('|', $malformedItems)));
+}
+
+// Board #822: a list rendered again from the same array reuses its packed
+// items instead of validating and packing every row on each state change.
+$packedEntries = static fn (): int => count((new ReflectionProperty(Pam\Native\Internal\PackedLists::class, 'entries'))->getValue() ?? []);
+gc_collect_cycles();
+$packedBaseline = $packedEntries(); // lists earlier checks still hold
+$packedItems = static fn (Pam\Native\Element $list, PropKey $key = PropKey::Items): BinaryValue => $list->properties[$key->value];
+$reusedRows = array_map(static fn (int $row): string => "Row {$row}", range(1, 2_000));
+$firstReusedList = Pam\Native\UI\NativeList::make($reusedRows);
+$assert(
+    $packedItems(Pam\Native\UI\NativeList::make($reusedRows)) === $packedItems($firstReusedList),
+    'A NativeList made again from the same array must reuse its packed items.',
+);
+$assert(
+    $packedItems(FlatList::make($reusedRows)) === $packedItems($firstReusedList)
+        && $packedItems(VirtualizedList::make($reusedRows)) === $packedItems($firstReusedList),
+    'FlatList and the legacy VirtualizedList array must reuse the same packed string list.',
+);
+$equalRows = array_map(static fn (int $row): string => "Row {$row}", range(1, 2_000));
+$assert(
+    $packedItems(Pam\Native\UI\NativeList::make($equalRows))->bytes === $packedItems($firstReusedList)->bytes,
+    'An equal array must pack to the same bytes.',
+);
+$changedRows = $reusedRows;
+$changedRows[1_999] = 'Row changed';
+$assert(
+    $packedItems(Pam\Native\UI\NativeList::make($changedRows))->bytes === Wire::stringList($changedRows),
+    'A changed array must be packed again.',
+);
+$invalidAfterReuse = false;
+try {
+    Pam\Native\UI\NativeList::make([...$reusedRows, 7]);
+} catch (InvalidArgumentException) {
+    $invalidAfterReuse = true;
+}
+$assert($invalidAfterReuse, 'A cached list must not let a new array skip item validation.');
+$reusedSections = ['A' => ['Ana', 'Alice'], 'B' => ['Bia']];
+$firstSectionList = SectionList::make($reusedSections);
+$assert(
+    $packedItems(SectionList::make($reusedSections), PropKey::SectionItems) === $packedItems($firstSectionList, PropKey::SectionItems)
+        && $packedItems($firstSectionList, PropKey::SectionItems)->bytes === Wire::stringSections($reusedSections),
+    'A SectionList made again from the same sections must reuse its packed sections.',
+);
+$assert(
+    $packedItems(FlatList::make([]))->bytes === Wire::stringList([])
+        && $packedItems(SectionList::make([]), PropKey::SectionItems)->bytes === Wire::stringSections([]),
+    'The same array packed as a list and as sections must stay apart.',
+);
+unset($firstReusedList, $firstSectionList);
+gc_collect_cycles();
+$assert(
+    $packedEntries() === $packedBaseline,
+    'Packed lists no element holds anymore must not stay cached ('.($packedEntries() - $packedBaseline).' left).',
+);
+$heldLists = [];
+for ($list = 0; $list < 40; $list++) {
+    $heldLists[] = FlatList::make(["held {$list}"]);
+}
+$assert($packedEntries() <= 16, 'Packed list reuse must compare at most 16 live lists.');
+unset($heldLists, $reusedRows, $equalRows, $changedRows, $reusedSections);
+
 $maximumSections = [];
 for ($index = 0; $index < Wire::MAX_SECTIONS; $index++) {
     $maximumSections["s{$index}"] = [];
