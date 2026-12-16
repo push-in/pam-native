@@ -306,9 +306,9 @@
         {
             "repository": "pam-native-notifications",
             "package": "pushinbr/pam-native-notifications",
-            "version": "0.3.0",
-            "tag": "v0.3.0",
-            "commit": "035dd09cd06e39d32afd683309ec219b8372385f",
+            "version": "0.3.1",
+            "tag": "v0.3.1",
+            "commit": "6bce6e71d1c34b6a54b53dc66c1407457279c279",
             "android": true,
             "ios": true,
             "prCi": true
