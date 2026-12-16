@@ -197,6 +197,21 @@ final class PamHotReloadClient {
         return closed
     }
 
+    /// Creates and resumes a task on `session`; false once `close()` ran.
+    /// A task created on an invalidated session raises an Objective-C
+    /// exception that ends the app, and an `isClosed` check before the call
+    /// leaves a window: the sync queue checks, `close()` runs on another
+    /// thread, then the queue creates the task. `close()` sets `closed` under
+    /// this lock before it invalidates, so a task is either running before
+    /// the invalidation (which cancels it and calls its completion handler)
+    /// or never created.
+    private func startTask(_ make: (URLSession) -> URLSessionTask) -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard !closed else { return false }
+        make(session).resume()
+        return true
+    }
+
     /// The runtime committed (or failed) the first frame of the last reload.
     func reportReloaded(durationNanos: Int64, failed: Bool) {
         reportQueue.async { [weak self] in
@@ -216,8 +231,7 @@ final class PamHotReloadClient {
 
     /// Runs on `reportQueue`; the session answers on its own queue.
     private func sendReport(_ request: URLRequest, attempt: Int) {
-        guard !isClosed else { return }
-        session.dataTask(with: request) { [weak self] _, response, error in
+        let answered: (Data?, URLResponse?, Error?) -> Void = { [weak self] _, response, error in
             guard let self else { return }
             let failure = error.map { error -> String in
                 let error = error as NSError
@@ -230,7 +244,8 @@ final class PamHotReloadClient {
             self.reportQueue.asyncAfter(deadline: .now() + 0.5 * Double(attempt)) { [weak self] in
                 self?.sendReport(request, attempt: attempt + 1)
             }
-        }.resume()
+        }
+        _ = startTask { $0.dataTask(with: request, completionHandler: answered) }
     }
 
     /// The reload `version` the next `reportReloaded` describes.
@@ -382,7 +397,7 @@ final class PamHotReloadClient {
     private func download(_ request: URLRequest) throws -> (URL, HTTPURLResponse) {
         var result: Result<(URL, HTTPURLResponse), Error> = .failure(PamHotReloadTransport.unavailable)
         let done = DispatchSemaphore(value: 0)
-        let task = session.downloadTask(with: request) { location, response, error in
+        let finished: (URL?, URLResponse?, Error?) -> Void = { location, response, error in
             defer { done.signal() }
             guard error == nil, let location, let response = response as? HTTPURLResponse else {
                 result = .failure(PamHotReloadTransport.unavailable)
@@ -406,7 +421,10 @@ final class PamHotReloadClient {
                 result = .failure(error)
             }
         }
-        task.resume()
+        // Closed: `sync` stops on this error without reporting it.
+        guard startTask({ $0.downloadTask(with: request, completionHandler: finished) }) else {
+            throw PamHotReloadTransport.unavailable
+        }
         done.wait()
         return try result.get()
     }

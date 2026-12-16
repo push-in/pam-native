@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- iOS: closing the hot reload client (`PamRuntime.close()` in a debug build)
+  while its sync queue was about to start a request no longer ends the app
+  with "Task created in a session that has been invalidated". The client now
+  checks that it is open and creates the request under the same lock that
+  `close()` takes before it invalidates the URL session.
+
 - CI: `scripts/app-store-audit.py` audits what a built app ships for the
   capability an App Store reviewer flags as hidden features (guideline
   2.5.19): messaging and calling intents, symbols, entitlements, linked

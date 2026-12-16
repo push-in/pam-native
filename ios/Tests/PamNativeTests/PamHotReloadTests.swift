@@ -258,6 +258,57 @@ final class PamHotReloadClientReportTests: XCTestCase {
     }
 }
 
+final class PamHotReloadClientCloseTests: XCTestCase {
+    /// `close()` lands after the sync queue checked `isClosed` but before it
+    /// created the `/status` task: the `.longPoll(true)` signal sits in that
+    /// window, so closing from it is the race made deterministic. A task
+    /// created on the invalidated session raised 'Task created in a session
+    /// that has been invalidated' and ended the process (pam-native#361,
+    /// `Swift and UIKit contracts`, 2026-12-16). Now the long poll ends
+    /// without a task: the download returns instead of crashing or hanging.
+    func testCloseBetweenTheClosedCheckAndTheStatusTaskEndsTheLongPollQuietly() throws {
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pam-hot-reload-close-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let port = try ParkedStatusServer.unusedPort()
+        let ended = expectation(description: "long poll ended after close")
+        let lock = NSLock()
+        var activity: [PamHotReloadClient.Activity] = []
+        var client: PamHotReloadClient?
+        let subject = PamHotReloadClient(
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
+            destination: destination,
+            initialEntryPath: nil,
+            onReload: { _ in },
+            onError: { _ in },
+            onActivity: { event in
+                lock.lock()
+                activity.append(event)
+                let target = client
+                lock.unlock()
+                switch event {
+                case .longPoll(true): target?.close()
+                case .longPoll(false): ended.fulfill()
+                case .report, .reportAttempt: break
+                }
+            }
+        )
+        lock.lock()
+        client = subject
+        lock.unlock()
+        defer { subject.close() }
+
+        subject.start()
+        wait(for: [ended], timeout: 30)
+
+        lock.lock()
+        let seen = activity
+        client = nil  // the callback held the client: break the cycle
+        lock.unlock()
+        XCTAssertEqual(Array(seen.prefix(2)), [.longPoll(true), .longPoll(false)], "\(seen)")
+    }
+}
+
 /// Loopback HTTP/1.1 server on a BSD socket bound to 127.0.0.1 (no
 /// URLProtocol stub, no Network.framework listener: both were unreliable on
 /// the simulators): `/status` is never answered (a parked long poll),
