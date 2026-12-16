@@ -28,17 +28,76 @@ pam release --platform all
 pam release --check
 ```
 
-The repository release workflow also supports a manual rerun against an
-existing immutable `v*` tag. Run the workflow from the default branch and enter
-the existing tag in `release_tag`; a fail-closed authority job resolves the tag
-to its commit before every artifact job checks out and builds that exact tree.
-This recovery path never moves a tag or accepts a non-semver ref.
-
 The command runs Native doctor and plugin certification before validating
 signing and producing checksummed release artifacts. With `--check` it stops
 after those two gates: nothing is signed and nothing is written to `dist`. It never creates signing
 credentials or uploads to a store. CI/store adapters consume the resulting
 `dist` metadata and retain rollout authority.
+
+## Publishing a PAM Native release
+
+The `release` workflow never runs on a tag. It builds a commit of `main` into
+a **draft** GitHub release, and the tag `vX.Y.Z` is created only when that
+draft is published, with every asset already attached. Packagist sees the
+version through the tag, so no application can install a release whose iOS
+engine (`pam-native-ios-engine-*.zip`, downloaded by `ios:prepare`) is not
+there yet.
+
+1. Merge the release commit to `main`: `Protocol::SDK_VERSION` set to
+   `X.Y.Z` and a `## X.Y.Z - YYYY-MM-DD` section in `CHANGELOG.md`.
+2. Start the workflow with the version and the full SHA of that commit:
+
+   ```bash
+   gh workflow run release.yml -R push-in/pam-native \
+     -f version=X.Y.Z -f commit=$(git rev-parse origin/main)
+   ```
+
+   Its first job, `release-ref` (`scripts/release-ref.py`), refuses the run
+   unless the commit is on `main`, the tag `vX.Y.Z` does not exist yet, and
+   `Protocol::SDK_VERSION` and the CHANGELOG name the version. Every other
+   job checks out that SHA.
+3. When every job is green, `publish` creates (or, on a rerun of failed jobs,
+   updates) the draft `vX.Y.Z`: the assets, attestations and SBOM, the
+   CHANGELOG section as its body, and the commit as its target. A failed or
+   queued job only delays the release; nothing is public yet.
+4. Check the draft: download its assets and run
+   `python3 scripts/release-assets.py <dir> X.Y.Z` (exactly the 18 release
+   assets) and `sha256sum --check --strict -- *.sha256`. Names and checksums
+   do not prove which commit built the assets: a second dispatch of the same
+   version moves the draft's target before it uploads, so an upload that
+   fails halfway leaves assets of the first commit under the new target.
+   Check the target and the provenance of every attested asset:
+
+   ```bash
+   commit=<the full SHA passed to the workflow>
+   test "$(gh release view vX.Y.Z -R push-in/pam-native \
+     --json targetCommitish -q .targetCommitish)" = "$commit"
+   for f in <dir>/*; do
+     case "$f" in *.sha256 | *.spdx.json) continue ;; esac
+     gh attestation verify "$f" -R push-in/pam-native \
+       --signer-workflow push-in/pam-native/.github/workflows/release.yml \
+       --source-digest "$commit" || echo "NOT FROM $commit: $f"
+   done
+   ```
+
+   The provenance records the `main` commit the workflow was dispatched on,
+   which is the release commit when step 2 passed `origin/main`. Any
+   `NOT FROM` line means: do not publish; dispatch the version again and
+   wait for every job to finish.
+5. Publish it, which creates the tag on the release commit:
+
+   ```bash
+   gh release edit vX.Y.Z -R push-in/pam-native --draft=false
+   ```
+
+6. Packagist reads the new tag through its webhook (trigger an update of
+   `pushinbr/pam-native` if it does not). Check that version `X.Y.Z` has the
+   release commit as its `dist.reference`.
+
+Never push a `v*` tag by hand: the version would reach Composer before its
+engine. If it happens anyway, `ios:prepare` stops with a message that names
+the unpublished release and how to stay on the previous version
+(`pam composer require "pushinbr/pam-native:<X.Y.Z"`).
 
 ## Google Play: 16 KB page size
 
@@ -118,10 +177,10 @@ deprecated source-compatible alias. New code uses the authority-aligned
 - Swift package/XCFramework.
 - Checksums, changelog, migration notes and platform support matrix.
 
-The tag workflow builds every published artifact twice before provenance
+The release workflow builds every published artifact twice before provenance
 attestation and requires byte-for-byte equality. iOS is archived directly from
-the tagged Git tree with a stable prefix. Android renderer and PHP SDK tarballs
-use sorted paths, the tag commit epoch, numeric root ownership and header-free
+the release commit's Git tree with a stable prefix. Android renderer and PHP SDK tarballs
+use sorted paths, the release commit epoch, numeric root ownership and header-free
 gzip output. The Android plugin API is preserved, its isolated Gradle target is
 cleaned and rebuilt, and the resulting AAR must match the preserved bytes. A
 mismatch stops publication before checksums, package budgets or release upload

@@ -1853,6 +1853,76 @@ try {
     $remove($devRoot);
 }
 
+// ios_prepare_names_an_unpublished_engine_release (#759): the version is on
+// Composer but its GitHub release (and so the engine asset) is not published.
+$engineServerRoot = $temporary('engine-404');
+// A one-file HTTP server run by this PHP (php or pam): it binds a free
+// port, prints it, and answers 500 under /broken/ and 404 everywhere else.
+$engineServerScript = $engineServerRoot . '/server.php';
+file_put_contents($engineServerScript, <<<'PHP'
+<?php
+$server = stream_socket_server('tcp://127.0.0.1:0', $code, $message) ?: exit(1);
+echo substr((string) stream_socket_get_name($server, false), strlen('127.0.0.1:')), "\n";
+while ($client = @stream_socket_accept($server, -1)) {
+    $request = (string) fgets($client);
+    while (($line = fgets($client)) !== false && trim($line) !== '') {
+    }
+    $status = str_contains($request, '/broken/') ? '500 Internal Server Error' : '404 Not Found';
+    fwrite($client, "HTTP/1.1 {$status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    fclose($client);
+}
+PHP);
+$engineServer = proc_open([PHP_BINARY, $engineServerScript], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $enginePipes);
+$enginePort = (int) trim((string) fgets($enginePipes[1]));
+$previousEngineEnvironment = [];
+foreach (['PAM_NATIVE_ENGINE_CACHE', 'PAM_NATIVE_RELEASE_BASE_URL', 'PAM_RELEASE_BASE_URL'] as $name) {
+    $previousEngineEnvironment[$name] = getenv($name);
+}
+try {
+    $assert($enginePort > 0, 'the local release server starts');
+    putenv('PAM_NATIVE_ENGINE_CACHE=' . $engineServerRoot . '/cache');
+    // A plain-HTTP mirror is only accepted with PAM_RELEASE_BASE_URL set.
+    putenv('PAM_RELEASE_BASE_URL=http://127.0.0.1:' . $enginePort . '/pam');
+    $resolveEngine = new ReflectionMethod(AppleHost::class, 'resolveEngine');
+    $nativeHome = dirname(__DIR__, 4);
+    mkdir($engineServerRoot . '/runtime');
+
+    putenv('PAM_NATIVE_RELEASE_BASE_URL=http://127.0.0.1:' . $enginePort . '/releases/download/v' . Protocol::SDK_VERSION . '/');
+    $missing = $fails(static fn () => $resolveEngine->invoke(null, $engineServerRoot . '/runtime', $nativeHome, 'ios'));
+    $assert(
+        $missing !== null
+            && str_contains($missing, 'the prebuilt iOS engine of pam-native ' . Protocol::SDK_VERSION . ' is not published yet')
+            && str_contains($missing, 'http://127.0.0.1:' . $enginePort . '/releases/download/v' . Protocol::SDK_VERSION . '/pam-native-ios-engine-' . Protocol::SDK_VERSION . '-')
+            && str_contains($missing, 'answered 404')
+            && str_contains($missing, 'https://github.com/push-in/pam-native/releases/tag/v' . Protocol::SDK_VERSION)
+            && str_contains($missing, 'pam composer require "pushinbr/pam-native:<' . Protocol::SDK_VERSION . '"'),
+        'a 404 for the engine asset names the version, the release and how to stay on the previous one (' . $missing . ')',
+    );
+    $assert(array_diff((array) scandir($engineServerRoot . '/cache/ios'), ['.', '..']) === [], 'a missing engine leaves nothing in the cache');
+
+    putenv('PAM_NATIVE_RELEASE_BASE_URL=http://127.0.0.1:' . $enginePort . '/broken');
+    $broken = $fails(static fn () => $resolveEngine->invoke(null, $engineServerRoot . '/runtime', $nativeHome, 'ios'));
+    $assert(
+        $broken !== null && str_contains($broken, 'no prebuilt iOS engine for pam-native ' . Protocol::SDK_VERSION . ' could be used')
+            && !str_contains($broken, 'not published yet'),
+        'any other download failure keeps the generic message (' . $broken . ')',
+    );
+
+    $status = -1;
+    $download = $fails(static function () use (&$status, $enginePort, $engineServerRoot): void {
+        RuntimeInstall::download('http://127.0.0.1:' . $enginePort . '/asset.zip', $engineServerRoot . '/asset.zip', 1024, $status);
+    });
+    $assert($download !== null && $status === 404, 'download reports the HTTP status of a failed response (' . $status . ')');
+} finally {
+    fclose($enginePipes[1]);
+    proc_terminate($engineServer);
+    proc_close($engineServer);
+    foreach ($previousEngineEnvironment as $name => $value) {
+        putenv($value === false ? $name : $name . '=' . $value);
+    }
+    $remove($engineServerRoot);
+}
+
 /** A PNG signature and IHDR of the given width. */
 function parity_unit_png(int $width): string
 {

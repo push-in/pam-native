@@ -365,13 +365,18 @@ final class AppleHost
         if (!is_string($base) || preg_match('//u', $base) !== 1) {
             $base = 'https://github.com/push-in/pam-native/releases/download/v' . $version;
         }
+        $asset = 'pam-native-ios-engine-' . $key . '.zip';
+        $httpStatus = 0;
         try {
-            self::downloadEngine(rtrim($base, '/'), 'pam-native-ios-engine-' . $key . '.zip', $cache);
+            self::downloadEngine(rtrim($base, '/'), $asset, $cache, $httpStatus);
             $mismatch = self::engineMismatch($cache, $nativeHome);
             if ($mismatch !== null) {
                 throw new Failure($mismatch);
             }
         } catch (Failure $download) {
+            if ($httpStatus === 404) {
+                throw new Failure(self::unpublishedEngine($version, rtrim($base, '/') . '/' . $asset));
+            }
             throw new Failure('no prebuilt iOS engine for pam-native ' . $version . ' could be used (' . $download->getMessage() . '); ' . $local);
         }
         echo 'Using the prebuilt iOS engine ' . $key . ' (' . Fs::display($cache) . ")\n";
@@ -379,13 +384,27 @@ final class AppleHost
         return $cache;
     }
 
-    private static function downloadEngine(string $base, string $asset, string $destination): void
+    /**
+     * The release asset of this version's engine does not exist: the version
+     * reached Composer before its GitHub release was published (a tag pushed
+     * by hand; release.yml only creates the tag with the release, #759).
+     */
+    private static function unpublishedEngine(string $version, string $url): string
+    {
+        $release = 'https://github.com/push-in/pam-native/releases/tag/v' . $version;
+
+        return 'the prebuilt iOS engine of pam-native ' . $version . ' is not published yet (' . $url . ' answered 404). '
+            . 'Its GitHub release (' . $release . ') provides it once published; until then, stay on the previous release: '
+            . 'pam composer require "pushinbr/pam-native:<' . $version . '"';
+    }
+
+    private static function downloadEngine(string $base, string $asset, string $destination, int &$httpStatus = 0): void
     {
         $temporary = self::downloadDirectory($destination);
         try {
             $archive = Fs::join($temporary, $asset);
             $checksum = Fs::join($temporary, $asset . '.sha256');
-            RuntimeInstall::download($base . '/' . $asset, $archive, self::MAX_APPLE_ENGINE_ARCHIVE_BYTES);
+            RuntimeInstall::download($base . '/' . $asset, $archive, self::MAX_APPLE_ENGINE_ARCHIVE_BYTES, $httpStatus);
             RuntimeInstall::download($base . '/' . $asset . '.sha256', $checksum, self::MAX_CHECKSUM_BYTES);
             RuntimeInstall::verifyChecksum($archive, $checksum, $asset);
             $listing = Process::output('unzip', ['-Z1', $archive]);
