@@ -5,10 +5,16 @@
 - Android: the first launch after an install or update starts PHP as soon
   as the embedded bundle is extracted and verified. The fsync of every file
   and directory and the completion marker now run on a background thread
-  (`pam-release-seal`) instead of before the first frame. A release is still
-  reused only once its marker is written, so a process killed before that
-  extracts the bundle again on the next launch. The OPcache stamp of that
-  first launch keys on the installation id staged in `.pam-installation`.
+  (`pam-release-seal`) once the first frame is drawn (10 s at most in a
+  process that never draws), instead of before it. Plain APK assets of the
+  bundle (licenses, Composer JSON) are no longer fsynced one by one during
+  the extraction: the seal covers them. A release is still reused only once
+  its marker is written, so a process killed before that extracts the
+  bundle again on the next launch. The OPcache stamp of that first launch
+  keys on the installation id staged in `.pam-installation`. On the CI
+  emulator the launch thread waits 276 ms for the bundle instead of 1,011
+  (median of 3 runs), and the first launch takes 1.89× the platform-native
+  app instead of 2.36×.
 - Android: trace sections inside the embedded bundle install (manifest,
   release reuse check, pack index, chunk read, inflate, SHA-256 check and
   write on each worker, plain assets, fsync of files and directories,

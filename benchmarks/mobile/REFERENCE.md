@@ -279,3 +279,42 @@ the bundle is extracted and the opcache file cache is warm. Three runs on
   still draws 10 frames in the window and the composer HAL spends 249 ms.
   A device with GPU composition is where this has to be measured before it
   becomes a lever.
+
+#### The first launch without waiting for the seal
+
+2026-12-16 (pam-native runs 49809235095, 49809240324 and 49809245971 on
+`pam-team/798-bundle-first-start`, against 49789334102, 49789344558 and
+49789354518 with only the install's trace sections), 10 `coldStartup`
+launches per app and run. Milliseconds; the median of the three run
+medians.
+
+| Segment | Before | After | Difference |
+| --- | ---: | ---: | ---: |
+| process start (platform) | 366 | 456 | +90 |
+| `bindApplication` (platform) | 346 | 280 | −66 |
+| `PamActivity.onCreate` until it launches PHP | 152 | 121 | −31 |
+| `awaitBundle` | 1,011 | 276 | **−735** |
+| `runtime` + `php_embed_init` | 10 + 25 | 23 + 36 | +24 |
+| `entry` | 341 | 320 | −21 |
+| first draw (platform) | 459 | 487 | +28 |
+| **launch** PAM Native | **2,924** | **2,061** | **−863** |
+| PAM ÷ native (per run) | 2.36×, 2.46×, 2.17× | 1.89×, 2.06×, 1.85× | |
+
+Inside `bundleInstall` (1,240 → 409 ms):
+
+| Step | Before | After | |
+| --- | ---: | ---: | --- |
+| chunks: `inflate` / `verify` / `write` (span) | 225 / 219 / 243 | 201 / 220 / 213 | 3 workers, unchanged |
+| `plain`: assets outside the chunks, one by one | 584 | 195 | no fsync per file |
+| `drain`: waits for the workers and `plain` | 565 | 232 | |
+| `inventory` + `syncFiles` + marker | 497 | — | after the first frame |
+
+- The seal (inventory, fsync of every file on 16 threads, the completion
+  marker) used to run before PHP; then it ran beside the entry script,
+  which took 419–623 ms instead of 332–371 on this 2-vCPU emulator. It now
+  waits until two frames after the first commit. `coldStartupInstalled`
+  reuses the sealed release in every run (no `index` section), so the seal
+  finishes before the next launch.
+- `plain` copies the bundle files that are not PHP (licenses, Markdown,
+  Composer JSON, XSD: 228 in an e2e app). Each one was fsynced before its
+  rename, on the thread the install drains last.
