@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- PHP: `Pam\Native\UI\ViewEvent` decodes the payload a native view sends with
+  `emit` (`ViewEvent::fromValues()` builds one for tests). It has
+  `values()`, `has()`, and typed `string()`, `int()`,
+  `float()` and `bool()` readers that return a default instead of casting.
+  `CustomView::onViewEvent()` hands the handler the decoded event, and a
+  malformed payload throws before the handler runs. `onNativeEvent()` is
+  unchanged. `NativeModuleResult::values()` now returns an empty array for
+  an answer without values instead of throwing. Plugins should move to these
+  APIs from `Pam\Native\Internal\Wire`, which is now marked `@internal`
+  and `@deprecated` for them.
 - Android: trace sections for each stage of a cold start, shown in Perfetto
   and Android Studio. They cover the embedded bundle install,
   `PamActivity.onCreate`, the engine library load, the bundle resolution,
