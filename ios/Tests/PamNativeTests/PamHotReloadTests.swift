@@ -316,6 +316,63 @@ final class PamHotReloadClientReportTests: XCTestCase {
         }
     }
 
+    /// `close()` after the sync checked that the client is open but before
+    /// the `/status` long poll created its task: the `.longPoll(true)` signal
+    /// sits in that window, so closing from it makes the race deterministic.
+    /// This is the first download of a sync, the one in the trace of
+    /// pam-native#361 (`PamHotReloadClient.download` ← `syncOnce`). The long
+    /// poll must end without a request, an error or a reload.
+    func testClosingBeforeTheStatusLongPollEndsItWithoutARequest() throws {
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pam-hot-reload-close-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let lock = NSLock()
+        var targets: [String] = []
+        var events: [PamHotReloadClient.Activity] = []
+        var errors: [String] = []
+        var reloads = 0
+        let holder = ClientHolder()
+        let ended = expectation(description: "long poll ended after close()")
+        let server = ParkedStatusServer { target in
+            lock.lock(); targets.append(target); lock.unlock()
+        }
+        let port = try server.start()
+        defer { server.stop() }
+        var client: PamHotReloadClient? = PamHotReloadClient(
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
+            destination: destination,
+            initialEntryPath: nil,
+            onReload: { _ in
+                lock.lock(); reloads += 1; lock.unlock()
+            },
+            onError: { message in
+                lock.lock(); errors.append(message); lock.unlock()
+            },
+            onActivity: { event in
+                guard case .longPoll = event else { return }
+                lock.lock(); events.append(event); lock.unlock()
+                if event == .longPoll(true) { holder.client?.close() }
+                if event == .longPoll(false) { ended.fulfill() }
+            }
+        )
+        holder.client = client
+        client?.start()
+        wait(for: [ended], timeout: 60)
+        client = nil
+        Self.waitUntilReleased(holder, iteration: 1)
+
+        lock.lock()
+        let seen = targets
+        let signals = events
+        let failed = errors
+        let reloaded = reloads
+        lock.unlock()
+        XCTAssertEqual(signals, [.longPoll(true), .longPoll(false)])
+        XCTAssertEqual(seen, [], "no request after close(): \(seen)")
+        XCTAssertEqual(failed, [])
+        XCTAssertEqual(reloaded, 0)
+    }
+
     /// `close()` while a download of the sync is in flight (here the manifest,
     /// which the server holds): the session cancels it, and the sync ends as
     /// unavailable, quietly, with no request after it.
