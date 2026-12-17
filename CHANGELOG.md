@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- Benchmarks: `benchmarks/mobile/idle_memory.py` breaks the idle memory of
+  PAM Native down against the native app by mapping group (smaps, `/proc`
+  status, `dumpsys meminfo -d`, a Java heap dump and the PHP heap and OPcache
+  counters), from what `PamNativeBenchmark.idleMemory` saves with
+  `pamIdleMemoryDetail=true`; `idleMemory` also reports the PHP counters
+  (`PhpMemoryMetric`). `idleMemory` now measures the launch screen: a
+  cold start used to reopen the image list the Router had persisted from
+  `listWithImages`, which made the idle gap 28.2 MiB instead of about 6 MiB
+  (`benchmarks/mobile/REFERENCE.md`).
+- Android: while a Perfetto trace records the app, the bridge writes counters
+  of the PHP heap (`PamNative.php.heapBytes`, `heapUsedBytes`,
+  `heapPeakBytes`) after every event drain and of OPcache memory
+  (`opcacheUsedBytes`, `internedUsedBytes`, `opcacheScripts`, …) when PHP
+  has included another file. Without a trace the cost is one
+  `ATrace_isEnabled()` check per drain.
+- Android and iOS: PHP timers (`Timers::timeout` / `interval`) fire on a
+  thread of their own (Android `pam-timers`, display priority) or a serial
+  queue (iOS `dev.pam.native.timers`, user-interactive), not on the main
+  thread. On the main looper an 8 ms timer waited for the frame being drawn
+  and fired after 34–41 ms in the CI stream benchmark. Mounting still happens
+  on the main thread. The thread starts with the first timer and sleeps while
+  none is pending. On iOS, `cancel` now stops the pending timer (it used to
+  fire anyway) and fails its wait, as on Android, and closing the runtime
+  cancels every pending timer.
+- iOS: a native module result that completes off the main thread (timers,
+  HTTP, app modules) is handed to the PHP worker under the runtime's state
+  lock, as on Android. Closing or reloading the runtime while such a result
+  was in flight could free the native state under it (use-after-free).
+
 - Fixed (Android): an app with `appearance.defaultMode: dark` showed a light
   starting window on a light system on its first launch after install or
   `pm clear` (every launch on Android 8–11), then switched to dark, and the
@@ -11,6 +40,19 @@
   DayNight starting window once the user picks Light or System. The dark logo
   is still stored once in the APK. `light`, `system` and no `defaultMode`
   generate the same resources as before. See `docs/appearance.md`.
+
+## 1.59.1 - 2026-12-17
+
+- Android: content dragged by a native pan (`gestureNativeTransform`) is
+  painted where its transform puts it. While the finger moved, the gesture
+  surface moved its canvas by the same translation and recorded it in its own
+  display list; nothing redrew that surface afterwards, so a zoomed photo that
+  was panned stayed off centre once it returned to 1x, with no way back but
+  leaving the screen.
+- Android: a tap on a pager or list that is still settling no longer loses its
+  `momentumScrollEnd`. The touch stopped the watch that reports it and, with
+  no drag after it, nothing started it again: the app kept waiting for a page
+  that had long stopped.
 - iOS (debug builds): the hot reload client no longer ends the app when it
   is closed in the middle of a sync, between two of its downloads (a reload,
   a dev server switch, the owning screen going away). The next download
