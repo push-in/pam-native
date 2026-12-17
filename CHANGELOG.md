@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Android: content dragged by a native pan (`gestureNativeTransform`) is
+  painted where its transform puts it. While the finger moved, the gesture
+  surface moved its canvas by the same translation and recorded it in its own
+  display list; nothing redrew that surface afterwards, so a zoomed photo that
+  was panned stayed off centre once it returned to 1x, with no way back but
+  leaving the screen.
 - iOS (debug builds): the hot reload client no longer ends the app when it
   is closed in the middle of a sync, between two of its downloads (a reload,
   a dev server switch, the owning screen going away). The next download

@@ -2,7 +2,6 @@ package dev.pam.nativeapp.render
 
 import android.os.Build
 import android.content.Context
-import android.graphics.Canvas
 import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
@@ -104,9 +103,6 @@ internal class PamPressable(context: Context) : PamContainer(context), PamDragOw
     private var nativeBaseScaleX = 1f
     private var nativeBaseScaleY = 1f
     private var nativeBaseRotation = 0f
-    private var nativeGestureTransformActive = false
-    private var nativeAppliedTranslationX = 0f
-    private var nativeAppliedTranslationY = 0f
     private var nativeTransformTarget: View? = null
     private var nativeInteractionEnabled = false
 
@@ -355,7 +351,6 @@ internal class PamPressable(context: Context) : PamContainer(context), PamDragOw
                 val (deltaX, deltaY) = parentSpaceVector(translationTarget, payload.screenTranslationX, payload.screenTranslationY)
                 nativeBaseTranslationX = translationTarget.translationX - deltaX
                 nativeBaseTranslationY = translationTarget.translationY - deltaY
-                nativeGestureTransformActive = false
             } else {
                 val (deltaX, deltaY) = parentSpaceVector(translationTarget, payload.screenTranslationX, payload.screenTranslationY)
                 val translatedX = nativeBaseTranslationX + deltaX
@@ -376,9 +371,6 @@ internal class PamPressable(context: Context) : PamContainer(context), PamDragOw
                     translationTarget.translationX = boundedX
                     translationTarget.translationY = boundedY
                 }
-                nativeGestureTransformActive = payload.state in 1..2
-                nativeAppliedTranslationX = translationTarget.translationX
-                nativeAppliedTranslationY = translationTarget.translationY
                 traceGesture(
                     "applied targetX=${translationTarget.translationX} " +
                         "childX=${child.translationX}",
@@ -412,7 +404,6 @@ internal class PamPressable(context: Context) : PamContainer(context), PamDragOw
             ).toFloat()
         }
         if (nativeResetOnEnd && payload.state in 3..5) {
-            nativeGestureTransformActive = false
             translationTarget.animate().cancel()
             translationTarget.animate()
                 .translationX(nativeBaseTranslationX)
@@ -542,30 +533,6 @@ internal class PamPressable(context: Context) : PamContainer(context), PamDragOw
         child.scaleX = 1f
         child.scaleY = 1f
         child.rotation = 0f
-        nativeGestureTransformActive = false
-        nativeAppliedTranslationX = 0f
-        nativeAppliedTranslationY = 0f
-    }
-
-    override fun dispatchDraw(canvas: Canvas) {
-        val child = nativeTransformTarget()
-        if (nativeGestureTransformActive && child != null) {
-            val checkpoint = canvas.save()
-            val originalX = child.translationX
-            val originalY = child.translationY
-            try {
-                child.translationX = 0f
-                child.translationY = 0f
-                canvas.translate(nativeAppliedTranslationX, nativeAppliedTranslationY)
-                super.dispatchDraw(canvas)
-            } finally {
-                child.translationX = originalX
-                child.translationY = originalY
-                canvas.restoreToCount(checkpoint)
-            }
-            return
-        }
-        super.dispatchDraw(canvas)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
