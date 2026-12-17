@@ -153,9 +153,14 @@ final class RuntimeInstall
         }
     }
 
-    /** `download_release_asset`: curl from PATH, bounded. */
-    public static function download(string $url, string $destination, int $maximumBytes): void
+    /**
+     * `download_release_asset`: curl from PATH, bounded. `$httpStatus` is the
+     * status of the last response (0 when none arrived), so a caller can tell
+     * a missing asset (404) from a network failure.
+     */
+    public static function download(string $url, string $destination, int $maximumBytes, int &$httpStatus = 0): void
     {
+        $httpStatus = 0;
         if (str_starts_with($url, 'https://')) {
             $arguments = ['--proto', '=https', '--tlsv1.2', '--fail', '--silent', '--show-error', '--location'];
         } elseif (getenv('PAM_RELEASE_BASE_URL') !== false) {
@@ -163,12 +168,20 @@ final class RuntimeInstall
         } else {
             throw new Failure('refusing a non-HTTPS Android runtime asset');
         }
-        $status = Process::status('curl', [...$arguments, '--max-filesize', (string) $maximumBytes, '--output', $destination, $url]);
-        if (is_string($status)) {
-            throw new Failure('cannot download ' . $url . ': ' . $status);
+        // The body goes to --output, so stdout carries only the status code;
+        // curl's own error line is passed on to stderr as before.
+        $result = Process::output('curl', [...$arguments, '--write-out', '%{http_code}', '--max-filesize', (string) $maximumBytes, '--output', $destination, $url]);
+        if (is_string($result)) {
+            throw new Failure('cannot download ' . $url . ': ' . $result);
         }
-        if ($status !== 0) {
-            throw new Failure('download of ' . $url . ' failed with ' . Rust::exitStatus($status));
+        if ($result['stderr'] !== '') {
+            fwrite(STDERR, $result['stderr']);
+        }
+        if (preg_match('/^[0-9]{3}$/D', $result['stdout']) === 1) {
+            $httpStatus = (int) $result['stdout'];
+        }
+        if ($result['status'] !== 0) {
+            throw new Failure('download of ' . $url . ' failed with ' . Rust::exitStatus($result['status']));
         }
     }
 

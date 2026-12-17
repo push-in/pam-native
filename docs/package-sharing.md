@@ -13,7 +13,7 @@
 }
 ```
 
-`android.queries.intents` declares intents whose handlers the app resolves (`action`, optional `scheme` and `mimeType`). The host manifest keeps only the generic `VIEW` schemes `Linking` opens (`http`, `https`, `mailto`, `tel`, `geo`). The `smsto` `SENDTO` intent that `Sms::isAvailable()` resolves (pam-native-contacts) is no longer in the host manifest: the plugin's own manifest or the app's `android.queries.intents` declares it.
+`android.queries.intents` declares intents whose handlers the app resolves (`action`, optional `scheme` and `mimeType`). The host manifest keeps only the generic `VIEW` schemes `Linking` opens (`http`, `https`, `mailto`, `tel`, `geo`). The `smsto` `SENDTO` intent that `Sms::isAvailable()` resolves (pam-native-contacts) is no longer in the host manifest: the plugin's `sms` option (pam-native-contacts 0.3.0 or later; its own manifest before) or the app's `android.queries.intents` declares it.
 
 `Share::fileToPackage($privatePath, $packageName, mimeType: 'image/jpeg', text: $caption, opened: $opened, failure: $failure)` sends a sandbox file directly with ACTION_SEND, a FileProvider URI and temporary read grant. Missing/unavailable target apps report failure; the SDK never silently selects another app. Package names and private paths are validated. The opened callback means the target activity opened, not that a recipient sent anything.
 

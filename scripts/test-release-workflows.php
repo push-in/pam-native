@@ -163,7 +163,7 @@ requireFragments($release, 'release.yml', [
     "  source-contracts:\n",
     "    uses: ./.github/workflows/ci.yml\n",
     "  ecosystem-android:\n",
-    "      native_ref: \${{ inputs.release_tag || github.ref_name }}\n",
+    "      native_ref: \${{ inputs.commit }}\n",
     "    uses: ./.github/workflows/ecosystem-android.yml\n",
     "  ecosystem-ios:\n",
     "    uses: ./.github/workflows/ecosystem-ios.yml\n",
@@ -195,8 +195,62 @@ requireFragments($release, 'release.yml', [
     "            --created-epoch \"$(git log -1 --format=%ct)\" \\\n",
     "        uses: actions/attest-sbom@",
 ]);
-if (str_contains($release, 'inputs.release_tag || github.ref }}')) {
-    fail('release.yml must pass a short immutable tag, never refs/tags/*, to reusable workflows');
+// A release builds a validated commit of main into a draft; the tag only
+// exists once the draft is published with every asset (ADR 0035, #759).
+// A tag trigger would let Packagist offer the version before its iOS engine.
+$triggers = substr($release, 0, (int) strpos($release, "\npermissions:"));
+if (preg_match('/^\s+(push|tags|release|create):/m', $triggers) === 1 || !str_contains($triggers, "on:\n  workflow_dispatch:\n")) {
+    fail('release.yml must run only by workflow_dispatch: no push, tags, release or create trigger');
+}
+requireFragments($release, 'release.yml', [
+    "      version:\n",
+    "      commit:\n",
+    "  PAM_RELEASE_TAG: v\${{ inputs.version }}\n",
+    "  PAM_RELEASE_COMMIT: \${{ inputs.commit }}\n",
+    "          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main\n",
+    "          python3 scripts/release-ref.py \\\n",
+    "            --main-ref origin/main \\\n",
+    "          draft: true\n",
+    "          target_commitish: \${{ env.PAM_RELEASE_COMMIT }}\n",
+    "          body_path: \${{ runner.temp }}/release-notes.md\n",
+    "          generate_release_notes: false\n",
+]);
+// Every job builds the validated commit: never a tag (it does not exist
+// yet) and never the dispatching branch.
+if (preg_match_all('/^\s+ref: (.+)$/m', $release, $refs) < 1) {
+    fail('release.yml must check out the release commit');
+}
+foreach ($refs[1] as $ref) {
+    if (!in_array($ref, ['${{ env.PAM_RELEASE_COMMIT }}', "\${{ env.PAM_CLI_RELEASE || 'main' }}"], true)) {
+        fail("release.yml checks out {$ref}; every job must check out \${{ env.PAM_RELEASE_COMMIT }}");
+    }
+}
+foreach (['release_tag', 'github.ref_name', 'github.ref }}', 'draft: false', 'make_latest:'] as $forbidden) {
+    if (str_contains($release, $forbidden)) {
+        fail("release.yml must not use {$forbidden}: the draft is built from inputs.commit and published by hand");
+    }
+}
+if (substr_count($release, "      checkout_ref: \${{ inputs.commit }}\n") !== 3) {
+    fail('release.yml must certify inputs.commit in ci.yml, ecosystem-android.yml and ecosystem-ios.yml');
+}
+// Nothing is built before release-ref accepted the commit.
+preg_match_all('/^  ([a-z0-9-]+):\n((?:(?!^  [a-z0-9-]+:\n).*\n?)*)/m', substr($release, (int) strpos($release, "\njobs:\n")), $jobs, PREG_SET_ORDER);
+$needs = [];
+foreach ($jobs as [, $job, $body]) {
+    preg_match_all('/(?:needs: \[?|^      - )([a-z0-9-]+)/m', (string) preg_replace('/^    steps:\n(?s:.*)/m', '', $body), $direct);
+    $needs[$job] = $direct[1];
+}
+$validated = static function (string $job) use (&$validated, $needs): bool {
+    return in_array('release-ref', $needs[$job] ?? [], true)
+        || array_filter($needs[$job] ?? [], static fn (string $need): bool => isset($needs[$need]) && $validated($need)) !== [];
+};
+foreach (array_keys($needs) as $job) {
+    if ($job !== 'release-ref' && !$validated($job)) {
+        fail("release.yml job {$job} must need release-ref, directly or through another job");
+    }
+}
+if (!str_contains($ci, "python3 -m unittest scripts/test_release_ref.py\n")) {
+    fail('ci.yml must run scripts/test_release_ref.py');
 }
 requireFragments($composerPackage, 'composer-package.yml', [
     "  ecosystem-compatibility:\n",

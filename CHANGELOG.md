@@ -23,6 +23,20 @@
   adds the table. Every file of a packed chunk is now checked before the
   first one is written, so a chunk that fails verification leaves none of
   its files behind.
+
+## 1.59.0 - 2026-12-16
+
+- CI: `scripts/app-store-audit.py` audits what a built app ships for the
+  capability an App Store reviewer flags as hidden features (guideline
+  2.5.19): messaging and calling intents, symbols, entitlements, linked
+  frameworks (`CallKit`, `PushKit`, `MessageUI`), device APIs the app never
+  asks permission for (bluetooth, location, contacts, photos, camera),
+  background modes, usage descriptions and missing privacy manifests in an
+  IPA, `.app` or Xcode project, and telephony and SMS permissions, services,
+  intent filters and the advertising ID in an Android manifest or APK.
+  `scripts/app-store-audit.sh` builds an app the way the store receives it and
+  audits it; `certification/app-store/empty` is the app every PAM Native app
+  starts from. See `certification/app-store/README.md`.
 - Android: trace sections for each stage of a cold start, shown in Perfetto
   and Android Studio. They cover the embedded bundle install,
   `PamActivity.onCreate`, the engine library load, the bundle resolution,
@@ -86,6 +100,13 @@
   `pushinbr/pam-native-media` brings the camera key and links Photos, which
   keeps the public `PamPhotoAssetURI.asset(_:)`/`primaryResource(for:)` API
   built. See `docs/native-capabilities.md#permissions`.
+- Release process: a release is built from a commit of `main` into a draft
+  GitHub release, and its tag only appears when the draft is published, with
+  the iOS engine and every other asset already attached. Composer no longer
+  offers a version whose engine `ios:prepare` cannot download (1.58.0 was on
+  Packagist 4h30 before its assets). `ios:prepare` now says when the engine of
+  the installed version is not published yet (HTTP 404) and how to stay on
+  the previous release.
 
 ## 1.58.0 - 2026-12-15
 
