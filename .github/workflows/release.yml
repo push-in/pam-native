@@ -1,15 +1,24 @@
 name: Release
 
+# A release builds a commit of main into a draft GitHub release; the tag
+# vX.Y.Z is created only when the techlead publishes the draft, with every
+# asset already attached, so Packagist never offers a version whose iOS
+# engine is missing (ADR 0035, #759). There is no tag trigger.
 on:
   workflow_dispatch:
     inputs:
-      release_tag:
-        description: Existing immutable v* tag to release
+      version:
+        description: Version to release, X.Y.Z (Protocol::SDK_VERSION and a CHANGELOG section at the commit)
         required: true
         type: string
-  push:
-    tags:
-      - "v*"
+      commit:
+        description: Full SHA of the release commit on main
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
 
 # Read-only by default. Only the jobs that attest a build get OIDC and
 # attestations, and only publish may write the release: the starters, Gradle,
@@ -19,7 +28,10 @@ permissions:
 
 env:
   PAM_RUNTIME_RELEASE_TAG: v2.2.30
-  PAM_RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+  # The tag the published release will create, and the commit every job
+  # checks out; release-ref validates both before any other job starts.
+  PAM_RELEASE_TAG: v${{ inputs.version }}
+  PAM_RELEASE_COMMIT: ${{ inputs.commit }}
   # pam release of the community first run (the entrypoint and its
   # community-experience-gate.sh). Empty: the latest push-in/pam release and
   # pam main. It must read Protocol::SDK_VERSION from PAM_NATIVE_PACKAGE_PATH
@@ -32,46 +44,53 @@ defaults:
 
 jobs:
   release-ref:
-    name: Resolve immutable release tag
+    name: Validate the release commit
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.PAM_RELEASE_TAG }}
+          ref: ${{ env.PAM_RELEASE_COMMIT }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Validate immutable tag authority
+      - name: The commit is on main, the version is unreleased and declared
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          [[ "${PAM_RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$(git rev-parse "${PAM_RELEASE_TAG}^{commit}")" = "$(git rev-parse HEAD)"
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          python3 scripts/release-ref.py \
+            --version "${RELEASE_VERSION}" \
+            --commit "${PAM_RELEASE_COMMIT}" \
+            --main-ref origin/main \
+            --remote origin \
+            --notes "${RUNNER_TEMP}/release-notes.md"
 
   source-contracts:
     name: Certify source contracts and device hosts
     needs: release-ref
     uses: ./.github/workflows/ci.yml
     with:
-      checkout_ref: ${{ inputs.release_tag || github.ref_name }}
+      checkout_ref: ${{ inputs.commit }}
 
   ecosystem-compatibility:
     name: Certify the complete PAM Native ecosystem
     needs: release-ref
     uses: push-in/pam/.github/workflows/ecosystem-compatibility.yml@main
     with:
-      native_ref: ${{ inputs.release_tag || github.ref_name }}
+      native_ref: ${{ inputs.commit }}
 
   ecosystem-android:
     name: Certify official Android plugins
     needs: release-ref
     uses: ./.github/workflows/ecosystem-android.yml
     with:
-      checkout_ref: ${{ inputs.release_tag || github.ref_name }}
+      checkout_ref: ${{ inputs.commit }}
 
   ecosystem-ios:
     name: Certify official iOS plugins
     needs: release-ref
     uses: ./.github/workflows/ecosystem-ios.yml
     with:
-      checkout_ref: ${{ inputs.release_tag || github.ref_name }}
+      checkout_ref: ${{ inputs.commit }}
 
   ios:
     name: Package iOS renderer
@@ -86,7 +105,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.PAM_RELEASE_TAG }}
+          ref: ${{ env.PAM_RELEASE_COMMIT }}
           persist-credentials: false
       - name: Build Swift package for iOS
         working-directory: ios
@@ -168,7 +187,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.PAM_RELEASE_TAG }}
+          ref: ${{ env.PAM_RELEASE_COMMIT }}
           persist-credentials: false
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
@@ -293,7 +312,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.PAM_RELEASE_TAG }}
+          ref: ${{ env.PAM_RELEASE_COMMIT }}
           persist-credentials: false
       - name: Create reproducible SDK archive
         run: |
@@ -360,7 +379,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.PAM_RELEASE_TAG }}
+          ref: ${{ env.PAM_RELEASE_COMMIT }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -454,7 +473,7 @@ jobs:
         run: scripts/cleanup-build-artifacts.sh
 
   publish:
-    name: Publish GitHub release
+    name: Attach the assets to the draft release
     needs:
       - ios
       - android
@@ -472,7 +491,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.PAM_RELEASE_TAG }}
+          ref: ${{ env.PAM_RELEASE_COMMIT }}
+          fetch-depth: 0
           persist-credentials: false
       # Download by ID, never by name: any job of this run can upload an
       # artifact, including one named like a release artifact, and
@@ -546,12 +566,32 @@ jobs:
         with:
           subject-path: dist/pam-native-php-*.tar.gz
           sbom-path: ${{ steps.sbom.outputs.path }}
+      # The body of the draft is the CHANGELOG section of the version, as
+      # release-ref validated it (no generated notes: they need the tag).
+      - name: Release notes from the CHANGELOG
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          python3 scripts/release-ref.py \
+            --version "${RELEASE_VERSION}" \
+            --commit "${PAM_RELEASE_COMMIT}" \
+            --main-ref origin/main \
+            --remote origin \
+            --notes "${RUNNER_TEMP}/release-notes.md"
       # dist/ merges every pam-native-* artifact: attach only the release
       # assets of this version, never a report an artifact carries at its top.
       - name: Attach exactly the release assets
         run: python3 scripts/release-assets.py dist "${PAM_RELEASE_TAG#v}"
+      # Always a draft: no tag exists until the techlead publishes it
+      # (gh release edit vX.Y.Z --draft=false). A rerun updates the same draft.
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ env.PAM_RELEASE_TAG }}
+          target_commitish: ${{ env.PAM_RELEASE_COMMIT }}
+          name: ${{ env.PAM_RELEASE_TAG }}
+          draft: true
+          body_path: ${{ runner.temp }}/release-notes.md
           files: dist/*
-          generate_release_notes: true
+          generate_release_notes: false
+          fail_on_unmatched_files: true
