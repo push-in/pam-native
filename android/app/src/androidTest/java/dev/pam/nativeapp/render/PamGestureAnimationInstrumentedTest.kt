@@ -427,7 +427,12 @@ class PamGestureAnimationInstrumentedTest {
     }
 
     @Test
-    fun horizontalPagingReportsMomentumEndWithThePageIndex() {
+    fun horizontalPagingReportsMomentumEndWithThePageIndex() = pageByDragging(tapWhileSettling = false)
+
+    @Test
+    fun aTapWhileThePagerSettlesStillEndsItsMomentumOnce() = pageByDragging(tapWhileSettling = true)
+
+    private fun pageByDragging(tapWhileSettling: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val activity = launchActivity(instrumentation)
         val events = Collections.synchronizedList(mutableListOf<Dispatched>())
@@ -503,6 +508,13 @@ class PamGestureAnimationInstrumentedTest {
             }
             SystemClock.sleep(16)
             touch(MotionEvent.ACTION_UP, toX)
+            if (tapWhileSettling) {
+                SystemClock.sleep(48)
+                assertTrue("the tap lands before the pager settles", events.none { it.kind == EventKind.MOMENTUM_SCROLL_END.value })
+                touch(MotionEvent.ACTION_DOWN, toX)
+                SystemClock.sleep(32)
+                touch(MotionEvent.ACTION_UP, toX)
+            }
             waitUntil(5_000) { events.any { it.kind == EventKind.MOMENTUM_SCROLL_END.value } }
             onMain(instrumentation) {
                 val kinds = events.map { it.kind }
