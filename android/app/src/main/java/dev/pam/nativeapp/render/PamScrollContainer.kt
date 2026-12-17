@@ -59,6 +59,7 @@ internal class PamScrollContainer @JvmOverloads constructor(
     private var dragging = false
     private var velocity: VelocityTracker? = null
     private var momentumWatching = false
+    private var touchHeldMomentum = false
     private var momentumStableFrames = 0
     private var momentumLastX = 0
     private var momentumLastY = 0
@@ -1005,6 +1006,7 @@ internal class PamScrollContainer @JvmOverloads constructor(
     private fun observeScrollTouch(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                touchHeldMomentum = momentumWatching
                 stopMomentumWatch()
                 finishOffsetAnimation(jump = true)
                 pointerDown = true
@@ -1028,7 +1030,12 @@ internal class PamScrollContainer @JvmOverloads constructor(
                     dragging = false
                     emitPhase(SCROLL_PHASE_END_DRAG, vx, vy)
                     startMomentumWatch()
+                } else if (touchHeldMomentum) {
+                    // A tap over content still moving only stopped it: the
+                    // momentum that began still has to end once.
+                    startMomentumWatch()
                 }
+                touchHeldMomentum = false
             }
         }
     }

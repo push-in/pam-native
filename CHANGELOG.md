@@ -25,6 +25,18 @@
   Sign in with Apple, no longer reaches every app that installs the plugin.
   See "Options an application turns on" in `docs/plugins.md`.
 
+## 1.59.1 - 2026-12-17
+
+- Android: content dragged by a native pan (`gestureNativeTransform`) is
+  painted where its transform puts it. While the finger moved, the gesture
+  surface moved its canvas by the same translation and recorded it in its own
+  display list; nothing redrew that surface afterwards, so a zoomed photo that
+  was panned stayed off centre once it returned to 1x, with no way back but
+  leaving the screen.
+- Android: a tap on a pager or list that is still settling no longer loses its
+  `momentumScrollEnd`. The touch stopped the watch that reports it and, with
+  no drag after it, nothing started it again: the app kept waiting for a page
+  that had long stopped.
 - iOS (debug builds): the hot reload client no longer ends the app when it
   is closed in the middle of a sync, between two of its downloads (a reload,
   a dev server switch, the owning screen going away). The next download
