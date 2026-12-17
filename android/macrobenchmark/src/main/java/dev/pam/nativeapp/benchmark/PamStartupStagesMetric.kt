@@ -75,6 +75,12 @@ class PamStartupStagesMetric : TraceMetric() {
             measurements += Measurement("${START}${stage}AtMs", (section.startNs - launch.startNs) / NS_PER_MS)
             measurements += Measurement("${START}${stage}Ms", section.durationNs / NS_PER_MS)
         }
+        // #702 probe: every outermost Composer autoload of the launch.
+        val classLoads = slices.filter { it.name == "${START}classLoad" }
+        if (pam) {
+            measurements += Measurement("${START}classLoadSumMs", classLoads.sumOf { it.durationNs } / NS_PER_MS)
+            measurements += Measurement("${START}classLoadCount", classLoads.size.toDouble())
+        }
         val bundle = slices.filter { it.name.startsWith(BUNDLE) }
         if (bundle.isNotEmpty()) {
             for (step in BUNDLE_STEPS) {

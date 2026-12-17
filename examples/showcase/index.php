@@ -16,8 +16,24 @@ use Pam\Native\Navigation\NavigationTransition;
 use Pam\Native\Routing\Route;
 
 $probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probeBegin('PamNative.start.entryAutoload');
-require __DIR__.'/vendor/autoload.php';
+$probeLoader = require __DIR__.'/vendor/autoload.php';
 if ($probeTraced) pam_native_trace_end();
+// #702 probe: one PamNative.start.classLoad section per outermost autoload
+// (a parent loaded while its child declares is inside the child's section).
+if (function_exists($probeBegin = 'pam_native_trace_begin')) {
+    $probeLoader->unregister();
+    $probeDepth = 0;
+    spl_autoload_register(static function (string $class) use ($probeLoader, $probeBegin, &$probeDepth): void {
+        $traced = $probeDepth === 0 && $probeBegin('PamNative.start.classLoad');
+        $probeDepth++;
+        try {
+            $probeLoader->loadClass($class);
+        } finally {
+            $probeDepth--;
+            if ($traced) pam_native_trace_end();
+        }
+    }, true, true);
+}
 $probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probeBegin('PamNative.start.entryBootstrap');
 $probeOuter = $probeTraced;
 $probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probeBegin('PamNative.start.bootViews');
