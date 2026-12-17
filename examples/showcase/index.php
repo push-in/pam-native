@@ -18,6 +18,12 @@ use Pam\Native\Routing\Route;
 $probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probeBegin('PamNative.start.entryAutoload');
 require __DIR__.'/vendor/autoload.php';
 if ($probeTraced) pam_native_trace_end();
+// #702 probe: the first frame's classes in one file (benchmarks/mobile/probe-class-pack.php).
+if (is_file(__DIR__.'/class-pack.php')) {
+    $probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probeBegin('PamNative.start.entryClassPack');
+    require __DIR__.'/class-pack.php';
+    if ($probeTraced) pam_native_trace_end();
+}
 $probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probeBegin('PamNative.start.entryBootstrap');
 $probeOuter = $probeTraced;
 $probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probeBegin('PamNative.start.bootViews');

@@ -142,6 +142,7 @@ class PamStartupStagesMetric : TraceMetric() {
             "php",
             "entry",
             "entryAutoload",
+            "entryClassPack",
             "entryBootstrap",
             "bootViews",
             "bootComponents",

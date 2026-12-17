@@ -51,6 +51,8 @@ build() {
   "$venv/bin/python" -I "$root/benchmarks/mount-scenarios/generate-photos.py" "$showcase/assets/photos"
   "$venv/bin/python" -I "$root/benchmarks/mount-scenarios/generate-photos.py" "$baseline/contract/build/contract-photos/photos"
   composer install --working-dir="$showcase" --no-interaction --prefer-dist --no-progress
+  # #702 probe: the first frame's classes in one file, included by index.php.
+  php "$root/benchmarks/mobile/probe-class-pack.php" "$showcase"
   PAM_HOME="$root" PAM_NATIVE_HOME="$root" php "$root/packages/native/bin/pam-native" prepare "$showcase"
   "$root/scripts/ci-gradle-retry.sh" "$pam_android/gradlew" -p "$pam_android" "${gradle_args[@]}" \
     :app:assembleBenchmark :macrobenchmark:assembleBenchmark
