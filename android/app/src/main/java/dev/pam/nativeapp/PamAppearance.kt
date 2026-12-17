@@ -146,9 +146,15 @@ object PamAppearance {
      */
     fun applyStartingWindowTheme(activity: Activity, mode: Int = storedMode(activity)) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val followsMode = startingWindowFollowsMode(configuredMode(activity), mode)
+        val configured = configuredMode(activity)
+        val followsMode = startingWindowFollowsMode(configured, mode)
         val preferences = preferences(activity)
-        if (preferences.getBoolean(KEY_STARTING_FOLLOWS_MODE, false) == followsMode) return
+        val stored = if (preferences.contains(KEY_STARTING_FOLLOWS_MODE)) {
+            preferences.getBoolean(KEY_STARTING_FOLLOWS_MODE, false)
+        } else {
+            null
+        }
+        if (!startingWindowThemeNeedsCall(stored, followsMode, configured)) return
         runCatching {
             activity.splashScreen.setSplashScreenTheme(
                 if (followsMode) R.style.Theme_PamNative else Resources.ID_NULL,
@@ -157,6 +163,17 @@ object PamAppearance {
             preferences.edit().putBoolean(KEY_STARTING_FOLLOWS_MODE, followsMode).apply()
         }
     }
+
+    /**
+     * Whether the system override must be written. The system keeps the
+     * override in the package state, apart from SharedPreferences: after
+     * `pm clear` or a restore from backup the two can disagree. So a missing
+     * [stored] value is unknown, and a dark-default app writes the override
+     * once (one binder call on its first launch after install or clear). Other
+     * defaults never set an override, so they skip the call.
+     */
+    internal fun startingWindowThemeNeedsCall(stored: Boolean?, followsMode: Boolean, configured: Int): Boolean =
+        if (stored == null) configured == MODE_DARK else stored != followsMode
 
     /** Whether the starting window must leave the dark manifest theme for [mode]. */
     internal fun startingWindowFollowsMode(configured: Int, mode: Int): Boolean =
