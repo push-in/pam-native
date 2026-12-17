@@ -141,6 +141,8 @@ class PamStartupStagesMetric : TraceMetric() {
             "runtime",
             "php",
             "entry",
+            "entryAutoload",
+            "entryBootstrap",
             "php.flush",
             "php.render",
             "engine.commit",
