@@ -830,12 +830,18 @@ zero-based contract on Android and iOS.
 
 ## SMS drafts
 
+`Sms` ships with `pushinbr/pam-native-contacts`. From 0.3.0 the composer is
+the plugin's `sms` option: the app adds `"plugins": {"contacts": {"sms": true}}`
+to `pam-native.json`. Without it, App Review sees no messaging code (guideline
+2.5.19), `Sms::isAvailable()` answers `false` and `Sms::compose()` fails with a
+message that names the option.
+
 Use `Sms::isAvailable()` before presenting an invite action when the product
 requires an SMS app. `Sms::compose()` opens the platform composer with the
 recipients and body already filled; it never sends a message automatically.
 
 ```php
-use Pam\Native\System\Sms;
+use Pam\Native\Contacts\Sms;
 
 Sms::isAvailable(function (bool $available): void {
     if (!$available) {
