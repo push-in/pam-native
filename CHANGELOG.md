@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Plugins: `options.fields` in `pam-native.plugin.json` declares values an
+  application sets in `plugins.<configKey>.<field>` of `pam-native.json`
+  (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare
+  fails on a missing required field or a value of the wrong type, then writes
+  each value as an Android resource or manifest placeholder of the plugin's
+  library and as an `App/Info.plist` key. The plugin lock and
+  `plugin:doctor` name the fields that have a value, never the values. A
+  plugin may now declare fields without flags. Plugins that use fields need
+  `pamNative.minimum` 1.59.2 (`docs/plugins.md`, "Values an application
+  sets").
 - Benchmarks: `benchmarks/mobile/idle_memory.py` breaks the idle memory of
   PAM Native down against the native app by mapping group (smaps, `/proc`
   status, `dumpsys meminfo -d`, a Java heap dump and the PHP heap and OPcache
