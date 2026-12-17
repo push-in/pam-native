@@ -137,6 +137,30 @@ frames with a positive overrun). CI runs it on an x86_64 API 34 emulator in
 `.github/workflows/android-native-baseline.yml`. An emulator gives the
 proportion between the two apps, not device values.
 
+### Where the idle memory goes
+
+After both runs, `measure` switches adb to root and runs `idleMemory` again in
+both apps with `pamIdleMemoryDetail=true`. Each iteration then saves, 5 s after
+the first frame, `/proc/<pid>/status`, `/proc/<pid>/smaps` and
+`dumpsys meminfo -d`; a last launch, outside the measured iterations, saves a
+Java heap dump (`am dumpheap -g`). The first runs stay unrooted because
+Macrobenchmark drops the page cache before cold starts under root.
+`idle_memory.py` (run by `report`) groups the smaps `Anonymous` memory, whose
+sum is the `RssAnon` behind `memoryRssAnonLastKb`: ART heap spaces, other ART
+runtime memory, scudo (native `malloc`), Zend MM chunks (unnamed private
+mappings of whole 2 MiB-aligned chunks), the PAM engine's and other
+libraries' written data and `.bss`, stacks, and the rest. It also lists the
+`meminfo` rows and the largest Java classes by shallow size. OPcache's shared
+memory is resident but counts as `RssShmem`, not `RssAnon`.
+
+While a trace records the app, the Android bridge writes Perfetto counters of
+the PHP heap (`PamNative.php.heapBytes`, `heapUsedBytes`, `heapPeakBytes`, from
+`memory_get_usage()`) after every event drain, and of OPcache
+(`opcacheUsedBytes`, `internedUsedBytes`, `opcacheScripts`, …, from
+`opcache_get_status(false)`) when PHP has included another file. Without a
+trace, the cost is one `ATrace_isEnabled()` check per drain. `PhpMemoryMetric`
+reports their last values as `php*Kb` metrics of `idleMemory`.
+
 ### Evaluated packages
 
 | Package | Use | Evaluation |
