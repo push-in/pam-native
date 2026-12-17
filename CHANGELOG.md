@@ -2,6 +2,51 @@
 
 ## Unreleased
 
+- Benchmarks: `benchmarks/mobile/idle_memory.py` breaks the idle memory of
+  PAM Native down against the native app by mapping group (smaps, `/proc`
+  status, `dumpsys meminfo -d`, a Java heap dump and the PHP heap and OPcache
+  counters), from what `PamNativeBenchmark.idleMemory` saves with
+  `pamIdleMemoryDetail=true`; `idleMemory` also reports the PHP counters
+  (`PhpMemoryMetric`). `idleMemory` now measures the launch screen: a
+  cold start used to reopen the image list the Router had persisted from
+  `listWithImages`, which made the idle gap 28.2 MiB instead of about 6 MiB
+  (`benchmarks/mobile/REFERENCE.md`).
+- Android: while a Perfetto trace records the app, the bridge writes counters
+  of the PHP heap (`PamNative.php.heapBytes`, `heapUsedBytes`,
+  `heapPeakBytes`) after every event drain and of OPcache memory
+  (`opcacheUsedBytes`, `internedUsedBytes`, `opcacheScripts`, …) when PHP
+  has included another file. Without a trace the cost is one
+  `ATrace_isEnabled()` check per drain.
+- Benchmarks: an iOS platform-native baseline. `benchmarks/ios-native-baseline`
+  holds the showcase's gallery, lab and 10,000-row list in plain UIKit and
+  XCTest UI tests that measure it and the showcase on one simulator
+  (launch, launch to content, 30 property patches, scroll hitch ratio, idle
+  memory). `scripts/ci-ios-native-baseline-benchmark.sh build|run|report`
+  runs both apps in ABBA order, and `xcresult_metrics.py` turns the XCTest
+  metrics into reports for `compare.py --native`. A contract can now choose
+  the statistics of that table (`statistics`; the iOS one adds P90).
+
+## 1.59.1 - 2026-12-17
+
+- Android: content dragged by a native pan (`gestureNativeTransform`) is
+  painted where its transform puts it. While the finger moved, the gesture
+  surface moved its canvas by the same translation and recorded it in its own
+  display list; nothing redrew that surface afterwards, so a zoomed photo that
+  was panned stayed off centre once it returned to 1x, with no way back but
+  leaving the screen.
+- Android: a tap on a pager or list that is still settling no longer loses its
+  `momentumScrollEnd`. The touch stopped the watch that reports it and, with
+  no drag after it, nothing started it again: the app kept waiting for a page
+  that had long stopped.
+- iOS (debug builds): the hot reload client no longer ends the app when it
+  is closed in the middle of a sync, between two of its downloads (a reload,
+  a dev server switch, the owning screen going away). The next download
+  created its task on the invalidated `URLSession`, an Objective-C exception
+  Swift cannot catch. Tasks are now created only while the client is open,
+  under the lock `close()` takes, and that sync ends as unavailable.
+
+## 1.59.0 - 2026-12-16
+
 - CI: `scripts/app-store-audit.py` audits what a built app ships for the
   capability an App Store reviewer flags as hidden features (guideline
   2.5.19): messaging and calling intents, symbols, entitlements, linked
@@ -36,14 +81,6 @@
   scenarios (`PamUpdateStagesMetric`). The contract adds `phpStateStreamBare`,
   the same stream without the 10,000-row list. `benchmarks/mobile/stages.py`
   writes the per-stage table (median, P95, mean) to the CI job summary.
-- Benchmarks: an iOS platform-native baseline. `benchmarks/ios-native-baseline`
-  holds the showcase's gallery, lab and 10,000-row list in plain UIKit and
-  XCTest UI tests that measure it and the showcase on one simulator
-  (launch, launch to content, 30 property patches, scroll hitch ratio, idle
-  memory). `scripts/ci-ios-native-baseline-benchmark.sh build|run|report`
-  runs both apps in ABBA order, and `xcresult_metrics.py` turns the XCTest
-  metrics into reports for `compare.py --native`. A contract can now choose
-  the statistics of that table (`statistics`; the iOS one adds P90).
 - Showcase and benchmarks: the lab screen and the PHP state stream are
   components, so a counter press or a timer tick renders them again. They were
   elements returned by route closures, which the stack calls once per route
@@ -84,6 +121,13 @@
   `pushinbr/pam-native-media` brings the camera key and links Photos, which
   keeps the public `PamPhotoAssetURI.asset(_:)`/`primaryResource(for:)` API
   built. See `docs/native-capabilities.md#permissions`.
+- Release process: a release is built from a commit of `main` into a draft
+  GitHub release, and its tag only appears when the draft is published, with
+  the iOS engine and every other asset already attached. Composer no longer
+  offers a version whose engine `ios:prepare` cannot download (1.58.0 was on
+  Packagist 4h30 before its assets). `ios:prepare` now says when the engine of
+  the installed version is not published yet (HTTP 404) and how to stay on
+  the previous release.
 
 ## 1.58.0 - 2026-12-15
 
