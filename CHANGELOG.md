@@ -24,6 +24,25 @@
   first one is written, so a chunk that fails verification leaves none of
   its files behind.
 
+## 1.59.1 - 2026-12-17
+
+- Android: content dragged by a native pan (`gestureNativeTransform`) is
+  painted where its transform puts it. While the finger moved, the gesture
+  surface moved its canvas by the same translation and recorded it in its own
+  display list; nothing redrew that surface afterwards, so a zoomed photo that
+  was panned stayed off centre once it returned to 1x, with no way back but
+  leaving the screen.
+- Android: a tap on a pager or list that is still settling no longer loses its
+  `momentumScrollEnd`. The touch stopped the watch that reports it and, with
+  no drag after it, nothing started it again: the app kept waiting for a page
+  that had long stopped.
+- iOS (debug builds): the hot reload client no longer ends the app when it
+  is closed in the middle of a sync, between two of its downloads (a reload,
+  a dev server switch, the owning screen going away). The next download
+  created its task on the invalidated `URLSession`, an Objective-C exception
+  Swift cannot catch. Tasks are now created only while the client is open,
+  under the lock `close()` takes, and that sync ends as unavailable.
+
 ## 1.59.0 - 2026-12-16
 
 - CI: `scripts/app-store-audit.py` audits what a built app ships for the
