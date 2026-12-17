@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- iOS (debug builds): the hot reload client no longer ends the app when it
+  is closed in the middle of a sync, between two of its downloads (a reload,
+  a dev server switch, the owning screen going away). The next download
+  created its task on the invalidated `URLSession`, an Objective-C exception
+  Swift cannot catch. Tasks are now created only while the client is open,
+  under the lock `close()` takes, and that sync ends as unavailable.
+
 ## 1.59.0 - 2026-12-16
 
 - CI: `scripts/app-store-audit.py` audits what a built app ships for the
