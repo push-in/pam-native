@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- Benchmarks: `benchmarks/mobile/idle_memory.py` breaks the idle memory of
+  PAM Native down against the native app by mapping group (smaps, `/proc`
+  status, `dumpsys meminfo -d`, a Java heap dump and the PHP heap and OPcache
+  counters), from what `PamNativeBenchmark.idleMemory` saves with
+  `pamIdleMemoryDetail=true`; `idleMemory` also reports the PHP counters
+  (`PhpMemoryMetric`). `idleMemory` now measures the launch screen: a
+  cold start used to reopen the image list the Router had persisted from
+  `listWithImages`, which made the idle gap 28.2 MiB instead of about 6 MiB
+  (`benchmarks/mobile/REFERENCE.md`).
+- Android: while a Perfetto trace records the app, the bridge writes counters
+  of the PHP heap (`PamNative.php.heapBytes`, `heapUsedBytes`,
+  `heapPeakBytes`) after every event drain and of OPcache memory
+  (`opcacheUsedBytes`, `internedUsedBytes`, `opcacheScripts`, …) when PHP
+  has included another file. Without a trace the cost is one
+  `ATrace_isEnabled()` check per drain.
+
 ## 1.59.1 - 2026-12-17
 
 - Android: content dragged by a native pan (`gestureNativeTransform`) is
