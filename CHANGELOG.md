@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- iOS (debug builds): the hot reload client no longer ends the app when it
+  is closed in the middle of a sync, between two of its downloads (a reload,
+  a dev server switch, the owning screen going away). The next download
+  created its task on the invalidated `URLSession`, an Objective-C exception
+  Swift cannot catch. Tasks are now created only while the client is open,
+  under the lock `close()` takes, and that sync ends as unavailable.
 - Android and iOS: PHP timers (`Timers::timeout` / `interval`) fire on a
   thread of their own (Android `pam-timers`, display priority) or a serial
   queue (iOS `dev.pam.native.timers`, user-interactive), not on the main
