@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.59.1 - 2026-12-17
 
 - Android: content dragged by a native pan (`gestureNativeTransform`) is
   painted where its transform puts it. While the finger moved, the gesture
