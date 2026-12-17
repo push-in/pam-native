@@ -15,7 +15,10 @@ use Pam\Native\App;
 use Pam\Native\Navigation\NavigationTransition;
 use Pam\Native\Routing\Route;
 
+$probeTraced = function_exists('pam_native_trace_begin') && pam_native_trace_begin('PamNative.start.entryAutoload');
 require __DIR__.'/vendor/autoload.php';
+if ($probeTraced) pam_native_trace_end();
+$probeTraced = function_exists('pam_native_trace_begin') && pam_native_trace_begin('PamNative.start.entryBootstrap');
 
 App::views(
     __DIR__.'/resources/native',
@@ -58,4 +61,5 @@ $navigator = Route::stack(
 App::onBack(static function () use ($navigator): void {
     $navigator->pop();
 });
+if ($probeTraced) pam_native_trace_end();
 App::run($navigator);
