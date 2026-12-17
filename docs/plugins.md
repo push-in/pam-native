@@ -349,7 +349,7 @@ putting it in the plugin's `android.manifest` or `ios.infoPlist`. Set
 ```
 
 Each flag has an Android manifest fragment, an Info.plist fragment, an
-entitlements fragment (`ios.entitlements`, 1.59.0 or later), or any of them
+entitlements fragment (`ios.entitlements`, 1.59.1 or later), or any of them
 together (package-relative files), and an optional one-line `description`.
 An application turns flags on in its `pam-native.json`:
 
@@ -405,7 +405,7 @@ on the `#if PAM_OPTION_<FLAG>` condition.
 ### Firebase Cloud Messaging
 
 The host app adds Firebase Cloud Messaging only when an installed plugin asks
-for it (1.59.0 or later):
+for it (1.59.1 or later):
 
 ```json
 {
