@@ -19,16 +19,24 @@ $probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probe
 require __DIR__.'/vendor/autoload.php';
 if ($probeTraced) pam_native_trace_end();
 $probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probeBegin('PamNative.start.entryBootstrap');
+$probeOuter = $probeTraced;
+$probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probeBegin('PamNative.start.bootViews');
 
 App::views(
     __DIR__.'/resources/native',
     __DIR__.'/.pam-native/views',
 );
+if ($probeTraced) pam_native_trace_end();
+$probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probeBegin('PamNative.start.bootComponents');
 App::components(
     __DIR__.'/resources/components',
     __DIR__.'/.pam-native/components',
 );
+if ($probeTraced) pam_native_trace_end();
+$probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probeBegin('PamNative.start.bootTheme');
 App::theme(\Pam\Native\Theme::pamLab());
+if ($probeTraced) pam_native_trace_end();
+$probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probeBegin('PamNative.start.bootScreens');
 $showcase = new Showcase();
 $template = new TemplateShowcase();
 $gallery = new Gallery();
@@ -36,6 +44,8 @@ $commerce = new CommerceDemo();
 $finance = new FinanceDemo();
 $chat = new ChatDemo();
 $field = new FieldDemo();
+if ($probeTraced) pam_native_trace_end();
+$probeTraced = function_exists($probeBegin = 'pam_native_trace_begin') && $probeBegin('PamNative.start.bootRoutes');
 $navigator = Route::stack(
     name: 'showcase',
     initial: 'gallery',
@@ -58,8 +68,9 @@ $navigator = Route::stack(
     durationMs: 240,
 );
 
+if ($probeTraced) pam_native_trace_end();
 App::onBack(static function () use ($navigator): void {
     $navigator->pop();
 });
-if ($probeTraced) pam_native_trace_end();
+if ($probeOuter) pam_native_trace_end();
 App::run($navigator);
