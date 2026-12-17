@@ -163,6 +163,26 @@
             1450
           ]
         },
+        "PamNative.thread.timersRunningMs": {
+          "minimum": 40,
+          "maximum": 44,
+          "median": 44,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            40,
+            44
+          ]
+        },
+        "PamNative.thread.timersRunnableMs": {
+          "minimum": 5,
+          "maximum": 6,
+          "median": 6,
+          "coefficientOfVariation": 0.0,
+          "runs": [
+            5,
+            6
+          ]
+        },
         "PamNative.thread.mainInFrameMs": {
           "minimum": 4250,
           "maximum": 4300,

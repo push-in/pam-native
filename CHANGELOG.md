@@ -17,6 +17,19 @@
   (`opcacheUsedBytes`, `internedUsedBytes`, `opcacheScripts`, …) when PHP
   has included another file. Without a trace the cost is one
   `ATrace_isEnabled()` check per drain.
+- Android and iOS: PHP timers (`Timers::timeout` / `interval`) fire on a
+  thread of their own (Android `pam-timers`, display priority) or a serial
+  queue (iOS `dev.pam.native.timers`, user-interactive), not on the main
+  thread. On the main looper an 8 ms timer waited for the frame being drawn
+  and fired after 34–41 ms in the CI stream benchmark. Mounting still happens
+  on the main thread. The thread starts with the first timer and sleeps while
+  none is pending. On iOS, `cancel` now stops the pending timer (it used to
+  fire anyway) and fails its wait, as on Android, and closing the runtime
+  cancels every pending timer.
+- iOS: a native module result that completes off the main thread (timers,
+  HTTP, app modules) is handed to the PHP worker under the runtime's state
+  lock, as on Android. Closing or reloading the runtime while such a result
+  was in flight could free the native state under it (use-after-free).
 
 ## 1.59.1 - 2026-12-17
 
