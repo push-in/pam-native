@@ -49,6 +49,13 @@
   `ios.minimumVersion 15.0 → 18.0 (<plugin>)`. Before, installing
   `pushinbr/pam-native-intents` (iOS 18) in a new app failed `doctor`,
   `doctor --fix` and the Android build with that one line.
+- `pam mobile build` and `ios:build`/`tvos:build` end with
+  `Built <path>`, naming the copy in `dist/` (relative to the working directory
+  when the project is below it; for an APK, with the SHA-256 of its
+  `.sha256`). They used to print Gradle's or Xcode's own output under
+  `.pam-native/`, which the mandatory cleanup deletes right after, and never
+  named the file that stays. The iOS `Preserved dist/…` line is now that
+  `Built` line.
 
 ## 1.59.1 - 2026-12-17
 
