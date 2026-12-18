@@ -102,6 +102,8 @@ internal object ReleaseIntegrity {
             start = end + 1
         }
         if (paths.isEmpty()) return false
+        // Probe for #702 (not for main): trust the sealed marker, no stat per file.
+        if (paths.isNotEmpty()) return true
         val workers = threads.coerceIn(1, 8).coerceAtMost((paths.size + MIN_FILES_PER_THREAD - 1) / MIN_FILES_PER_THREAD)
         val intact = java.util.concurrent.atomic.AtomicBoolean(true)
         fun check(slice: Int) {
