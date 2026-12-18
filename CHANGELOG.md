@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Performance (board #890, epic #702): a release or benchmark launch
+  registers the bundle's prebuilt components without loading the component
+  compiler. Reading the pack moved to `Internal\PrebuiltComponents`; the
+  compiler (220 KB of opcode cache) now loads only when a component has to
+  compile on the device (an edited one, or one outside `src/` and the
+  plugins' component libraries, which the build does not precompile). The
+  showcase keeps its component under `src/` like an app from `pam init`:
+  it used to compile it on the device at the first launch.
+  On the Android emulator baseline (2 runs per side, medians of 10
+  iterations), the showcase bootstrap (`entryBootstrap`) went from 188/187 to
+  78/56 ms at the first launch and from 67/38 to 21/22 ms on an installed
+  launch (PAM ÷ native, installed: 1.64×/1.66× → 1.44×/1.52×).
 - Performance (board #822, epic #702): a component that renders a string list
   (`FlatList`, `SectionList`, `NativeList`, the legacy `VirtualizedList`
   array) and re-renders on every state change no longer validates and packs
