@@ -62,6 +62,10 @@
   roots, and a function those directories declared hid an unguarded call to
   it in the new one. The CLI creates one instance per build and was not
   affected.
+- The `extra.pam-native` paths of the published `pushinbr/pam-native` package
+  (`manifest-schema`, `plugin-schema` and `template-custom-data`) name the files
+  under `packages/native/resources/`, where the package ships them. They named a
+  `resources/` directory the package root never had.
 
 ## 1.59.1 - 2026-12-17
 
