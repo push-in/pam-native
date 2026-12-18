@@ -146,6 +146,86 @@ list variant to the bare one: interval 52.9 → about 40 ms (+31% ticks),
 states on screen 76 → about 83 per iteration (+9%). It closes the list
 penalty, not the 2× gap. With both, the list variant matches the bare one.
 
+### Timers off the main thread (phase 3)
+
+Board #797. `TimersModule` fires PHP timers on its own `pam-timers` thread
+(Android) or serial queue (iOS) instead of the main thread. Three runs of
+`android-native-baseline.yml` on 2026-12-16 (pam-native runs 49801096613,
+49801105395 and 49801114275, head `0d00caa8`), 15 iterations per variant,
+against the stream table above:
+
+| | List before | List after | Bare before | Bare after |
+| --- | ---: | ---: | ---: | ---: |
+| `timer` median, 8 ms asked | 41.28 | 8.96 | 34.03 | 9.00 |
+| `timer` P95 | 81.97 | 23.91 | 77.08 | 24.84 |
+| interval between two handled ticks, median | 51.05 | 15.46 | 37.00 | 10.18 |
+| ticks PHP handled per iteration (625 asked) | 87 | 235 | 120 | 369 |
+| frames PAM Native drew | 158 | 171 | 163 | 189 |
+| batches the host mounted (states on screen) | 76 | 124 | 83 | 173 |
+| **states on screen per frame drawn** | 0.48 | **0.73** | 0.51 | **0.91** |
+
+- Bare, the host now has a new batch for 0.91 of the frames (range 0.84–0.99
+  over the 15 iterations), against 1 for the Compose app.
+- With the list, PHP `render()` of the unchanged 10,000-row list is now the
+  limit. It holds the worker for 9.5 ms in median and 45 ms at P95, and the
+  timer result waits for it (`queue.result` P95 39 ms). That is phase 2.
+- `queue.batch` (the batch waiting for its frame, about 41 ms) is unchanged.
+  It is bounded by the emulator's ~55 ms CPU frames, and more ticks per frame
+  only mean that PHP overwrites a state before the frame draws it.
+- The `pam-timers` thread runs 30 ms (list) and 72 ms (bare) of the 5 s
+  stream (1%). It does not exist in the `idleMemory` traces, since no timer
+  was armed (0 threads and 0 slices in all 15).
+- No other scenario moved outside the spread of the three reference runs.
+  The `listWithImages` CPU-frame median ratio is the closest (0.51–0.54× then,
+  0.66–0.74× now; PAM values 11.6–18.8 then, 14.1–22.3 ms now).
+
+### Unchanged list in a re-rendered component (phase 2)
+
+Board #822. With the timers off the main thread (phase 3, board #797), the
+10,000-row list still held the PHP worker: `php.render` 9.52 ms in median and
+45.11 ms at P95, against 0.25 and 2.47 ms bare.
+
+**Where the time went** (headless showcase, `phpStateStream`, 300 ticks after
+20 warm-up ticks, PHP 8.5 on x86): only one component renders on every tick,
+`BenchmarkStream`. The state that changes (`$updates`, `$progress`) is its
+own, so component reuse (`shouldUpdate()`, the dependency snapshot) correctly
+renders it again. The list is not a child component but a
+`NativeList::make($this->rows())` call inside the same `render()`, with the
+same array every time. Packing that array was the repeated work: 2.9 ms per
+call for 10,000 rows, of which `Wire::stringList` (one UTF-8 `preg_match` and
+one size check per row) took nearly all and the `is_string` validation
+0.16 ms.
+
+**Fix.** The string-list components reuse the packed rows when they get the
+same array again (`Internal\PackedLists`, one `===` per live list), the
+encoder writes that packed property once for consecutive frames, and a new
+list is checked for UTF-8 once over its joined rows. Headless, `render` went
+from 2.43 to 0.17 ms in median and from 5.0 to 0.23 ms at P95.
+
+Three runs of `android-native-baseline.yml` on 2026-12-16 with this change
+over phase 3 (pam-native runs 49837142379, 49837156628 and 49837171593, head
+`55a8f3f0`), against the three phase 3 runs (49801096613, 49801105395 and
+49801114275), 15 iterations per variant, in milliseconds:
+
+| | List before | List after | Bare before | Bare after |
+| --- | ---: | ---: | ---: | ---: |
+| `php.render` median | 9.52 | 0.29 | 0.25 | 0.28 |
+| `php.render` P95 | 45.11 | 3.35 | 2.47 | 2.89 |
+| `php.flush` (render pass) P95 | 49.04 | 9.90 | 6.05 | 8.14 |
+| `queue.result` P95 | 39.46 | 16.30 | 10.11 | 12.84 |
+| interval between two handled ticks, median | 15.46 | 10.70 | 10.18 | 10.29 |
+| **states on screen per frame drawn** | 0.73 | **0.91** | 0.91 | 0.91 |
+
+- The list variant now matches the bare one: the range over the 15 iterations
+  is 0.87–1.01 states per frame with the list and 0.82–0.97 bare.
+- The other scenarios did not move against the platform-native app measured
+  in the same run. Run 49837142379 had a slower emulator: the native app,
+  which this change does not touch, drew `propertyPatches` frames with a
+  96 ms overrun median (64–76 ms in the reference runs), and every PAM value
+  of that run is higher with it. `virtualizedListScroll` jank is the noisiest
+  ratio (PAM ÷ native 0.45–0.52× before, 0.34–0.79× after); that scenario
+  renders its list once and scrolls natively.
+
 ### Cold start, stage by stage
 
 Board #731. Every stage of a cold start is a trace section in the same

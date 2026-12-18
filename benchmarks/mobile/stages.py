@@ -9,8 +9,8 @@ against the commits the host mounted, and whether the stages on the tick
 loop add up to the interval between two updates.
 
 The tick loop of the stream: PHP handles a timer result
-(``php.result``, which arms the next 8 ms timer), the timer waits on the
-main thread (``timer``: arm to fire), and its result waits for the PHP
+(``php.result``, which arms the next 8 ms timer), the timer waits on its
+own thread (``timer``: arm to fire, ``pam-timers``), and its result waits for the PHP
 worker (``queue.result``). Their means add up to the mean interval between
 two handled results (``resultInterval``) when no stage is missing.
 """
@@ -28,7 +28,7 @@ PREFIX = "PamNative."
 
 # (stage, where it runs, what it is), in the order an update goes through.
 STAGES = (
-    ("timer", "main", "timer armed by PHP until it fires (8 ms asked)"),
+    ("timer", "timers", "timer armed by PHP until it fires (8 ms asked)"),
     ("queue.result", "worker", "timer result waiting for the PHP worker"),
     ("php.result", "worker", "PHP handles the tick (state change, arms the next timer)"),
     ("php.flush", "worker", "render pass: the rows below, plus lifecycle and cycles"),
@@ -48,6 +48,7 @@ THREADS = (
     ("worker", "PHP worker"),
     ("main", "main"),
     ("renderThread", "RenderThread"),
+    ("timers", "pam-timers"),
 )
 TOLERANCE = 0.15
 

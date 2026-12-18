@@ -271,6 +271,29 @@ class NativeCapabilitiesInstrumentedTest {
         module.close()
     }
 
+    @Test
+    fun timersFireWhileTheMainLooperIsBusy() {
+        val module = TimersModule()
+        val fired = CountDownLatch(1)
+        val firedOnMain = AtomicReference<Boolean>()
+        val firedDuringFrame = AtomicReference<Boolean>()
+        val status = AtomicReference<ModuleResultStatus>()
+        // A 300 ms frame on the real main looper right after arming an 8 ms timer (board #797).
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            module.invoke("after", WireMap.encode(mapOf("milliseconds" to WireValue.Integer(8), "timer" to WireValue.Integer(1)))) { result, _ ->
+                status.set(result)
+                firedOnMain.set(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+                fired.countDown()
+            }
+            // Still inside the frame: a main-looper timer could not have run yet.
+            firedDuringFrame.set(fired.await(300, TimeUnit.MILLISECONDS))
+        }
+        assertEquals("timer waited for the main looper", true, firedDuringFrame.get())
+        assertEquals(ModuleResultStatus.SUCCESS, status.get())
+        assertEquals(false, firedOnMain.get())
+        module.close()
+    }
+
     private fun call(module: NativeModule, method: String, values: Map<String, WireValue>): Map<String, WireValue> {
         val latch = CountDownLatch(1)
         val status = AtomicReference<ModuleResultStatus>()
