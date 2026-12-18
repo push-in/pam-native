@@ -31,6 +31,13 @@
   lock, as on Android. Closing or reloading the runtime while such a result
   was in flight could free the native state under it (use-after-free).
 
+- Benchmarks: `PamNativeBenchmark.coldStartupOtaActive` measures a cold start
+  with an OTA update active, which `scripts/ci-native-baseline-benchmark.sh`
+  stages from the app's own extracted release (`benchmarks/mobile/ota_bundle.py`)
+  and reports in `startup-ota.md`. The Android host traces the two OTA steps
+  of a launch inside `PamNative.start.bundleResolve`: `otaDigest` (SHA-256 of
+  `active.bundle`) and `otaSlot` (completion check of its extracted release).
+
 ## 1.59.1 - 2026-12-17
 
 - Android: content dragged by a native pan (`gestureNativeTransform`) is

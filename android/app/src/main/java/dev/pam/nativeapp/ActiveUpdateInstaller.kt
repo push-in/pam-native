@@ -31,13 +31,17 @@ internal class ActiveUpdateInstaller(private val context: Context) {
             require(manifest.optInt("version") == 1) { "OTA manifest version is invalid" }
             val expected = manifest.getString("bundleSha256")
             require(expected.matches(Regex("[a-f0-9]{64}"))) { "OTA bundle digest is invalid" }
-            require(sha256(bundle) == expected) { "OTA bundle integrity check failed" }
+            val actual = PamTrace.section(PamTrace.START_OTA_DIGEST) { sha256(bundle) }
+            require(actual == expected) { "OTA bundle integrity check failed" }
 
             val destination = File(context.filesDir, "pam/ota-releases/$expected")
             // Same rule as the embedded release: a slot is reused only when its
             // completion marker lists every file at its size; an extraction
             // interrupted by a killed process is redone, never run truncated.
-            if (ReleaseIntegrity.isComplete(destination, expected)) {
+            val complete = PamTrace.section(PamTrace.START_OTA_SLOT) {
+                ReleaseIntegrity.isComplete(destination, expected)
+            }
+            if (complete) {
                 File(destination, "index.php")
             } else {
                 DevBundle.extract(bundle.readBytes(), destination, MAX_BUNDLE_BYTES, durable = expected)
