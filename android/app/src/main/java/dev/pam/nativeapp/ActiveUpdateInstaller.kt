@@ -30,22 +30,39 @@ internal class ActiveUpdateInstaller(private val context: Context) {
             val manifest = JSONObject(metadata.readText(Charsets.UTF_8))
             require(manifest.optInt("version") == 1) { "OTA manifest version is invalid" }
             val expected = manifest.getString("bundleSha256")
+            // The digest names the slot directory: lowercase hex, whole string.
             require(expected.matches(Regex("[a-f0-9]{64}"))) { "OTA bundle digest is invalid" }
+            val destination = File(context.filesDir, "pam/ota-releases/$expected")
+            val entry = File(destination, "index.php")
+
+            // The bundle verified into this slot is still the one in place
+            // (OtaSourceStamp): skip the hash of the whole bundle.
+            val source = OtaSourceStamp.of(bundle)
+            if (source != null && OtaSourceStamp.read(destination) == source) {
+                val complete = PamTrace.section(PamTrace.START_OTA_SLOT) {
+                    ReleaseIntegrity.isComplete(destination, expected)
+                }
+                if (complete) return@runCatching entry
+            }
+
             val actual = PamTrace.section(PamTrace.START_OTA_DIGEST) { sha256(bundle) }
             require(actual == expected) { "OTA bundle integrity check failed" }
-
-            val destination = File(context.filesDir, "pam/ota-releases/$expected")
             // Same rule as the embedded release: a slot is reused only when its
             // completion marker lists every file at its size; an extraction
             // interrupted by a killed process is redone, never run truncated.
             val complete = PamTrace.section(PamTrace.START_OTA_SLOT) {
                 ReleaseIntegrity.isComplete(destination, expected)
             }
-            if (complete) {
-                File(destination, "index.php")
-            } else {
+            if (!complete) {
+                OtaSourceStamp.delete(destination)
                 DevBundle.extract(bundle.readBytes(), destination, MAX_BUNDLE_BYTES, durable = expected)
             }
+            // Only for the bundle that was hashed: a rename during the hash
+            // changes the stat, and the next launch hashes again.
+            if (source != null && OtaSourceStamp.of(bundle) == source) {
+                runCatching { OtaSourceStamp.write(destination, source) }
+            }
+            entry
         }.getOrElse {
             quarantine(updates)
             embeddedEntry
