@@ -146,6 +146,39 @@ list variant to the bare one: interval 52.9 → about 40 ms (+31% ticks),
 states on screen 76 → about 83 per iteration (+9%). It closes the list
 penalty, not the 2× gap. With both, the list variant matches the bare one.
 
+### Timers off the main thread (phase 3)
+
+Board #797. `TimersModule` fires PHP timers on its own `pam-timers` thread
+(Android) or serial queue (iOS) instead of the main thread. Three runs of
+`android-native-baseline.yml` on 2026-12-16 (pam-native runs 49801096613,
+49801105395 and 49801114275, head `0d00caa8`), 15 iterations per variant,
+against the stream table above:
+
+| | List before | List after | Bare before | Bare after |
+| --- | ---: | ---: | ---: | ---: |
+| `timer` median, 8 ms asked | 41.28 | 8.96 | 34.03 | 9.00 |
+| `timer` P95 | 81.97 | 23.91 | 77.08 | 24.84 |
+| interval between two handled ticks, median | 51.05 | 15.46 | 37.00 | 10.18 |
+| ticks PHP handled per iteration (625 asked) | 87 | 235 | 120 | 369 |
+| frames PAM Native drew | 158 | 171 | 163 | 189 |
+| batches the host mounted (states on screen) | 76 | 124 | 83 | 173 |
+| **states on screen per frame drawn** | 0.48 | **0.73** | 0.51 | **0.91** |
+
+- Bare, the host now has a new batch for 0.91 of the frames (range 0.84–0.99
+  over the 15 iterations), against 1 for the Compose app.
+- With the list, PHP `render()` of the unchanged 10,000-row list is now the
+  limit. It holds the worker for 9.5 ms in median and 45 ms at P95, and the
+  timer result waits for it (`queue.result` P95 39 ms). That is phase 2.
+- `queue.batch` (the batch waiting for its frame, about 41 ms) is unchanged.
+  It is bounded by the emulator's ~55 ms CPU frames, and more ticks per frame
+  only mean that PHP overwrites a state before the frame draws it.
+- The `pam-timers` thread runs 30 ms (list) and 72 ms (bare) of the 5 s
+  stream (1%). It does not exist in the `idleMemory` traces, since no timer
+  was armed (0 threads and 0 slices in all 15).
+- No other scenario moved outside the spread of the three reference runs.
+  The `listWithImages` CPU-frame median ratio is the closest (0.51–0.54× then,
+  0.66–0.74× now; PAM values 11.6–18.8 then, 14.1–22.3 ms now).
+
 ### Unchanged list in a re-rendered component (phase 2)
 
 Board #822. With the timers off the main thread (phase 3, board #797), the
