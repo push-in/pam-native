@@ -101,6 +101,8 @@ class PamStartupStagesMetric : TraceMetric() {
             "entryAutoload",
             "entryBootstrap",
             "bootViews",
+            "bootCompile",
+            "bootRegister",
             "bootComponents",
             "bootTheme",
             "bootScreens",

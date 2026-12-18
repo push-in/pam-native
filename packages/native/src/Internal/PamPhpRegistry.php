@@ -85,11 +85,16 @@ final class PamPhpRegistry
 
     public static function discover(string $sourcePath, string $cachePath): void
     {
+        $probeBegin = 'pam_native_trace_begin';
+        $probeOn = function_exists($probeBegin) && $probeBegin('PamNative.start.bootCompile');
         $components = PamPhpCompiler::compileDirectory($sourcePath, $cachePath);
+        if ($probeOn) pam_native_trace_end();
 
+        $probeOn = function_exists($probeBegin) && $probeBegin('PamNative.start.bootRegister');
         self::register($components);
 
         self::registerAutoload();
+        if ($probeOn) pam_native_trace_end();
 
         if (self::lazy()) {
             // Produção: as classes e os contratos saem na primeira vez que o
