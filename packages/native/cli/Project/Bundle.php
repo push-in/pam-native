@@ -522,10 +522,10 @@ final class Bundle
         self::removeEmptyDirectories($root);
     }
 
-    /** PHP code and the prebuilt component cache go into the pack. */
+    /** PHP code, the prebuilt component cache and all of vendor/ go into the pack. */
     public static function packed(string $relative): bool
     {
-        return str_starts_with($relative, 'pam-prebuilt/') || str_ends_with($relative, '.php') || str_ends_with($relative, '.pam');
+        return str_starts_with($relative, 'pam-prebuilt/') || str_starts_with($relative, 'vendor/') || str_ends_with($relative, '.php') || str_ends_with($relative, '.pam');
     }
 
     private static function removeEmptyDirectories(string $directory): void
