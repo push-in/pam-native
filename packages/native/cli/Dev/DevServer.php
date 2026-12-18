@@ -22,6 +22,12 @@ use Pam\Native\Cli\Support\Fs;
  *   digest, `<32-byte digest><u64 LE size><bytes>`.
  * - `POST /reloaded?version=<v>&outcome=<1|2>&ms=<n>&bytes=<n>&files=<n>`
  *   reports the device result for the terminal log.
+ *
+ * Every request must come from the session's debug app ({@see DevToken}):
+ * a `Host` other than a loopback name is refused with 421, any `Origin`
+ * (a web page) with 403, and a missing, wrong or replayed
+ * `X-Pam-Dev-Auth` with 401. Answers to signed requests carry
+ * `X-Pam-Dev-Proof`, which the app checks before using them.
  */
 final class DevServer
 {
@@ -49,7 +55,7 @@ final class DevServer
     private array $parked = [];
 
     /** @param resource $listener */
-    public function __construct(private $listener, Manifest $initial, private readonly string $label)
+    public function __construct(private $listener, Manifest $initial, private readonly string $label, private readonly DevToken $token)
     {
         $this->manifests = [$initial];
         $this->rebuildObjects();
@@ -187,8 +193,44 @@ final class DevServer
             self::empty($stream, '400 Bad Request');
             return;
         }
+        $refusal = $this->refusal($request);
+        if ($refusal !== null) {
+            self::empty($stream, $refusal);
+            return;
+        }
         $this->lastRequest = microtime(true);
         $this->handle($stream, $request);
+    }
+
+    /**
+     * Why `$request` is not served (a status line), or null; on success the
+     * request gets the `proof` its answer carries.
+     */
+    private function refusal(array &$request): ?string
+    {
+        $hosts = $request['headers']['host'] ?? [];
+        if (count($hosts) > 1 || count($request['headers'][DevToken::AUTH_HEADER] ?? []) > 1) {
+            return '400 Bad Request';
+        }
+        if ($hosts !== [] && !self::loopbackHost($hosts[0])) {
+            return '421 Misdirected Request';
+        }
+        if (isset($request['headers']['origin'])) {
+            return '403 Forbidden';
+        }
+        $nonce = $this->token->accept($request['headers'][DevToken::AUTH_HEADER][0] ?? null);
+        if ($nonce === null) {
+            return '401 Unauthorized';
+        }
+        $request['proof'] = $this->token->proofFor($nonce);
+
+        return null;
+    }
+
+    /** `127.0.0.1`, `localhost` or `[::1]`, with any port (adb reverse maps another one). */
+    public static function loopbackHost(string $host): bool
+    {
+        return preg_match('/^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?$/i', self::trim($host)) === 1;
     }
 
     /** Read timeouts (400) and long polls that waited 20 s. */
@@ -226,8 +268,8 @@ final class DevServer
             $route === ['GET', '/manifest'] => $this->manifestResponse($stream, $request),
             $route === ['POST', '/objects'] => $this->objects($stream, $request),
             $route === ['POST', '/reloaded'] => $this->reloaded($stream, $request),
-            in_array($request['path'], ['/status', '/manifest', '/objects', '/reloaded'], true) => self::empty($stream, '405 Method Not Allowed'),
-            default => self::empty($stream, '404 Not Found'),
+            in_array($request['path'], ['/status', '/manifest', '/objects', '/reloaded'], true) => self::empty($stream, '405 Method Not Allowed', $request['proof']),
+            default => self::empty($stream, '404 Not Found', $request['proof']),
         };
     }
 
@@ -249,7 +291,7 @@ final class DevServer
         $current = $this->manifests[0];
         $base = self::parameter($request, 'delta') === '1' && $current->version !== $known ? $this->manifest($known) : null;
         if ($base === null) {
-            self::respond($stream, 'text/plain', $current->version);
+            self::respond($stream, 'text/plain', $current->version, $request['proof']);
             return;
         }
         // One round trip: version, delta and the edited files.
@@ -261,7 +303,7 @@ final class DevServer
         foreach ($added as $entry) {
             $length += 40 + $entry['size'];
         }
-        if (!self::send($stream, self::head($length) . $header . $delta)) {
+        if (!self::send($stream, self::head($length, $request['proof']) . $header . $delta)) {
             fclose($stream);
             return;
         }
@@ -277,17 +319,17 @@ final class DevServer
     {
         $version = self::parameter($request, 'version');
         if ($version === null) {
-            self::empty($stream, '400 Bad Request');
+            self::empty($stream, '400 Bad Request', $request['proof']);
             return;
         }
         $manifest = $this->manifest($version);
         if ($manifest === null) {
-            self::empty($stream, '409 Conflict');
+            self::empty($stream, '409 Conflict', $request['proof']);
             return;
         }
         $baseVersion = self::parameter($request, 'base');
         $base = $baseVersion === null ? null : $this->manifest($baseVersion);
-        self::respond($stream, 'text/plain', $base !== null && $base->version !== $manifest->version ? $manifest->deltaFrom($base) : $manifest->text);
+        self::respond($stream, 'text/plain', $base !== null && $base->version !== $manifest->version ? $manifest->deltaFrom($base) : $manifest->text, $request['proof']);
     }
 
     /** @param resource $stream */
@@ -295,7 +337,7 @@ final class DevServer
     {
         $started = microtime(true);
         if (preg_match('//u', $request['body']) !== 1) {
-            self::empty($stream, '400 Bad Request');
+            self::empty($stream, '400 Bad Request', $request['proof']);
             return;
         }
         $digests = [];
@@ -305,19 +347,19 @@ final class DevServer
             }
             $digest = self::parseDigest($line);
             if ($digest === null) {
-                self::empty($stream, '400 Bad Request');
+                self::empty($stream, '400 Bad Request', $request['proof']);
                 return;
             }
             $digests[] = $digest;
             if (count($digests) > self::MAX_REQUESTED_OBJECTS) {
-                self::empty($stream, '400 Bad Request');
+                self::empty($stream, '400 Bad Request', $request['proof']);
                 return;
             }
         }
         $sources = [];
         foreach ($digests as $digest) {
             if (!isset($this->objects[$digest])) {
-                self::empty($stream, '409 Conflict');
+                self::empty($stream, '409 Conflict', $request['proof']);
                 return;
             }
             $sources[] = ['sha256' => $digest] + $this->objects[$digest];
@@ -326,7 +368,7 @@ final class DevServer
         foreach ($sources as $source) {
             $length += 40 + $source['size'];
         }
-        if (!self::send($stream, self::head($length))) {
+        if (!self::send($stream, self::head($length, $request['proof']))) {
             fclose($stream);
             return;
         }
@@ -344,7 +386,7 @@ final class DevServer
         $outcome = self::number($request, 'outcome');
         $milliseconds = self::number($request, 'ms');
         if ($version === null || !in_array($outcome, ['1', '2'], true) || $milliseconds === null) {
-            self::empty($stream, '400 Bad Request');
+            self::empty($stream, '400 Bad Request', $request['proof']);
             return;
         }
         // Once per published change; a later report (app restart) has no meaningful total.
@@ -369,7 +411,7 @@ final class DevServer
         echo $outcome === '1'
             ? $this->label . ' reload ' . $short . ': screen updated in ' . $milliseconds . ' ms' . $transfer . $total . "\n"
             : $this->label . ' reload ' . $short . ': failed after ' . $milliseconds . ' ms' . $transfer . '; the error overlay is open on the device and clears on the next good save' . "\n";
-        self::empty($stream, '204 No Content');
+        self::empty($stream, '204 No Content', $request['proof']);
     }
 
     private function logSent(int $files, int $bytes, float $started): void
@@ -408,24 +450,36 @@ final class DevServer
         return $sent;
     }
 
-    private static function head(int $length): string
+    private static function head(int $length, string $proof): string
     {
-        return "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {$length}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
+        return "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {$length}\r\n" . self::proofLine($proof)
+            . "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
     }
 
     /** @param resource $stream */
-    private static function respond($stream, string $contentType, string $body): void
+    private static function respond($stream, string $contentType, string $body, string $proof): void
     {
-        self::send($stream, "HTTP/1.1 200 OK\r\nContent-Type: {$contentType}\r\nContent-Length: " . strlen($body)
-            . "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $body);
+        self::send($stream, "HTTP/1.1 200 OK\r\nContent-Type: {$contentType}\r\nContent-Length: " . strlen($body) . "\r\n" . self::proofLine($proof)
+            . "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $body);
         fclose($stream);
     }
 
-    /** @param resource $stream */
-    private static function empty($stream, string $status): void
+    /**
+     * An answer without a body; the `$proof` of a signed request, none for
+     * requests that were refused before their signature was checked.
+     *
+     * @param resource $stream
+     */
+    private static function empty($stream, string $status, string $proof = ''): void
     {
-        self::send($stream, "HTTP/1.1 {$status}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n");
+        self::send($stream, "HTTP/1.1 {$status}\r\nContent-Length: 0\r\n" . self::proofLine($proof)
+            . "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n");
         fclose($stream);
+    }
+
+    private static function proofLine(string $proof): string
+    {
+        return $proof === '' ? '' : DevToken::PROOF_HEADER . ': ' . $proof . "\r\n";
     }
 
     /** @param resource $stream */
@@ -446,7 +500,7 @@ final class DevServer
      * `read_request` over the bytes received so far: the request, an error
      * text, or null while more bytes are needed.
      *
-     * @return array{method: string, path: string, query: list<array{0: string, 1: string}>, body: string}|string|null
+     * @return array{method: string, path: string, query: list<array{0: string, 1: string}>, headers: array<string, list<string>>, body: string}|string|null
      */
     public static function parseRequest(string $data, bool $eof): array|string|null
     {
@@ -471,11 +525,13 @@ final class DevServer
             return 'malformed request line';
         }
         $contentLength = 0;
+        $headers = [];
         foreach ($lines as $line) {
             $colon = strpos($line, ':');
             if ($colon === false) {
                 continue;
             }
+            $headers[strtolower(self::trim(substr($line, 0, $colon)))][] = self::trim(substr($line, $colon + 1));
             if (strcasecmp(self::trim(substr($line, 0, $colon)), 'content-length') === 0) {
                 $value = self::trim(substr($line, $colon + 1));
                 $parsed = self::parseUnsigned($value);
@@ -504,7 +560,7 @@ final class DevServer
             $query[] = $equals === false ? [$pair, ''] : [substr($pair, 0, $equals), substr($pair, $equals + 1)];
         }
 
-        return ['method' => $method, 'path' => $path, 'query' => $query, 'body' => $body];
+        return ['method' => $method, 'path' => $path, 'query' => $query, 'headers' => $headers, 'body' => $body];
     }
 
     /** A query parameter; repeated parameters are ambiguous and refused (null). */

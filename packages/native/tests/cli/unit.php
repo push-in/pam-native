@@ -1078,6 +1078,29 @@ $assert(DevServer::parseRequest("POST /objects HTTP/1.1\r\nContent-Length: " . (
 $assert(DevServer::parseRequest("GET /status HTTP/1.1\r\n", false) === null && DevServer::parseRequest("GET /status HTTP/1.1\r\n", true) === 'connection closed before the request head'
     && DevServer::parseRequest(str_repeat('x', DevServer::MAX_REQUEST_HEAD_BYTES + 1), false) === 'request head is too large', 'incomplete heads wait, closed or huge ones fail');
 $assert(DevServer::parseRequest("POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nab", false) === null && DevServer::parseRequest("POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nab", true) === 'connection closed before the request body', 'bodies are read to their length');
+$assert(DevServer::parseRequest("GET /status HTTP/1.1\r\nHost: a\r\nX-Pam-Dev-Auth: b\r\nhost: c\r\n\r\n", false)['headers'] === ['host' => ['a', 'c'], 'x-pam-dev-auth' => ['b']], 'request heads keep every header by lower-case name');
+$assert(DevServer::loopbackHost('127.0.0.1:39100') && DevServer::loopbackHost('localhost') && DevServer::loopbackHost('[::1]:1') && !DevServer::loopbackHost('127.0.0.1.evil.test')
+    && !DevServer::loopbackHost('evil.test:39100') && !DevServer::loopbackHost('127.0.0.2:39100') && !DevServer::loopbackHost(''), 'only loopback names are Hosts of the dev server');
+$tokenA = \Pam\Native\Cli\Dev\DevToken::fromHex(str_repeat('ab', 32));
+$nonceA = str_repeat('1', 32);
+$assert($tokenA->accept($tokenA->authFor($nonceA)) === $nonceA && $tokenA->accept($tokenA->authFor($nonceA)) === null, 'a signature is accepted once');
+$assert($tokenA->accept(null) === null && $tokenA->accept('x') === null && $tokenA->accept(strtoupper($tokenA->authFor(str_repeat('2', 32)))) === null
+    && $tokenA->accept(\Pam\Native\Cli\Dev\DevToken::fromHex(str_repeat('cd', 32))->authFor(str_repeat('3', 32))) === null, 'malformed and foreign signatures are refused');
+$assert($tokenA->proofFor($nonceA) === hash_hmac('sha256', 'server:' . $nonceA, (string) hex2bin(str_repeat('ab', 32))) && $tokenA->proofFor($nonceA) !== explode('.', $tokenA->authFor($nonceA))[1], 'the proof differs from the request signature');
+$previousToken = getenv('PAM_NATIVE_DEV_TOKEN');
+putenv('PAM_NATIVE_DEV_TOKEN');
+$assert(strlen(\Pam\Native\Cli\Dev\DevToken::forSession()->hex) === 64 && \Pam\Native\Cli\Dev\DevToken::forSession()->hex !== \Pam\Native\Cli\Dev\DevToken::forSession()->hex, 'each session gets a new random token');
+putenv('PAM_NATIVE_DEV_TOKEN=' . str_repeat('ef', 32));
+$assert(\Pam\Native\Cli\Dev\DevToken::forSession()->hex === str_repeat('ef', 32), 'PAM_NATIVE_DEV_TOKEN fixes the token');
+putenv('PAM_NATIVE_DEV_TOKEN=short');
+$assert($fails(static fn () => \Pam\Native\Cli\Dev\DevToken::forSession()) === 'PAM_NATIVE_DEV_TOKEN must be 64 lowercase hex digits', 'a malformed PAM_NATIVE_DEV_TOKEN is refused');
+putenv($previousToken === false ? 'PAM_NATIVE_DEV_TOKEN' : 'PAM_NATIVE_DEV_TOKEN=' . $previousToken);
+$tokenDir = sys_get_temp_dir() . '/pam-dev-token-' . getmypid() . '-' . hrtime(true);
+$assert($tokenA->writeFile($tokenDir . '/a/token') === null && file_get_contents($tokenDir . '/a/token') === str_repeat('ab', 32)
+    && (fileperms($tokenDir . '/a/token') & 0777) === 0600 && (fileperms($tokenDir . '/a') & 0777) === 0700 && glob($tokenDir . '/a/*.tmp') === [], 'the token file is 0600 in a 0700 directory');
+unlink($tokenDir . '/a/token');
+rmdir($tokenDir . '/a');
+rmdir($tokenDir);
 $assert(DevServer::parseUnsigned('+007') === '7' && DevServer::parseUnsigned('18446744073709551616') === null && DevServer::parseUnsigned('-1') === null && DevServer::parseUnsigned('') === null, 'u64 parameters parse like Rust');
 $assert(AndroidDevAdb::devicePort('dev.pam.biotest.debug') === AndroidDevAdb::devicePort('dev.pam.biotest.debug')
     && AndroidDevAdb::devicePort('dev.pam.biotest.debug') !== AndroidDevAdb::devicePort('com.pushin.pushinpay.pam.debug'), 'device ports are stable per package and differ between apps');
@@ -1136,11 +1159,11 @@ $serverRoot = sys_get_temp_dir() . '/pam-dev-sync-' . getmypid() . '-' . hrtime(
 mkdir($serverRoot);
 file_put_contents($serverRoot . '/A.php', 'one');
 $serverScript = '<?php require ' . var_export(dirname(__DIR__, 2) . '/cli/bootstrap.php', true) . ';
-use Pam\Native\Cli\Dev\DevServer; use Pam\Native\Cli\Dev\Manifest;
+use Pam\Native\Cli\Dev\DevServer; use Pam\Native\Cli\Dev\DevToken; use Pam\Native\Cli\Dev\Manifest;
 $root = $argv[1];
 $listener = stream_socket_server("tcp://127.0.0.1:0");
 $entry = ["path" => "src/A.php", "sha256" => hash("sha256", "one", true), "size" => 3, "file" => $root . "/A.php", "memory" => null];
-$server = new DevServer($listener, Manifest::create([$entry, Manifest::memoryEntry("index.php", "<?php")]), "Test");
+$server = new DevServer($listener, Manifest::create([$entry, Manifest::memoryEntry("index.php", "<?php")]), "Test", DevToken::fromHex(str_repeat("ab", 32)));
 echo stream_socket_get_name($listener, false), "\n";
 $server->run(static function (DevServer $server) use ($root): void {
     if (is_file($root . "/publish")) {
@@ -1155,23 +1178,40 @@ file_put_contents($serverRoot . '/server.php', $serverScript);
 $serverPipes = [];
 $serverProcess = proc_open([PHP_BINARY, '-n', $serverRoot . '/server.php', $serverRoot], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $serverRoot . '/stderr', 'w']], $serverPipes);
 $address = trim((string) fgets($serverPipes[1]));
-$call = static function (string $request) use ($address): array {
+$devToken = \Pam\Native\Cli\Dev\DevToken::fromHex(str_repeat('ab', 32));
+// Signs like the debug app (a fresh nonce per request) and checks the proof of every 2xx-4xx answer to a signed request.
+$sign = static function (string $request, ?string &$nonce = null) use ($devToken): string {
+    $nonce = bin2hex(random_bytes(16));
+    [$line, $rest] = explode("\r\n", $request, 2);
+
+    return $line . "\r\nHost: 127.0.0.1:39100\r\nX-Pam-Dev-Auth: " . $devToken->authFor($nonce) . "\r\n" . $rest;
+};
+$proofs = [];
+$exchange = static function (string $request) use ($address): array {
     $socket = stream_socket_client('tcp://' . $address, $errno, $error, 5);
     fwrite($socket, $request);
     $response = (string) stream_get_contents($socket);
     fclose($socket);
     [$head, $body] = explode("\r\n\r\n", $response, 2) + [1 => ''];
+    preg_match('/^X-Pam-Dev-Proof: ([0-9a-f]{64})\r$/m', $head . "\r", $proof);
 
-    return [strtok($head, "\r\n"), $body];
+    return [strtok($head, "\r\n"), $body, $proof[1] ?? null];
+};
+$call = static function (string $request) use ($exchange, $sign, $devToken, &$proofs): array {
+    [$status, $body, $proof] = $exchange($sign($request, $nonce));
+    $proofs[] = $proof === $devToken->proofFor((string) $nonce);
+
+    return [$status, $body];
 };
 [$status, $firstVersion] = $call("GET /status HTTP/1.1\r\n\r\n");
 $assert($status === 'HTTP/1.1 200 OK' && strlen($firstVersion) === 64, 'the server reports its version');
 $waiting = stream_socket_client('tcp://' . $address, $errno, $error, 5);
-fwrite($waiting, "GET /status?version={$firstVersion}&wait=1&delta=1 HTTP/1.1\r\n\r\n");
+fwrite($waiting, $sign("GET /status?version={$firstVersion}&wait=1&delta=1 HTTP/1.1\r\n\r\n", $parkedNonce));
 usleep(150_000);
 touch($serverRoot . '/publish');
 $sync = (string) stream_get_contents($waiting);
 fclose($waiting);
+$assert(str_contains($sync, "\r\nX-Pam-Dev-Proof: " . $devToken->proofFor((string) $parkedNonce) . "\r\n"), 'a parked long poll answers with the proof of its own request');
 $sync = explode("\r\n\r\n", $sync, 2)[1] ?? '';
 $headerEnd = strpos($sync, "\n") + 1;
 $fields = explode(' ', rtrim(substr($sync, 0, $headerEnd)));
@@ -1194,6 +1234,23 @@ $assert($status === 'HTTP/1.1 200 OK' && substr($objects, 0, 4) === 'PNO1' && bi
 [$reported] = $call("POST /reloaded?version={$secondVersion}&outcome=1&ms=120&bytes=6&files=1 HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
 [$method] = $call("POST /status HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
 $assert($missing === 'HTTP/1.1 409 Conflict' && $reported === 'HTTP/1.1 204 No Content' && $method === 'HTTP/1.1 405 Method Not Allowed', 'unknown objects, reports and wrong methods');
+$assert(!in_array(false, $proofs, true) && count($proofs) >= 8, 'every answer to a signed request proves the server holds the token');
+// #112: only the session's debug app is served.
+$replayed = $sign("GET /status HTTP/1.1\r\n\r\n");
+[$first] = $exchange($replayed);
+[$again, , $againProof] = $exchange($replayed);
+[$unsigned, , $unsignedProof] = $exchange("GET /status HTTP/1.1\r\nHost: 127.0.0.1:39100\r\n\r\n");
+[$forged] = $exchange("GET /status HTTP/1.1\r\nX-Pam-Dev-Auth: " . str_repeat('0', 32) . '.' . str_repeat('0', 64) . "\r\n\r\n");
+$otherToken = \Pam\Native\Cli\Dev\DevToken::fromHex(str_repeat('cd', 32));
+[$wrongToken] = $exchange("GET /status HTTP/1.1\r\nX-Pam-Dev-Auth: " . $otherToken->authFor(bin2hex(random_bytes(16))) . "\r\n\r\n");
+$assert($first === 'HTTP/1.1 200 OK' && $again === 'HTTP/1.1 401 Unauthorized' && $againProof === null && $unsigned === 'HTTP/1.1 401 Unauthorized' && $unsignedProof === null
+    && $forged === 'HTTP/1.1 401 Unauthorized' && $wrongToken === 'HTTP/1.1 401 Unauthorized', 'unsigned, forged, foreign and replayed requests get 401 without a proof');
+[$rebound] = $exchange(str_replace("Host: 127.0.0.1:39100", "Host: evil.test:39100", $sign("GET /status HTTP/1.1\r\n\r\n")));
+[$fromPage] = $exchange(str_replace("\r\n\r\n", "\r\nOrigin: http://evil.test\r\n\r\n", $sign("GET /status HTTP/1.1\r\n\r\n")));
+[$twoHosts] = $exchange(str_replace("\r\n\r\n", "\r\nHost: 127.0.0.1\r\n\r\n", $sign("GET /status HTTP/1.1\r\n\r\n")));
+[$localhost] = $exchange(str_replace("Host: 127.0.0.1:39100", "Host: LOCALHOST:39573", $sign("GET /status HTTP/1.1\r\n\r\n")));
+$assert($rebound === 'HTTP/1.1 421 Misdirected Request' && $fromPage === 'HTTP/1.1 403 Forbidden' && $twoHosts === 'HTTP/1.1 400 Bad Request' && $localhost === 'HTTP/1.1 200 OK',
+    'DNS rebinding (foreign Host) and web pages (Origin) are refused even when signed; loopback names pass with any port');
 // A file edited after publication is not served under the old digest.
 file_put_contents($serverRoot . '/A.php', 'two');
 [$status, $objects] = $call("POST /objects HTTP/1.1\r\nContent-Length: 65\r\n\r\n" . hash('sha256', 'one') . "\n");

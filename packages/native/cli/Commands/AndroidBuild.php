@@ -611,9 +611,11 @@ final class AndroidBuild
         return Android::parseAbi(Tools::trim(Rust::lossy($output['stdout'])));
     }
 
-    public static function installAndLaunch(Project $project, string $apk, bool $release): void
+    /** @param \Closure(): void|null $beforeLaunch runs between install and launch */
+    public static function installAndLaunch(Project $project, string $apk, bool $release, ?\Closure $beforeLaunch = null): void
     {
         self::installApk($apk);
+        $beforeLaunch?->__invoke();
         $applicationId = $release
             ? $project->manifest['application_id'] . ($project->manifest['android']['benchmark_application_id_suffix'] ?? '')
             : $project->debugApplicationId();

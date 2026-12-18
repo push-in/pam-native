@@ -32,7 +32,10 @@ final class AdbReverse
     private ?array $watcher = null;
     private bool $armed = false;
 
-    public function __construct(private ?string $serial, private readonly string $package, private readonly int $devicePort, private readonly int $hostPort)
+    private bool $tokenDelivered = false;
+    private ?string $tokenError = null;
+
+    public function __construct(private ?string $serial, private readonly string $package, private readonly int $devicePort, private readonly int $hostPort, private readonly ?DevToken $token = null)
     {
         $this->lastCheck = microtime(true);
     }
@@ -48,6 +51,28 @@ final class AdbReverse
         }
     }
 
+    /**
+     * Hands this session's token to the debug app (once per session; again
+     * from {@see keepAlive} until it works, e.g. before the first install).
+     */
+    public function deliverToken(): void
+    {
+        if ($this->token === null || $this->tokenDelivered || $this->serial === null) {
+            return;
+        }
+        $error = $this->token->deliverToAndroid($this->serial, $this->package);
+        if ($error === null) {
+            $this->tokenDelivered = true;
+            if ($this->tokenError !== null) {
+                echo "Android sync: session token delivered to the app\n";
+            }
+            $this->tokenError = null;
+        } elseif ($error !== $this->tokenError) {
+            echo 'Android sync: cannot hand the session token to ' . $this->package . ': ' . $error . "; retrying every 3 s\n";
+            $this->tokenError = $error;
+        }
+    }
+
     public function keepAlive(float $idle): void
     {
         // A connected device long-polls at least every 20 s; a recent
@@ -58,6 +83,7 @@ final class AdbReverse
         $this->lastCheck = microtime(true);
         try {
             $this->establish();
+            $this->deliverToken();
             if ($this->unreachable || $this->foreign) {
                 echo 'Android sync: adb reverse tcp:' . $this->devicePort . ' tcp:' . $this->hostPort . " is in place\n";
             }

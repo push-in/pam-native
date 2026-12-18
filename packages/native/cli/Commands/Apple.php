@@ -194,10 +194,12 @@ final class Apple
         throw new Failure('no booted ' . $name . ' simulator; open Simulator or run `xcrun simctl boot <udid>`');
     }
 
-    public static function installAndLaunch(Project $project, string $simulator, string $app): void
+    /** @param \Closure(string): void|null $beforeLaunch runs between install and launch, with the application id */
+    public static function installAndLaunch(Project $project, string $simulator, string $app, ?\Closure $beforeLaunch = null): void
     {
         $applicationId = AppleHost::applicationId($project->manifest);
         AndroidBuild::commandStatus('xcrun', ['simctl', 'install', $simulator, Rust::lossy($app)]);
+        $beforeLaunch?->__invoke($applicationId);
         AndroidBuild::commandStatus('xcrun', ['simctl', 'launch', $simulator, $applicationId]);
         echo 'Started ' . $applicationId . ' on ' . $simulator . "\n";
     }
