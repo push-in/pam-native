@@ -31,13 +31,17 @@
   lock, as on Android. Closing or reloading the runtime while such a result
   was in flight could free the native state under it (use-after-free).
 
-- Android: a cold start with an OTA update active no longer hashes the whole
+- Android and iOS: a cold start with an OTA update active no longer hashes the whole
   `active.bundle` (up to 256 MiB, on the startup path) when it is the file
   already verified into its release: the host compares the bundle's `lstat`
   with the record it wrote after the last matching hash
   (`ota-releases/<digest>/.source`). Any other state hashes the bundle as
   before, so an activation or rollback that left `active.bundle` and
-  `active.json` out of step is still quarantined (`docs/ota.md`).
+  `active.json` out of step is still quarantined (`docs/ota.md`). On iOS
+  this skips reading the bundle on the main thread in
+  `application(_:didFinishLaunchingWithOptions:)`, and the manifest digest
+  must be exactly 64 lowercase hex digits (the regular expression used to
+  accept a final newline).
 - Benchmarks: `PamNativeBenchmark.coldStartupOtaActive` measures a cold start
   with an OTA update active, which `scripts/ci-native-baseline-benchmark.sh`
   stages from the app's own extracted release (`benchmarks/mobile/ota_bundle.py`)

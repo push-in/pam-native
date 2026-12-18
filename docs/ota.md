@@ -69,10 +69,11 @@ the OPcache file cache is dropped with it so no opcode compiled from a
 truncated source survives. Releases installed by earlier versions carry no
 marker and are extracted once more on the first launch after the update.
 
-On Android, a later launch does not hash `active.bundle` again while it is the
-file that was verified: after the hash matches and the release is complete,
-the host records the bundle's `lstat` (device, inode, size, modification and
-change time) in `ota-releases/<digest>/.source`, and a launch whose `lstat`
+A later launch does not hash `active.bundle` again while it is the file that
+was verified: after the hash matches and the release is complete, the host
+(Android and iOS) records the bundle's `lstat` (device, inode, size,
+modification and change time) in `ota-releases/<digest>/.source`, and a
+launch whose `lstat`
 matches that record and whose release passes the marker check runs it
 directly. Anything else (no record, a malformed one, another value) hashes
 the bundle as before. `UpdateSlotManager` replaces `active.bundle` with a
@@ -80,7 +81,7 @@ rename, which changes the inode and the change time, so an activation or a
 rollback that left `active.bundle` and `active.json` out of step is still
 hashed and quarantined. The record guards against stale and accidentally
 corrupted state, not against a writer inside the app's sandbox, who could
-edit the extracted PHP as well. iOS still hashes on every launch.
+edit the extracted PHP as well.
 
 The downloader and manifest endpoint are deliberately application choices.
 They may be plain HTTPS, PAM HTTP, Laravel, a CDN, or another backend. The
