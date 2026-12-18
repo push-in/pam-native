@@ -10,7 +10,7 @@ use Pam\Native\UI\Concerns\HasScrollPhaseEvents;
 use InvalidArgumentException;
 use Pam\Native\Element;
 use Pam\Native\EventKind;
-use Pam\Native\Internal\BinaryValue;
+use Pam\Native\Internal\PackedLists;
 use Pam\Native\Internal\Wire;
 use Pam\Native\NodeKind;
 use Pam\Native\PropKey;
@@ -26,19 +26,21 @@ final class FlatList extends Element
     /** @param array<array-key, mixed> $items */
     public static function make(array $items): self
     {
-        $values = [];
-
-        foreach ($items as $item) {
-            if (!is_string($item)) {
-                throw new InvalidArgumentException('FlatList items must be strings.');
-            }
-
-            $values[] = $item;
-        }
-
         return (new self(NodeKind::List))->withProperty(
             PropKey::Items,
-            new BinaryValue(Wire::stringList($values)),
+            PackedLists::reuse('list', $items, static function () use ($items): string {
+                $values = [];
+
+                foreach ($items as $item) {
+                    if (!is_string($item)) {
+                        throw new InvalidArgumentException('FlatList items must be strings.');
+                    }
+
+                    $values[] = $item;
+                }
+
+                return Wire::stringList($values);
+            }),
         );
     }
 

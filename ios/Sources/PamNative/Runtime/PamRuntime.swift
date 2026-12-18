@@ -1418,19 +1418,33 @@ public final class PamRuntime {
                 transportFailed: status == .failure,
                 durationNanos: Int64(DispatchTime.now().uptimeNanoseconds - started)
             ))
-            let active = self.currentHandle()
-            guard active != 0 && !self.closed else {
-                return
-            }
-            result.withUnsafeBytes { bytes in
-                pam_native_runtime_dispatch_module_result(
-                    active,
-                    requestId,
-                    status.rawValue,
-                    bytes.bindMemory(to: UInt8.self).baseAddress,
-                    bytes.count,
-                )
-            }
+            self.dispatchModuleResult(requestId: requestId, status: status, result: result)
+        }
+    }
+
+    /// Module completions run on any thread (the timers queue, the HTTP
+    /// queue, the PHP worker for synchronous results). The handle is read
+    /// and used under `stateLock`, as Android does under `handleLock`:
+    /// `close()` clears the handle under the same lock before
+    /// `pam_native_runtime_stop` frees the native state, so a late completion
+    /// can never enqueue into freed memory. Lock order is `stateLock` then
+    /// the bridge's `queue_mutex` (same as `flushEvents`); the bridge never
+    /// calls back into Swift while holding `queue_mutex`.
+    private func dispatchModuleResult(requestId: Int64, status: ModuleResultStatus, result: Data) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        let active = handle
+        guard active != 0 && !closed else {
+            return
+        }
+        result.withUnsafeBytes { bytes in
+            pam_native_runtime_dispatch_module_result(
+                active,
+                requestId,
+                status.rawValue,
+                bytes.bindMemory(to: UInt8.self).baseAddress,
+                bytes.count,
+            )
         }
     }
 
@@ -1513,19 +1527,7 @@ public final class PamRuntime {
                 durationNanos: Int64(DispatchTime.now().uptimeNanoseconds - started),
                 failed: status == .failure
             ))
-            let active = self.currentHandle()
-            guard active != 0 && !self.closed else {
-                return
-            }
-            result.withUnsafeBytes { bytes in
-                pam_native_runtime_dispatch_module_result(
-                    active,
-                    requestId,
-                    status.rawValue,
-                    bytes.bindMemory(to: UInt8.self).baseAddress,
-                    bytes.count,
-                )
-            }
+            self.dispatchModuleResult(requestId: requestId, status: status, result: result)
         }
     }
 

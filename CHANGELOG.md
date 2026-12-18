@@ -2,16 +2,19 @@
 
 ## Unreleased
 
-- Plugins: `options.fields` in `pam-native.plugin.json` declares values an
-  application sets in `plugins.<configKey>.<field>` of `pam-native.json`
-  (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare
-  fails on a missing required field or a value of the wrong type, then writes
-  each value as an Android resource or manifest placeholder of the plugin's
-  library and as an `App/Info.plist` key. The plugin lock and
-  `plugin:doctor` name the fields that have a value, never the values. A
-  plugin may now declare fields without flags. Plugins that use fields need
-  `pamNative.minimum` 1.59.2 (`docs/plugins.md`, "Values an application
-  sets").
+- Performance (board #822, epic #702): a component that renders a string list
+  (`FlatList`, `SectionList`, `NativeList`, the legacy `VirtualizedList`
+  array) and re-renders on every state change no longer validates and packs
+  every row each time: the same array reuses the previous packed rows (an
+  array whose rows hold PHP references is compared row by row, so a change
+  made through a reference is packed again), and their encoded property is
+  built once. Packing a new list checks UTF-8 once for all rows instead of
+  once per row (10,000 rows: 2.9 → 1.0 ms on x86).
+  In the showcase `phpStateStream` screen (10,000 rows, a state change every
+  8 ms), PHP `render` per tick went from 2.43 to 0.17 ms (median) and from
+  5.0 to 0.23 ms (P95). On the Android emulator baseline, the stream with the
+  list went from 0.73 to 0.91 states on screen per frame drawn, the same as
+  without the list (`benchmarks/mobile/REFERENCE.md`).
 - Benchmarks: `benchmarks/mobile/idle_memory.py` breaks the idle memory of
   PAM Native down against the native app by mapping group (smaps, `/proc`
   status, `dumpsys meminfo -d`, a Java heap dump and the PHP heap and OPcache
@@ -27,6 +30,29 @@
   (`opcacheUsedBytes`, `internedUsedBytes`, `opcacheScripts`, …) when PHP
   has included another file. Without a trace the cost is one
   `ATrace_isEnabled()` check per drain.
+- Android and iOS: PHP timers (`Timers::timeout` / `interval`) fire on a
+  thread of their own (Android `pam-timers`, display priority) or a serial
+  queue (iOS `dev.pam.native.timers`, user-interactive), not on the main
+  thread. On the main looper an 8 ms timer waited for the frame being drawn
+  and fired after 34–41 ms in the CI stream benchmark. Mounting still happens
+  on the main thread. The thread starts with the first timer and sleeps while
+  none is pending. On iOS, `cancel` now stops the pending timer (it used to
+  fire anyway) and fails its wait, as on Android, and closing the runtime
+  cancels every pending timer.
+- iOS: a native module result that completes off the main thread (timers,
+  HTTP, app modules) is handed to the PHP worker under the runtime's state
+  lock, as on Android. Closing or reloading the runtime while such a result
+  was in flight could free the native state under it (use-after-free).
+- Plugins: `options.fields` in `pam-native.plugin.json` declares values an
+  application sets in `plugins.<configKey>.<field>` of `pam-native.json`
+  (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare
+  fails on a missing required field or a value of the wrong type, then writes
+  each value as an Android resource or manifest placeholder of the plugin's
+  library and as an `App/Info.plist` key. The plugin lock and
+  `plugin:doctor` name the fields that have a value, never the values. A
+  plugin may now declare fields without flags. Plugins that use fields need
+  `pamNative.minimum` 1.59.2 (`docs/plugins.md`, "Values an application
+  sets").
 
 ## 1.59.1 - 2026-12-17
 

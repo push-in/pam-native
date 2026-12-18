@@ -119,7 +119,7 @@ class PamUpdateStagesMetric : TraceMetric() {
 
         val COUNTERS = listOf("PamNative.frameBytes", "PamNative.batchBytes")
 
-        val THREAD_ROLES = listOf("worker", "main", "renderThread")
+        val THREAD_ROLES = listOf("worker", "main", "renderThread", "timers")
 
         // Thread slices (begin/endSection) and process-scoped async slices
         // (begin/endAsyncSection) of the target process. Async slices that
@@ -140,7 +140,7 @@ class PamUpdateStagesMetric : TraceMetric() {
         fun processFilter(packageName: String) = "(p.name = '$packageName' OR p.name GLOB '$packageName:*')"
 
         // The worker is the thread that ran the render passes; the main
-        // thread has tid = pid. States are clipped to [start, end].
+        // thread has tid = pid; timers fire on `pam-timers` (TimersModule). States are clipped to [start, end].
         fun threadStateQuery(packageName: String, start: Long, end: Long) = """
             WITH roles AS (
                 SELECT DISTINCT tt.utid AS utid, 'worker' AS role
@@ -153,6 +153,9 @@ class PamUpdateStagesMetric : TraceMetric() {
                 UNION ALL
                 SELECT t.utid, 'renderThread' FROM thread t JOIN process p ON p.upid = t.upid
                 WHERE t.name = 'RenderThread' AND ${processFilter(packageName)}
+                UNION ALL
+                SELECT t.utid, 'timers' FROM thread t JOIN process p ON p.upid = t.upid
+                WHERE t.name = 'pam-timers' AND ${processFilter(packageName)}
             )
             SELECT r.role AS role,
                 CASE WHEN ts.state = 'Running' THEN 'running'

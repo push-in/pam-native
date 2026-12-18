@@ -980,6 +980,14 @@ scrolls natively; no app code is needed for these (Android and iOS):
   (an autoplay sensor, an impression) does not report the edges a fling
   sweeps past: it reports once the list rests, with the visibility it rests
   at (Android). Under a finger, edges stay live; detaching reports `false`.
+- **String rows are packed once.** `FlatList::make($rows)`, `NativeList::make($rows)`, `SectionList::make($sections)`
+  and the legacy `VirtualizedList::make($rows)` reuse the packed rows of the
+  previous render when they get the same array again, so a component that
+  re-renders on every state change (a timer, a status text next to the list)
+  does not validate and pack 10,000 rows each time. Keep the rows in a
+  property (`$this->rows ??= ...`) rather than building a new array in
+  `render()`: an equal new array is compared item by item, a changed one is
+  packed again.
 
 Covered by `packages/native/tests/list_native_scroll.php`,
 `packages/native/tests/list_window_size.php` and the Android
