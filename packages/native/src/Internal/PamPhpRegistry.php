@@ -85,7 +85,10 @@ final class PamPhpRegistry
 
     public static function discover(string $sourcePath, string $cachePath): void
     {
-        $components = PamPhpCompiler::compileDirectory($sourcePath, $cachePath);
+        // A release bundle serves its components from the prebuilt pack
+        // without loading the compiler (board #890).
+        $components = PrebuiltComponents::directory($sourcePath)
+            ?? PamPhpCompiler::compileDirectory($sourcePath, $cachePath);
 
         self::register($components);
 
@@ -98,7 +101,7 @@ final class PamPhpRegistry
             // validou tudo; ver PamPhpCompiler::prebuild).
             foreach ($components as $component) {
                 if ($component->language === \Pam\Native\LanguageVersion::Language2
-                    && PamPhpCompiler::variantOf($component->source) === null) {
+                    && PrebuiltComponents::variantOf($component->source) === null) {
                     self::$lazyContracts[$component->tag] = $component->className;
                 }
             }
@@ -128,7 +131,7 @@ final class PamPhpRegistry
         foreach ($components as $component) {
             /** @var class-string<Component> $className */
             $className = $component->className;
-            $variant = PamPhpCompiler::variantOf($component->source);
+            $variant = PrebuiltComponents::variantOf($component->source);
             if ($variant !== null) {
                 self::$variants[$className][$variant] = $component;
                 continue;
@@ -176,7 +179,7 @@ final class PamPhpRegistry
             }
             /** @var class-string<Component> $className */
             $className = $component->className;
-            if (PamPhpCompiler::variantOf($component->source) !== null) {
+            if (PrebuiltComponents::variantOf($component->source) !== null) {
                 continue;
             }
             self::autoload($className);
@@ -828,7 +831,7 @@ final class PamPhpRegistry
         $file = self::$classFiles[$className] ?? null;
 
         if ($file !== null && !class_exists($className, false)) {
-            PamPhpCompiler::materializePrebuilt($file);
+            PrebuiltComponents::materialize($file);
             require $file;
         }
     }
