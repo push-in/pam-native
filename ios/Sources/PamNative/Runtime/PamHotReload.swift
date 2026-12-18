@@ -133,6 +133,8 @@ final class PamHotReloadClient {
     static let reportTimeout: TimeInterval = 5
 
     private let baseURL: URL
+    /// Read before every request: a new `pam ios:dev` session writes a new token.
+    private let auth: () -> PamHotReloadAuth?
     private let store: PamHotReloadStore
     private let onReload: ReloadCallback
     private let onError: ErrorCallback
@@ -159,11 +161,13 @@ final class PamHotReloadClient {
         destination: URL,
         initialEntryPath: String?,
         configuration: URLSessionConfiguration = .ephemeral,
+        auth: @escaping () -> PamHotReloadAuth? = { PamHotReloadAuth.read(PamHotReloadAuth.tokenFile) },
         onReload: @escaping ReloadCallback,
         onError: @escaping ErrorCallback,
         onActivity: ((Activity) -> Void)? = nil
     ) {
         self.baseURL = baseURL
+        self.auth = auth
         self.onReload = onReload
         self.onError = onError
         self.onActivity = onActivity
@@ -228,7 +232,11 @@ final class PamHotReloadClient {
     }
 
     /// Runs on `reportQueue`; the session answers on its own queue.
-    private func sendReport(_ request: URLRequest, attempt: Int) {
+    private func sendReport(_ unsigned: URLRequest, attempt: Int) {
+        // Without the session token there is no server to report to.
+        guard let auth = auth() else { return }
+        var request = unsigned
+        request.setValue(auth.sign(PamHotReloadAuth.nonce()), forHTTPHeaderField: PamHotReloadAuth.authHeader)
         _ = resumeUnlessClosed { session in
             session.dataTask(with: request) { [weak self] _, response, error in
                 guard let self else { return }
@@ -241,7 +249,7 @@ final class PamHotReloadClient {
                 // report: only a transport error with no answer is sent again.
                 guard error != nil, response == nil, attempt < Self.reportAttempts, !self.isClosed else { return }
                 self.reportQueue.asyncAfter(deadline: .now() + 0.5 * Double(attempt)) { [weak self] in
-                    self?.sendReport(request, attempt: attempt + 1)
+                    self?.sendReport(unsigned, attempt: attempt + 1)
                 }
             }
         }
@@ -393,13 +401,22 @@ final class PamHotReloadClient {
     }
 
     /// Downloads to a temporary file (no response size limit, bounded memory).
-    private func download(_ request: URLRequest) throws -> (URL, HTTPURLResponse) {
+    private func download(_ unsigned: URLRequest) throws -> (URL, HTTPURLResponse) {
+        guard let auth = auth() else { throw PamHotReloadTransport.unavailable }
+        let nonce = PamHotReloadAuth.nonce()
+        var request = unsigned
+        request.setValue(auth.sign(nonce), forHTTPHeaderField: PamHotReloadAuth.authHeader)
         var result: Result<(URL, HTTPURLResponse), Error> = .failure(PamHotReloadTransport.unavailable)
         let done = DispatchSemaphore(value: 0)
         let started = resumeUnlessClosed { session in
             session.downloadTask(with: request) { location, response, error in
                 defer { done.signal() }
                 guard error == nil, let location, let response = response as? HTTPURLResponse else {
+                    result = .failure(PamHotReloadTransport.unavailable)
+                    return
+                }
+                // Not this session's server (an old session, or another process on the port): never read the body.
+                guard auth.proves(nonce, proof: response.value(forHTTPHeaderField: PamHotReloadAuth.proofHeader)) else {
                     result = .failure(PamHotReloadTransport.unavailable)
                     return
                 }

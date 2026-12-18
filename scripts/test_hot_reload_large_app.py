@@ -15,6 +15,7 @@ PATH); PAM_NATIVE_CLI points it at another CLI executable instead:
 from __future__ import annotations
 
 import hashlib
+import hmac
 import http.client
 import json
 import os
@@ -80,20 +81,29 @@ def generate(root: Path) -> None:
 class Device:
     """The Android client protocol, reduced to what the test asserts."""
 
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int, token: str) -> None:
         self.port = port
+        self.key = bytes.fromhex(token)
         self.files: dict[str, tuple[str, int]] = {}
         self.contents: dict[str, bytes] = {}
         self.version = ""
 
-    def request(self, method: str, target: str, body: bytes | None = None, timeout: float = 30) -> bytes:
+    def sign(self, message: str) -> str:
+        return hmac.new(self.key, message.encode(), hashlib.sha256).hexdigest()
+
+    def request(self, method: str, target: str, body: bytes | None = None, timeout: float = 30, signed: bool = True) -> bytes:
+        """Signs like the app (board #112) and refuses an answer without the session proof."""
+        nonce = os.urandom(16).hex()
+        headers = {"X-Pam-Dev-Auth": f"{nonce}.{self.sign('client:' + nonce)}"} if signed else {}
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
-        connection.request(method, target, body=body)
+        connection.request(method, target, body=body, headers=headers)
         response = connection.getresponse()
         data = response.read()
         connection.close()
         if response.status >= 300:
             raise AssertionError(f"{method} {target} returned {response.status}")
+        if not hmac.compare_digest(response.getheader("X-Pam-Dev-Proof", ""), self.sign("server:" + nonce)):
+            raise AssertionError(f"{method} {target} answered without the session proof")
         return data
 
     @staticmethod
@@ -161,7 +171,10 @@ class HotReloadLargeAppTest(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="pam-hot-reload-large-"))
         generate(self.root)
         self.port = free_port()
-        environment = dict(os.environ, PAM_NATIVE_DEV_NO_ADB="1", PAM_NATIVE_ANDROID_DEV_PORT=str(self.port))
+        self.token = os.urandom(32).hex()
+        environment = dict(
+            os.environ, PAM_NATIVE_DEV_NO_ADB="1", PAM_NATIVE_ANDROID_DEV_PORT=str(self.port), PAM_NATIVE_DEV_TOKEN=self.token
+        )
         self.server = subprocess.Popen(
             [*CLI, "dev:serve", str(self.root)],
             env=environment,
@@ -210,7 +223,12 @@ class HotReloadLargeAppTest(unittest.TestCase):
         return added, removed, received, time.monotonic() - started
 
     def test_large_app_first_sync_then_deltas_of_only_the_changed_files(self) -> None:
-        device = Device(self.port)
+        device = Device(self.port, self.token)
+        # board #112: a request without the session signature is refused, and one signed with another token too
+        with self.assertRaisesRegex(AssertionError, "returned 401"):
+            device.request("GET", "/status", signed=False)
+        with self.assertRaisesRegex(AssertionError, "returned 401"):
+            Device(self.port, os.urandom(32).hex()).request("GET", "/status")
         started = time.monotonic()
         received = device.first_sync()
         first_sync = time.monotonic() - started

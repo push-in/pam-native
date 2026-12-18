@@ -273,6 +273,10 @@ internal class HotReloadClient(
         tracked: Boolean = true,
         read: (InputStream) -> T,
     ): T {
+        // Read on every request: a new `pam dev` session writes a new token.
+        val auth = HotReloadAuth.read(HotReloadAuth.tokenFile(context.filesDir))
+            ?: throw HotReloadTransportException(IOException("no pam dev session token yet"))
+        val nonce = HotReloadAuth.nonce()
         val connection = try {
             URL(url).openConnection() as HttpURLConnection
         } catch (error: IOException) {
@@ -289,6 +293,7 @@ internal class HotReloadClient(
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         connection.requestMethod = method
+        connection.setRequestProperty(HotReloadAuth.AUTH_HEADER, auth.sign(nonce))
         try {
             if (body != null) {
                 connection.doOutput = true
@@ -296,6 +301,10 @@ internal class HotReloadClient(
                 connection.outputStream.use { it.write(body) }
             }
             val status = connection.responseCode
+            if (!auth.proves(nonce, connection.getHeaderField(HotReloadAuth.PROOF_HEADER))) {
+                // Not this session's server (an old session, or another app on the port): never read the body.
+                throw HotReloadTransportException(IOException("hot reload server did not prove the session token (HTTP $status)"))
+            }
             if (status == HttpURLConnection.HTTP_CONFLICT) {
                 // pam dev published a newer version meanwhile: start over.
                 throw HotReloadVersionChanged()

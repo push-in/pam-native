@@ -172,6 +172,23 @@ Transport:
   already installed (no Gradle build, no reinstall), for example after
   restarting the terminal. Set `PAM_NATIVE_DEV_NO_ADB=1` to skip `adb`
   entirely (the end-to-end test does this).
+- The sync server serves the project's sources and `vendor/`, so it answers
+  only the session's debug app. Each session has a random token that never
+  travels over HTTP: the CLI writes it into the app's files with
+  `adb shell run-as <package>` (`files/pam-dev/token`) between install and
+  launch, and on iOS into the simulator app's data container
+  (`Library/Application Support/pam-dev/token`). The app signs every request
+  (`X-Pam-Dev-Auth: <nonce>.<HMAC-SHA256(token, "client:" + nonce)>`) and uses
+  an answer only with `X-Pam-Dev-Proof: <HMAC-SHA256(token, "server:" + nonce)>`.
+  The server refuses a `Host` that is not a loopback name (421, DNS
+  rebinding), any `Origin` (403, a web page) and a missing, wrong or replayed
+  signature (401); another process that holds the port while `pam dev` is
+  down gets no token from the app and cannot make it load code. With
+  `PAM_NATIVE_DEV_NO_ADB=1` the CLI writes the token to a private file and
+  prints the `run-as` command that hands it to the app (it never prints the
+  token); `PAM_NATIVE_DEV_TOKEN` (64 lowercase hex digits) fixes it across
+  sessions. A debug app built before this change gets 401: reinstall it with
+  `pam dev`.
 
 Restart `pam dev` (native rebuild) after adding plugins, permissions, native
 modules or changing `pam-native.json`; the CLI prints a note when those files
