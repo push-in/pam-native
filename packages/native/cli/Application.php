@@ -13,6 +13,7 @@ use Pam\Native\Cli\Commands\Generators;
 use Pam\Native\Cli\Commands\Inspect;
 use Pam\Native\Cli\Commands\Release;
 use Pam\Native\Cli\Commands\SafeAreaLint;
+use Pam\Native\Cli\Project\Project;
 use Pam\Native\Cli\Project\WebTv;
 use Pam\Native\Cli\Support\Rust;
 
@@ -57,6 +58,10 @@ final class Application
             })(),
             'doctor' => (static function (array $options): int {
                 if ($options[1]) {
+                    $raised = Project::raiseIosMinimum($options[0]);
+                    if ($raised !== null) {
+                        echo 'Updated ' . Project::MANIFEST_NAME . ': ' . $raised . "\n";
+                    }
                     AndroidBuild::repairEnvironment($options[0]);
                 }
                 return Inspect::doctor($options[0]);

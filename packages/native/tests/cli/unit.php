@@ -536,6 +536,85 @@ $write($root . '/vendor/composer/installed.json', '{"packages":[{"name":"communi
 $assert(str_contains((string) $fails(static fn () => Project::load($root)), 'unsafe project-relative path'), 'descriptor traversal');
 $remove($root);
 
+// A plugin iOS minimum above the app's only blocks iOS work; the doctors
+// report it with their other checks, and doctor --fix raises it (#785).
+$iosPlugins = static function (string $manifest, array $minimums) use ($project, $write): string {
+    $root = $project('ios-minimum', $manifest);
+    $installed = [];
+    foreach ($minimums as $name => $minimum) {
+        $installed[] = ['name' => $name, 'version' => '1.0.0', 'install-path' => '../' . $name, 'extra' => ['pam-native' => ['plugin' => 'plugin.json']]];
+        $write($root . '/vendor/' . $name . '/plugin.json', json_encode(['version' => 1, 'protocol' => 1, 'pamNative' => ['minimum' => '1.0.0', 'maximumExclusive' => '9.0.0'], 'ios' => ['minimumVersion' => $minimum]]));
+    }
+    $write($root . '/vendor/composer/installed.json', json_encode(['packages' => $installed]));
+
+    return $root;
+};
+$appManifest = "{\n  \"applicationId\": \"app.pam.minimum\",\n  \"entry\": \"index.php\",\n  \"ios\": {\n    \"minimumVersion\": \"15.0\"\n  },\n  \"name\": \"Minimum\",\n  \"version\": 1\n}\n";
+// The highest minimum wins, not the first plugin found (the 17.0 plugin sorts first).
+$root = $iosPlugins($appManifest, ['a/seventeen' => '17.0', 'b/eighteen' => '18.0', 'c/sixteen' => '16.0']);
+$loaded = null;
+$assert($fails(static function () use ($root, &$loaded): void {
+    $loaded = Project::load($root);
+}) === null, 'a plugin that needs a higher iOS minimum loads');
+$assert($loaded?->iosPluginRequirement() === ['version' => '18.0', 'packages' => ['b/eighteen']], 'highest plugin iOS minimum: ' . json_encode($loaded?->iosPluginRequirement()));
+$iosError = (string) $fails(static fn () => AppleHost::prepare(Project::load($root), 'ios'));
+$assert(
+    str_starts_with($iosError, 'plugin b/eighteen requires iOS 18.0, but the app minimum is 15.0; raise ios.minimumVersion in pam-native.json') && !str_contains($iosError, 'cleanup'),
+    'iOS host generation refuses the lower app minimum: ' . $iosError,
+);
+$assert(str_contains((string) $fails(static fn () => Apple::prepare($root, 'ios')), 'plugin b/eighteen requires iOS 18.0'), 'ios:prepare refuses the lower app minimum');
+// Android-side generation (it also writes the iOS plugin package) goes on.
+$assert($fails(static fn () => PluginPlans::writeIosPackage(Project::load($root), dirname(__DIR__, 4))) === null, 'plugin package generation ignores the iOS minimum');
+$previousHomes = [getenv('PAM_HOME'), getenv('PAM_NATIVE_HOME')];
+putenv('PAM_HOME=' . dirname(__DIR__, 4));
+putenv('PAM_NATIVE_HOME=' . dirname(__DIR__, 4));
+$assert(str_contains((string) $fails(static fn () => Inspect::pluginHarness($root)), 'plugin b/eighteen requires iOS 18.0'), 'the app plugin harness refuses the lower app minimum');
+foreach (['doctor' => static fn () => Inspect::doctor($root), 'ios:doctor' => static fn () => Inspect::iosDoctor($root)] as $command => $doctor) {
+    $doctorError = null;
+    $report = $quiet(static function () use ($doctor, $fails, &$doctorError): void {
+        $doctorError = $fails($doctor);
+    });
+    $assert(
+        str_contains($report, '[missing] iOS minimum version          plugin b/eighteen requires iOS 18.0, but the app minimum is 15.0; run `pam mobile doctor --fix` to raise it')
+            && str_contains($report, 'Native engine sources') && $doctorError !== null,
+        $command . ' reports the iOS minimum with its other checks and fails: ' . $report . $doctorError,
+    );
+}
+$report = $quiet(static function () use ($root, $fails, &$doctorError): void {
+    $doctorError = $fails(static fn () => Inspect::doctor($root, false));
+});
+$assert(
+    $doctorError !== 'Pam Native doctor found an iOS minimum below what the installed plugins require' && str_contains($report, '[missing] iOS minimum version'),
+    'an Android-only release does not fail on the iOS minimum: ' . $doctorError,
+);
+$raised = Project::raiseIosMinimum($root);
+$assert($raised === 'ios.minimumVersion 15.0 → 18.0 (b/eighteen)', 'doctor --fix names the change: ' . $raised);
+$assert(file_get_contents($root . '/pam-native.json') === str_replace('"15.0"', '"18.0"', $appManifest), 'doctor --fix changes only the iOS minimum');
+$assert(Project::raiseIosMinimum($root) === null && file_get_contents($root . '/pam-native.json') === str_replace('"15.0"', '"18.0"', $appManifest), 'a second doctor --fix changes nothing');
+$report = $quiet(static fn () => $fails(static fn () => Inspect::iosDoctor($root)));
+$assert(str_contains($report, '[ok] iOS minimum version          18.0, meets every installed plugin'), 'the raised minimum passes the doctor: ' . $report);
+$assert($fails(static fn () => Project::load($root)->requireIosPluginMinimum()) === null, 'iOS host generation accepts the raised minimum');
+putenv($previousHomes[0] === false ? 'PAM_HOME' : 'PAM_HOME=' . $previousHomes[0]);
+putenv($previousHomes[1] === false ? 'PAM_NATIVE_HOME' : 'PAM_NATIVE_HOME=' . $previousHomes[1]);
+$remove($root);
+// Never lowered; equal minimums name every plugin.
+$root = $iosPlugins(str_replace('"15.0"', '"19.0"', $appManifest), ['b/eighteen' => '18.0']);
+$assert(Project::raiseIosMinimum($root) === null && str_contains((string) file_get_contents($root . '/pam-native.json'), '"19.0"'), 'doctor --fix never lowers the iOS minimum');
+$remove($root);
+$root = $iosPlugins($appManifest, ['a/one' => '18.0', 'b/two' => '18.0']);
+$assert(str_starts_with((string) $fails(static fn () => Project::load($root)->requireIosPluginMinimum()), 'plugins a/one, b/two require iOS 18.0'), 'equal minimums name every plugin');
+$remove($root);
+// Without the key (the template default) the manifest is rewritten with it;
+// with odd formatting and an escaped key only the value changes.
+$root = $iosPlugins('{"version":1,"applicationId":"app.pam.minimum","name":"Minimum","entry":"index.php"}', ['b/eighteen' => '18.0']);
+$assert(Project::raiseIosMinimum($root) !== null && Project::load($root)->manifest['ios']['minimum_version'] === '18.0', 'doctor --fix adds a missing ios.minimumVersion');
+$remove($root);
+$odd = "{ \"name\" : \"Mini\\\"mum [x]\" , \"version\":1,\"applicationId\":\"app.pam.minimum\",\"entry\":\"index.php\",\"ios\" :{\n\t\"minimum\\u0056ersion\" :\"15.0\" ,\"firebaseMessaging\":false}}";
+$root = $iosPlugins($odd, ['b/eighteen' => '18.0']);
+$assert(Project::raiseIosMinimum($root) === 'ios.minimumVersion 15.0 → 18.0 (b/eighteen)', 'escaped key and odd formatting');
+$assert(file_get_contents($root . '/pam-native.json') === str_replace('"15.0"', '"18.0"', $odd), 'only the iOS minimum value changes');
+$remove($root);
+
 // plugin_capabilities_are_bounded_and_independent, share config resolution.
 $sharePlugin = static function (string $capabilities, string $share, string $config) use ($project, $write): string {
     $root = $project('share', '{"version":1,"applicationId":"app.pam.share","name":"Share","entry":"index.php","plugins":' . $config . '}');

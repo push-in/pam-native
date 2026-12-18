@@ -37,6 +37,18 @@
   check of a new app failed although the app built. The row says where Java
   came from (`(JAVA_HOME)` or `(PATH)`), and a `JAVA_HOME` without
   `bin/java` is a `[warn]` row before the PATH is tried.
+- CLI: a plugin whose iOS `minimumVersion` is above the app's
+  `ios.minimumVersion` no longer stops every command. It blocks only iOS work
+  (`ios:prepare`, iOS builds and releases, the app plugin harness), with the
+  same message and a pointer to the fix; `pam mobile build` for Android and
+  `release --platform android` go on. `pam mobile doctor` and `ios:doctor`
+  report it as an `iOS minimum version` row with their other checks (exit
+  code 1), and `pam mobile doctor --fix` raises `ios.minimumVersion` to the
+  highest minimum of the installed plugins (never lower), replacing only that
+  value in `pam-native.json` and printing
+  `ios.minimumVersion 15.0 → 18.0 (<plugin>)`. Before, installing
+  `pushinbr/pam-native-intents` (iOS 18) in a new app failed `doctor`,
+  `doctor --fix` and the Android build with that one line.
 
 ## 1.59.1 - 2026-12-17
 
