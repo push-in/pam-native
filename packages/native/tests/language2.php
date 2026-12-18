@@ -590,7 +590,7 @@ $assert(
 );
 
 $showcaseLanguage2 = PamPhpCompiler::compileFile(
-    dirname(__DIR__, 3).'/examples/showcase/resources/components/LanguageTwoCard.pam',
+    dirname(__DIR__, 3).'/examples/showcase/src/Components/LanguageTwoCard.pam',
     $pamPhpCache,
 );
 $assert(
