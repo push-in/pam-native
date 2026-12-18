@@ -1,6 +1,7 @@
 package dev.pam.nativeapp
 
 import java.io.File
+import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Mac
@@ -9,14 +10,19 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * The `pam dev` session token, which the CLI writes into this app's files
  * with `adb shell run-as` (the CLI's `DevToken`). It never leaves the app:
- * each request is signed with `X-Pam-Dev-Auth: <nonce>.<HMAC-SHA256(token, "client:" + nonce)>`
+ * each request is signed with
+ * `X-Pam-Dev-Auth: <nonce>.<HMAC-SHA256(token, "client:" + nonce + "\n" + METHOD + " " + request-target)>`
  * and an answer is used only with `X-Pam-Dev-Proof: <HMAC-SHA256(token, "server:" + nonce)>`,
  * so whatever else listens on the port (another app while `pam dev` is down)
- * cannot make this app load its code.
+ * cannot make this app load its code, and a captured header is good for no
+ * other route or query.
  */
 internal class HotReloadAuth private constructor(private val key: ByteArray) {
-    /** A request header value; [nonce] is 32 lowercase hex digits. */
-    fun sign(nonce: String): String = "$nonce.${hmacHex("client:$nonce")}"
+    /**
+     * The request header value for [method] on [target], the request-target
+     * the connection sends (path and query); [nonce] is 32 lowercase hex digits.
+     */
+    fun sign(nonce: String, method: String, target: String): String = "$nonce.${hmacHex("client:$nonce\n$method $target")}"
 
     /** Whether [proof] is this session's answer to [nonce]; constant time. */
     fun proves(nonce: String, proof: String?): Boolean =
@@ -46,5 +52,8 @@ internal class HotReloadAuth private constructor(private val key: ByteArray) {
         }
 
         fun nonce(): String = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
+
+        /** The request-target HttpURLConnection sends for [url]: path and query, "/" for an empty path. */
+        fun target(url: URL): String = url.file.ifEmpty { "/" }
     }
 }

@@ -236,7 +236,7 @@ final class PamHotReloadClient {
         // Without the session token there is no server to report to.
         guard let auth = auth() else { return }
         var request = unsigned
-        request.setValue(auth.sign(PamHotReloadAuth.nonce()), forHTTPHeaderField: PamHotReloadAuth.authHeader)
+        auth.sign(&request, nonce: PamHotReloadAuth.nonce())
         _ = resumeUnlessClosed { session in
             session.dataTask(with: request) { [weak self] _, response, error in
                 guard let self else { return }
@@ -405,7 +405,7 @@ final class PamHotReloadClient {
         guard let auth = auth() else { throw PamHotReloadTransport.unavailable }
         let nonce = PamHotReloadAuth.nonce()
         var request = unsigned
-        request.setValue(auth.sign(nonce), forHTTPHeaderField: PamHotReloadAuth.authHeader)
+        auth.sign(&request, nonce: nonce)
         var result: Result<(URL, HTTPURLResponse), Error> = .failure(PamHotReloadTransport.unavailable)
         let done = DispatchSemaphore(value: 0)
         let started = resumeUnlessClosed { session in

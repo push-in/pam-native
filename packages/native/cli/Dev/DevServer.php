@@ -25,8 +25,9 @@ use Pam\Native\Cli\Support\Fs;
  *
  * Every request must come from the session's debug app ({@see DevToken}):
  * a `Host` other than a loopback name is refused with 421, any `Origin`
- * (a web page) with 403, and a missing, wrong or replayed
- * `X-Pam-Dev-Auth` with 401. Answers to signed requests carry
+ * or `Sec-Fetch-*` header (a browser) with 403, and a missing, wrong or
+ * replayed `X-Pam-Dev-Auth`, or one signed for another method or target,
+ * with 401. Answers to signed requests carry
  * `X-Pam-Dev-Proof`, which the app checks before using them.
  */
 final class DevServer
@@ -215,10 +216,10 @@ final class DevServer
         if ($hosts !== [] && !self::loopbackHost($hosts[0])) {
             return '421 Misdirected Request';
         }
-        if (isset($request['headers']['origin'])) {
+        if (self::fromBrowser($request['headers'])) {
             return '403 Forbidden';
         }
-        $nonce = $this->token->accept($request['headers'][DevToken::AUTH_HEADER][0] ?? null);
+        $nonce = $this->token->accept($request['headers'][DevToken::AUTH_HEADER][0] ?? null, $request['method'], $request['target']);
         if ($nonce === null) {
             return '401 Unauthorized';
         }
@@ -227,7 +228,25 @@ final class DevServer
         return null;
     }
 
-    /** `127.0.0.1`, `localhost` or `[::1]`, with any port (adb reverse maps another one). */
+    /**
+     * Whether a browser sent the request: browsers add `Origin` to
+     * cross-origin and non-GET requests and `Sec-Fetch-*` to every request;
+     * the debug app sends neither.
+     *
+     * @param array<string, list<string>> $headers
+     */
+    public static function fromBrowser(array $headers): bool
+    {
+        foreach (array_keys($headers) as $name) {
+            if ($name === 'origin' || str_starts_with($name, 'sec-fetch-')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+        /** `127.0.0.1`, `localhost` or `[::1]`, with any port (adb reverse maps another one). */
     public static function loopbackHost(string $host): bool
     {
         return preg_match('/^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?$/i', self::trim($host)) === 1;
@@ -500,7 +519,7 @@ final class DevServer
      * `read_request` over the bytes received so far: the request, an error
      * text, or null while more bytes are needed.
      *
-     * @return array{method: string, path: string, query: list<array{0: string, 1: string}>, headers: array<string, list<string>>, body: string}|string|null
+     * @return array{method: string, target: string, path: string, query: list<array{0: string, 1: string}>, headers: array<string, list<string>>, body: string}|string|null
      */
     public static function parseRequest(string $data, bool $eof): array|string|null
     {
@@ -560,7 +579,7 @@ final class DevServer
             $query[] = $equals === false ? [$pair, ''] : [substr($pair, 0, $equals), substr($pair, $equals + 1)];
         }
 
-        return ['method' => $method, 'path' => $path, 'query' => $query, 'headers' => $headers, 'body' => $body];
+        return ['method' => $method, 'target' => $target, 'path' => $path, 'query' => $query, 'headers' => $headers, 'body' => $body];
     }
 
     /** A query parameter; repeated parameters are ambiguous and refused (null). */

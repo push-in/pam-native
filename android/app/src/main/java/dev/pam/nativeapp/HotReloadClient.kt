@@ -293,7 +293,7 @@ internal class HotReloadClient(
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         connection.requestMethod = method
-        connection.setRequestProperty(HotReloadAuth.AUTH_HEADER, auth.sign(nonce))
+        connection.setRequestProperty(HotReloadAuth.AUTH_HEADER, auth.sign(nonce, method, HotReloadAuth.target(connection.url)))
         try {
             if (body != null) {
                 connection.doOutput = true

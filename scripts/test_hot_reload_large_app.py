@@ -94,7 +94,8 @@ class Device:
     def request(self, method: str, target: str, body: bytes | None = None, timeout: float = 30, signed: bool = True) -> bytes:
         """Signs like the app (board #112) and refuses an answer without the session proof."""
         nonce = os.urandom(16).hex()
-        headers = {"X-Pam-Dev-Auth": f"{nonce}.{self.sign('client:' + nonce)}"} if signed else {}
+        signature = self.sign(f"client:{nonce}\n{method} {target}")
+        headers = {"X-Pam-Dev-Auth": f"{nonce}.{signature}"} if signed else {}
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         connection.request(method, target, body=body, headers=headers)
         response = connection.getresponse()

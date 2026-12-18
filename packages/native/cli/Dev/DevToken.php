@@ -9,10 +9,11 @@ use Pam\Native\Cli\Support\Process;
 
 /**
  * The secret of one hot reload session. The device never sends it: each
- * request carries `X-Pam-Dev-Auth: <nonce>.<HMAC-SHA256(token, "client:" . nonce)>`
+ * request carries `X-Pam-Dev-Auth: <nonce>.<HMAC-SHA256(token, "client:" . nonce . "\n" . METHOD . " " . request-target)>`
  * and each answer `X-Pam-Dev-Proof: <HMAC-SHA256(token, "server:" . nonce)>`,
  * so a process that takes the port while `pam dev` is not running learns
- * nothing it could answer with, and a web page (DNS rebinding) cannot sign.
+ * nothing it could answer with, a captured header is good for no other
+ * route or query, and a web page (DNS rebinding) cannot sign.
  *
  * The CLI hands the token to the debug app outside HTTP: through
  * `adb shell run-as` into the app's files (Android) or into the simulator
@@ -60,10 +61,13 @@ final class DevToken
         return new self($hex);
     }
 
-    /** The header value a device sends for `$nonce` (tests and the parity client). */
-    public function authFor(string $nonce): string
+    /**
+     * The header value a device sends for `$nonce` on `$method $target`
+     * (the request line's method and request-target, query included).
+     */
+    public function authFor(string $nonce, string $method, string $target): string
     {
-        return $nonce . '.' . hash_hmac('sha256', 'client:' . $nonce, $this->key());
+        return $nonce . '.' . $this->clientMac($nonce, $method, $target);
     }
 
     public function proofFor(string $nonce): string
@@ -72,14 +76,15 @@ final class DevToken
     }
 
     /**
-     * The nonce of a valid, never seen `X-Pam-Dev-Auth` value, or null.
+     * The nonce of a valid, never seen `X-Pam-Dev-Auth` value for
+     * `$method $target`, or null.
      */
-    public function accept(?string $header): ?string
+    public function accept(?string $header, string $method, string $target): ?string
     {
         if ($header === null || preg_match('/^([0-9a-f]{32})\.([0-9a-f]{64})$/', $header, $match) !== 1) {
             return null;
         }
-        if (!hash_equals(hash_hmac('sha256', 'client:' . $match[1], $this->key()), $match[2]) || isset($this->seen[$match[1]])) {
+        if (!hash_equals($this->clientMac($match[1], $method, $target), $match[2]) || isset($this->seen[$match[1]])) {
             return null;
         }
         $this->seen[$match[1]] = true;
@@ -159,6 +164,11 @@ final class DevToken
         }
 
         return null;
+    }
+
+    private function clientMac(string $nonce, string $method, string $target): string
+    {
+        return hash_hmac('sha256', 'client:' . $nonce . "\n" . $method . ' ' . $target, $this->key());
     }
 
     private function key(): string

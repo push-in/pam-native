@@ -178,11 +178,13 @@ Transport:
   `adb shell run-as <package>` (`files/pam-dev/token`) between install and
   launch, and on iOS into the simulator app's data container
   (`Library/Application Support/pam-dev/token`). The app signs every request
-  (`X-Pam-Dev-Auth: <nonce>.<HMAC-SHA256(token, "client:" + nonce)>`) and uses
-  an answer only with `X-Pam-Dev-Proof: <HMAC-SHA256(token, "server:" + nonce)>`.
+  (`X-Pam-Dev-Auth: <nonce>.<HMAC-SHA256(token, "client:" + nonce + "\n" + METHOD + " " + request-target)>`,
+  so a captured header is good for no other route or query) and uses an
+  answer only with `X-Pam-Dev-Proof: <HMAC-SHA256(token, "server:" + nonce)>`.
   The server refuses a `Host` that is not a loopback name (421, DNS
-  rebinding), any `Origin` (403, a web page) and a missing, wrong or replayed
-  signature (401); another process that holds the port while `pam dev` is
+  rebinding), any `Origin` or `Sec-Fetch-*` header (403, a browser) and a
+  missing, wrong or replayed signature, or one made for another method or
+  target (401); another process that holds the port while `pam dev` is
   down gets no token from the app and cannot make it load code. With
   `PAM_NATIVE_DEV_NO_ADB=1` the CLI writes the token to a private file and
   prints the `run-as` command that hands it to the app (it never prints the

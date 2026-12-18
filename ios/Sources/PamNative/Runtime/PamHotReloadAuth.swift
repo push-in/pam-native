@@ -4,10 +4,11 @@ import Foundation
 /// The `pam ios:dev` session token, which the CLI writes into this app's
 /// data container (`Library/Application Support/pam-dev/token`, the CLI's
 /// `DevToken`). It never leaves the app: each request is signed with
-/// `X-Pam-Dev-Auth: <nonce>.<HMAC-SHA256(token, "client:" + nonce)>` and an
-/// answer is used only with `X-Pam-Dev-Proof: <HMAC-SHA256(token, "server:" + nonce)>`,
+/// `X-Pam-Dev-Auth: <nonce>.<HMAC-SHA256(token, "client:" + nonce + "\n" + METHOD + " " + request-target)>`
+/// and an answer is used only with `X-Pam-Dev-Proof: <HMAC-SHA256(token, "server:" + nonce)>`,
 /// so whatever else listens on the port while `pam ios:dev` is down cannot
-/// make this app load its code.
+/// make this app load its code, and a captured header is good for no other
+/// route or query.
 struct PamHotReloadAuth {
     static let authHeader = "X-Pam-Dev-Auth"
     static let proofHeader = "X-Pam-Dev-Proof"
@@ -42,9 +43,25 @@ struct PamHotReloadAuth {
         return (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &generator)) }.joined()
     }
 
-    /// The request header value for `nonce`.
-    func sign(_ nonce: String) -> String {
-        "\(nonce).\(Self.hex(Data(HMAC<SHA256>.authenticationCode(for: Data("client:\(nonce)".utf8), using: key))))"
+    /// The request header value for `method` on `target`, the request-target
+    /// (path and query) the request is sent with.
+    func sign(_ nonce: String, method: String, target: String) -> String {
+        let message = Data("client:\(nonce)\n\(method) \(target)".utf8)
+        return "\(nonce).\(Self.hex(Data(HMAC<SHA256>.authenticationCode(for: message, using: key))))"
+    }
+
+    /// Signs `request` (its URL and method must be set) for `nonce`.
+    func sign(_ request: inout URLRequest, nonce: String) {
+        guard let url = request.url else { return }
+        request.setValue(sign(nonce, method: request.httpMethod ?? "GET", target: Self.target(of: url)), forHTTPHeaderField: Self.authHeader)
+    }
+
+    /// The request-target URLSession sends for `url`: the percent-encoded
+    /// path ("/" when empty) and query.
+    static func target(of url: URL) -> String {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return url.path.isEmpty ? "/" : url.path }
+        let path = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
+        return components.percentEncodedQuery.map { "\(path)?\($0)" } ?? path
     }
 
     /// The proof the session's server sends for `nonce` (the test server uses it).

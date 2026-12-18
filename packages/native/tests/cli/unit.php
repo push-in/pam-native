@@ -1083,10 +1083,19 @@ $assert(DevServer::loopbackHost('127.0.0.1:39100') && DevServer::loopbackHost('l
     && !DevServer::loopbackHost('evil.test:39100') && !DevServer::loopbackHost('127.0.0.2:39100') && !DevServer::loopbackHost(''), 'only loopback names are Hosts of the dev server');
 $tokenA = \Pam\Native\Cli\Dev\DevToken::fromHex(str_repeat('ab', 32));
 $nonceA = str_repeat('1', 32);
-$assert($tokenA->accept($tokenA->authFor($nonceA)) === $nonceA && $tokenA->accept($tokenA->authFor($nonceA)) === null, 'a signature is accepted once');
-$assert($tokenA->accept(null) === null && $tokenA->accept('x') === null && $tokenA->accept(strtoupper($tokenA->authFor(str_repeat('2', 32)))) === null
-    && $tokenA->accept(\Pam\Native\Cli\Dev\DevToken::fromHex(str_repeat('cd', 32))->authFor(str_repeat('3', 32))) === null, 'malformed and foreign signatures are refused');
-$assert($tokenA->proofFor($nonceA) === hash_hmac('sha256', 'server:' . $nonceA, (string) hex2bin(str_repeat('ab', 32))) && $tokenA->proofFor($nonceA) !== explode('.', $tokenA->authFor($nonceA))[1], 'the proof differs from the request signature');
+$assert($tokenA->accept($tokenA->authFor($nonceA, 'GET', '/status'), 'GET', '/status') === $nonceA && $tokenA->accept($tokenA->authFor($nonceA, 'GET', '/status'), 'GET', '/status') === null, 'a signature is accepted once');
+$assert($tokenA->accept(null, 'GET', '/status') === null && $tokenA->accept('x', 'GET', '/status') === null && $tokenA->accept(strtoupper($tokenA->authFor(str_repeat('2', 32), 'GET', '/status')), 'GET', '/status') === null
+    && $tokenA->accept(\Pam\Native\Cli\Dev\DevToken::fromHex(str_repeat('cd', 32))->authFor(str_repeat('3', 32), 'GET', '/status'), 'GET', '/status') === null, 'malformed and foreign signatures are refused');
+$nonceB = str_repeat('4', 32);
+$assert($tokenA->accept($tokenA->authFor($nonceB, 'GET', '/status?version=a'), 'GET', '/status?version=b') === null
+    && $tokenA->accept($tokenA->authFor($nonceB, 'GET', '/objects'), 'POST', '/objects') === null
+    && $tokenA->accept($tokenA->authFor($nonceB, 'GET', '/status'), 'GET', '/manifest') === null
+    && $tokenA->accept($tokenA->authFor($nonceB, 'POST', '/objects'), 'POST', '/objects') === $nonceB, 'a signature covers the method and the whole request-target');
+// Vectors shared with the Android (HotReloadAuthTest) and iOS (PamHotReloadTests) clients.
+$assert($tokenA->authFor($nonceA, 'GET', '/status') === $nonceA . '.bd7530345087840aede475ebc48efb70c5b6465286ac73171b21417ccc41a276'
+    && $tokenA->authFor($nonceA, 'GET', '/status?version=&wait=1') === $nonceA . '.783ab0c7c063463135b659097a3f44851b0705647c598e08d107e07a2870c301'
+    && $tokenA->proofFor($nonceA) === '15f8241b33b4e9f2568928b890fa1993f1e9a0bc52aa1d3dda5b1debf87f9fdb', 'signatures and proofs match the client vectors');
+$assert($tokenA->proofFor($nonceA) === hash_hmac('sha256', 'server:' . $nonceA, (string) hex2bin(str_repeat('ab', 32))) && $tokenA->proofFor($nonceA) !== explode('.', $tokenA->authFor($nonceA, 'GET', '/status'))[1], 'the proof differs from the request signature');
 $previousToken = getenv('PAM_NATIVE_DEV_TOKEN');
 putenv('PAM_NATIVE_DEV_TOKEN');
 $assert(strlen(\Pam\Native\Cli\Dev\DevToken::forSession()->hex) === 64 && \Pam\Native\Cli\Dev\DevToken::forSession()->hex !== \Pam\Native\Cli\Dev\DevToken::forSession()->hex, 'each session gets a new random token');
@@ -1183,8 +1192,9 @@ $devToken = \Pam\Native\Cli\Dev\DevToken::fromHex(str_repeat('ab', 32));
 $sign = static function (string $request, ?string &$nonce = null) use ($devToken): string {
     $nonce = bin2hex(random_bytes(16));
     [$line, $rest] = explode("\r\n", $request, 2);
+    [$method, $target] = explode(' ', $line);
 
-    return $line . "\r\nHost: 127.0.0.1:39100\r\nX-Pam-Dev-Auth: " . $devToken->authFor($nonce) . "\r\n" . $rest;
+    return $line . "\r\nHost: 127.0.0.1:39100\r\nX-Pam-Dev-Auth: " . $devToken->authFor($nonce, $method, $target) . "\r\n" . $rest;
 };
 $proofs = [];
 $exchange = static function (string $request) use ($address): array {
@@ -1242,15 +1252,24 @@ $replayed = $sign("GET /status HTTP/1.1\r\n\r\n");
 [$unsigned, , $unsignedProof] = $exchange("GET /status HTTP/1.1\r\nHost: 127.0.0.1:39100\r\n\r\n");
 [$forged] = $exchange("GET /status HTTP/1.1\r\nX-Pam-Dev-Auth: " . str_repeat('0', 32) . '.' . str_repeat('0', 64) . "\r\n\r\n");
 $otherToken = \Pam\Native\Cli\Dev\DevToken::fromHex(str_repeat('cd', 32));
-[$wrongToken] = $exchange("GET /status HTTP/1.1\r\nX-Pam-Dev-Auth: " . $otherToken->authFor(bin2hex(random_bytes(16))) . "\r\n\r\n");
+[$wrongToken] = $exchange("GET /status HTTP/1.1\r\nX-Pam-Dev-Auth: " . $otherToken->authFor(bin2hex(random_bytes(16)), 'GET', '/status') . "\r\n\r\n");
 $assert($first === 'HTTP/1.1 200 OK' && $again === 'HTTP/1.1 401 Unauthorized' && $againProof === null && $unsigned === 'HTTP/1.1 401 Unauthorized' && $unsignedProof === null
     && $forged === 'HTTP/1.1 401 Unauthorized' && $wrongToken === 'HTTP/1.1 401 Unauthorized', 'unsigned, forged, foreign and replayed requests get 401 without a proof');
 [$rebound] = $exchange(str_replace("Host: 127.0.0.1:39100", "Host: evil.test:39100", $sign("GET /status HTTP/1.1\r\n\r\n")));
 [$fromPage] = $exchange(str_replace("\r\n\r\n", "\r\nOrigin: http://evil.test\r\n\r\n", $sign("GET /status HTTP/1.1\r\n\r\n")));
 [$twoHosts] = $exchange(str_replace("\r\n\r\n", "\r\nHost: 127.0.0.1\r\n\r\n", $sign("GET /status HTTP/1.1\r\n\r\n")));
 [$localhost] = $exchange(str_replace("Host: 127.0.0.1:39100", "Host: LOCALHOST:39573", $sign("GET /status HTTP/1.1\r\n\r\n")));
-$assert($rebound === 'HTTP/1.1 421 Misdirected Request' && $fromPage === 'HTTP/1.1 403 Forbidden' && $twoHosts === 'HTTP/1.1 400 Bad Request' && $localhost === 'HTTP/1.1 200 OK',
-    'DNS rebinding (foreign Host) and web pages (Origin) are refused even when signed; loopback names pass with any port');
+[$fetchMetadata] = $exchange(str_replace("\r\n\r\n", "\r\nSec-Fetch-Site: same-origin\r\n\r\n", $sign("GET /status HTTP/1.1\r\n\r\n")));
+$assert($rebound === 'HTTP/1.1 421 Misdirected Request' && $fromPage === 'HTTP/1.1 403 Forbidden' && $fetchMetadata === 'HTTP/1.1 403 Forbidden' && $twoHosts === 'HTTP/1.1 400 Bad Request' && $localhost === 'HTTP/1.1 200 OK',
+    'DNS rebinding (foreign Host) and browsers (Origin, Sec-Fetch-*) are refused even when signed; loopback names pass with any port');
+// A captured signature is good for its own method and target only.
+$captured = $sign("GET /manifest?version={$secondVersion} HTTP/1.1\r\n\r\n");
+[$otherTarget, , $otherTargetProof] = $exchange(str_replace("GET /manifest?version={$secondVersion} ", "GET /manifest?version={$firstVersion} ", $captured));
+[$otherRoute] = $exchange(str_replace("GET /manifest?version={$secondVersion} ", 'GET /status ', $captured));
+[$otherMethod] = $exchange(str_replace("GET /manifest?version={$secondVersion} ", "POST /manifest?version={$secondVersion} ", $captured));
+[$own] = $exchange($captured);
+$assert($otherTarget === 'HTTP/1.1 401 Unauthorized' && $otherTargetProof === null && $otherRoute === 'HTTP/1.1 401 Unauthorized' && $otherMethod === 'HTTP/1.1 401 Unauthorized' && $own === 'HTTP/1.1 200 OK',
+    'a signature moved to another query, route or method gets 401');
 // A file edited after publication is not served under the old digest.
 file_put_contents($serverRoot . '/A.php', 'two');
 [$status, $objects] = $call("POST /objects HTTP/1.1\r\nContent-Length: 65\r\n\r\n" . hash('sha256', 'one') . "\n");
