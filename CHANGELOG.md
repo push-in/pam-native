@@ -56,6 +56,12 @@
   `.pam-native/`, which the mandatory cleanup deletes right after, and never
   named the file that stays. The iOS `Preserved dist/…` line is now that
   `Built` line.
+- Tooling: `MobileRuntimeAudit::auditDirectory()` starts from an empty state
+  on every call. A second call on the same instance used to repeat the
+  findings of the directories audited before, with paths relative to their
+  roots, and a function those directories declared hid an unguarded call to
+  it in the new one. The CLI creates one instance per build and was not
+  affected.
 
 ## 1.59.1 - 2026-12-17
 
