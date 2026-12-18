@@ -498,7 +498,7 @@ class StreamStagesTest(unittest.TestCase):
         report = stages.render(stages.collect([self.FIXTURE]))
 
         self.assertIn(
-            "| `timer` | main | timer armed by PHP until it fires (8 ms asked) | 12.00 | 30.00 | 15.20 | 5 |",
+            "| `timer` | timers | timer armed by PHP until it fires (8 ms asked) | 12.00 | 30.00 | 15.20 | 5 |",
             report,
         )
         self.assertIn("| `queue.result` | worker | timer result waiting for the PHP worker | 24.00 | 40.00 | 26.20 | 5 |", report)
@@ -540,6 +540,7 @@ class StreamStagesTest(unittest.TestCase):
         self.assertIn("median 5000 ms per iteration", report)
         self.assertIn("| PHP worker | 900 ms | 1200 ms | 18% | 24% |", report)
         self.assertIn("| RenderThread | 2800 ms | 1400 ms | 56% | 28% |", report)
+        self.assertIn("| pam-timers | 40 ms | 5 ms | 1% | 0% |", report)
         self.assertIn("inside `Choreographer#doFrame` for 4250 ms (85%) of the stream", report)
 
     def test_nearest_rank_percentiles(self) -> None:
