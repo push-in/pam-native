@@ -677,6 +677,12 @@ public final class PamRuntime {
             reportError("Cannot create Pam Native state directory")
             return
         }
+        // The PHP update API writes OTA slots where the host reads them: out of
+        // Documents and out of backups (PamActiveUpdateInstaller).
+        if getenv(PamActiveUpdateInstaller.updatesVariable) == nil,
+           let updates = PamActiveUpdateInstaller.updatesDirectory() {
+            setenv(PamActiveUpdateInstaller.updatesVariable, updates.path, 1)
+        }
 
         // Text boxes are measured by the CoreText pipeline that draws them, and
         // the first PHP frame already sees the real window geometry: the engine
