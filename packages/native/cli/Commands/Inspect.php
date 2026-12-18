@@ -36,11 +36,7 @@ final class Inspect
         $debugId = $project->isolatedDebugApplicationId($error);
         $healthy = $debugId !== null;
         Tools::check('Debug application ID', $debugId !== null, $debugId ?? (string) $error);
-        $javaVersion = Tools::version('java', ['-version']);
-        $major = Tools::javaMajorVersion($javaVersion);
-        $javaReady = Tools::commandExists('java') && $major !== null && $major >= 17;
-        $healthy = $healthy && $javaReady;
-        Tools::check('Java 17+', $javaReady, $javaVersion);
+        $healthy = self::javaCheck() && $healthy;
         $sdk = self::androidSdk($sdkError);
         $healthy = $healthy && $sdk !== null;
         Tools::check('Android SDK', $sdk !== null, $sdk === null ? (string) $sdkError : Fs::display($sdk));
@@ -466,5 +462,26 @@ final class Inspect
         }
 
         return $errors;
+    }
+
+    /**
+     * The Java row: the JDK Gradle will use (JAVA_HOME first, then the PATH)
+     * and where it came from. A JAVA_HOME without bin/java is a warning, and
+     * the PATH is checked instead.
+     */
+    public static function javaCheck(): bool
+    {
+        $java = Tools::java();
+        if ($java['invalid'] !== null) {
+            Tools::warn('JAVA_HOME', Fs::display($java['invalid']) . ' has no bin/java; Gradle will refuse it');
+        }
+        $version = Tools::version($java['command'], ['-version']);
+        $major = Tools::javaMajorVersion($version);
+        $found = Tools::commandExists($java['command']);
+        $ready = $found && $major !== null && $major >= 17;
+        $firstLine = (string) (preg_split('/\r?\n/', $version)[0] ?? '');
+        Tools::check('Java 17+', $ready, $found ? $firstLine . ' (' . $java['source'] . ')' : $version);
+
+        return $ready;
     }
 }

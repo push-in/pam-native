@@ -30,6 +30,13 @@
   HTTP, app modules) is handed to the PHP worker under the runtime's state
   lock, as on Android. Closing or reloading the runtime while such a result
   was in flight could free the native state under it (use-after-free).
+- CLI: `pam mobile doctor`, and so `pam release --check`, find Java the way
+  Gradle does: `$JAVA_HOME/bin/java` first, then `java` on the PATH
+  (push-in/pam-team#113). A JDK reachable only through `JAVA_HOME` (Android
+  Studio's, SDKMAN's) was reported as `[missing] Java 17+`, and the release
+  check of a new app failed although the app built. The row says where Java
+  came from (`(JAVA_HOME)` or `(PATH)`), and a `JAVA_HOME` without
+  `bin/java` is a `[warn]` row before the PATH is tried.
 
 ## 1.59.1 - 2026-12-17
 
