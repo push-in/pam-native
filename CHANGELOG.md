@@ -23,6 +23,12 @@
   adds the table. Every file of a packed chunk is now checked before the
   first one is written, so a chunk that fails verification leaves none of
   its files behind.
+- Benchmarks: the platform-native `:contract` app opens with a light window
+  (`Theme.Material.Light.NoActionBar`), like the showcase on the light
+  emulator. With a dark window it skipped the gesture-handle animation the
+  system UI runs on a light launch, which made the cold start ratio 1.62×
+  instead of 1.23× (`benchmarks/mobile/REFERENCE.md`, "Same appearance in
+  both apps").
 - Benchmarks: `benchmarks/mobile/idle_memory.py` breaks the idle memory of
   PAM Native down against the native app by mapping group (smaps, `/proc`
   status, `dumpsys meminfo -d`, a Java heap dump and the PHP heap and OPcache

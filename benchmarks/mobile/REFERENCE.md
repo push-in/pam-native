@@ -284,8 +284,32 @@ the bundle is extracted and the opcache file cache is warm. Three runs on
   the starting window's opaque navigation bar colour: with it transparent
   (`workflow_dispatch` run 49549872461, probe branch, not merged) the bar
   still draws 10 frames in the window and the composer HAL spends 249 ms.
-  A device with GPU composition is where this has to be measured before it
-  becomes a lever.
+  The answer is the appearance; see "Same appearance in both apps" below.
+
+#### Same appearance in both apps
+
+The showcase sets no `appearance.defaultMode`, so on the light emulator it
+launches light. Until 2026-12-18 the `:contract` app used
+`Theme.Material.NoActionBar`, a dark window. On a light launch over the
+launcher the system UI animates the tint of the gesture handle
+(`VRI[NavigationBar0]`, a frame per vsync until shortly after the first
+frame), and on this emulator every one of those frames is composed on the
+CPU. The platform-native app pays the same when it launches light. One run
+per probe on 2026-12-16, 10 `coldStartupInstalled` launches per app,
+medians:
+
+| Run | Appearance PAM / native | Bar frames PAM | Bar frames native | PAM | Native | PAM ÷ native |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 49809235095 | light / dark | 26–61 | 0 | 1,794 ms | 1,106 ms | 1.62× |
+| 49898151369 | light / light | 35–57 | 27–42 | 1,830 ms | 1,490 ms | 1.23× |
+| 49898156704 | dark / dark | 0 | 0 | 1,177 ms | 1,084 ms | 1.09× |
+
+The `:contract` app now uses `Theme.Material.Light.NoActionBar`, the window
+the showcase opens with (its content draws its own dark colours either way),
+so the cold start ratios from here on compare equal launches. The tables
+above, measured before the change, carry the light/dark difference in their
+first draw. A dark app launches dark from the second launch on; its first
+launch after an install is the subject of #834's fix.
 
 #### The first launch without waiting for the seal
 

@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <application android:label="Bench Contract" android:theme="@android:style/Theme.Material.NoActionBar">
+    <!-- Light window, like the showcase (no appearance.defaultMode, light emulator):
+         a light launch makes the system UI animate the gesture handle, and both apps
+         must pay for it. See "Same appearance in both apps" in benchmarks/mobile/REFERENCE.md. -->
+    <application android:label="Bench Contract" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <!-- Lets the macrobenchmark read app trace sections and memory without a debuggable build. -->
         <profileable android:shell="true" tools:targetApi="q" />
         <activity android:name=".MainActivity" android:exported="true">
