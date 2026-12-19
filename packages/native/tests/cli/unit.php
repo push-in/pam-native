@@ -163,6 +163,57 @@ $assert($fails(static fn () => Audit::parse(['a', 'b'])) !== null, 'audit takes 
 $assert(Tools::javaMajorVersion('openjdk version "17.0.12"') === 17 && Tools::javaMajorVersion('java version "1.8.0_402"') === 8
     && Tools::javaMajorVersion('openjdk version "21"') === 21 && Tools::javaMajorVersion('not java') === null, 'Java major versions');
 
+// doctor_finds_java_like_gradle: JAVA_HOME first, then the PATH (push-in/pam-team#113)
+$javaScratch = sys_get_temp_dir() . '/pam-native-java-' . getmypid() . '-' . bin2hex(random_bytes(4));
+$fakeJdk = static function (string $directory, string $version) use ($javaScratch): string {
+    $home = $javaScratch . '/' . $directory;
+    mkdir($home . '/bin', 0777, true);
+    // Like the JDK: `-version` on stderr; `--version` (Java 9+) exits 0.
+    file_put_contents($home . '/bin/java', "#!/bin/sh\necho 'openjdk version \"" . $version . "\" 2026-11-17 LTS' >&2\necho 'OpenJDK Runtime Environment' >&2\n");
+    chmod($home . '/bin/java', 0755);
+
+    return $home;
+};
+$savedJavaHome = getenv('JAVA_HOME');
+$savedPath = getenv('PATH');
+$javaRow = static function (?string $javaHome, string $path): array {
+    putenv($javaHome === null ? 'JAVA_HOME' : 'JAVA_HOME=' . $javaHome);
+    putenv('PATH=' . $path);
+    ob_start();
+    $ready = Inspect::javaCheck();
+
+    return [$ready, (string) ob_get_clean(), Tools::java()];
+};
+try {
+    $jdk21 = $fakeJdk('jdk-21', '21.0.13');
+    $jdk11 = $fakeJdk('jdk-11', '11.0.25');
+    $empty = $javaScratch . '/empty';
+    mkdir($empty);
+    // JAVA_HOME only, nothing on the PATH: the case Gradle builds and the doctor refused.
+    [$ready, $out, $java] = $javaRow($jdk21, $empty);
+    $assert($ready && $java === ['command' => $jdk21 . '/bin/java', 'source' => 'JAVA_HOME', 'invalid' => null]
+        && str_starts_with($out, '[ok] Java 17+') && str_contains($out, 'openjdk version "21.0.13" 2026-11-17 LTS (JAVA_HOME)')
+        && substr_count($out, "\n") === 1, 'a JDK in JAVA_HOME alone passes, and the row says so: ' . $out);
+    // JAVA_HOME wins over the PATH, as in Gradle: an old JDK there fails even with a new one on the PATH.
+    [$ready, $out] = $javaRow($jdk11 . '/', $jdk21 . '/bin');
+    $assert(!$ready && str_starts_with($out, '[missing] Java 17+') && str_contains($out, '"11.0.25" 2026-11-17 LTS (JAVA_HOME)'), 'JAVA_HOME is the JDK checked: ' . $out);
+    // A JAVA_HOME without bin/java: a warning naming it, then the PATH.
+    [$ready, $out, $java] = $javaRow($empty, $jdk21 . '/bin');
+    $assert($ready && $java['invalid'] === $empty && $java['source'] === 'PATH'
+        && str_contains($out, '[warn] JAVA_HOME') && str_contains($out, $empty . ' has no bin/java')
+        && str_contains($out, '[ok] Java 17+') && str_contains($out, '(PATH)'), 'an invalid JAVA_HOME warns and the PATH is used: ' . $out);
+    // Neither: missing, with the lookup error as before, no warning.
+    [$ready, $out] = $javaRow(null, $empty);
+    $assert(!$ready && str_starts_with($out, '[missing] Java 17+') && str_contains($out, 'No such file or directory')
+        && !str_contains($out, '(PATH)') && !str_contains($out, '[warn]'), 'no Java anywhere is missing as before: ' . $out);
+    [, , $java] = $javaRow('', $empty);
+    $assert($java['invalid'] === null && $java['source'] === 'PATH', 'an empty JAVA_HOME counts as unset');
+} finally {
+    putenv($savedJavaHome === false ? 'JAVA_HOME' : 'JAVA_HOME=' . $savedJavaHome);
+    putenv($savedPath === false ? 'PATH' : 'PATH=' . $savedPath);
+    Fs::removeDirAll($javaScratch);
+}
+
 // generator_names_are_safe_and_human_readable
 $assert(Generators::validName('Checkout') && Generators::validName('HTTPClient2') && !Generators::validName('checkout') && !Generators::validName('../Checkout'), 'generator names');
 $assert(Generators::kebabCase('CheckoutForm') === 'checkout-form' && Generators::kebabCase('HTTPClient') === 'http-client' && Generators::kebabCase('MyHTTPClient2') === 'my-http-client2', 'kebab case');
@@ -485,6 +536,85 @@ $write($root . '/vendor/composer/installed.json', '{"packages":[{"name":"communi
 $assert(str_contains((string) $fails(static fn () => Project::load($root)), 'unsafe project-relative path'), 'descriptor traversal');
 $remove($root);
 
+// A plugin iOS minimum above the app's only blocks iOS work; the doctors
+// report it with their other checks, and doctor --fix raises it (#785).
+$iosPlugins = static function (string $manifest, array $minimums) use ($project, $write): string {
+    $root = $project('ios-minimum', $manifest);
+    $installed = [];
+    foreach ($minimums as $name => $minimum) {
+        $installed[] = ['name' => $name, 'version' => '1.0.0', 'install-path' => '../' . $name, 'extra' => ['pam-native' => ['plugin' => 'plugin.json']]];
+        $write($root . '/vendor/' . $name . '/plugin.json', json_encode(['version' => 1, 'protocol' => 1, 'pamNative' => ['minimum' => '1.0.0', 'maximumExclusive' => '9.0.0'], 'ios' => ['minimumVersion' => $minimum]]));
+    }
+    $write($root . '/vendor/composer/installed.json', json_encode(['packages' => $installed]));
+
+    return $root;
+};
+$appManifest = "{\n  \"applicationId\": \"app.pam.minimum\",\n  \"entry\": \"index.php\",\n  \"ios\": {\n    \"minimumVersion\": \"15.0\"\n  },\n  \"name\": \"Minimum\",\n  \"version\": 1\n}\n";
+// The highest minimum wins, not the first plugin found (the 17.0 plugin sorts first).
+$root = $iosPlugins($appManifest, ['a/seventeen' => '17.0', 'b/eighteen' => '18.0', 'c/sixteen' => '16.0']);
+$loaded = null;
+$assert($fails(static function () use ($root, &$loaded): void {
+    $loaded = Project::load($root);
+}) === null, 'a plugin that needs a higher iOS minimum loads');
+$assert($loaded?->iosPluginRequirement() === ['version' => '18.0', 'packages' => ['b/eighteen']], 'highest plugin iOS minimum: ' . json_encode($loaded?->iosPluginRequirement()));
+$iosError = (string) $fails(static fn () => AppleHost::prepare(Project::load($root), 'ios'));
+$assert(
+    str_starts_with($iosError, 'plugin b/eighteen requires iOS 18.0, but the app minimum is 15.0; raise ios.minimumVersion in pam-native.json') && !str_contains($iosError, 'cleanup'),
+    'iOS host generation refuses the lower app minimum: ' . $iosError,
+);
+$assert(str_contains((string) $fails(static fn () => Apple::prepare($root, 'ios')), 'plugin b/eighteen requires iOS 18.0'), 'ios:prepare refuses the lower app minimum');
+// Android-side generation (it also writes the iOS plugin package) goes on.
+$assert($fails(static fn () => PluginPlans::writeIosPackage(Project::load($root), dirname(__DIR__, 4))) === null, 'plugin package generation ignores the iOS minimum');
+$previousHomes = [getenv('PAM_HOME'), getenv('PAM_NATIVE_HOME')];
+putenv('PAM_HOME=' . dirname(__DIR__, 4));
+putenv('PAM_NATIVE_HOME=' . dirname(__DIR__, 4));
+$assert(str_contains((string) $fails(static fn () => Inspect::pluginHarness($root)), 'plugin b/eighteen requires iOS 18.0'), 'the app plugin harness refuses the lower app minimum');
+foreach (['doctor' => static fn () => Inspect::doctor($root), 'ios:doctor' => static fn () => Inspect::iosDoctor($root)] as $command => $doctor) {
+    $doctorError = null;
+    $report = $quiet(static function () use ($doctor, $fails, &$doctorError): void {
+        $doctorError = $fails($doctor);
+    });
+    $assert(
+        str_contains($report, '[missing] iOS minimum version          plugin b/eighteen requires iOS 18.0, but the app minimum is 15.0; run `pam mobile doctor --fix` to raise it')
+            && str_contains($report, 'Native engine sources') && $doctorError !== null,
+        $command . ' reports the iOS minimum with its other checks and fails: ' . $report . $doctorError,
+    );
+}
+$report = $quiet(static function () use ($root, $fails, &$doctorError): void {
+    $doctorError = $fails(static fn () => Inspect::doctor($root, false));
+});
+$assert(
+    $doctorError !== 'Pam Native doctor found an iOS minimum below what the installed plugins require' && str_contains($report, '[missing] iOS minimum version'),
+    'an Android-only release does not fail on the iOS minimum: ' . $doctorError,
+);
+$raised = Project::raiseIosMinimum($root);
+$assert($raised === 'ios.minimumVersion 15.0 → 18.0 (b/eighteen)', 'doctor --fix names the change: ' . $raised);
+$assert(file_get_contents($root . '/pam-native.json') === str_replace('"15.0"', '"18.0"', $appManifest), 'doctor --fix changes only the iOS minimum');
+$assert(Project::raiseIosMinimum($root) === null && file_get_contents($root . '/pam-native.json') === str_replace('"15.0"', '"18.0"', $appManifest), 'a second doctor --fix changes nothing');
+$report = $quiet(static fn () => $fails(static fn () => Inspect::iosDoctor($root)));
+$assert(str_contains($report, '[ok] iOS minimum version          18.0, meets every installed plugin'), 'the raised minimum passes the doctor: ' . $report);
+$assert($fails(static fn () => Project::load($root)->requireIosPluginMinimum()) === null, 'iOS host generation accepts the raised minimum');
+putenv($previousHomes[0] === false ? 'PAM_HOME' : 'PAM_HOME=' . $previousHomes[0]);
+putenv($previousHomes[1] === false ? 'PAM_NATIVE_HOME' : 'PAM_NATIVE_HOME=' . $previousHomes[1]);
+$remove($root);
+// Never lowered; equal minimums name every plugin.
+$root = $iosPlugins(str_replace('"15.0"', '"19.0"', $appManifest), ['b/eighteen' => '18.0']);
+$assert(Project::raiseIosMinimum($root) === null && str_contains((string) file_get_contents($root . '/pam-native.json'), '"19.0"'), 'doctor --fix never lowers the iOS minimum');
+$remove($root);
+$root = $iosPlugins($appManifest, ['a/one' => '18.0', 'b/two' => '18.0']);
+$assert(str_starts_with((string) $fails(static fn () => Project::load($root)->requireIosPluginMinimum()), 'plugins a/one, b/two require iOS 18.0'), 'equal minimums name every plugin');
+$remove($root);
+// Without the key (the template default) the manifest is rewritten with it;
+// with odd formatting and an escaped key only the value changes.
+$root = $iosPlugins('{"version":1,"applicationId":"app.pam.minimum","name":"Minimum","entry":"index.php"}', ['b/eighteen' => '18.0']);
+$assert(Project::raiseIosMinimum($root) !== null && Project::load($root)->manifest['ios']['minimum_version'] === '18.0', 'doctor --fix adds a missing ios.minimumVersion');
+$remove($root);
+$odd = "{ \"name\" : \"Mini\\\"mum [x]\" , \"version\":1,\"applicationId\":\"app.pam.minimum\",\"entry\":\"index.php\",\"ios\" :{\n\t\"minimum\\u0056ersion\" :\"15.0\" ,\"firebaseMessaging\":false}}";
+$root = $iosPlugins($odd, ['b/eighteen' => '18.0']);
+$assert(Project::raiseIosMinimum($root) === 'ios.minimumVersion 15.0 → 18.0 (b/eighteen)', 'escaped key and odd formatting');
+$assert(file_get_contents($root . '/pam-native.json') === str_replace('"15.0"', '"18.0"', $odd), 'only the iOS minimum value changes');
+$remove($root);
+
 // plugin_capabilities_are_bounded_and_independent, share config resolution.
 $sharePlugin = static function (string $capabilities, string $share, string $config) use ($project, $write): string {
     $root = $project('share', '{"version":1,"applicationId":"app.pam.share","name":"Share","entry":"index.php","plugins":' . $config . '}');
@@ -703,6 +833,43 @@ $hostInfo = (string) file_get_contents(dirname(__DIR__, 4) . '/ios-host/App/Info
 $assert(str_contains($hostInfo, '<key>UILaunchScreen</key>') && !str_contains($hostInfo, 'NSUserActivityTypes') && !str_contains($hostInfo, 'Intent')
     && !str_contains($hostInfo, 'UIBackgroundModes'), 'the iOS host declares no intents and no background modes');
 
+
+// build: the `Built` line comes after the cleanup that removes Gradle's own
+// output, and names the dist/ copy with the digest of its .sha256 (board #129).
+$root = $project('deliver', '{"version":1,"applicationId":"app.pam.deliver","name":"Deliver App","entry":"index.php","modules":[],"views":[]}');
+$canonical = (string) realpath($root);
+$gradleApk = $canonical . '/.pam-native/android/app/build/outputs/apk/debug/app-debug.apk';
+$deliver = static function (string $from) use ($root, $canonical, $gradleApk, $write, $quiet): string {
+    $write($gradleApk, 'apk bytes ' . $from);
+    $directory = (string) getcwd();
+    chdir($from);
+    try {
+        return $quiet(static fn () => AndroidBuild::deliver($root, static fn (): array => [
+            'project' => Project::load($canonical), 'path' => $gradleApk, 'release' => false, 'installable' => true,
+        ]));
+    } finally {
+        chdir($directory);
+    }
+};
+$output = $deliver($canonical);
+$lines = explode("\n", rtrim($output, "\n"));
+$builtLine = (string) end($lines);
+$matched = preg_match('/^Built (dist\/deliver-app-[^ ]+-android-debug\.apk) \(sha256 ([0-9a-f]{64})\)$/D', $builtLine, $built) === 1;
+$assert($matched, "build ends with the dist/ APK and its digest:\n{$output}");
+if ($matched) {
+    $artifact = $canonical . '/' . $built[1];
+    $assert(is_file($artifact) && file_get_contents($artifact) === 'apk bytes ' . $canonical, 'the Built path exists after the cleanup');
+    $assert($built[2] === hash_file('sha256', $artifact)
+        && file_get_contents($artifact . '.sha256') === $built[2] . '  ' . basename($artifact) . "\n", 'the Built digest is the one in the .sha256');
+}
+$assert(!file_exists($gradleApk) && !is_dir($canonical . '/.pam-native/android/app/build'), "Gradle's output is cleaned");
+$assert(str_starts_with($output, 'Cleaned ') && count($lines) === 2 && !str_contains($output, '.pam-native'), "the only lines are Cleaned, then Built:\n{$output}");
+// Outside the project, the path is absolute.
+$outside = $temporary('deliver-outside');
+$output = $deliver($outside);
+$assert(str_ends_with(rtrim($output, "\n"), ')') && str_contains($output, "\nBuilt {$canonical}/dist/deliver-app-"), "Built is absolute from another directory:\n{$output}");
+$remove($outside);
+$remove($root);
 
 // Android build helpers (stage 4.4).
 $assert(AndroidBuild::humanBytes(0) === '0 B' && AndroidBuild::humanBytes(1023) === '1023 B' && AndroidBuild::humanBytes(1024) === '1.0 KiB'
