@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Performance (board #924, epic #702): on Android, a PHP state update that
+  arrives while the window already has a frame on its way is mounted in that
+  frame. The host delivered batches with plain UI-thread messages, which the
+  window holds behind its traversal barrier, so a decoded state waited for
+  the next frame. Batches, remounts and runtime errors now reach the UI
+  thread as asynchronous messages, in the same order as before. On the
+  Android emulator baseline (two runs started together, equal frame cost),
+  the time from decode to mount of the PHP state stream went from 42.9 to
+  34.4 ms (median) and from 44.8 to 36.1 ms with a list.
 - Performance (board #890, epic #702): a release or benchmark launch
   registers the bundle's prebuilt components without loading the component
   compiler. Reading the pack moved to `Internal\PrebuiltComponents`; the
