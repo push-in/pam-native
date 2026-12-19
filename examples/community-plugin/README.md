@@ -15,8 +15,10 @@ field and hook.
   `community.echo` and the view `community.badge`, each with its Android
   `class` and its iOS `iosClass`.
 - `src/ExamplePluginProvider.php`: the PHP provider. `register()` adds the
-  `CommunityBadge` template component, which forwards its scalar props to the
-  `community.badge` native view.
+  `CommunityBadge` template component, which sends its `label` and `enabled`
+  props to the `community.badge` native view (other props stay in the
+  template). `enabled` takes `true` or `false`; any other value is ignored and
+  the view keeps its default.
 - `community.echo` (`android/.../EchoModule.kt`, `ios/Sources/EchoModule.swift`):
   `echo` returns the payload it receives, `timestamp` returns
   `{"milliseconds": <now>}`, and any other method fails with
