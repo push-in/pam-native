@@ -109,7 +109,7 @@ final class PrebuiltComponents
      */
     public static function sources(string $sourceRoot): ?array
     {
-        $root = self::projectRoot($sourceRoot.DIRECTORY_SEPARATOR.'.');
+        $root = self::bundleRoot($sourceRoot.DIRECTORY_SEPARATOR.'.');
         if ($root === null || !is_file($root.DIRECTORY_SEPARATOR.self::BUNDLE_MANIFEST)) {
             return null;
         }
@@ -157,7 +157,7 @@ final class PrebuiltComponents
      */
     public static function component(string $source, ?Closure $fresh = null): ?PamPhpComponent
     {
-        $root = self::projectRoot($source);
+        $root = self::bundleRoot($source);
         if ($root === null) {
             return null;
         }
@@ -294,6 +294,30 @@ final class PrebuiltComponents
     {
         self::$directories = [];
         self::$packs = [];
+    }
+
+    /**
+     * The staged bundle holding $component: the nearest directory above it
+     * with a bundle manifest and a prebuilt directory (a plugin's component
+     * library sits under vendor/ below its own composer.json, but prebuild()
+     * packs it relative to the application root), else projectRoot().
+     */
+    public static function bundleRoot(string $component): ?string
+    {
+        $root = self::projectRoot($component);
+        $cursor = $root;
+        while ($cursor !== null) {
+            if (
+                is_file($cursor.DIRECTORY_SEPARATOR.self::BUNDLE_MANIFEST)
+                && (self::$directories[$cursor.DIRECTORY_SEPARATOR.self::DIRECTORY] ??= is_dir($cursor.DIRECTORY_SEPARATOR.self::DIRECTORY))
+            ) {
+                return $cursor;
+            }
+            $parent = dirname($cursor);
+            $cursor = $parent === $cursor ? null : $parent;
+        }
+
+        return $root;
     }
 
     /** The nearest directory above $component holding a composer.json. */
