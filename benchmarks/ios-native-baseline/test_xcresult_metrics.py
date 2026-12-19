@@ -109,6 +109,85 @@ class ConvertTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "virtualizedListScroll.hitchTimeRatioMsPerS has 0 of 5"):
             self.convert(document)
 
+    def per_test_files(self, document, round_name="r1"):
+        """The CI layout: one xcresulttool file per test method and round."""
+        return [
+            self.write(f"pam-{round_name}-{subject.method(test['testIdentifier'])}.json", [test])
+            for test in document
+        ]
+
+    def test_one_file_per_test_and_round_is_the_ci_layout(self):
+        # scripts/ci-ios-native-baseline-benchmark.sh run writes
+        # <app>-r<round>-<test>.json: a file only has its own test's metrics.
+        files = self.per_test_files(FIXTURE, "r1") + self.per_test_files(FIXTURE, "r2")
+        report = {entry["name"]: entry["metrics"] for entry in subject.convert(files, CONTRACT)["benchmarks"]}
+        startup = report["ContractBenchmarkTests.coldStartup"]
+        self.assertEqual(20, len(startup["launchDurationMs"]["runs"]))
+        self.assertEqual(20, len(startup["timeToFullDisplayMs"]["runs"]))
+        self.assertEqual(10, len(report["ContractBenchmarkTests.idleMemory"]["memoryPeakPhysicalKb"]["runs"]))
+
+    def test_a_per_test_file_without_its_own_metric_is_refused(self):
+        document = copy.deepcopy(FIXTURE)
+        startup = next(test for test in document if subject.method(test["testIdentifier"]) == "testColdStartup")
+        startup["testRuns"][0]["metrics"][0]["measurements"] = []
+        with self.assertRaises(ValueError) as raised:
+            subject.convert(self.per_test_files(document), CONTRACT)
+        message = str(raised.exception)
+        self.assertIn("pam-r1-testColdStartup.json: coldStartup.launchDurationMs has 0 of 10 runs (testColdStartup)", message)
+        # Only the short metric: the other files carry their own metrics.
+        self.assertEqual(1, message.count(" has "))
+        # And what XCTest did record in that file, to read in the CI log.
+        self.assertIn("pam-r1-testColdStartup.json: testColdStartup: 'Duration (AppLaunch)' [s]", message)
+        self.assertIn("measurements=0 numeric=0", message)
+
+    def test_a_qualified_display_name_keeps_its_contract_column(self):
+        document = copy.deepcopy(FIXTURE)
+        for test in document:
+            for run in test["testRuns"]:
+                for metric in run["metrics"]:
+                    if metric["displayName"] in ("CPU Time", "Memory Peak Physical", "Duration (AppLaunch)"):
+                        metric["displayName"] += " (dev.pam.showcase)"
+        report = self.convert(document)
+        self.assertAlmostEqual(408.5, report["ContractBenchmarkTests.coldStartup"]["launchDurationMs"]["median"])
+        self.assertIn("cpuTimeMs", report["ContractBenchmarkTests.propertyPatches"])
+        self.assertEqual(61002.0, report["ContractBenchmarkTests.idleMemory"]["memoryPeakPhysicalKb"]["median"])
+        # The peak does not spill into the plain physical memory column.
+        self.assertEqual(5, len(report["ContractBenchmarkTests.idleMemory"]["memoryPhysicalDeltaKb"]["runs"]))
+        self.assertEqual(5, len(report["ContractBenchmarkTests.idleMemory"]["memoryPeakPhysicalKb"]["runs"]))
+
+    def test_an_unknown_display_name_falls_back_to_the_identifier(self):
+        document = copy.deepcopy(FIXTURE)
+        for test in document:
+            for run in test["testRuns"]:
+                for metric in run["metrics"]:
+                    if metric["identifier"].endswith("XCTMetric_CPU.time"):
+                        metric["displayName"] = "Processor Time"
+        self.assertIn("cpuTimeMs", self.convert(document)["ContractBenchmarkTests.propertyPatches"])
+        self.assertEqual(("memoryPeakPhysicalKb", 1.0), subject.report_name(
+            "Peak Memory", "kB", "com.apple.dt.XCTMetric_Memory-dev.pam.showcase.physical_peak"))
+        self.assertEqual(("memoryPhysicalDeltaKb", 1.0), subject.report_name(
+            "Memory", "kB", "com.apple.dt.XCTMetric_Memory.physical"))
+
+    def test_booleans_are_not_runs(self):
+        document = copy.deepcopy(FIXTURE)
+        document[0]["testRuns"][0]["metrics"][0]["measurements"] = [True] * 10
+        with self.assertRaisesRegex(ValueError, r"launchDurationMs has 0 of 10 runs"):
+            self.convert(document)
+
+    def test_describe_prints_every_recorded_metric(self):
+        source = self.write("pam-r1-testIdleMemory.json", [
+            test for test in FIXTURE if subject.method(test["testIdentifier"]) == "testIdleMemory"
+        ])
+        done = subprocess.run(
+            [sys.executable, str(HERE / "xcresult_metrics.py"), "--describe", str(source)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(0, done.returncode, done.stderr)
+        lines = done.stdout.splitlines()
+        self.assertEqual(2, len(lines))
+        self.assertIn("testIdleMemory: 'Memory Peak Physical' [kB] com.apple.dt.XCTMetric_Memory.physical_peak", done.stdout)
+        self.assertIn("measurements=5 numeric=5", lines[1])
+
     def test_refuses_a_known_metric_in_an_unknown_unit(self):
         document = copy.deepcopy(FIXTURE)
         document[0]["testRuns"][0]["metrics"][0]["unitOfMeasurement"] = "min"

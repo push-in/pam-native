@@ -124,7 +124,10 @@ measure_once() {
     return 1
   fi
   xcrun xcresulttool get test-results metrics --path "$result" > "$results/metrics/$which-r$round-$test.json"
-  echo "$which r$round $test: $(grep -c '"displayName"' "$results/metrics/$which-r$round-$test.json") metrics"
+  # Every metric XCTest recorded, with its unit and run count, in the log:
+  # the artifact is not always at hand when a column comes out empty.
+  echo "$which r$round $test:"
+  python3 "$baseline/xcresult_metrics.py" --describe "$results/metrics/$which-r$round-$test.json" | sed 's/^/  /'
 }
 
 run() {
@@ -157,11 +160,17 @@ run() {
 }
 
 report() {
-  local which
+  local which failed=0
+  # Both apps are converted before failing, so one log shows what each lacks.
   for which in pam native; do
-    compgen -G "$results/metrics/$which-*.json" > /dev/null || die "no $which metrics in $results/metrics"
-    python3 "$baseline/xcresult_metrics.py" "$results/metrics/$which"-*.json --output "$results/$which.json"
+    if ! compgen -G "$results/metrics/$which-*.json" > /dev/null; then
+      echo "ios-native-baseline: no $which metrics in $results/metrics" >&2
+      failed=1
+      continue
+    fi
+    python3 "$baseline/xcresult_metrics.py" "$results/metrics/$which"-*.json --output "$results/$which.json" || failed=1
   done
+  (( failed == 0 )) || die "the XCTest results do not cover the contract (see above)"
   python3 "$root/benchmarks/mobile/compare.py" --contract "$baseline/contract.json" \
     --pam "$results/pam.json" --native "$results/native.json" --output "$results/comparison.md"
   {

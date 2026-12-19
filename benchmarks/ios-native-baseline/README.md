@@ -16,9 +16,13 @@ of #702). The Android counterpart is `benchmarks/baseline/android`.
   and payloads are those of the mobile contract (`test_xcresult_metrics.py`
   checks it, and that the Swift constants match).
 - `xcresult_metrics.py`: turns `xcrun xcresulttool get test-results metrics`
-  JSON into the report format `benchmarks/mobile/compare.py` reads. It
-  refuses a scenario or metric with fewer runs than the contract's
-  iterations in any result bundle.
+  JSON into the report format `benchmarks/mobile/compare.py` reads. Each
+  contract metric belongs to the test in the table below; every result
+  bundle of that test must hold the contract's iterations of it, or the
+  conversion fails and prints what XCTest recorded in that bundle (display
+  name, unit, identifier, run count). A metric matches on its display name,
+  with or without a qualifier in parentheses, or on its XCTest identifier.
+  `--describe <files>` prints the same listing for any metrics file.
 
 | Scenario | Test | Metrics |
 | --- | --- | --- |
@@ -47,8 +51,10 @@ scripts/ci-ios-native-baseline-benchmark.sh report results   # results/compariso
 `build` fails when the UIKit app links PAM or PHP. `run` reinstalls the app
 before each test, so no test starts on a screen another one left (the
 showcase's Router restores its persisted stack), and keeps every result
-bundle in `results/xcresult` and its metrics in `results/metrics`. A failed
-test fails the step after the other runs finished. `report` writes
+bundle in `results/xcresult` and its metrics in `results/metrics`
+(`<app>-r<round>-<test>.json`), and logs every metric each test recorded. A
+failed test fails the step after the other runs finished. `report` converts
+both apps before it fails, so one log shows what each lacks, then writes
 `results/pam.json` and `results/native.json` and runs
 `compare.py --contract benchmarks/ios-native-baseline/contract.json`, which
 prints the median, P90 and maximum of each metric and PAM ÷ native.
