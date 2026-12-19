@@ -122,6 +122,9 @@ final class TreeEncoder
      */
     public static array $encodedStrings = [];
 
+    /** @var \WeakMap<BinaryValue, string>|null */
+    private static ?\WeakMap $encodedBinary = null;
+
     /** Bytes of the long strings held by $encodedStrings. */
     private static int $encodedBytes = 0;
 
@@ -1313,8 +1316,15 @@ final class TreeEncoder
             is_int($value) => "\x02".pack('P', $value),
             is_float($value) => "\x03".pack('e', self::validatedFloat($value)),
             is_bool($value) => "\x04".($value ? "\x01" : "\x00"),
-            $value instanceof BinaryValue => "\x05".Wire::sized($value->bytes),
+            $value instanceof BinaryValue => self::encodeBinary($value),
         };
+    }
+
+    private static function encodeBinary(BinaryValue $value): string
+    {
+        $encoded = self::$encodedBinary ??= new \WeakMap();
+
+        return $encoded[$value] ??= "\x05".Wire::sized($value->bytes);
     }
 
     private static function validatedText(string $value): string
