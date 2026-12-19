@@ -32,6 +32,42 @@ class PamScrollPagingTest {
     }
 
     @Test
+    fun aTapThatCatchesASettlingPagerRestsOnTheNearestPage() {
+        // Caught at 60% of the way to page 1 (of 1000 px pages): page 1, not
+        // one page back from it.
+        assertEquals(1_000, pamOnePageTarget(600, 600, 0, 1_000, 4_000))
+        assertEquals(1_000, pamOnePageTarget(820, 820, 0, 1_000, 4_000))
+        // Caught at 40%: back to page 0.
+        assertEquals(0, pamOnePageTarget(400, 400, 0, 1_000, 4_000))
+        // A small drag after the catch still rests on the nearest page.
+        assertEquals(1_000, pamOnePageTarget(450, 550, 0, 1_000, 4_000))
+    }
+
+    @Test
+    fun aGestureFromBetweenPagesMovesToTheNextBoundaryInItsDirection() {
+        // Caught at 0.6 pages: a drag on to 0.9 rests on page 1, not page 2.
+        assertEquals(1_000, pamOnePageTarget(600, 900, 0, 1_000, 4_000))
+        // A drag back to 0.3, or a fling back, rests on page 0.
+        assertEquals(0, pamOnePageTarget(600, 300, 0, 1_000, 4_000))
+        assertEquals(0, pamOnePageTarget(600, 560, -2_000, 1_000, 4_000))
+        // From 1.4 pages a forward fling ends on page 2, a backward one on page 1.
+        assertEquals(2_000, pamOnePageTarget(1_400, 1_450, 2_000, 1_000, 4_000))
+        assertEquals(1_000, pamOnePageTarget(1_400, 1_350, -2_000, 1_000, 4_000))
+    }
+
+    @Test
+    fun aTapOnAPartialFinalPageStaysThere() {
+        // At rest at the end of 2.5 pages (max scroll 1.5 pages), a tap used
+        // to pull the pager back to page 1.
+        assertEquals(1_500, pamOnePageTarget(1_500, 1_500, 0, 1_000, 1_500))
+        assertEquals(1_000, pamOnePageTarget(1_500, 1_200, 0, 1_000, 1_500))
+        // Less than half a page past the last boundary is still the end.
+        assertEquals(1_400, pamOnePageTarget(1_400, 1_400, 0, 1_000, 1_400))
+        assertEquals(1_400, pamOnePageTarget(1_400, 1_320, 0, 1_000, 1_400))
+        assertEquals(1_000, pamOnePageTarget(1_400, 1_100, 0, 1_000, 1_400))
+    }
+
+    @Test
     fun longAnimatedScrollJumpsToOneViewportFromTheTarget() {
         // Two viewports or less: glide the whole way.
         assertEquals(1_000, longGlideStart(current = 1_000, target = 0, viewport = 800))

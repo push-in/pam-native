@@ -1566,6 +1566,19 @@ internal class PamScrollContainer @JvmOverloads constructor(
     }
 }
 
+/**
+ * Where a paging gesture that began at [startPosition] and let go at
+ * [position] comes to rest: the next page boundary past where it began in
+ * the direction of a fast fling or of a drag beyond 18% of a page, else the
+ * page boundary (or the end of a partial final page) nearest to [position].
+ *
+ * A gesture usually begins at rest on a page, so this is one page forward,
+ * one back, or the same page. A touch that caught the pager while it was
+ * still settling begins between two pages: a tap (no displacement) then
+ * rests on the nearest page, as on iOS and with AndroidX ViewPager, rather
+ * than one page away from the page nearest to where it was caught (a tap at
+ * 60% of the way to page 1 used to send the pager back to page 0).
+ */
 internal fun pamOnePageTarget(
     startPosition: Int,
     position: Int,
@@ -1574,8 +1587,7 @@ internal fun pamOnePageTarget(
     maxScroll: Int,
 ): Int {
     if (extent <= 0) return position.coerceIn(0, maxScroll)
-    val startPage = (startPosition.toFloat() / extent).roundToInt()
-    val displacement = position - startPage * extent
+    val displacement = position - startPosition
     val direction = when {
         velocity > 350 -> 1
         velocity < -350 -> -1
@@ -1583,7 +1595,17 @@ internal fun pamOnePageTarget(
         displacement < -extent * 0.18f -> -1
         else -> 0
     }
-    return ((startPage + direction) * extent).coerceIn(0, maxScroll)
+    return when (direction) {
+        1 -> (Math.floorDiv(startPosition, extent) + 1) * extent
+        -1 -> (-Math.floorDiv(-startPosition, extent) - 1) * extent
+        else -> {
+            // The end of a partial final page is a resting place too.
+            val clamped = position.coerceIn(0, maxScroll)
+            val before = Math.floorDiv(clamped, extent) * extent
+            val after = minOf(before + extent, maxScroll)
+            if (clamped - before < after - clamped) before else after
+        }
+    }.coerceIn(0, maxScroll)
 }
 
 /**
