@@ -1,6 +1,6 @@
 {
     "version": 1,
-    "description": "iOS metrics for scenarios of benchmarks/mobile/contract.json (same ids, iterations and payloads), measured with XCTest metrics by UITests/ContractBenchmarkTests.swift.",
+    "description": "iOS metrics for scenarios of benchmarks/mobile/contract.json (same ids, iterations and payloads), measured with XCTest metrics by UITests/ContractBenchmarkTests.swift. optionalMetrics are compared when both apps report them (XCTest records the scroll hitch signposts on a device only).",
     "scenarios": [
         {
             "id": "coldStartup",
@@ -26,8 +26,11 @@
             "items": 10000,
             "operationsPerIteration": 6,
             "metrics": [
-                "hitchTimeRatioMsPerS",
+                "frameProbeHitchTimeRatioMsPerS",
                 "cpuTimeMs"
+            ],
+            "optionalMetrics": [
+                "hitchTimeRatioMsPerS"
             ]
         },
         {

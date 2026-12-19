@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 
 /// The scenarios of benchmarks/mobile/contract.json on iOS, with XCTest
@@ -96,16 +97,18 @@ final class ContractBenchmarkTests: XCTestCase {
         }
     }
 
-    /// Six fast flings through the 10,000-row list; UIKit's scroll signposts
-    /// give the hitch time ratio.
+    /// Six fast flings through the 10,000-row list. The frame probe
+    /// (Probe/FrameProbe.m, injected into the app) gives the hitch time ratio
+    /// on the simulator; UIKit's scroll signposts give it on a device only.
     @MainActor
     func testVirtualizedListScroll() throws {
         let app = XCUIApplication(bundleIdentifier: bundle)
+        let frames = try FrameProbeMetric(app: app)
         try openLab(app)
         try require(Self.listRoute, in: app).tap()
         let list = try require(Self.largeList, in: app)
         measure(
-            metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric, XCTCPUMetric(application: app)],
+            metrics: [frames, XCTOSSignpostMetric.scrollingAndDecelerationMetric, XCTCPUMetric(application: app)],
             options: measureOptions(Self.interactionIterations)
         ) {
             for _ in 0..<Self.scrollsPerIteration {
@@ -152,6 +155,103 @@ final class ContractBenchmarkTests: XCTestCase {
         try launchToContent(app)
         element(Self.launchScreen, in: app).tap()
         try require(Self.counter, in: app)
+    }
+}
+
+/// The hitch time ratio of Probe/FrameProbe.m, as an XCTest metric of the
+/// measured app. The script builds the probe for the simulator and names it
+/// in `TEST_RUNNER_PAM_BENCH_FRAME_PROBE_DYLIB`, with a directory for its
+/// output in `TEST_RUNNER_PAM_BENCH_FRAME_PROBE_DIR`. Each measured iteration
+/// starts and stops the probe with a Darwin notification and reads its JSON;
+/// an iteration the probe did not answer fails the test, so a probe that was
+/// not loaded never reads as zero hitches.
+final class FrameProbeMetric: NSObject, XCTMetric {
+    static let startName = "dev.pam.bench.frames.start"
+    static let stopName = "dev.pam.bench.frames.stop"
+    private static let answerTimeout: TimeInterval = 5
+
+    private let output: URL
+    private var started = false
+
+    @MainActor
+    init(app: XCUIApplication) throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let dylib = environment["PAM_BENCH_FRAME_PROBE_DYLIB"], FileManager.default.fileExists(atPath: dylib) else {
+            throw BenchmarkError("PAM_BENCH_FRAME_PROBE_DYLIB must name the simulator build of Probe/FrameProbe.m")
+        }
+        guard let directory = environment["PAM_BENCH_FRAME_PROBE_DIR"], !directory.isEmpty else {
+            throw BenchmarkError("PAM_BENCH_FRAME_PROBE_DIR must name a directory for the frame probe output")
+        }
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let file = URL(fileURLWithPath: directory).appendingPathComponent("frames-\(UUID().uuidString).json")
+        output = file
+        super.init()
+        app.launchEnvironment["DYLD_INSERT_LIBRARIES"] = dylib
+        app.launchEnvironment["PAM_BENCH_FRAME_PROBE"] = file.path
+    }
+
+    private init(output: URL) {
+        self.output = output
+        super.init()
+    }
+
+    func copy(with zone: NSZone? = nil) -> Any {
+        FrameProbeMetric(output: output)
+    }
+
+    func willBeginMeasuring() {
+        let marker = URL(fileURLWithPath: output.path + ".started")
+        try? FileManager.default.removeItem(at: marker)
+        try? FileManager.default.removeItem(at: output)
+        notify_post(Self.startName)
+        started = Self.wait(for: marker)
+    }
+
+    func didStopMeasuring() {
+        notify_post(Self.stopName)
+    }
+
+    func reportMeasurements(
+        from startTime: XCTPerformanceMeasurementTimestamp,
+        to endTime: XCTPerformanceMeasurementTimestamp
+    ) throws -> [XCTPerformanceMeasurement] {
+        guard started else {
+            throw BenchmarkError("the frame probe did not start in the app (DYLD_INSERT_LIBRARIES not honored?)")
+        }
+        guard Self.wait(for: output) else {
+            throw BenchmarkError("the frame probe wrote no result to \(output.path)")
+        }
+        let data = try Data(contentsOf: output)
+        guard let values = try JSONSerialization.jsonObject(with: data) as? [String: Double],
+              let frames = values["frames"], frames > 1 else {
+            throw BenchmarkError("the frame probe saw no frames: \(String(decoding: data, as: UTF8.self))")
+        }
+        func value(_ key: String, _ name: String, _ unit: String) -> XCTPerformanceMeasurement {
+            XCTPerformanceMeasurement(
+                identifier: "dev.pam.bench.frameProbe.\(key)",
+                displayName: "\(name) (frame probe)",
+                doubleValue: values[key] ?? 0,
+                unitSymbol: unit
+            )
+        }
+        return [
+            value("hitchTimeRatioMsPerS", "Hitch Time Ratio", "ms per s"),
+            value("hitchTimeMs", "Hitches Total Duration", "ms"),
+            value("hitches", "Number of Hitches", "hitches"),
+            value("frames", "Frame Count", "frames"),
+            value("maxDelayMs", "Longest Frame Delay", "ms"),
+        ]
+    }
+
+    private static func wait(for file: URL) -> Bool {
+        let deadline = Date().addingTimeInterval(answerTimeout)
+        while Date() < deadline {
+            if FileManager.default.fileExists(atPath: file.path) {
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        return false
     }
 }
 

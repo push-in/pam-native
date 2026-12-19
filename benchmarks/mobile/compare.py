@@ -133,6 +133,20 @@ def required_metrics(
     return required
 
 
+def optional_metrics(contract: dict[str, Any]) -> set[tuple[str, str]]:
+    """Scenario metrics compared only when both reports carry them.
+
+    The iOS contract lists XCTest's scroll hitch signposts here: XCTest
+    records them on a physical device, not on a simulator.
+    """
+    optional: set[tuple[str, str]] = set()
+    for scenario in contract.get("scenarios", []):
+        names = scenario.get("optionalMetrics", [])
+        if isinstance(names, list):
+            optional.update((str(scenario["id"]), str(metric)) for metric in names)
+    return optional
+
+
 def pam_minimums(contract: dict[str, Any]) -> dict[str, dict[str, float]]:
     """Per-iteration floors of PAM Native's trace section counts, by scenario.
 
@@ -266,7 +280,7 @@ def render_native(
 ) -> str:
     """PAM Native against a platform-native app built from the same contract."""
     order = {name: index for index, name in enumerate(contract_scenarios(contract))}
-    required = required_metrics(contract) | {
+    required = required_metrics(contract) | optional_metrics(contract) | {
         (scenario, JANKY_FRAMES) for scenario, metric in required_metrics(contract)
         if metric == "frameOverrunMs"
     }

@@ -29,8 +29,27 @@ of #702). The Android counterpart is `benchmarks/baseline/android`.
 | `coldStartup` | `testColdStartup` | `launchDurationMs`: `XCTApplicationLaunchMetric(waitUntilResponsive: true)`, 10 launches |
 | `coldStartup` | `testColdStartupToContent` | `timeToFullDisplayMs`: `XCTClockMetric` from `launch()` to the launch screen's lab button, 10 launches |
 | `propertyPatches` | `testPropertyPatches` | `clockMs`, `cpuTimeMs` and `memoryPeakPhysicalKb` of 30 counter presses, 5 iterations |
-| `virtualizedListScroll` | `testVirtualizedListScroll` | `hitchTimeRatioMsPerS` (UIKit scroll signposts, `XCTOSSignpostMetric.scrollingAndDecelerationMetric`) and `cpuTimeMs` of 6 fast flings, 5 iterations |
+| `virtualizedListScroll` | `testVirtualizedListScroll` | `frameProbeHitchTimeRatioMsPerS` (the frame probe below) and `cpuTimeMs` of 6 fast flings, 5 iterations; on a device also `hitchTimeRatioMsPerS` (UIKit scroll signposts, `XCTOSSignpostMetric.scrollingAndDecelerationMetric`) |
 | `idleMemory` | `testIdleMemory` | `memoryPeakPhysicalKb` of the launch screen in the 5 s after its content showed, 5 cold launches |
+
+A simulator records only the duration of the scroll signposts: hitch time
+ratio, hitch count and frame rate need a physical device. So the scroll test
+measures frames inside the app. `Probe/FrameProbe.m` is a small library the
+script builds for the simulator; `FrameProbeMetric` (in the UI tests) loads
+it into the measured app with `DYLD_INSERT_LIBRARIES`, the same binary into
+both apps, and starts and stops it around each iteration with the Darwin
+notifications `dev.pam.bench.frames.start` and `.stop`. While started, a
+`CADisplayLink` on the main run loop counts every callback that comes more
+than half a frame after the previous callback's `targetTimestamp` as a
+hitch, of that delay; the ratio is the hitches' total over the window, in ms
+per s, as XCTest defines it. A late callback is a main thread that missed a
+frame (a commit hitch); a frame committed on time and drawn late by the
+render server is not seen. The probe writes its numbers as JSON to
+`results/probe`, and the metric reports them to XCTest (`(frame probe)`
+display names, `dev.pam.bench.frameProbe.*` identifiers). An iteration the
+probe does not answer fails the test. Neither app's sources nor the PAM
+runtime contain the probe. `optionalMetrics` in `contract.json` are compared
+when both reports carry them, and never required.
 
 The PAM app's first frame is its splash, before PHP draws: `launchDurationMs`
 alone would stop there, so `timeToFullDisplayMs` waits for the content, like
@@ -48,7 +67,8 @@ scripts/ci-ios-native-baseline-benchmark.sh run results 2    # ABBA: PAM, native
 scripts/ci-ios-native-baseline-benchmark.sh report results   # results/comparison.md
 ```
 
-`build` fails when the UIKit app links PAM or PHP. `run` reinstalls the app
+`build` also builds the frame probe, and fails when the UIKit app links PAM
+or PHP. `run` reinstalls the app
 before each test, so no test starts on a screen another one left (the
 showcase's Router restores its persisted stack), and keeps every result
 bundle in `results/xcresult` and its metrics in `results/metrics`

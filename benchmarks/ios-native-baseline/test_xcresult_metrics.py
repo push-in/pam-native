@@ -101,13 +101,36 @@ class ConvertTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"r1\.json: coldStartup\.launchDurationMs has 3 of 10 runs"):
             self.convert(FIXTURE, short)
 
-    def test_refuses_a_metric_without_its_hitch_ratio(self):
+    def test_refuses_a_scroll_without_the_frame_probe(self):
         document = copy.deepcopy(FIXTURE)
         for test in document:
             for run in test["testRuns"]:
-                run["metrics"] = [m for m in run["metrics"] if not m["displayName"].startswith("Hitch Time Ratio")]
-        with self.assertRaisesRegex(ValueError, "virtualizedListScroll.hitchTimeRatioMsPerS has 0 of 5"):
+                run["metrics"] = [m for m in run["metrics"] if "frame probe" not in m["displayName"]]
+        with self.assertRaisesRegex(ValueError, "virtualizedListScroll.frameProbeHitchTimeRatioMsPerS has 0 of 5"):
             self.convert(document)
+
+    def test_the_device_hitch_signposts_are_optional(self):
+        # A simulator records only the scroll duration of the signposts.
+        document = copy.deepcopy(FIXTURE)
+        for test in document:
+            for run in test["testRuns"]:
+                run["metrics"] = [
+                    m for m in run["metrics"]
+                    if "frame probe" in m["displayName"] or not m["identifier"].startswith("com.apple.dt.XCTMetric_OSSignpost")
+                    or m["displayName"].startswith("Duration")
+                ]
+        scroll = self.convert(document)["ContractBenchmarkTests.virtualizedListScroll"]
+        self.assertNotIn("hitchTimeRatioMsPerS", scroll)
+        self.assertEqual(2.1, scroll["frameProbeHitchTimeRatioMsPerS"]["median"])
+
+    def test_frame_probe_and_signposts_keep_their_own_columns(self):
+        scroll = self.convert(FIXTURE)["ContractBenchmarkTests.virtualizedListScroll"]
+        self.assertEqual([2.1, 0.0, 4.2, 2.1, 8.3], scroll["frameProbeHitchTimeRatioMsPerS"]["runs"])
+        self.assertEqual(5, len(scroll["hitchTimeRatioMsPerS"]["runs"]))
+        self.assertEqual([1.0, 0.0, 2.0, 1.0, 3.0], scroll["frameProbeHitchCount"]["runs"])
+        self.assertEqual([1.0, 0.0, 1.0, 2.0, 1.0], scroll["hitchCount"]["runs"])
+        self.assertEqual(33.3, scroll["frameProbeMaxDelayMs"]["maximum"])
+        self.assertEqual(480.0, scroll["frameProbeFrameCount"]["maximum"])
 
     def per_test_files(self, document, round_name="r1"):
         """The CI layout: one xcresulttool file per test method and round."""
@@ -238,7 +261,7 @@ class ConvertTests(unittest.TestCase):
             capture_output=True, text=True,
         )
         self.assertEqual(1, done.returncode)
-        self.assertIn("virtualizedListScroll.hitchTimeRatioMsPerS has 0 of 5 runs", done.stderr)
+        self.assertIn("virtualizedListScroll.frameProbeHitchTimeRatioMsPerS has 0 of 5 runs", done.stderr)
         self.assertFalse((self.directory / "out.json").exists())
 
 
@@ -290,6 +313,33 @@ class ContractTests(unittest.TestCase):
         app = (HERE / "App" / "ContractApp.swift").read_text(encoding="utf-8")
         for value in [*CONTRACT["accessibilityTargets"].values(), "Open the technical lab"]:
             self.assertIn(f'accessibilityLabel = "{value}"', app)
+
+    def test_frame_probe_measurements_map_to_their_columns(self):
+        # FrameProbeMetric reports value(key, name, unit); the converter must
+        # file each one under its frameProbe column, never a signpost one.
+        reported = re.findall(r'value\("(\w+)", "([^"]+)", "([^"]+)"\)', self.swift)
+        self.assertEqual(5, len(reported))
+        probe = (HERE / "Probe" / "FrameProbe.m").read_text(encoding="utf-8")
+        for key, name, unit in reported:
+            self.assertIn(f'@"{key}"', probe)
+            column, factor = subject.report_name(f"{name} (frame probe)", unit, f"dev.pam.bench.frameProbe.{key}")
+            self.assertTrue(column.startswith("frameProbe"), column)
+            self.assertEqual(1.0, factor)
+        self.assertIn("frameProbeHitchTimeRatioMsPerS", {subject.report_name(f"{n} (frame probe)", u)[0] for _, n, u in reported})
+        for name in ("dev.pam.bench.frames.start", "dev.pam.bench.frames.stop"):
+            self.assertIn(f'"{name}"', self.swift)
+            self.assertIn(f'@"{name}"', probe)
+
+    def test_the_script_injects_the_probe_only_through_the_ui_tests(self):
+        script = (ROOT / "scripts" / "ci-ios-native-baseline-benchmark.sh").read_text(encoding="utf-8")
+        self.assertIn("Probe/FrameProbe.m", script)
+        for variable in ("TEST_RUNNER_PAM_BENCH_FRAME_PROBE_DYLIB", "TEST_RUNNER_PAM_BENCH_FRAME_PROBE_DIR"):
+            self.assertIn(variable, script)
+            self.assertIn(f'"{variable.removeprefix("TEST_RUNNER_")}"', self.swift)
+        # Neither app's sources nor project know the probe.
+        app = (HERE / "App" / "ContractApp.swift").read_text(encoding="utf-8")
+        project = (HERE / "ContractBaseline.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
+        self.assertNotIn("FrameProbe", app + project)
 
     def test_the_native_app_does_not_import_pam(self):
         app = (HERE / "App" / "ContractApp.swift").read_text(encoding="utf-8")

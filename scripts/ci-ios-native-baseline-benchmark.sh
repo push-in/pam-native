@@ -10,7 +10,9 @@
 #   - native: benchmarks/ios-native-baseline (UIKit, no PAM), Release build.
 #
 #   build    the iOS engine of this checkout, the showcase app and the UIKit
-#            app with its UI test runner; refuses a native app that links PAM;
+#            app with its UI test runner, and the frame probe
+#            (benchmarks/ios-native-baseline/Probe/FrameProbe.m) the scroll
+#            test injects into both apps; refuses a native app that links PAM;
 #   run      on one simulator, every scenario of both apps in ABBA order
 #            (rounds of A B / B A, default 2), each test after a reinstall so
 #            no app starts from a screen a previous test left; the XCTest
@@ -77,6 +79,13 @@ build() {
   if otool -L "$exe" | tail -n +2 | grep -Eiq 'pam|php' || nm "$exe" | grep -Eq ' _(pam|php|zend)_'; then
     die "the UIKit app links PAM or PHP: $(otool -L "$exe" | tr '\n' ' ')"
   fi
+  # The frame probe the scroll test injects into both apps (the simulator
+  # records no hitch signposts): one binary for PAM and native.
+  xcrun --sdk iphonesimulator clang -dynamiclib -fobjc-arc -O2 -Wall -Werror \
+    -arch arm64 -arch x86_64 -mios-simulator-version-min=15.0 \
+    -framework Foundation -framework QuartzCore \
+    -o "$products/FrameProbe.dylib" "$baseline/Probe/FrameProbe.m"
+  codesign --force --sign - "$products/FrameProbe.dylib"
   find "$products/native/Build/Products" -maxdepth 1 -name '*.xctestrun' | head -1 > "$products/xctestrun.txt"
   [[ -s "$products/xctestrun.txt" ]] || die "build-for-testing wrote no .xctestrun"
   {
@@ -113,7 +122,10 @@ measure_once() {
   xcrun simctl install "$udid" "$app"
   result="$results/xcresult/$which-r$round-$test.xcresult"
   rm -rf "$result"
-  if ! TEST_RUNNER_PAM_BENCH_BUNDLE=$bundle xcodebuild test-without-building \
+  if ! TEST_RUNNER_PAM_BENCH_BUNDLE=$bundle \
+    TEST_RUNNER_PAM_BENCH_FRAME_PROBE_DYLIB="$results/build/FrameProbe.dylib" \
+    TEST_RUNNER_PAM_BENCH_FRAME_PROBE_DIR="$results/probe" \
+    xcodebuild test-without-building \
     -xctestrun "$(cat "$results/build/xctestrun.txt")" \
     -destination "platform=iOS Simulator,id=$udid" \
     -only-testing:"ContractBenchmarkUITests/ContractBenchmarkTests/$test" \
@@ -135,8 +147,8 @@ run() {
   [[ $rounds =~ ^[1-9][0-9]*$ ]] || die "rounds must be a positive number"
   local udid round order which test failed=0 started
   udid=$(simulator)
-  rm -rf "$results/metrics" "$results/xcresult" "$results/logs"
-  mkdir -p "$results/metrics" "$results/xcresult" "$results/logs"
+  rm -rf "$results/metrics" "$results/xcresult" "$results/logs" "$results/probe"
+  mkdir -p "$results/metrics" "$results/xcresult" "$results/logs" "$results/probe"
   {
     xcodebuild -version | tr '\n' ' '
     echo

@@ -7,7 +7,9 @@ are merged). Output: ``{"benchmarks": [{"name": ..., "metrics": {...}}]}``,
 the shape of an AndroidX Macrobenchmark report, with one entry per contract
 scenario and, per metric, the median, P90, minimum, maximum and every run.
 
-Every contract metric belongs to one XCTest method. Each input file that ran
+Every contract metric belongs to one XCTest method (``optionalMetrics`` of a
+scenario, such as the device-only hitch signposts, are converted when present
+and never required). Each input file that ran
 that method must carry at least the scenario's iterations of the metric, and
 some file must have run it: a scenario that did not run, or ran short, fails
 the conversion instead of producing half a table. The error lists what XCTest
@@ -40,6 +42,19 @@ SCENARIOS = {
 # belong to.
 QUALIFIER = r"(?: \([^()]*\))*$"
 METRICS: list[tuple[re.Pattern[str], re.Pattern[str], str, dict[str, float] | None]] = [
+    # Probe/FrameProbe.m, the simulator's hitch measure (UITests'
+    # FrameProbeMetric): matched first, so "Hitch Time Ratio (frame probe)"
+    # never lands in the device column of the scroll signposts.
+    (re.compile(r"^Hitch Time Ratio \(frame probe\)$"), re.compile(r"^dev\.pam\.bench\.frameProbe\.hitchTimeRatioMsPerS$"),
+     "frameProbeHitchTimeRatioMsPerS", {"ms per s": 1.0}),
+    (re.compile(r"^Hitches Total Duration \(frame probe\)$"), re.compile(r"^dev\.pam\.bench\.frameProbe\.hitchTimeMs$"),
+     "frameProbeHitchesTotalMs", {"ms": 1.0}),
+    (re.compile(r"^Number of Hitches \(frame probe\)$"), re.compile(r"^dev\.pam\.bench\.frameProbe\.hitches$"),
+     "frameProbeHitchCount", None),
+    (re.compile(r"^Frame Count \(frame probe\)$"), re.compile(r"^dev\.pam\.bench\.frameProbe\.frames$"),
+     "frameProbeFrameCount", None),
+    (re.compile(r"^Longest Frame Delay \(frame probe\)$"), re.compile(r"^dev\.pam\.bench\.frameProbe\.maxDelayMs$"),
+     "frameProbeMaxDelayMs", {"ms": 1.0}),
     (re.compile(r"^Duration \(AppLaunch\)" + QUALIFIER), re.compile(r"XCTMetric_ApplicationLaunch\b.*\.duration$"),
      "launchDurationMs", {"s": 1000.0, "ms": 1.0}),
     (re.compile(r"^Clock Monotonic Time" + QUALIFIER), re.compile(r"XCTMetric_Clock\b.*\.time\.monotonic$"),
