@@ -80,11 +80,22 @@ PAM;
     putenv('PAM_NATIVE_STRICT');
     PluginManager::reset();
     $assert($count === 2, "The prebuild must pack the app and the plugin component, got {$count}.");
+    // Not staged yet (a development tree): the plugin's directory is the compiler's, and the
+    // bundle root resolved for it here must not outlive forget() once the manifest exists.
+    $assert(
+        PrebuiltComponents::directory($pluginPackage.'/components') === null
+            && PrebuiltComponents::bundleRoot($pluginPackage.'/components/PluginField.pam') === $pluginPackage,
+        'A plugin component library outside a staged bundle must not be served by a pack.',
+    );
     file_put_contents($pluginRoot.'/manifest.sha256', "staged\n");
     PrebuiltComponents::forget();
     $assert(
         PrebuiltComponents::directory($pluginPackage.'/components') !== null,
         'A plugin component library of a staged bundle must be served by the bundle pack.',
+    );
+    $assert(
+        PrebuiltComponents::bundleRoot($pluginPackage.'/components/PluginField.pam') === $pluginRoot,
+        'The bundle root of a plugin component is the staged application root.',
     );
 
     putenv('PAM_NATIVE_MODE=production');

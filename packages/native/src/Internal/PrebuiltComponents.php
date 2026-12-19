@@ -60,6 +60,9 @@ final class PrebuiltComponents
     /** @var array<string, bool> */
     private static array $directories = [];
 
+    /** @var array<string, string> staged bundle root per project root (see bundleRoot()) */
+    private static array $bundleRoots = [];
+
     /** @var array<string, array{path: string, files: string, data: int, size: int, components: array<array-key, mixed>, sources: array<array-key, mixed>|null}|false> */
     private static array $packs = [];
 
@@ -293,6 +296,7 @@ final class PrebuiltComponents
     public static function forget(): void
     {
         self::$directories = [];
+        self::$bundleRoots = [];
         self::$packs = [];
     }
 
@@ -305,19 +309,33 @@ final class PrebuiltComponents
     public static function bundleRoot(string $component): ?string
     {
         $root = self::projectRoot($component);
+        if ($root === null) {
+            return null;
+        }
+        if (array_key_exists($root, self::$bundleRoots)) {
+            return self::$bundleRoots[$root];
+        }
+        $bundle = $root;
         $cursor = $root;
-        while ($cursor !== null) {
+        while (true) {
             if (
                 is_file($cursor.DIRECTORY_SEPARATOR.self::BUNDLE_MANIFEST)
                 && (self::$directories[$cursor.DIRECTORY_SEPARATOR.self::DIRECTORY] ??= is_dir($cursor.DIRECTORY_SEPARATOR.self::DIRECTORY))
             ) {
-                return $cursor;
+                $bundle = $cursor;
+                break;
             }
             $parent = dirname($cursor);
-            $cursor = $parent === $cursor ? null : $parent;
+            if ($parent === $cursor) {
+                break;
+            }
+            $cursor = $parent;
+        }
+        if (count(self::$bundleRoots) >= 1024) {
+            self::$bundleRoots = [];
         }
 
-        return $root;
+        return self::$bundleRoots[$root] = $bundle;
     }
 
     /** The nearest directory above $component holding a composer.json. */
