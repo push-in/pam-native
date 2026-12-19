@@ -98,6 +98,33 @@ PAM;
         'The bundle root of a plugin component is the staged application root.',
     );
 
+    // An ancestor of a development tree (no manifest of its own) is never a
+    // bundle: a shared temporary directory holding a manifest and a pack must
+    // not serve classes to an application below it.
+    $nested = $pluginRoot.'/nested/app';
+    if (!mkdir($nested.'/src', 0o755, true)) {
+        throw new RuntimeException("Cannot create {$nested}.");
+    }
+    file_put_contents($nested.'/composer.json', '{"name":"acme/nested"}');
+    file_put_contents($nested.'/src/AppCard.pam', (string) file_get_contents($pluginRoot.'/src/AppCard.pam'));
+    PrebuiltComponents::forget();
+    $assert(
+        PrebuiltComponents::bundleRoot($nested.'/src/AppCard.pam') === $nested
+            && PrebuiltComponents::directory($nested.'/src') === null,
+        'A pack above a development tree must not be served to it.',
+    );
+    // Nor is the application above a directory that is not shaped like an
+    // installed package (<app>/vendor/<vendor>/<package>).
+    $shallow = $pluginRoot.'/vendor/loose';
+    mkdir($shallow.'/components', 0o755, true);
+    file_put_contents($shallow.'/composer.json', '{"name":"acme/loose"}');
+    $assert(
+        PrebuiltComponents::bundleRoot($shallow.'/components/X.pam') === $shallow,
+        'Only <app>/vendor/<vendor>/<package> defers to the application bundle.',
+    );
+    exec('rm -rf '.escapeshellarg($pluginRoot.'/nested').' '.escapeshellarg($shallow));
+    PrebuiltComponents::forget();
+
     putenv('PAM_NATIVE_MODE=production');
     exec(
         escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/prebuilt_plugin_boot_child.php')

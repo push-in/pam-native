@@ -301,10 +301,11 @@ final class PrebuiltComponents
     }
 
     /**
-     * The staged bundle holding $component: the nearest directory above it
-     * with a bundle manifest and a prebuilt directory (a plugin's component
-     * library sits under vendor/ below its own composer.json, but prebuild()
-     * packs it relative to the application root), else projectRoot().
+     * The staged bundle holding $component: projectRoot(), or, for a plugin
+     * whose Composer root is <app>/vendor/<vendor>/<package>, that <app> when
+     * it holds a bundle manifest and a prebuilt directory and has the same
+     * owner (prebuild() packs plugin component libraries relative to the
+     * application root). Nothing above the application is ever consulted.
      */
     public static function bundleRoot(string $component): ?string
     {
@@ -316,26 +317,39 @@ final class PrebuiltComponents
             return self::$bundleRoots[$root];
         }
         $bundle = $root;
-        $cursor = $root;
-        while (true) {
-            if (
-                is_file($cursor.DIRECTORY_SEPARATOR.self::BUNDLE_MANIFEST)
-                && (self::$directories[$cursor.DIRECTORY_SEPARATOR.self::DIRECTORY] ??= is_dir($cursor.DIRECTORY_SEPARATOR.self::DIRECTORY))
-            ) {
-                $bundle = $cursor;
-                break;
+        if (!self::isStagedBundle($root)) {
+            // Only a plugin's own Composer root (<app>/vendor/<vendor>/<package>)
+            // defers to the application above it. Never search further up: a
+            // development tree has no manifest, and an ancestor such as a shared
+            // temporary directory must not be able to plant a pack for it.
+            $marker = DIRECTORY_SEPARATOR.'vendor'.DIRECTORY_SEPARATOR;
+            $at = strrpos($root, $marker);
+            if ($at !== false && $at > 0) {
+                $application = substr($root, 0, $at);
+                $package = explode(DIRECTORY_SEPARATOR, substr($root, $at + strlen($marker)));
+                if (
+                    count($package) === 2
+                    && $package[0] !== '' && $package[1] !== ''
+                    && self::isStagedBundle($application)
+                    && @fileowner($application) === @fileowner($root)
+                ) {
+                    $bundle = $application;
+                }
             }
-            $parent = dirname($cursor);
-            if ($parent === $cursor) {
-                break;
-            }
-            $cursor = $parent;
         }
         if (count(self::$bundleRoots) >= 1024) {
             self::$bundleRoots = [];
         }
 
         return self::$bundleRoots[$root] = $bundle;
+    }
+
+    private static function isStagedBundle(string $directory): bool
+    {
+        $prebuilt = $directory.DIRECTORY_SEPARATOR.self::DIRECTORY;
+
+        return is_file($directory.DIRECTORY_SEPARATOR.self::BUNDLE_MANIFEST)
+            && (self::$directories[$prebuilt] ??= is_dir($prebuilt));
     }
 
     /** The nearest directory above $component holding a composer.json. */
