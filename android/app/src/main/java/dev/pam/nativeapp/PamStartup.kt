@@ -39,11 +39,13 @@ internal object PamStartup {
             loadNativeLibrary()
             val loaded = SystemClock.elapsedRealtime()
             // The embedded install already started with the process
-            // (PamBundleInstallProvider); this only waits for it.
+            // (PamBundleInstallProvider). Only a launch that runs the
+            // embedded bundle waits for it: a valid OTA slot needs no more
+            // than the embedded release's name (board #886).
             val entry = PamTrace.section(PamTrace.START_BUNDLE_RESOLVE) {
-                ActiveUpdateInstaller(application).resolve(
-                    PamBundleBootstrap.embeddedEntry(application),
-                )
+                ActiveUpdateInstaller(application).resolve(PamBundleBootstrap.embeddedRelease(application)) {
+                    PamBundleBootstrap.embeddedEntry(application)
+                }
             }
             if (BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "benchmark") {
                 Log.d(

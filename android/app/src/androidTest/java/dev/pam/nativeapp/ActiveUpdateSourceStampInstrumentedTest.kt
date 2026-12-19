@@ -180,6 +180,57 @@ class ActiveUpdateSourceStampInstrumentedTest {
         assertEquals(OtaSourceStamp.of(File(updates, "active.bundle")), OtaSourceStamp.read(slot(digest)))
     }
 
+    /**
+     * Board #886: the launch passes the embedded release's name and a
+     * callback that waits for the embedded install. A valid slot never calls
+     * it; every fallback does, and gets the embedded entry back.
+     */
+    private var embeddedWaits = 0
+
+    private fun resolveWithoutWaiting(): File =
+        ActiveUpdateInstaller(context).resolve(embedded.parentFile!!.name) {
+            embeddedWaits++
+            embedded
+        }
+
+    @Test
+    fun aValidSlotRunsWithoutWaitingForTheEmbeddedInstall() {
+        val digest = activate(release("a"))
+
+        // First launch hashes the bundle, the next ones go through the stamp.
+        assertEquals(File(slot(digest), "index.php"), resolveWithoutWaiting())
+        assertEquals(File(slot(digest), "index.php"), resolveWithoutWaiting())
+        assertEquals(0, embeddedWaits)
+    }
+
+    @Test
+    fun aBundleThatFailsItsDigestWaitsForTheEmbeddedEntry() {
+        write(File(updates, "active.bundle"), release("a"))
+        File(updates, "active.json").writeText(manifest(sha256Hex(release("other"))))
+
+        assertEquals(embedded, resolveWithoutWaiting())
+        assertEquals(1, embeddedWaits)
+        assertQuarantined()
+    }
+
+    @Test
+    fun aSlotOverAnotherEmbeddedReleaseWaitsForTheEmbeddedEntry() {
+        val digest = activate(release("a"))
+        resolveWithoutWaiting()
+        File(updates, "active.base").writeText("f".repeat(64))
+
+        assertEquals(embedded, resolveWithoutWaiting())
+        assertEquals(1, embeddedWaits)
+        assertFalse(slot(digest).exists())
+        assertFalse(File(updates, "active.bundle").exists())
+    }
+
+    @Test
+    fun noActiveUpdateWaitsForTheEmbeddedEntry() {
+        assertEquals(embedded, resolveWithoutWaiting())
+        assertEquals(1, embeddedWaits)
+    }
+
     private fun pna1(files: Map<String, ByteArray>): ByteArray = ByteArrayOutputStream().apply {
         write("PNA1".toByteArray())
         write(le32(files.size))

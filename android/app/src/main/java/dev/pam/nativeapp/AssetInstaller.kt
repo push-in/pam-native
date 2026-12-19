@@ -64,12 +64,7 @@ internal class AssetInstaller(
      * extraction killed halfway.
      */
     fun launch(): Installation {
-        val version = PamTrace.section(PamTrace.BUNDLE_MANIFEST) {
-            openAsset("$ASSET_ROOT/manifest.sha256").bufferedReader().use {
-                it.readLine()?.trim().orEmpty()
-            }
-        }
-        require(version.matches(Regex("[a-f0-9]{64}"))) { "Invalid Pam Native asset manifest" }
+        val version = PamTrace.section(PamTrace.BUNDLE_MANIFEST) { embeddedReleaseName(openAsset) }
         val release = File(filesDirectory, "pam/releases/$version")
         val entry = File(release, "index.php")
         // Reuse only a release whose completion marker lists every file at its
@@ -286,6 +281,7 @@ internal class AssetInstaller(
 
     private companion object {
         const val ASSET_ROOT = "pam"
+
         const val BUNDLE_LISTING = "pam-files.txt"
         const val BUNDLE_PACK = "pam-bundle.pnb"
 
@@ -381,6 +377,18 @@ internal fun staleReleaseDirectories(
         .sortedByDescending(File::lastModified)
         .drop(retainedInactiveReleases)
         .toList()
+}
+
+/**
+ * The embedded release name (`releases/<name>`): the first line of the bundle
+ * manifest (`pam/manifest.sha256`), a SHA-256. Reading it extracts nothing.
+ */
+internal fun embeddedReleaseName(openAsset: (String) -> InputStream): String {
+    val version = openAsset("pam/manifest.sha256").bufferedReader().use {
+        it.readLine()?.trim().orEmpty()
+    }
+    require(version.matches(Regex("[a-f0-9]{64}"))) { "Invalid Pam Native asset manifest" }
+    return version
 }
 
 internal fun installationStagingDirectory(filesDirectory: File, version: String): File {
