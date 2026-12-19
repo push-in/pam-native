@@ -101,6 +101,7 @@ measure() {
   idle_memory_detail || failed=1
   adb shell getprop ro.build.fingerprint > "$results/device.txt"
   adb shell getprop ro.product.cpu.abi >> "$results/device.txt"
+  echo "cpus=$(adb shell nproc | tr -d '\r')" >> "$results/device.txt"
   return "$failed"
 }
 
@@ -137,7 +138,7 @@ report() {
     echo
     echo "## Run"
     echo
-    echo "- Emulator: \`$(head -1 "$results/device.txt")\` ($(sed -n 2p "$results/device.txt"))"
+    echo "- Emulator: \`$(head -1 "$results/device.txt")\` ($(sed -n 2p "$results/device.txt"), $(sed -n 3p "$results/device.txt"))"
     echo "- Benchmark time in seconds: $(tr '\n' ' ' < "$results/durations.txt")"
     echo "- Native app dependencies: \`native-dependencies.txt\` in the artifact (no PAM package)."
   } >> "$results/comparison.md"

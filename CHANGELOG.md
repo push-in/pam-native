@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Android: a tap that catches a paging `ScrollView` while it is still
+  settling now leaves it on the nearest page. Caught more than halfway to the
+  next page (50% to 82% of the way), it used to go back to the page it came
+  from; a tap at rest at the end of a partial final page shorter than half a
+  page used to pull it back one page. A drag or fling that starts between
+  two pages moves to the next page boundary in its direction (board #657).
+- Performance (board #822, epic #702): a component that renders a string list
+  (`FlatList`, `SectionList`, `NativeList`, the legacy `VirtualizedList`
+  array) and re-renders on every state change no longer validates and packs
+  every row each time: the same array reuses the previous packed rows (an
+  array whose rows hold PHP references is compared row by row, so a change
+  made through a reference is packed again), and their encoded property is
+  built once. Packing a new list checks UTF-8 once for all rows instead of
+  once per row (10,000 rows: 2.9 → 1.0 ms on x86).
+  In the showcase `phpStateStream` screen (10,000 rows, a state change every
+  8 ms), PHP `render` per tick went from 2.43 to 0.17 ms (median) and from
+  5.0 to 0.23 ms (P95). On the Android emulator baseline, the stream with the
+  list went from 0.73 to 0.91 states on screen per frame drawn, the same as
+  without the list (`benchmarks/mobile/REFERENCE.md`).
 - Benchmarks: `benchmarks/mobile/idle_memory.py` breaks the idle memory of
   PAM Native down against the native app by mapping group (smaps, `/proc`
   status, `dumpsys meminfo -d`, a Java heap dump and the PHP heap and OPcache
