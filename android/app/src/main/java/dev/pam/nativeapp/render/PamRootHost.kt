@@ -66,6 +66,15 @@ internal fun cutoutMetrics(cutout: androidx.core.graphics.Insets, density: Float
  */
 internal fun imeClosed(wasVisible: Boolean, visible: Boolean): Boolean = wasVisible && !visible
 
+/**
+ * Whether a hidden IME is the configuration change's own hide, kept from
+ * blurring the focused input: only while the focus [hold] lasts and until the
+ * IME has come back under it ([returned]). Once it is back, the restart is
+ * over, and the next hide is the user (Back, a scroll that dismisses the
+ * keyboard, a submit) or the app closing it.
+ */
+internal fun imeHideAbsorbedByHold(hold: Boolean, returned: Boolean): Boolean = hold && !returned
+
 internal fun publishedImeDuringAnimation(target: Int, previous: Int): Int = if (target <= 0) 0 else previous
 
 internal fun imeAnimationFrameInset(frameInset: Int, current: Int): Int =
@@ -311,6 +320,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         // composer; only hiding is applied while unfocused.
         if ((ime > 0 || (visible && !imeVisible)) && !windowFocused()) return
         val hidden = imeClosed(imeVisible, visible)
+        if (holdInputFocus && !imeVisible && visible) imeReturnedUnderHold = true
         imeBottomInset = ime
         publishedImeInset = published
         imeVisible = visible
@@ -339,8 +349,18 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
     internal var holdInputFocus = false
         set(value) {
             field = value
+            // A new hold (another change, or the app remounting the focused
+            // input) expects a hide of its own again.
+            imeReturnedUnderHold = false
             if (!value) imeHiddenUnderHold = false
         }
+
+    /**
+     * The IME came back while [holdInputFocus] lasted: its next hide is a
+     * real close and blurs the input (push-in/pam-team#909). Cleared when a
+     * hold starts or ends.
+     */
+    private var imeReturnedUnderHold = false
 
     /**
      * The IME hid while [holdInputFocus] held the input: the configuration
@@ -353,6 +373,13 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
     /** Told when [holdInputFocus] kept a hidden IME from blurring the input (the renderer asks the keyboard back). */
     internal var onImeHiddenUnderHold: (() -> Unit)? = null
 
+    /**
+     * Told when the keyboard was closed during [holdInputFocus] after it had
+     * come back: the renderer drops the focus and keyboard it saved for the
+     * change, so a remount that follows does not reopen them.
+     */
+    internal var onImeClosedUnderHold: (() -> Unit)? = null
+
     private var imeBlurredInput: java.lang.ref.WeakReference<View>? = null
     private var imeBlurAt = 0L
 
@@ -362,11 +389,12 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
 
     private fun blurInputAfterImeHidden() {
         if (imeVisible || !isAttachedToWindow) return
-        if (holdInputFocus) {
+        if (imeHideAbsorbedByHold(holdInputFocus, imeReturnedUnderHold)) {
             imeHiddenUnderHold = true
             onImeHiddenUnderHold?.invoke()
             return
         }
+        if (holdInputFocus) onImeClosedUnderHold?.invoke()
         val focused = findFocus() as? android.widget.EditText ?: return
         imeBlurredInput = java.lang.ref.WeakReference(focused)
         imeBlurAt = android.os.SystemClock.uptimeMillis()

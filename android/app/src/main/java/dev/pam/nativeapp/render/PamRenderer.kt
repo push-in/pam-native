@@ -2342,6 +2342,7 @@ class PamRenderer(
         }
         unobserveFocus(host)
         (host as? PamRootHost)?.takeIf { it.onImeHiddenUnderHold === heldImeHideListener }?.onImeHiddenUnderHold = null
+        (host as? PamRootHost)?.takeIf { it.onImeClosedUnderHold === heldImeCloseListener }?.onImeClosedUnderHold = null
         check(Looper.myLooper() == Looper.getMainLooper())
         onNativeChildVisibility = null
         onSurfaceKeyboardInset = null
@@ -8022,9 +8023,17 @@ class PamRenderer(
 
     private val heldImeHideListener: () -> Unit = { askKeyboardBackAfterHeldHide() }
 
+    /**
+     * The user closed the keyboard after it came back within a configuration
+     * hold: the root host blurs the input as without a hold, and a remount
+     * still to come must not give the input its focus and keyboard back.
+     */
+    private val heldImeCloseListener: () -> Unit = { configurationFocus = null }
+
     init {
         observeFocus(host)
         (host as? PamRootHost)?.onImeHiddenUnderHold = heldImeHideListener
+        (host as? PamRootHost)?.onImeClosedUnderHold = heldImeCloseListener
     }
 
     /**

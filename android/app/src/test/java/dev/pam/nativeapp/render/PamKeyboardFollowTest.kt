@@ -31,6 +31,16 @@ class PamKeyboardFollowTest {
         assertFalse(imeClosed(wasVisible = false, visible = false))
     }
 
+    @Test fun aConfigurationHoldAbsorbsOnlyTheHideBeforeTheKeyboardReturns() {
+        // Rotation, resize or remount: the restarted IME hides once.
+        assertTrue(imeHideAbsorbedByHold(hold = true, returned = false))
+        // It came back within the hold: the next hide is the user's (#909).
+        assertFalse(imeHideAbsorbedByHold(hold = true, returned = true))
+        // No hold: every hide is a close.
+        assertFalse(imeHideAbsorbedByHold(hold = false, returned = false))
+        assertFalse(imeHideAbsorbedByHold(hold = false, returned = true))
+    }
+
     @Test fun thePinnedLastRowEndsFlushWithTheResizedViewport() {
         // 1500 px viewport, 12 px padding each side, a 220 px newest row.
         val offset = pinnedEndOffset(1500, 24, 220)
