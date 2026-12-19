@@ -103,7 +103,7 @@ final class ContractBenchmarkTests: XCTestCase {
     @MainActor
     func testVirtualizedListScroll() throws {
         let app = XCUIApplication(bundleIdentifier: bundle)
-        let frames = try FrameProbeMetric(app: app)
+        let frames = try FrameProbeMetric(app: app, scrolling: Self.largeList)
         try openLab(app)
         try require(Self.listRoute, in: app).tap()
         let list = try require(Self.largeList, in: app)
@@ -164,17 +164,21 @@ final class ContractBenchmarkTests: XCTestCase {
 /// output in `TEST_RUNNER_PAM_BENCH_FRAME_PROBE_DIR`. Each measured iteration
 /// starts and stops the probe with a Darwin notification and reads its JSON;
 /// an iteration the probe did not answer fails the test, so a probe that was
-/// not loaded never reads as zero hitches.
+/// not loaded never reads as zero hitches. With `scrolling`, the probe also
+/// follows the scroll view with that accessibility label, and an iteration
+/// whose swipes did not move it fails: a swipe that missed the list must not
+/// read as a smooth scroll.
 final class FrameProbeMetric: NSObject, XCTMetric {
     static let startName = "dev.pam.bench.frames.start"
     static let stopName = "dev.pam.bench.frames.stop"
     private static let answerTimeout: TimeInterval = 5
 
     private let output: URL
+    private let scrolling: String?
     private var started = false
 
     @MainActor
-    init(app: XCUIApplication) throws {
+    init(app: XCUIApplication, scrolling: String? = nil) throws {
         let environment = ProcessInfo.processInfo.environment
         guard let dylib = environment["PAM_BENCH_FRAME_PROBE_DYLIB"], FileManager.default.fileExists(atPath: dylib) else {
             throw BenchmarkError("PAM_BENCH_FRAME_PROBE_DYLIB must name the simulator build of Probe/FrameProbe.m")
@@ -185,18 +189,23 @@ final class FrameProbeMetric: NSObject, XCTMetric {
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         let file = URL(fileURLWithPath: directory).appendingPathComponent("frames-\(UUID().uuidString).json")
         output = file
+        self.scrolling = scrolling
         super.init()
         app.launchEnvironment["DYLD_INSERT_LIBRARIES"] = dylib
         app.launchEnvironment["PAM_BENCH_FRAME_PROBE"] = file.path
+        if let scrolling {
+            app.launchEnvironment["PAM_BENCH_FRAME_PROBE_SCROLL_LABEL"] = scrolling
+        }
     }
 
-    private init(output: URL) {
+    private init(output: URL, scrolling: String?) {
         self.output = output
+        self.scrolling = scrolling
         super.init()
     }
 
     func copy(with zone: NSZone? = nil) -> Any {
-        FrameProbeMetric(output: output)
+        FrameProbeMetric(output: output, scrolling: scrolling)
     }
 
     func willBeginMeasuring() {
@@ -226,6 +235,15 @@ final class FrameProbeMetric: NSObject, XCTMetric {
               let frames = values["frames"], frames > 1 else {
             throw BenchmarkError("the frame probe saw no frames: \(String(decoding: data, as: UTF8.self))")
         }
+        if let scrolling {
+            let scrolled = values["scrolledPt"] ?? -1
+            guard scrolled >= 0 else {
+                throw BenchmarkError("the frame probe found no scroll view labeled \(scrolling) on screen")
+            }
+            guard scrolled >= 1 else {
+                throw BenchmarkError("the swipes did not scroll \(scrolling): \(String(decoding: data, as: UTF8.self))")
+            }
+        }
         func value(_ key: String, _ name: String, _ unit: String) -> XCTPerformanceMeasurement {
             XCTPerformanceMeasurement(
                 identifier: "dev.pam.bench.frameProbe.\(key)",
@@ -240,6 +258,7 @@ final class FrameProbeMetric: NSObject, XCTMetric {
             value("hitches", "Number of Hitches", "hitches"),
             value("frames", "Frame Count", "frames"),
             value("maxDelayMs", "Longest Frame Delay", "ms"),
+            value("scrolledPt", "Scroll Distance", "pt"),
         ]
     }
 

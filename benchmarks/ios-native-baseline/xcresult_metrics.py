@@ -55,6 +55,8 @@ METRICS: list[tuple[re.Pattern[str], re.Pattern[str], str, dict[str, float] | No
      "frameProbeFrameCount", None),
     (re.compile(r"^Longest Frame Delay \(frame probe\)$"), re.compile(r"^dev\.pam\.bench\.frameProbe\.maxDelayMs$"),
      "frameProbeMaxDelayMs", {"ms": 1.0}),
+    (re.compile(r"^Scroll Distance \(frame probe\)$"), re.compile(r"^dev\.pam\.bench\.frameProbe\.scrolledPt$"),
+     "frameProbeScrollDistancePt", {"pt": 1.0}),
     (re.compile(r"^Duration \(AppLaunch\)" + QUALIFIER), re.compile(r"XCTMetric_ApplicationLaunch\b.*\.duration$"),
      "launchDurationMs", {"s": 1000.0, "ms": 1.0}),
     (re.compile(r"^Clock Monotonic Time" + QUALIFIER), re.compile(r"XCTMetric_Clock\b.*\.time\.monotonic$"),

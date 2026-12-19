@@ -337,7 +337,7 @@ class ContractTests(unittest.TestCase):
         # FrameProbeMetric reports value(key, name, unit); the converter must
         # file each one under its frameProbe column, never a signpost one.
         reported = re.findall(r'value\("(\w+)", "([^"]+)", "([^"]+)"\)', self.swift)
-        self.assertEqual(5, len(reported))
+        self.assertEqual(6, len(reported))
         probe = (HERE / "Probe" / "FrameProbe.m").read_text(encoding="utf-8")
         for key, name, unit in reported:
             self.assertIn(f'@"{key}"', probe)
@@ -345,6 +345,10 @@ class ContractTests(unittest.TestCase):
             self.assertTrue(column.startswith("frameProbe"), column)
             self.assertEqual(1.0, factor)
         self.assertIn("frameProbeHitchTimeRatioMsPerS", {subject.report_name(f"{n} (frame probe)", u)[0] for _, n, u in reported})
+        # The scroll test follows the list, so a swipe that missed it fails.
+        self.assertIn('@"PAM_BENCH_FRAME_PROBE_SCROLL_LABEL"', probe)
+        self.assertIn('"PAM_BENCH_FRAME_PROBE_SCROLL_LABEL"', self.swift)
+        self.assertIn("FrameProbeMetric(app: app, scrolling: Self.largeList)", self.swift)
         for name in ("dev.pam.bench.frames.start", "dev.pam.bench.frames.stop"):
             self.assertIn(f'"{name}"', self.swift)
             self.assertIn(f'@"{name}"', probe)

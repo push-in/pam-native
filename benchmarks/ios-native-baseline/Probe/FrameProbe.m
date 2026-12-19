@@ -21,6 +21,14 @@
 //   frameIntervalMs the display's frame interval (targetTimestamp - timestamp)
 //   hitchTimeRatioMsPerS  hitchTimeMs / windowMs * 1000, the definition of
 //                   XCTest's hitch time ratio
+//   scrolledPt      with PAM_BENCH_FRAME_PROBE_SCROLL_LABEL set, how far the
+//                   UIScrollView with that accessibility label moved in the
+//                   window (sum of the contentOffset change of every frame);
+//                   -1 when no such scroll view is on screen. The UI test
+//                   fails an iteration that did not scroll, so a swipe that
+//                   missed the list never reads as a smooth scroll. Both
+//                   lists are scroll views: UITableView in the UIKit app,
+//                   PamVirtualListView in the showcase.
 //
 // A display link callback runs on the main thread, so a late callback is a
 // main thread that missed a frame: what XCTest counts as a commit hitch. A
@@ -28,6 +36,7 @@
 // seen; on a device, XCTOSSignpostMetric reports both.
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
+#import <UIKit/UIKit.h>
 #import <notify.h>
 
 static NSString *const PAMStartName = @"dev.pam.bench.frames.start";
@@ -44,6 +53,10 @@ static NSString *const PAMStopName = @"dev.pam.bench.frames.stop";
 @property(nonatomic) NSUInteger hitches;
 @property(nonatomic) double hitchTime;
 @property(nonatomic) double maxDelay;
+@property(nonatomic, copy) NSString *scrollLabel;
+@property(nonatomic, weak) UIScrollView *scrollView;
+@property(nonatomic) CGPoint lastOffset;
+@property(nonatomic) double scrolled;
 @end
 
 @implementation PAMFrameProbe
@@ -58,6 +71,9 @@ static NSString *const PAMStopName = @"dev.pam.bench.frames.stop";
     self.last = 0;
     self.previousTarget = 0;
     self.interval = 0;
+    self.scrolled = 0;
+    self.scrollView = self.scrollLabel.length > 0 ? [self findScrollView] : nil;
+    self.lastOffset = self.scrollView.contentOffset;
     [[NSFileManager defaultManager] removeItemAtPath:self.output error:nil];
     self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
     [self.link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
@@ -82,6 +98,12 @@ static NSString *const PAMStopName = @"dev.pam.bench.frames.stop";
             self.maxDelay = delay;
         }
     }
+    UIScrollView *scrollView = self.scrollView;
+    if (scrollView != nil) {
+        CGPoint offset = scrollView.contentOffset;
+        self.scrolled += fabs(offset.x - self.lastOffset.x) + fabs(offset.y - self.lastOffset.y);
+        self.lastOffset = offset;
+    }
     self.frames += 1;
     self.last = now;
     self.previousTarget = link.targetTimestamp;
@@ -93,6 +115,7 @@ static NSString *const PAMStopName = @"dev.pam.bench.frames.stop";
     }
     [self.link invalidate];
     self.link = nil;
+    double scrolled = self.scrollLabel.length == 0 ? 0 : (self.scrollView != nil ? self.scrolled : -1);
     double window = self.frames > 1 ? self.last - self.first : 0;
     [self write:@{
         @"frames": @(self.frames),
@@ -102,7 +125,37 @@ static NSString *const PAMStopName = @"dev.pam.bench.frames.stop";
         @"maxDelayMs": @(self.maxDelay * 1000),
         @"frameIntervalMs": @(self.interval * 1000),
         @"hitchTimeRatioMsPerS": @(window > 0 ? self.hitchTime * 1000 / window : 0),
+        @"scrolledPt": @(scrolled),
     } to:self.output];
+}
+
+- (UIScrollView *)findScrollView {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) {
+            continue;
+        }
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            UIScrollView *found = [self scrollViewIn:window];
+            if (found != nil) {
+                return found;
+            }
+        }
+    }
+    return nil;
+}
+
+- (UIScrollView *)scrollViewIn:(UIView *)view {
+    if ([view isKindOfClass:[UIScrollView class]] && !view.hidden && view.window != nil
+        && [view.accessibilityLabel isEqualToString:self.scrollLabel]) {
+        return (UIScrollView *)view;
+    }
+    for (UIView *child in view.subviews) {
+        UIScrollView *found = [self scrollViewIn:child];
+        if (found != nil) {
+            return found;
+        }
+    }
+    return nil;
 }
 
 - (void)write:(NSDictionary *)values to:(NSString *)path {
@@ -134,6 +187,7 @@ __attribute__((constructor)) static void PAMFrameProbeLoad(void) {
     }
     probe = [PAMFrameProbe new];
     probe.output = output;
+    probe.scrollLabel = NSProcessInfo.processInfo.environment[@"PAM_BENCH_FRAME_PROBE_SCROLL_LABEL"];
     observe(PAMStartName, ^{ [probe start]; });
     observe(PAMStopName, ^{ [probe stop]; });
 }

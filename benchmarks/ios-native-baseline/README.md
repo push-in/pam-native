@@ -47,7 +47,12 @@ frame (a commit hitch); a frame committed on time and drawn late by the
 render server is not seen. The probe writes its numbers as JSON to
 `results/probe`, and the metric reports them to XCTest (`(frame probe)`
 display names, `dev.pam.bench.frameProbe.*` identifiers). An iteration the
-probe does not answer fails the test. Neither app's sources nor the PAM
+probe does not answer fails the test. The probe also follows the scroll view
+labeled `benchmark-large-list` (a `UITableView` in the UIKit app, the
+showcase's `PamVirtualListView`) and reports how far it moved
+(`frameProbeScrollDistancePt`); an iteration whose swipes did not move it
+fails, so a swipe that missed the list never reads as a smooth, cheap scroll.
+Neither app's sources nor the PAM
 runtime contain the probe. `optionalMetrics` in `contract.json` are compared
 when both reports carry them, and never required.
 

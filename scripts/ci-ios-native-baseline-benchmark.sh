@@ -83,7 +83,7 @@ build() {
   # records no hitch signposts): one binary for PAM and native.
   xcrun --sdk iphonesimulator clang -dynamiclib -fobjc-arc -O2 -Wall -Werror \
     -arch arm64 -arch x86_64 -mios-simulator-version-min=15.0 \
-    -framework Foundation -framework QuartzCore \
+    -framework Foundation -framework QuartzCore -framework UIKit \
     -o "$products/FrameProbe.dylib" "$baseline/Probe/FrameProbe.m"
   codesign --force --sign - "$products/FrameProbe.dylib"
   find "$products/native/Build/Products" -maxdepth 1 -name '*.xctestrun' | head -1 > "$products/xctestrun.txt"
