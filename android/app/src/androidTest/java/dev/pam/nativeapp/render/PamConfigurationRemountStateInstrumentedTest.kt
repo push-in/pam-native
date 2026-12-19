@@ -398,6 +398,7 @@ class PamConfigurationRemountStateInstrumentedTest {
             events.clear()
             imeInsets.clear()
             configurationChanges.clear()
+            val changeStartedAt = SystemClock.uptimeMillis()
             change(surface)
             lateinit var after: EditText
             awaitTrue("the input has the focus after the change") {
@@ -413,11 +414,19 @@ class PamConfigurationRemountStateInstrumentedTest {
                 assertEquals("selection start", 2, after.selectionStart)
                 assertEquals("selection end", 7, after.selectionEnd)
             }
-            if (imeShown) awaitTrue("the keyboard is open again") { imeVisible(after) }
-            // The user closes the keyboard 300 ms after it came back, which is
+            // The user closes the keyboard once it has been back for a moment,
             // still within the configuration hold (it lasts 2 s): that is a
-            // close, and the keyboard stays down (push-in/pam-team#909).
-            SystemClock.sleep(300)
+            // close, and the keyboard stays down (push-in/pam-team#909). It
+            // must stay up for [IME_STEADY_MS] first: after a font scale
+            // remount on Android 11 it already reads visible ~250 ms before
+            // the IME restarts for the rebuilt input and hides once more, and
+            // a close inside that restart is taken for the restart's hide.
+            if (imeShown) {
+                awaitTrue("the keyboard is open again") { imeVisible(after) }
+                awaitSteadily("the keyboard stays open for $IME_STEADY_MS ms", IME_STEADY_MS) { imeVisible(after) }
+            } else {
+                SystemClock.sleep(IME_STEADY_MS)
+            }
             val restartInsets = synchronized(imeInsets) { imeInsets.toList() }
             val focusEvents = synchronized(events) {
                 events.filter { it.first == INPUT_ID && (it.second == EventKind.BLUR.value || it.second == EventKind.FOCUS.value) }
@@ -426,7 +435,7 @@ class PamConfigurationRemountStateInstrumentedTest {
                 (context.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(after.windowToken, 0)
                 surface.activity.host.holdInputFocus
             }
-            if (timings != null) writeImeTimings(timings, restartInsets, closedWithinHold)
+            if (timings != null) writeImeTimings(timings, restartInsets, closedWithinHold, changeStartedAt)
             // The remount itself is invisible to PHP. Only when the IME,
             // restarted by the same change, hid (and blurred the input) before
             // the change reached the activity does PHP see that blur, and
@@ -460,8 +469,9 @@ class PamConfigurationRemountStateInstrumentedTest {
      * A second hide in that list would be a restart hiding the IME again
      * after it came back, which the hold no longer absorbs (#909).
      */
-    private fun writeImeTimings(name: String, insets: List<Pair<Long, Int>>, closedWithinHold: Boolean) {
-        val changedAt = synchronized(configurationChanges) { configurationChanges.firstOrNull() } ?: return
+    private fun writeImeTimings(name: String, insets: List<Pair<Long, Int>>, closedWithinHold: Boolean, changeStartedAt: Long) {
+        // Without a configuration change reaching the Activity, from when the test started the change.
+        val changedAt = synchronized(configurationChanges) { configurationChanges.firstOrNull() } ?: changeStartedAt
         val lines = synchronized(insets) { insets.map { (at, inset) -> "+${at - changedAt} $inset" } }
         val directory = listOfNotNull(
             InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.takeIf { it.isNotBlank() }?.let(::File),
@@ -1007,6 +1017,24 @@ class PamConfigurationRemountStateInstrumentedTest {
         assertTrue("timed out: $description", waitFor(condition = condition))
     }
 
+    /** Waits until [condition] has held for [steadyMs] in a row (polled every 32 ms). */
+    private fun awaitSteadily(description: String, steadyMs: Long, timeoutMs: Long = 10_000, condition: () -> Boolean) {
+        val until = SystemClock.uptimeMillis() + timeoutMs
+        var since = -1L
+        while (SystemClock.uptimeMillis() < until) {
+            val now = SystemClock.uptimeMillis()
+            if (!main(condition)) {
+                since = -1L
+            } else if (since < 0L) {
+                since = now
+            } else if (now - since >= steadyMs) {
+                return
+            }
+            SystemClock.sleep(32)
+        }
+        throw AssertionError("timed out: $description")
+    }
+
     private fun waitFrames(count: Int) {
         repeat(count) {
             val latch = CountDownLatch(1)
@@ -1087,6 +1115,13 @@ class PamConfigurationRemountStateInstrumentedTest {
         private const val MEDIA_TOLERANCE_MS = 150
         private const val SLOW_MEDIA_START_MS = 600
         private const val PHP_CURRENT_TIME_MS = 500
+
+        /**
+         * How long the reopened keyboard stays up before the test closes it
+         * (see focusedInputSurvives): past the restart of a remount, within
+         * the 2 s configuration hold.
+         */
+        private const val IME_STEADY_MS = 400L
 
         /** A 10-inch tablet: 1600x2560 px at 320 dpi is 800x1280 dp. */
         private const val TABLET_SIZE = "1600x2560"
