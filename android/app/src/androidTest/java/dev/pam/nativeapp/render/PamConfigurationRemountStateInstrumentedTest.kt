@@ -428,6 +428,13 @@ class PamConfigurationRemountStateInstrumentedTest {
                 "no blur/focus across the remount, or a blur answered by a focus: $kinds",
                 kinds.isEmpty() || kinds == listOf(EventKind.BLUR.value, EventKind.FOCUS.value),
             )
+            // While the configuration hold lasts, a hidden IME counts as the
+            // restart's own hide and the renderer asks the keyboard back, also
+            // for a close that comes after the keyboard returned (a product
+            // race of its own, push-in/pam-team#909). When the IME came back
+            // quickly, a close 200 ms later fell inside the hold and the
+            // keyboard reopened; close it once the hold is over.
+            awaitTrue("the configuration focus hold ended") { main { !surface.activity.host.holdInputFocus } }
             main { (context.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(after.windowToken, 0) }
             if (imeShown) awaitTrue("the keyboard is down again") { !imeVisible(after) }
         }
