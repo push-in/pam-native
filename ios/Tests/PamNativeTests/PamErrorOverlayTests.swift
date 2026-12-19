@@ -71,6 +71,20 @@ final class PamErrorOverlayTests: XCTestCase {
         XCTAssertEqual(frames[1].call, "{main}")
     }
 
+    /// Release builds log only the class, phase and fingerprint: the message
+    /// may carry a token or a URL with its query string (board #111).
+    func testReleaseLogLineLeavesTheMessageOut() {
+        let report = PamRuntimeErrorReport.parse(payload(fatal: false, message: "HTTP 401 from GET https://api.example.test/me?access_token=SECRET."))
+        let line = report.logText(debugBuild: false)
+        XCTAssertEqual(line, "App\\Errors\\ChatException (Event handler error) fingerprint=fp-1")
+        XCTAssertFalse(line.contains("SECRET"))
+        let native = PamRuntimeErrorReport.parse("Pam Native rejected a frame: access_token=SECRET")
+        XCTAssertTrue(native.logText(debugBuild: false).hasPrefix("NativeRuntimeError (Native runtime error, fatal) fingerprint=native:"))
+        XCTAssertFalse(native.logText(debugBuild: false).contains("SECRET"))
+        XCTAssertEqual(report.logText(debugBuild: true), report.copyText())
+        XCTAssertEqual(PamRuntimeErrorReport.parse(String(repeating: "x", count: 9_000)).logText(debugBuild: true).count, 4_000)
+    }
+
     func testNonFatalErrorsShowAToastAndRepeatsCount() {
         let overlay = PamErrorOverlay(developerMode: true)
         let report = PamRuntimeErrorReport.parse(payload(fatal: false))

@@ -765,7 +765,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
         // the window must be allowed to draw it.
         releaseSplash()
         devTools.record(RuntimeDiagnostic(RuntimeDiagnosticKind.ERROR, "${report.shortType}: ${report.message}".take(160)))
-        Log.e(ERROR_TAG, report.copyText().take(4_000))
+        Log.e(ERROR_TAG, report.logText(BuildConfig.DEBUG))
         if (errors.developerMode) {
             errors.report(report)
             return

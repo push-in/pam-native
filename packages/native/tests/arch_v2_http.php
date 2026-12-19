@@ -113,6 +113,41 @@ $client->delete('/x')->catch(static function (HttpError $e) use (&$network): voi
 foreach ([0, 1, 2] as $attempt) $finish[$attempt](new HttpResponse(0, '', 'offline'));
 $assert($network instanceof HttpError && $network->isNetworkError() && $network->response === null && count($sent) === 3, 'Transport failures reject with a network HttpError after the retries.');
 
+// The status error message leaves out the query string and credentials
+// (they reach logs and crash reports); $url keeps the whole URL.
+$sent = $finish = [];
+$leaky = null;
+Http::create()->withTransport($transport)
+    ->post('https://user:pass@api.example.test:8443/files/up?access_token=SECRET&X-Amz-Signature=sig#frag')
+    ->catch(static function (HttpError $e) use (&$leaky): void { $leaky = $e; });
+$finish[0](new HttpResponse(403, ''));
+$assert(
+    $leaky instanceof HttpError
+        && $leaky->getMessage() === 'HTTP 403 from POST https://api.example.test:8443/files/up.'
+        && $leaky->url === 'https://user:pass@api.example.test:8443/files/up?access_token=SECRET&X-Amz-Signature=sig#frag',
+    'HttpError messages carry no query string or userinfo: '.($leaky?->getMessage() ?? 'no error'),
+);
+$sent = $finish = [];
+$queried = null;
+Http::create('https://api.example.test')->withTransport($transport)
+    ->send((new Request('GET', '/feed'))->withQuery(['access_token' => 'SECRET']))
+    ->catch(static function (HttpError $e) use (&$queried): void { $queried = $e; });
+$finish[0](new HttpResponse(401, ''));
+$assert(
+    $queried instanceof HttpError && !str_contains($queried->getMessage(), 'SECRET')
+        && str_ends_with($queried->url, '/feed?access_token=SECRET'),
+    'withQuery() parameters stay out of the message and in $url: '.($queried?->getMessage() ?? 'no error'),
+);
+foreach ([
+    'https://api.example.test/a/b' => 'https://api.example.test/a/b',
+    'http://[::1]:8080/x?y=1' => 'http://[::1]:8080/x',
+    'https://u@host.test' => 'https://host.test',
+    '/relative/path?token=1' => '/relative/path',
+    'http://us:er@pa@ss@host.test:x/p' => 'http://host.test:x/p',
+] as $input => $expected) {
+    $assert(HttpError::redactUrl($input) === $expected, "redactUrl({$input}) = ".HttpError::redactUrl($input));
+}
+
 // Recovery with a Response, and cancel().
 $recovered = null;
 $sent = $finish = [];

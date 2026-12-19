@@ -420,11 +420,19 @@ std::int32_t measure_text(
     return measured == JNI_TRUE ? 1 : 0;
 }
 
+// The host logs every report (PamActivity.handleRuntimeReport): the whole
+// report in debug builds, only the error class and fingerprint in release,
+// where a PHP message may carry a token or a URL with its query string.
 void report_error(RuntimeState* state, const std::string& message) {
+#ifndef NDEBUG
     log_error(message);
+#endif
     AttachedEnvironment attached(state->vm);
     JNIEnv* env = attached.get();
     if (env == nullptr) {
+#ifdef NDEBUG
+        log_error("Pam Native could not hand a runtime error to the host.");
+#endif
         return;
     }
     jstring java_message = env->NewStringUTF(message.c_str());

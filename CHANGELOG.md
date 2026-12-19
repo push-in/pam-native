@@ -43,6 +43,18 @@
   HTTP, app modules) is handed to the PHP worker under the runtime's state
   lock, as on Android. Closing or reloading the runtime while such a result
   was in flight could free the native state under it (use-after-free).
+- Security (board #111): release builds no longer write the full report of
+  an uncaught PHP error to logcat or the iOS unified log. The host and the
+  Android bridge log only the error class, the phase and the fingerprint
+  (`docs/error-overlay.md`); debug builds still log the whole report.
+  `error_log()`/`log_errors` output still goes to the system log, as the app
+  asked. **Change for users:** the message of an `HttpError` for a
+  status of 400 or more no longer includes the query string or the userinfo
+  of the URL
+  (`HTTP 401 from GET https://api.example.com/me.`; tokens in
+  `?access_token=` or pre-signed URLs used to reach logs and crash reports).
+  The full URL is in the new `HttpError::$url`; `HttpError::redactUrl()`
+  gives the same redaction to apps that log URLs themselves.
 
 ## 1.59.1 - 2026-12-17
 

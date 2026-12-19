@@ -618,9 +618,12 @@ Api::client()->get('/feed', ['cursor' => $cursor])->json()
   `withTimeout()` and `withContext()` (values interceptors share).
 - `Response`: `status`, `headers` (lower-case), `body`, `json($dotKey)`,
   `header()`, `ok()`.
-- `HttpError` (rejection reason): `status`, `request`, `response`,
+- `HttpError` (rejection reason): `status`, `request`, `response`, `url`,
   `isNetworkError()`, `isTimeout()`, `isClientError()`, `isServerError()` and
-  `json($key)`. Statuses >= 400 and transport failures reject.
+  `json($key)`. Statuses >= 400 and transport failures reject. The message of
+  a status error names the endpoint without query string or credentials
+  (`HTTP 401 from GET https://api.example.com/me.`), since uncaught messages
+  reach logs and crash reports; the full URL is in `$e->url`.
 
 Interceptors run in registration order and may be asynchronous (return a
 Thenable). `onRequest` returns the new `Request` or null. `onResponse` returns
