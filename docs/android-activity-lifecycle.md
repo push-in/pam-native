@@ -125,8 +125,7 @@ Changes can come in a burst: a tablet-sized display, or a fold, arrives as a
 new size and then a new density, and each may remount. The keyboard that was
 open when the first one arrived counts as open for every change of the burst,
 even if the second one lands before the IME is back up, and the editor
-rebuilt last gets the focus, selection and keyboard. The editor a remount
-retires does not close the keyboard on its way out.
+rebuilt last gets the focus, selection and keyboard.
 
 "Closing" is the IME turning invisible, not its inset reaching 0. A floating
 keyboard (Gboard "Floating") or a fullscreen one (extract mode, common in phone

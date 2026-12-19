@@ -1929,17 +1929,18 @@ class PamRenderer(
         pendingRemountFocus = null
         remountGeneration++
         remountViewState?.takeIf { it.silent && it.focusedInput != 0L }?.let { remountFocusHandoff = it.focusedInput }
-        remountViewState?.takeIf { it.imeVisible && it.focusedInput != 0L }?.let { state ->
-            // The rebuilt editor gets the keyboard back: the retired one must
-            // not close it on its way out (see PamEditText.keepImeOnRetire).
-            (views[state.focusedInput] as? PamEditText)?.keepImeOnRetire = true
-        }
         if (remountViewState?.focusedInput?.let { it != 0L } == true) {
             // Removing the focused editor drops the IME's served view, so the
             // keyboard hides: that is not the user closing it. Without a
             // configuration change (a resynchronizing remount) nothing held
             // the root host's blur on a hidden IME, and it took the focus
             // from the rebuilt input. Held until after the remount.
+            // The retired editor's own hide is kept on purpose: it lands
+            // right after the hold starts, so it is absorbed, and the
+            // keyboard settles from its show for the rebuilt editor. A
+            // keyboard left up across the remount would read as settled and
+            // the restarting IME's hide (font scale, density) as the user's
+            // close (push-in/pam-team#921, API 30).
             (host as? PamRootHost)?.holdInputFocus = true
             remountViewState?.let(::holdKeyboardFor)
             main.removeCallbacks(releaseConfigurationFocus)
