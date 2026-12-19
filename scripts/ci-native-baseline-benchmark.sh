@@ -11,15 +11,18 @@
 #   build    photos, showcase prepare, both apps and their test APKs, and the
 #            native app's dependency tree (it must not contain PAM);
 #   measure  inside the emulator: both benchmarks, reports in results-dir,
-#            then idleMemory again with the memory detail (rooted adb);
+#            then idleMemory again with the memory detail (rooted adb), then
+#            coldStartupOtaActive of the PAM app (an OTA update staged with
+#            rooted adb; #875);
 #   report   compare.py --pam --native, plus the stream updates and the
 #            emulator, into results-dir/comparison.md (and the job summary),
 #            idle_memory.py (where the idle RAM goes; #732) into
 #            results-dir/idle-memory.md, stages.py --pam (time per stream
 #            update, by stage; #730) into results-dir/stages.md and startup.py
 #            (the cold-start path to the first full frame; #731) into
-#            results-dir/startup.md (first launch) and startup-installed.md
-#            (a later launch), appended to the summary.
+#            results-dir/startup.md (first launch), startup-installed.md
+#            (a later launch) and startup-ota.md (a later launch with an OTA
+#            update active), appended to the summary.
 #
 # An emulator measures proportions, not absolute device numbers.
 set -euo pipefail
@@ -99,6 +102,7 @@ measure() {
   collect "$baseline" "$results/native"
   echo "native=$(( $(date +%s) - started ))" >> "$results/durations.txt"
   idle_memory_detail || failed=1
+  ota_active || failed=1
   adb shell getprop ro.build.fingerprint > "$results/device.txt"
   adb shell getprop ro.product.cpu.abi >> "$results/device.txt"
   echo "cpus=$(adb shell nproc | tr -d '\r')" >> "$results/device.txt"
@@ -131,6 +135,85 @@ idle_memory_detail() {
   return "$failed"
 }
 
+# coldStartupOtaActive (board #875): a later cold start with an OTA update
+# active. The update is the release the app extracted itself, packed again
+# (benchmarks/mobile/ota_bundle.py) and installed in files/pam/updates as
+# UpdateSlotManager::activate() leaves it, so only the host's OTA path
+# differs from coldStartupInstalled. Installing it in the app's private
+# directory needs a rooted adb; the measured launches run unrooted, like the
+# others (as root, Macrobenchmark would drop the page cache before each one).
+# Gradle reinstalls the app with its data (install -r) and here leaves it
+# installed after the run, so the update is still there to check.
+ota_active() {
+  local package=dev.pam.showcase
+  local data=/data/user/0/$package/files/pam
+  local staged=${RUNNER_TEMP:-/tmp}/pam-ota-active
+  local run=("${gradle_args[@]/%PamNativeBenchmark/PamNativeBenchmark#coldStartupOtaActive}")
+  run+=(
+    -Pandroid.testInstrumentationRunnerArguments.pamOtaActive=true
+    -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
+  )
+  local apks activity release version digest failed=0
+  apks=("$pam_android"/app/build/outputs/apk/benchmark/*.apk)
+  if [[ ${#apks[@]} != 1 || ! -f ${apks[0]} ]]; then
+    echo "Expected one benchmark APK of the PAM app, found: ${apks[*]}" >&2
+    return 1
+  fi
+  rm -rf "$staged"
+  mkdir -p "$staged"
+  adb install -r "${apks[0]}"
+  adb shell pm clear "$package"
+  activity=$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$package" | tail -1 | tr -d '\r')
+  adb shell am start -W -n "$activity"
+  sleep 2
+  adb shell am force-stop "$package"
+  adb root
+  adb wait-for-device
+  if [[ $(adb shell id -u | tr -d '\r') != 0 ]]; then
+    echo "adb root did not take: no OTA update for coldStartupOtaActive." >&2
+    return 1
+  fi
+  release=$(adb shell "ls -d $data/releases/*/" | tr -d '\r')
+  version=$(basename "$release")
+  if [[ $(wc -l <<< "$release") != 1 || $release != "$data/releases/$version/" || ! $version =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "Expected one extracted release in $data/releases, found: $release" >&2
+    adb unroot || true
+    return 1
+  fi
+  adb pull "$data/releases/$version" "$staged/"
+  read -r digest _ < <(python3 -I "$root/benchmarks/mobile/ota_bundle.py" "$staged/$version" "$staged/update") || true
+  if [[ ! ${digest:-} =~ ^[a-f0-9]{64}$ ]]; then
+    echo "Could not pack $data/releases/$version as an OTA update." >&2
+    adb unroot || true
+    return 1
+  fi
+  adb push "$staged/update/active.bundle" "$staged/update/active.json" /data/local/tmp/
+  # Owner and SELinux label of the app's own files, as if the app wrote them.
+  adb shell "set -e; owner=\$(stat -c %u:%g $data); mkdir -p $data/updates
+    mv /data/local/tmp/active.bundle /data/local/tmp/active.json $data/updates/
+    chown -R \$owner $data/updates; chmod 700 $data/updates; chmod 600 $data/updates/active.*
+    restorecon -R $data/updates"
+  adb unroot || true
+  adb wait-for-device
+  "$pam_android/gradlew" -p "$pam_android" "${run[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
+    || failed=1
+  collect "$pam_android" "$results/pam-ota"
+  # Measured only if the host ran the update: verified (not quarantined as
+  # failed.bundle) and extracted to its slot, which the first launch did.
+  adb root
+  adb wait-for-device
+  if ! adb shell "test -f $data/updates/active.bundle && test ! -e $data/updates/failed.bundle \
+      && test -f $data/ota-releases/$digest/.pam-release"; then
+    echo "The OTA update $digest did not run: coldStartupOtaActive measured the store bundle." >&2
+    adb shell "ls -la $data/updates $data/ota-releases" >&2 || true
+    failed=1
+  fi
+  adb unroot || true
+  adb wait-for-device
+  adb uninstall "$package" || true
+  return "$failed"
+}
+
 report() {
   python3 "$root/benchmarks/mobile/compare.py" \
     --pam "$results/pam" --native "$results/native" --output "$results/comparison.md"
@@ -150,7 +233,10 @@ report() {
     --pam "$results/pam" --native "$results/native" --output "$results/startup.md"
   python3 "$root/benchmarks/mobile/startup.py" --scenario coldStartupInstalled \
     --pam "$results/pam" --native "$results/native" --output "$results/startup-installed.md"
-  local reports=(comparison idle-memory stages startup startup-installed)
+  python3 "$root/benchmarks/mobile/startup.py" --scenario coldStartupOtaActive \
+    --native-scenario coldStartupInstalled \
+    --pam "$results/pam-ota" --native "$results/native" --output "$results/startup-ota.md"
+  local reports=(comparison idle-memory stages startup startup-installed startup-ota)
   if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
     for report in "${reports[@]}"; do cat "$results/$report.md"; done >> "$GITHUB_STEP_SUMMARY"
   fi
