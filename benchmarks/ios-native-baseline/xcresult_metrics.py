@@ -71,8 +71,11 @@ METRICS: list[tuple[re.Pattern[str], re.Pattern[str], str, dict[str, float] | No
     (re.compile(r"^Number of Hitches\b"), re.compile(r"\.numberOfHitches$"), "hitchCount", None),
     (re.compile(r"^Frame Count\b"), re.compile(r"\.frameCount$"), "frameCount", None),
     (re.compile(r"^Frame Rate\b"), re.compile(r"\.frameRate$"), "frameRateFps", None),
-    (re.compile(r"^Duration \(ScrollingAndDeceleration\)" + QUALIFIER),
-     re.compile(r"ScrollingAndDeceleration\b.*\.duration$"), "scrollDurationMs", {"s": 1000.0, "ms": 1.0}),
+    # UIKit's scroll signpost: "ScrollingAndDeceleration" up to Xcode 16,
+    # "Scroll_DraggingAndDeceleration" in Xcode 26.
+    (re.compile(r"^Duration \((?:Scrolling|Scroll_Dragging)AndDeceleration\)" + QUALIFIER),
+     re.compile(r"(?:Scrolling|Scroll_Dragging)AndDeceleration\b.*\.duration$"), "scrollDurationMs",
+     {"s": 1000.0, "ms": 1.0}),
 ]
 
 # The launch-to-content clock is the contract's time to full display.

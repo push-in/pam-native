@@ -123,6 +123,25 @@ class ConvertTests(unittest.TestCase):
         self.assertNotIn("hitchTimeRatioMsPerS", scroll)
         self.assertEqual(2.1, scroll["frameProbeHitchTimeRatioMsPerS"]["median"])
 
+    def test_reads_the_xcode_26_names_of_launch_and_scroll(self):
+        # Names and identifiers as Xcode 26.6 recorded them on the CI runner
+        # (pam-native#367, run 50432576595).
+        cases = [
+            ("Duration (ApplicationFirstFramePresentationResponsive)", "s",
+             "com.apple.dt.XCTMetric_ApplicationLaunch-ApplicationFirstFramePresentationResponsive.duration",
+             ("launchDurationMs", 1000.0)),
+            ("Duration (Scroll_DraggingAndDeceleration)", "s",
+             "com.apple.dt.XCTMetric_OSSignpost-Scroll_DraggingAndDeceleration.duration",
+             ("scrollDurationMs", 1000.0)),
+            ("Memory Peak Physical (showcase)", "kB",
+             "com.apple.dt.XCTMetric_Memory-dev.pam.showcase.physical_peak", ("memoryPeakPhysicalKb", 1.0)),
+            ("CPU Time (contract)", "s", "com.apple.dt.XCTMetric_CPU-dev.pam.bench.contract.time",
+             ("cpuTimeMs", 1000.0)),
+        ]
+        for display, unit, identifier, expected in cases:
+            with self.subTest(display=display):
+                self.assertEqual(expected, subject.report_name(display, unit, identifier))
+
     def test_frame_probe_and_signposts_keep_their_own_columns(self):
         scroll = self.convert(FIXTURE)["ContractBenchmarkTests.virtualizedListScroll"]
         self.assertEqual([2.1, 0.0, 4.2, 2.1, 8.3], scroll["frameProbeHitchTimeRatioMsPerS"]["runs"])
