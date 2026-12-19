@@ -21,10 +21,9 @@ App::views(
     __DIR__.'/resources/native',
     __DIR__.'/.pam-native/views',
 );
-App::components(
-    __DIR__.'/resources/components',
-    __DIR__.'/.pam-native/components',
-);
+// Components live under src/, like an app from `pam init`: the release
+// bundle precompiles src/ only, so a launch boots them from the pack.
+App::components(__DIR__.'/src', __DIR__.'/.pam-native/components');
 App::theme(\Pam\Native\Theme::pamLab());
 $showcase = new Showcase();
 $template = new TemplateShowcase();
