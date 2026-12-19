@@ -57,6 +57,13 @@
   (`WindowInsets.isVisible(ime())`), so closing a floating keyboard blurs the
   input as a docked one does. `Keyboard` in PHP keeps reporting the area the
   keyboard covers: hidden, height 0, while it floats.
+- Android: closing the keyboard within 2 s of a rotation, a fold, a window
+  resize or a remount (font size, density, locale) keeps it closed. The focus
+  hold of the configuration change took every hide in that window for the
+  restarted IME's own and asked the keyboard back, so closing it with Back
+  (which leaves the input focused) reopened it about 60 ms later. The hold now
+  ends its absorption once the keyboard is back, and that close blurs the
+  input as it does outside the hold.
 
 ## 1.59.1 - 2026-12-17
 

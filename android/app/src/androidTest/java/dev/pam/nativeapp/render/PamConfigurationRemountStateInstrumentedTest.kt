@@ -354,7 +354,7 @@ class PamConfigurationRemountStateInstrumentedTest {
 
     @Test
     fun aFocusedInputKeepsFocusSelectionAndKeyboardWithoutBlurEvents() =
-        focusedInputSurvives(rebuilt = true) { it.remount(fontScale = 1.3f) }
+        focusedInputSurvives(rebuilt = true, timings = "font-scale") { it.remount(fontScale = 1.3f) }
 
     @Test
     fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDeviceRotates() =
@@ -414,11 +414,19 @@ class PamConfigurationRemountStateInstrumentedTest {
                 assertEquals("selection end", 7, after.selectionEnd)
             }
             if (imeShown) awaitTrue("the keyboard is open again") { imeVisible(after) }
-            SystemClock.sleep(200)
-            if (timings != null) writeImeTimings(timings, imeInsets)
+            // The user closes the keyboard 300 ms after it came back, which is
+            // still within the configuration hold (it lasts 2 s): that is a
+            // close, and the keyboard stays down (push-in/pam-team#909).
+            SystemClock.sleep(300)
+            val restartInsets = synchronized(imeInsets) { imeInsets.toList() }
             val focusEvents = synchronized(events) {
                 events.filter { it.first == INPUT_ID && (it.second == EventKind.BLUR.value || it.second == EventKind.FOCUS.value) }
             }
+            val closedWithinHold = main {
+                (context.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(after.windowToken, 0)
+                surface.activity.host.holdInputFocus
+            }
+            if (timings != null) writeImeTimings(timings, restartInsets, closedWithinHold)
             // The remount itself is invisible to PHP. Only when the IME,
             // restarted by the same change, hid (and blurred the input) before
             // the change reached the activity does PHP see that blur, and
@@ -428,24 +436,31 @@ class PamConfigurationRemountStateInstrumentedTest {
                 "no blur/focus across the remount, or a blur answered by a focus: $kinds",
                 kinds.isEmpty() || kinds == listOf(EventKind.BLUR.value, EventKind.FOCUS.value),
             )
-            // While the configuration hold lasts, a hidden IME counts as the
-            // restart's own hide and the renderer asks the keyboard back, also
-            // for a close that comes after the keyboard returned (a product
-            // race of its own, push-in/pam-team#909). When the IME came back
-            // quickly, a close 200 ms later fell inside the hold and the
-            // keyboard reopened; close it once the hold is over.
-            awaitTrue("the configuration focus hold ended") { !surface.activity.host.holdInputFocus }
-            main { (context.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(after.windowToken, 0) }
-            if (imeShown) awaitTrue("the keyboard is down again") { !imeVisible(after) }
+            if (imeShown) {
+                awaitTrue("the keyboard is down again") { !imeVisible(after) }
+                // A close blurs the input, as it does without a hold.
+                awaitTrue("the closed keyboard blurs the input") { !after.isFocused }
+                // The hold used to take that close for the restart's hide and
+                // ask the keyboard back (within 3 s): it must stay down past
+                // the hold and the renderer's last request.
+                awaitTrue("the configuration focus hold ended") { !surface.activity.host.holdInputFocus }
+                SystemClock.sleep(500)
+                assertFalse(
+                    "the keyboard closed by the user stays down (closed within the hold: $closedWithinHold)",
+                    main { imeVisible(after) },
+                )
+            }
         }
     }
 
     /**
-     * One line per IME inset change after the first configuration change:
-     * `+<ms> <inset px>` (0 is hidden), into the additional test output CI
-     * keeps (connected_android_test_additional_output).
+     * One line per IME inset change after the first configuration change, up
+     * to the user's close: `+<ms> <inset px>` (0 is hidden), into the
+     * additional test output CI keeps (connected_android_test_additional_output).
+     * A second hide in that list would be a restart hiding the IME again
+     * after it came back, which the hold no longer absorbs (#909).
      */
-    private fun writeImeTimings(name: String, insets: List<Pair<Long, Int>>) {
+    private fun writeImeTimings(name: String, insets: List<Pair<Long, Int>>, closedWithinHold: Boolean) {
         val changedAt = synchronized(configurationChanges) { configurationChanges.firstOrNull() } ?: return
         val lines = synchronized(insets) { insets.map { (at, inset) -> "+${at - changedAt} $inset" } }
         val directory = listOfNotNull(
@@ -455,7 +470,8 @@ class PamConfigurationRemountStateInstrumentedTest {
         File(directory, "ime-timings-$name-api${Build.VERSION.SDK_INT}.txt").writeText(
             "configuration changes at +0" +
                 synchronized(configurationChanges) { configurationChanges.drop(1).joinToString("") { ", +${it - changedAt}" } } +
-                "\n" + lines.joinToString("\n") + "\n",
+                "\n" + lines.joinToString("\n") + "\n" +
+                "closed by the user ${if (closedWithinHold) "within" else "after"} the hold\n",
         )
     }
 

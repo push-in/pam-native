@@ -109,8 +109,13 @@ the input. Every such change holds that blur as a remount does: until 2 s after
 the change, a hidden keyboard does not blur the focused input, which keeps its
 selection, and the keyboard comes back. If the IME hid before the change
 reached the Activity, the input it blurred gets its focus, selection and
-keyboard back, and PHP sees that blur, then the focus. Closing the keyboard
-yourself (back or a gesture) still blurs the input.
+keyboard back, and PHP sees that blur, then the focus.
+
+The hold covers only the restart's own hide. Once the keyboard is back, even
+within those 2 s, closing it (back, or a gesture) blurs the input and the
+keyboard stays down, as without a configuration change, and a remount that
+follows does not give that input its focus or keyboard back. A remount that
+rebuilds the focused input holds the next hide again.
 
 "Closing" is the IME turning invisible, not its inset reaching 0. A floating
 keyboard (Gboard "Floating") or a fullscreen one (extract mode, common in phone
