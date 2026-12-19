@@ -31,14 +31,50 @@ class PamKeyboardFollowTest {
         assertFalse(imeClosed(wasVisible = false, visible = false))
     }
 
-    @Test fun aConfigurationHoldAbsorbsOnlyTheHideBeforeTheKeyboardReturns() {
-        // Rotation, resize or remount: the restarted IME hides once.
-        assertTrue(imeHideAbsorbedByHold(hold = true, returned = false))
-        // It came back within the hold: the next hide is the user's (#909).
-        assertFalse(imeHideAbsorbedByHold(hold = true, returned = true))
+    @Test fun aConfigurationHoldAbsorbsOnlyHidesBeforeTheKeyboardSettles() {
+        // Rotation, resize or remount: the restarting IME's own hide.
+        assertTrue(imeHideAbsorbedByHold(hold = true, settled = false))
+        // It had stayed up: that hide is the user's (#909).
+        assertFalse(imeHideAbsorbedByHold(hold = true, settled = true))
         // No hold: every hide is a close.
-        assertFalse(imeHideAbsorbedByHold(hold = false, returned = false))
-        assertFalse(imeHideAbsorbedByHold(hold = false, returned = true))
+        assertFalse(imeHideAbsorbedByHold(hold = false, settled = false))
+        assertFalse(imeHideAbsorbedByHold(hold = false, settled = true))
+    }
+
+    @Test fun aRestartThatShowsAndHidesTwiceIsNotTakenForAClose() {
+        // ime-timings-font-scale-api30 of #373: up at +173, hidden at +454,
+        // up at +635, hidden at +680, up for good at +992.
+        val settle = ImeHoldSettle(settledMs = 500)
+        settle.holdStarted(now = 0, imeVisible = false)
+        settle.shown(173)
+        assertFalse("281 ms up is still the restart", settle.hidden(454))
+        settle.shown(635)
+        assertFalse("45 ms up is still the restart", settle.hidden(680))
+        settle.shown(992)
+        assertFalse(settle.settled(1_491))
+        assertTrue(settle.settled(1_492))
+        assertTrue("closed after it settled", settle.hidden(1_700))
+    }
+
+    @Test fun aKeyboardThatNeverHidSettlesFromTheStartOfTheHold() {
+        // A resize (ime-timings-resize): the IME stays up across the change.
+        val settle = ImeHoldSettle(settledMs = 500)
+        settle.shown(-5_000)
+        settle.holdStarted(now = 0, imeVisible = true)
+        assertFalse("a hide right after the change is the restart's", settle.hidden(8))
+        settle.shown(300)
+        settle.holdStarted(now = 1_000, imeVisible = true)
+        // Up for 700 ms, but a second change (a fold's density after its
+        // size) may restart the IME again: it settles from that change.
+        assertFalse(settle.settled(1_400))
+        assertTrue("closed 600 ms after the last change", settle.hidden(1_600))
+    }
+
+    @Test fun aHiddenKeyboardHasNotSettled() {
+        val settle = ImeHoldSettle(settledMs = 500)
+        settle.holdStarted(now = 0, imeVisible = false)
+        assertFalse(settle.settled(10_000))
+        assertFalse(settle.hidden(10_000))
     }
 
     @Test fun thePinnedLastRowEndsFlushWithTheResizedViewport() {

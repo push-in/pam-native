@@ -111,11 +111,15 @@ selection, and the keyboard comes back. If the IME hid before the change
 reached the Activity, the input it blurred gets its focus, selection and
 keyboard back, and PHP sees that blur, then the focus.
 
-The hold covers only the restart's own hide. Once the keyboard is back, even
-within those 2 s, closing it (back, or a gesture) blurs the input and the
-keyboard stays down, as without a configuration change, and a remount that
-follows does not give that input its focus or keyboard back. A remount that
-rebuilds the focused input holds the next hide again.
+The hold covers only the restart's own hides. Once the keyboard has stayed up
+for 500 ms, counted from when it came back (or from the change, if it never
+went down), closing it (back, or a gesture) blurs the input and the keyboard
+stays down, even within those 2 s, as without a configuration change, and a
+remount that follows does not give that input its focus or keyboard back. A
+restarting IME can show and hide more than once before it stays up (twice
+after a font size change on Android 11), so a close within those 500 ms is
+still taken for the restart's. Another change, or a remount that rebuilds the
+focused input, starts the 500 ms again.
 
 "Closing" is the IME turning invisible, not its inset reaching 0. A floating
 keyboard (Gboard "Floating") or a fullscreen one (extract mode, common in phone

@@ -62,8 +62,9 @@
   hold of the configuration change took every hide in that window for the
   restarted IME's own and asked the keyboard back, so closing it with Back
   (which leaves the input focused) reopened it about 60 ms later. The hold now
-  ends its absorption once the keyboard is back, and that close blurs the
-  input as it does outside the hold.
+  absorbs a hide only until the keyboard has stayed up for 500 ms (a restarting
+  IME can show and hide more than once, and a resize may not hide it at all);
+  a close after that blurs the input as it does outside the hold.
 
 ## 1.59.1 - 2026-12-17
 

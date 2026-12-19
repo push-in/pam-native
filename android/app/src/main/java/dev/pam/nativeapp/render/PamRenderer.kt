@@ -8024,7 +8024,7 @@ class PamRenderer(
     private val heldImeHideListener: () -> Unit = { askKeyboardBackAfterHeldHide() }
 
     /**
-     * The user closed the keyboard after it came back within a configuration
+     * The user closed the keyboard after it settled within a configuration
      * hold: the root host blurs the input as without a hold, and a remount
      * still to come must not give the input its focus and keyboard back.
      */

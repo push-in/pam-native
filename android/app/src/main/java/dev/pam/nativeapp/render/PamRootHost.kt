@@ -68,12 +68,47 @@ internal fun imeClosed(wasVisible: Boolean, visible: Boolean): Boolean = wasVisi
 
 /**
  * Whether a hidden IME is the configuration change's own hide, kept from
- * blurring the focused input: only while the focus [hold] lasts and until the
- * IME has come back under it ([returned]). Once it is back, the restart is
- * over, and the next hide is the user (Back, a scroll that dismisses the
- * keyboard, a submit) or the app closing it.
+ * blurring the focused input: only while the focus [hold] lasts and while the
+ * keyboard had not [settled] before it hid (see [ImeHoldSettle]). A settled
+ * keyboard's hide is the user (Back, a scroll that dismisses the keyboard, a
+ * submit) or the app closing it.
  */
-internal fun imeHideAbsorbedByHold(hold: Boolean, returned: Boolean): Boolean = hold && !returned
+internal fun imeHideAbsorbedByHold(hold: Boolean, settled: Boolean): Boolean = hold && !settled
+
+/**
+ * How long the keyboard must stay up, under a configuration hold, before its
+ * next hide counts as a close. The restarted IME can show and hide more than
+ * once: after a font scale remount on Android 11 it read visible for 281 ms,
+ * hid, came back for 45 ms and hid again before it stayed up
+ * (push-in/pam-team#909, ime-timings-font-scale-api30).
+ */
+internal const val IME_SETTLED_UNDER_HOLD_MS = 500L
+
+/**
+ * Tells a restarting IME's own hides from a close while a configuration hold
+ * lasts (push-in/pam-team#909). The keyboard settles once it has been up for
+ * [settledMs] in a row, counted from when it showed or from the start of the
+ * hold if it was already up (a resize or a rotation may never hide it, and a
+ * new change may restart it again). Times are uptime milliseconds.
+ */
+internal class ImeHoldSettle(private val settledMs: Long = IME_SETTLED_UNDER_HOLD_MS) {
+    private var upSince = -1L
+
+    /** A hold started or was renewed (another change, another remount). */
+    fun holdStarted(now: Long, imeVisible: Boolean) {
+        upSince = if (imeVisible) now else -1L
+    }
+
+    fun shown(now: Long) {
+        upSince = now
+    }
+
+    /** The IME hid at [now]: whether it had settled before (a close). */
+    fun hidden(now: Long): Boolean = settled(now).also { upSince = -1L }
+
+    /** Whether the keyboard, still up, has settled by [now]. */
+    fun settled(now: Long): Boolean = upSince >= 0L && now - upSince >= settledMs
+}
 
 internal fun publishedImeDuringAnimation(target: Int, previous: Int): Int = if (target <= 0) 0 else previous
 
@@ -320,7 +355,9 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         // composer; only hiding is applied while unfocused.
         if ((ime > 0 || (visible && !imeVisible)) && !windowFocused()) return
         val hidden = imeClosed(imeVisible, visible)
-        if (holdInputFocus && !imeVisible && visible) imeReturnedUnderHold = true
+        val now = android.os.SystemClock.uptimeMillis()
+        if (visible && !imeVisible) imeSettle.shown(now)
+        if (hidden) imeHidAfterSettling = imeSettle.hidden(now)
         imeBottomInset = ime
         publishedImeInset = published
         imeVisible = visible
@@ -350,17 +387,26 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         set(value) {
             field = value
             // A new hold (another change, or the app remounting the focused
-            // input) expects a hide of its own again.
-            imeReturnedUnderHold = false
+            // input) may restart the IME again: a keyboard already up settles
+            // from now.
+            if (value) imeSettle.holdStarted(android.os.SystemClock.uptimeMillis(), imeVisible)
             if (!value) imeHiddenUnderHold = false
         }
 
+    private val imeSettle = ImeHoldSettle()
+
     /**
-     * The IME came back while [holdInputFocus] lasted: its next hide is a
-     * real close and blurs the input (push-in/pam-team#909). Cleared when a
-     * hold starts or ends.
+     * The last hide came after the keyboard had settled ([ImeHoldSettle]):
+     * under a hold, it is a close and blurs the input (push-in/pam-team#909).
      */
-    private var imeReturnedUnderHold = false
+    private var imeHidAfterSettling = false
+
+    /**
+     * Under [holdInputFocus], the keyboard is up and has settled: its next
+     * hide is a close, not the restart's (tests close it from here).
+     */
+    internal val imeSettledUnderHold: Boolean
+        get() = holdInputFocus && imeVisible && imeSettle.settled(android.os.SystemClock.uptimeMillis())
 
     /**
      * The IME hid while [holdInputFocus] held the input: the configuration
@@ -375,7 +421,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
 
     /**
      * Told when the keyboard was closed during [holdInputFocus] after it had
-     * come back: the renderer drops the focus and keyboard it saved for the
+     * settled: the renderer drops the focus and keyboard it saved for the
      * change, so a remount that follows does not reopen them.
      */
     internal var onImeClosedUnderHold: (() -> Unit)? = null
@@ -389,7 +435,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
 
     private fun blurInputAfterImeHidden() {
         if (imeVisible || !isAttachedToWindow) return
-        if (imeHideAbsorbedByHold(holdInputFocus, imeReturnedUnderHold)) {
+        if (imeHideAbsorbedByHold(holdInputFocus, imeHidAfterSettling)) {
             imeHiddenUnderHold = true
             onImeHiddenUnderHold?.invoke()
             return

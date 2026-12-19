@@ -414,25 +414,28 @@ class PamConfigurationRemountStateInstrumentedTest {
                 assertEquals("selection start", 2, after.selectionStart)
                 assertEquals("selection end", 7, after.selectionEnd)
             }
-            // The user closes the keyboard once it has been back for a moment,
-            // still within the configuration hold (it lasts 2 s): that is a
-            // close, and the keyboard stays down (push-in/pam-team#909). It
-            // must stay up for [IME_STEADY_MS] first: after a font scale
-            // remount on Android 11 it already reads visible ~250 ms before
-            // the IME restarts for the rebuilt input and hides once more, and
-            // a close inside that restart is taken for the restart's hide.
+            // A tablet display arrives as two changes (size, then density),
+            // and each may remount: the input is read again at every check.
+            val current = { surface.renderer.viewForNode(INPUT_ID) as EditText }
+            // The user closes the keyboard once it is back for good, still
+            // within the configuration hold (it lasts 2 s): that is a close,
+            // and the keyboard stays down (push-in/pam-team#909). Before it
+            // settles, a hide is the restarting IME's own: after a font scale
+            // remount on Android 11 the IME shows and hides twice first.
             if (imeShown) {
-                awaitTrue("the keyboard is open again") { imeVisible(after) }
-                awaitSteadily("the keyboard stays open for $IME_STEADY_MS ms", IME_STEADY_MS) { imeVisible(after) }
+                awaitTrue("the keyboard is open again") { imeVisible(current()) }
+                awaitTrue("the keyboard settles within the configuration hold") {
+                    surface.activity.host.imeSettledUnderHold
+                }
             } else {
-                SystemClock.sleep(IME_STEADY_MS)
+                SystemClock.sleep(IME_SETTLED_UNDER_HOLD_MS)
             }
             val restartInsets = synchronized(imeInsets) { imeInsets.toList() }
             val focusEvents = synchronized(events) {
                 events.filter { it.first == INPUT_ID && (it.second == EventKind.BLUR.value || it.second == EventKind.FOCUS.value) }
             }
             val closedWithinHold = main {
-                (context.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(after.windowToken, 0)
+                (context.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(current().windowToken, 0)
                 surface.activity.host.holdInputFocus
             }
             if (timings != null) writeImeTimings(timings, restartInsets, closedWithinHold, changeStartedAt)
@@ -446,9 +449,9 @@ class PamConfigurationRemountStateInstrumentedTest {
                 kinds.isEmpty() || kinds == listOf(EventKind.BLUR.value, EventKind.FOCUS.value),
             )
             if (imeShown) {
-                awaitTrue("the keyboard is down again") { !imeVisible(after) }
+                awaitTrue("the keyboard is down again") { !imeVisible(current()) }
                 // A close blurs the input, as it does without a hold.
-                awaitTrue("the closed keyboard blurs the input") { !after.isFocused }
+                awaitTrue("the closed keyboard blurs the input") { !current().isFocused }
                 // The hold used to take that close for the restart's hide and
                 // ask the keyboard back (within 3 s): it must stay down past
                 // the hold and the renderer's last request.
@@ -456,7 +459,7 @@ class PamConfigurationRemountStateInstrumentedTest {
                 SystemClock.sleep(500)
                 assertFalse(
                     "the keyboard closed by the user stays down (closed within the hold: $closedWithinHold)",
-                    main { imeVisible(after) },
+                    main { imeVisible(current()) },
                 )
             }
         }
@@ -466,8 +469,8 @@ class PamConfigurationRemountStateInstrumentedTest {
      * One line per IME inset change after the first configuration change, up
      * to the user's close: `+<ms> <inset px>` (0 is hidden), into the
      * additional test output CI keeps (connected_android_test_additional_output).
-     * A second hide in that list would be a restart hiding the IME again
-     * after it came back, which the hold no longer absorbs (#909).
+     * A hide after the IME stayed up for IME_SETTLED_UNDER_HOLD_MS would be
+     * a restart the hold takes for a close (#909).
      */
     private fun writeImeTimings(name: String, insets: List<Pair<Long, Int>>, closedWithinHold: Boolean, changeStartedAt: Long) {
         // Without a configuration change reaching the Activity, from when the test started the change.
@@ -1017,24 +1020,6 @@ class PamConfigurationRemountStateInstrumentedTest {
         assertTrue("timed out: $description", waitFor(condition = condition))
     }
 
-    /** Waits until [condition] has held for [steadyMs] in a row (polled every 32 ms). */
-    private fun awaitSteadily(description: String, steadyMs: Long, timeoutMs: Long = 10_000, condition: () -> Boolean) {
-        val until = SystemClock.uptimeMillis() + timeoutMs
-        var since = -1L
-        while (SystemClock.uptimeMillis() < until) {
-            val now = SystemClock.uptimeMillis()
-            if (!main(condition)) {
-                since = -1L
-            } else if (since < 0L) {
-                since = now
-            } else if (now - since >= steadyMs) {
-                return
-            }
-            SystemClock.sleep(32)
-        }
-        throw AssertionError("timed out: $description")
-    }
-
     private fun waitFrames(count: Int) {
         repeat(count) {
             val latch = CountDownLatch(1)
@@ -1115,13 +1100,6 @@ class PamConfigurationRemountStateInstrumentedTest {
         private const val MEDIA_TOLERANCE_MS = 150
         private const val SLOW_MEDIA_START_MS = 600
         private const val PHP_CURRENT_TIME_MS = 500
-
-        /**
-         * How long the reopened keyboard stays up before the test closes it
-         * (see focusedInputSurvives): past the restart of a remount, within
-         * the 2 s configuration hold.
-         */
-        private const val IME_STEADY_MS = 400L
 
         /** A 10-inch tablet: 1600x2560 px at 320 dpi is 800x1280 dp. */
         private const val TABLET_SIZE = "1600x2560"
