@@ -126,12 +126,12 @@
         {
             "repository": "pam-native-contacts",
             "package": "pushinbr/pam-native-contacts",
-            "version": "0.1.2",
-            "tag": "v0.1.2",
-            "commit": "28142cc2b71e865d5cdd871de44e08af5d3e9378",
+            "version": "0.2.0",
+            "tag": "v0.2.0",
+            "commit": "658d5909af5747406cb8a9928b6ec9b2f0831b9f",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-credentials",
