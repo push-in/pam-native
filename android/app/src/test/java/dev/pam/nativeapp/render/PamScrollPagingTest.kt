@@ -56,6 +56,18 @@ class PamScrollPagingTest {
     }
 
     @Test
+    fun aSecondSwipeThatCatchesTheSettlingPagerStillMovesOnePage() {
+        // Swiping twice in a row: the second swipe catches the pager in the
+        // last part of its way to page 1 and goes on to page 2, never back
+        // against the finger to page 1.
+        assertEquals(2_000, pamOnePageTarget(850, 1_050, 2_000, 1_000, 4_000))
+        assertEquals(2_000, pamOnePageTarget(950, 1_130, 2_000, 1_000, 4_000))
+        assertEquals(2_000, pamOnePageTarget(900, 1_100, 0, 1_000, 4_000))
+        // The same backwards: caught on its way back to page 1, a fling back ends on page 0.
+        assertEquals(0, pamOnePageTarget(1_100, 870, -2_000, 1_000, 4_000))
+    }
+
+    @Test
     fun aTapOnAPartialFinalPageStaysThere() {
         // At rest at the end of 2.5 pages (max scroll 1.5 pages), a tap used
         // to pull the pager back to page 1.
