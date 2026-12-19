@@ -1,8 +1,10 @@
 package dev.pam.nativeapp
 
+import android.app.Activity
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.Build
 import android.system.Os
 
@@ -27,13 +29,18 @@ object PamAppearance {
     internal const val PREFERENCES = "pam.appearance"
     internal const val KEY_MODE = "mode"
     private const val KEY_PLATFORM_MODE = "platformMode"
+    private const val KEY_STARTING_FOLLOWS_MODE = "startingFollowsMode"
 
     fun isValidMode(mode: Int): Boolean = mode in MODE_SYSTEM..MODE_DARK
 
     /** The persisted preference, or the app's configured default. */
     fun storedMode(context: Context): Int {
         val stored = preferences(context).getInt(KEY_MODE, 0)
-        if (isValidMode(stored)) return stored
+        return if (isValidMode(stored)) stored else configuredMode(context)
+    }
+
+    /** `appearance.defaultMode` of `pam-native.json`. */
+    fun configuredMode(context: Context): Int {
         val configured = runCatching {
             context.resources.getInteger(R.integer.pam_appearance_default_mode)
         }.getOrDefault(MODE_SYSTEM)
@@ -127,6 +134,50 @@ object PamAppearance {
             preferences.edit().putInt(KEY_PLATFORM_MODE, mode).apply()
         }
     }
+
+    /**
+     * Android 13+: the starting window theme of the next launches. With
+     * `defaultMode` dark the manifest theme (`Theme.PamNative.Starting`) is
+     * dark in every configuration, because the first launch runs before any
+     * per-app night mode exists. Once the user picks Light or System,
+     * `Theme.PamNative` follows the per-app night mode instead; Dark goes back
+     * to the manifest theme. Only a change reaches the system, which persists
+     * the theme across process restarts and reboots.
+     */
+    fun applyStartingWindowTheme(activity: Activity, mode: Int = storedMode(activity)) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val configured = configuredMode(activity)
+        val followsMode = startingWindowFollowsMode(configured, mode)
+        val preferences = preferences(activity)
+        val stored = if (preferences.contains(KEY_STARTING_FOLLOWS_MODE)) {
+            preferences.getBoolean(KEY_STARTING_FOLLOWS_MODE, false)
+        } else {
+            null
+        }
+        if (!startingWindowThemeNeedsCall(stored, followsMode, configured)) return
+        runCatching {
+            activity.splashScreen.setSplashScreenTheme(
+                if (followsMode) R.style.Theme_PamNative else Resources.ID_NULL,
+            )
+        }.onSuccess {
+            preferences.edit().putBoolean(KEY_STARTING_FOLLOWS_MODE, followsMode).apply()
+        }
+    }
+
+    /**
+     * Whether the system override must be written. The system keeps the
+     * override in the package state, apart from SharedPreferences: after
+     * `pm clear` or a restore from backup the two can disagree. So a missing
+     * [stored] value is unknown, and a dark-default app writes the override
+     * once (one binder call on its first launch after install or clear). Other
+     * defaults never set an override, so they skip the call.
+     */
+    internal fun startingWindowThemeNeedsCall(stored: Boolean?, followsMode: Boolean, configured: Int): Boolean =
+        if (stored == null) configured == MODE_DARK else stored != followsMode
+
+    /** Whether the starting window must leave the dark manifest theme for [mode]. */
+    internal fun startingWindowFollowsMode(configured: Int, mode: Int): Boolean =
+        configured == MODE_DARK && mode != MODE_DARK
 
     /** Resolves a configured colour for an explicit scheme, independent of the current one. */
     fun color(context: Context, resource: Int, dark: Boolean): Int =
