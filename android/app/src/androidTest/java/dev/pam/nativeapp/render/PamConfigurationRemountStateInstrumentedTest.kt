@@ -685,12 +685,20 @@ class PamConfigurationRemountStateInstrumentedTest {
                 displayChanged = true
                 shell("wm size $TABLET_SIZE")
                 shell("wm density $TABLET_DENSITY")
-                val widened = waitFor { activity.resources.configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP }
+                // Both changes, not the first one: on a 420 dpi Pixel Fold
+                // the size alone is already sw609dp, and a remount before
+                // the density arrives restores the anchor in the old
+                // density's pixels (row 40 at 0.34 instead of 0.26).
+                val widened = waitFor {
+                    val configuration = activity.resources.configuration
+                    configuration.densityDpi == TABLET_DENSITY && configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP
+                }
                 assertTrue(
                     if (widened) {
                         ""
                     } else {
-                        "the tablet display never reached the activity (sw${activity.resources.configuration.smallestScreenWidthDp}dp): " +
+                        "the tablet display never reached the activity (${activity.resources.configuration.densityDpi} dpi, " +
+                            "sw${activity.resources.configuration.smallestScreenWidthDp}dp): " +
                             DeviceScreen.describe(instrumentation, activity)
                     },
                     widened,
