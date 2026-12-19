@@ -722,6 +722,31 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertIn("| **launch** | — | intent to first frame drawn | 1,555 | | 100% |", installed)
         self.assertIn("| `awaitBundle` | launch | waits for the engine library and the bundle | 10.0 |", installed)
 
+    def test_report_lays_the_bundle_install_out_step_by_step(self) -> None:
+        import tempfile
+
+        def with_steps(shift: float) -> dict[str, float]:
+            iteration = self.pam_iteration()
+            steps = {"manifest": (1, 1, 1), "reuse": (2, 2, 1), "inflate": (80 + shift, 200, 12), "syncFiles": (150, 150, 1)}
+            for step, *_ in startup.BUNDLE_STEPS:
+                wall, total, count = steps.get(step, (0, 0, 0))
+                iteration[f"PamNative.bundle.{step}WallMs"] = wall
+                iteration[f"PamNative.bundle.{step}SumMs"] = total
+                iteration[f"PamNative.bundle.{step}Count"] = count
+            return iteration
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            steps = startup.report([self.report(root, "pam", [with_steps(0), with_steps(20), with_steps(40)])], [])
+            plain = startup.report([self.report(root, "old", [self.pam_iteration()])], [])
+
+        # bundleInstall is 300 ms: inflate spans 100 (median of 80, 100, 120) on 12 chunks.
+        self.assertIn("Inside `bundleInstall` (300 ms in median), step by step", steps)
+        self.assertIn("| `inflate` | workers | inflates the chunks | 100 | 33% | 200 | 12 |", steps)
+        self.assertIn("| `syncFiles` | seal + sync | after `bundleInstall`: fsyncs every file (16 threads) | 150 | 50% | 150 | 1 |", steps)
+        self.assertIn("| `backpressure` | asset-install |", steps)
+        self.assertNotIn("Inside `bundleInstall`", plain)
+
 
 if __name__ == "__main__":
     unittest.main()

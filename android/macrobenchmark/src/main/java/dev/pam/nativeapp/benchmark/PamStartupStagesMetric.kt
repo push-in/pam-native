@@ -32,6 +32,15 @@ import androidx.benchmark.traceprocessor.TraceProcessor
  *   and whatever it renders), then the first `php.flush`, `php.render`,
  *   `engine.commit` and `decode`.
  *
+ * Inside `bundleInstall` (board #798), every `PamNative.bundle.<step>`
+ * section of the launch is summed over its threads and occurrences
+ * (`PamNative.bundle.<step>SumMs`, CPU-side cost: the chunk steps run on
+ * several workers at once), spanned from its first start to its last end
+ * (`…WallMs`, time on the install's critical path) and counted (`…Count`).
+ * Every step is reported once any of them is in the trace (zero when it did
+ * not run), so a launch that reuses an extracted release reports only
+ * `manifest` and `reuse`.
+ *
  * An app without `PamNative.*` sections (the platform-native baseline)
  * reports only the launch and the platform stages; a PAM app that misses a
  * stage fails the iteration.
@@ -66,6 +75,20 @@ class PamStartupStagesMetric : TraceMetric() {
             measurements += Measurement("${START}${stage}AtMs", (section.startNs - launch.startNs) / NS_PER_MS)
             measurements += Measurement("${START}${stage}Ms", section.durationNs / NS_PER_MS)
         }
+        val bundle = slices.filter { it.name.startsWith(BUNDLE) }
+        if (bundle.isNotEmpty()) {
+            for (step in BUNDLE_STEPS) {
+                val sections = bundle.filter { it.name == "$BUNDLE$step" }
+                val wall = if (sections.isEmpty()) {
+                    0L
+                } else {
+                    sections.maxOf { it.startNs + it.durationNs } - sections.minOf { it.startNs }
+                }
+                measurements += Measurement("$BUNDLE${step}SumMs", sections.sumOf { it.durationNs } / NS_PER_MS)
+                measurements += Measurement("$BUNDLE${step}WallMs", wall / NS_PER_MS)
+                measurements += Measurement("$BUNDLE${step}Count", sections.size.toDouble())
+            }
+        }
         return measurements
     }
 
@@ -74,6 +97,26 @@ class PamStartupStagesMetric : TraceMetric() {
     private companion object {
         const val PREFIX = "PamNative."
         const val START = "PamNative.start."
+        const val BUNDLE = "PamNative.bundle."
+
+        /** `PamTrace.BUNDLE_*`, in the order an install reaches them. */
+        val BUNDLE_STEPS = listOf(
+            "manifest",
+            "reuse",
+            "index",
+            "backpressure",
+            "read",
+            "inflate",
+            "verify",
+            "write",
+            "plain",
+            "drain",
+            "activate",
+            "inventory",
+            "syncFiles",
+            "syncDirectories",
+            "seal",
+        )
         const val NS_PER_MS = 1_000_000.0
         const val ACTIVITY_START = "activityStart"
         const val ACTIVITY_RESUME = "activityResume"
