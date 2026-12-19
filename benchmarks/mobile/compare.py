@@ -74,7 +74,7 @@ def metrics(entries: list[dict[str, Any]]) -> dict[tuple[str, str, str], float]:
             if not isinstance(values, dict):
                 continue
             for metric, raw in values.items():
-                for summary in ("median", "P50", "P95", "P99", "maximum", "minimum"):
+                for summary in ("median", "P50", "P90", "P95", "P99", "maximum", "minimum"):
                     value = statistic(raw, summary)
                     if value is not None:
                         result[(name, str(metric), summary)] = value
@@ -271,10 +271,12 @@ def render_native(
         if metric == "frameOverrunMs"
     }
     # "minimum" (the lowest iteration) is read only for the pamMinimums
-    # floors; the table compares the statistics in STATISTICS.
+    # floors; the table compares the statistics in STATISTICS, or the ones
+    # the contract lists (the iOS contract asks for P90).
+    statistics = tuple(contract.get("statistics", STATISTICS))
     shared = sorted(
-        (key for key in set(pam) & set(native) if key[:2] in required and key[2] in STATISTICS),
-        key=lambda key: (order.get(key[0], len(order)), key[1], STATISTICS.index(key[2])),
+        (key for key in set(pam) & set(native) if key[:2] in required and key[2] in statistics),
+        key=lambda key: (order.get(key[0], len(order)), key[1], statistics.index(key[2])),
     )
     if not shared:
         raise ValueError("Reports do not contain matching scenario and metric names")
@@ -296,13 +298,14 @@ def render_native(
             f"| `{scenario}` | `{metric}` | `{summary}` | {pam_value:.3f} | "
             f"{native_value:.3f} | {ratio_text} |",
         )
+    lines.append("")
+    if any(metric == JANKY_FRAMES for _, metric, _ in shared):
+        lines.append("`jankyFrames` is the percentage of frames whose overrun is above zero.")
     lines.extend(
         [
-            "",
-            "`jankyFrames` is the percentage of frames whose overrun is above zero.",
             "Compare apps only from the same device or emulator image, OS build,",
-            "compilation mode and payload. On an emulator, read the ratio, not the",
-            "absolute values.",
+            "compilation mode and payload. On an emulator or a simulator, read the",
+            "ratio, not the absolute values.",
             "",
         ],
     )

@@ -49,6 +49,14 @@
   HTTP, app modules) is handed to the PHP worker under the runtime's state
   lock, as on Android. Closing or reloading the runtime while such a result
   was in flight could free the native state under it (use-after-free).
+- Benchmarks: an iOS platform-native baseline. `benchmarks/ios-native-baseline`
+  holds the showcase's gallery, lab and 10,000-row list in plain UIKit and
+  XCTest UI tests that measure it and the showcase on one simulator
+  (launch, launch to content, 30 property patches, scroll hitch ratio, idle
+  memory). `scripts/ci-ios-native-baseline-benchmark.sh build|run|report`
+  runs both apps in ABBA order, and `xcresult_metrics.py` turns the XCTest
+  metrics into reports for `compare.py --native`. A contract can now choose
+  the statistics of that table (`statistics`; the iOS one adds P90).
 
 ## 1.59.1 - 2026-12-17
 
