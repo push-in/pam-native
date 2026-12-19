@@ -428,6 +428,13 @@ class PamConfigurationRemountStateInstrumentedTest {
                 "no blur/focus across the remount, or a blur answered by a focus: $kinds",
                 kinds.isEmpty() || kinds == listOf(EventKind.BLUR.value, EventKind.FOCUS.value),
             )
+            // While the configuration hold lasts, a hidden IME counts as the
+            // restart's own hide and the renderer asks the keyboard back, also
+            // for a close that comes after the keyboard returned (a product
+            // race of its own, push-in/pam-team#909). When the IME came back
+            // quickly, a close 200 ms later fell inside the hold and the
+            // keyboard reopened; close it once the hold is over.
+            awaitTrue("the configuration focus hold ended") { !surface.activity.host.holdInputFocus }
             main { (context.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(after.windowToken, 0) }
             if (imeShown) awaitTrue("the keyboard is down again") { !imeVisible(after) }
         }
@@ -685,12 +692,20 @@ class PamConfigurationRemountStateInstrumentedTest {
                 displayChanged = true
                 shell("wm size $TABLET_SIZE")
                 shell("wm density $TABLET_DENSITY")
-                val widened = waitFor { activity.resources.configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP }
+                // Both changes, not the first one: on a 420 dpi Pixel Fold
+                // the size alone is already sw609dp, and a remount before
+                // the density arrives restores the anchor in the old
+                // density's pixels (row 40 at 0.34 instead of 0.26).
+                val widened = waitFor {
+                    val configuration = activity.resources.configuration
+                    configuration.densityDpi == TABLET_DENSITY && configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP
+                }
                 assertTrue(
                     if (widened) {
                         ""
                     } else {
-                        "the tablet display never reached the activity (sw${activity.resources.configuration.smallestScreenWidthDp}dp): " +
+                        "the tablet display never reached the activity (${activity.resources.configuration.densityDpi} dpi, " +
+                            "sw${activity.resources.configuration.smallestScreenWidthDp}dp): " +
                             DeviceScreen.describe(instrumentation, activity)
                     },
                     widened,

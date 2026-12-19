@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Android: a tap that catches a paging `ScrollView` while it is still
+  settling now leaves it on the nearest page. Caught more than halfway to the
+  next page (50% to 82% of the way), it used to go back to the page it came
+  from; a tap at rest at the end of a partial final page shorter than half a
+  page used to pull it back one page. A drag or fling that starts between
+  two pages moves to the next page boundary in its direction (board #657).
 - Performance (board #822, epic #702): a component that renders a string list
   (`FlatList`, `SectionList`, `NativeList`, the legacy `VirtualizedList`
   array) and re-renders on every state change no longer validates and packs
