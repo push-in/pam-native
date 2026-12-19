@@ -62,7 +62,18 @@ public struct PamRuntimeErrorReport: Equatable {
         }
     }
 
-    /// Plain-text report for the clipboard and the console.
+    /// The unified-log line. Debug builds get the whole report. Release
+    /// builds get only the error class, the phase and the fingerprint:
+    /// messages and snippets may carry tokens, URLs or user data, and the
+    /// unified log ends up in sysdiagnoses and crash SDKs.
+    public func logText(debugBuild: Bool) -> String {
+        if debugBuild {
+            return String(copyText().prefix(4_000))
+        }
+        return "\(type) (\(phaseLabel)\(fatal ? ", fatal" : "")) fingerprint=\(fingerprint)"
+    }
+
+    /// Plain-text report for the clipboard and the debug console.
     public func copyText() -> String {
         var output = "\(type): \(message)\nat \(location) (\(phaseLabel)\(fatal ? ", fatal" : ""))\n"
         if let snippet {
