@@ -21,6 +21,12 @@
   iterations), the showcase bootstrap (`entryBootstrap`) went from 188/187 to
   78/56 ms at the first launch and from 67/38 to 21/22 ms on an installed
   launch (PAM ÷ native, installed: 1.64×/1.66× → 1.44×/1.52×).
+- iOS: cancelling an `Http::multipart()` upload right after it starts no
+  longer leaves the partial request body (`pam-multipart-*.tmp`, with the
+  form fields and possibly bytes of the uploaded file) in the app's
+  `Caches`. A cancel that landed between choosing the body file and creating
+  it found nothing to delete, and the writer then created the file and lost
+  track of it; it also made `HttpUploadTests` flaky (board #919).
 - Android: a tap that catches a paging `ScrollView` while it is still
   settling now leaves it on the nearest page. Caught more than halfway to the
   next page (50% to 82% of the way), it used to go back to the page it came
