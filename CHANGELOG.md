@@ -172,6 +172,13 @@
   coming back for the first, and a focus restore of the first remount could
   cancel the second one's, leaving the rebuilt input without its keyboard (or
   focus) (board #921).
+- Android: a cold start with a valid OTA update active no longer waits for
+  the embedded bundle's install, which it does not run: the host reads the
+  embedded release name from the APK's bundle manifest and checks the OTA
+  slot right away. The embedded install still completes in the background as
+  the fallback of a later launch, and every fallback (digest mismatch,
+  quarantine, a slot over another embedded release, no update) waits for it
+  as before (board #886).
 
 ## 1.59.1 - 2026-12-17
 
