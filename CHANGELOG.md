@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- CI and release builds fetch the Android PHP runtime and the PAM CLI from
+  pam v2.2.42 (PHP 8.5.14 and 8.4.29, the 2026-12-17 security releases)
+  instead of v2.2.30, so the tests and the example artifacts run the PHP that
+  apps get from the current CLI (board #348).
+
 - Performance (board #822, epic #702): a component that renders a string list
   (`FlatList`, `SectionList`, `NativeList`, the legacy `VirtualizedList`
   array) and re-renders on every state change no longer validates and packs
