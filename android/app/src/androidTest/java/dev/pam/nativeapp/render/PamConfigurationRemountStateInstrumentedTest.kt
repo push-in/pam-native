@@ -434,7 +434,7 @@ class PamConfigurationRemountStateInstrumentedTest {
             // race of its own, push-in/pam-team#909). When the IME came back
             // quickly, a close 200 ms later fell inside the hold and the
             // keyboard reopened; close it once the hold is over.
-            awaitTrue("the configuration focus hold ended") { main { !surface.activity.host.holdInputFocus } }
+            awaitTrue("the configuration focus hold ended") { !surface.activity.host.holdInputFocus }
             main { (context.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(after.windowToken, 0) }
             if (imeShown) awaitTrue("the keyboard is down again") { !imeVisible(after) }
         }
