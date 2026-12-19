@@ -336,6 +336,26 @@ internal fun isLocalModalSelectionEvent(properties: PropValue?): Boolean {
     return behavior == LOCAL_MODAL_SELECTION_BEHAVIOR
 }
 
+/**
+ * Whether a remount must bring the focused [input]'s keyboard back: it is up,
+ * or the focus hold of a change in the same burst hid it or is still asking
+ * it back for that input ([heldKeyboardInput]). A tablet display arrives as
+ * a size, then a density: the second capture can run 17 ms after the first
+ * remount asked the keyboard back, before the IME is up again
+ * (push-in/pam-team#921).
+ */
+internal fun remountKeyboardWanted(imeVisible: Boolean, hiddenUnderHold: Boolean, heldKeyboardInput: Long, input: Long): Boolean =
+    imeVisible || hiddenUnderHold || (input != 0L && heldKeyboardInput == input)
+
+/**
+ * Whether a remount's focus restore that found its editor gone (or its
+ * handoff taken) may end the handoff for node [input]: only if no newer
+ * remount started ([generation] is still [currentGeneration]); the newer one
+ * set the handoff for its own rebuilt editor of the same node.
+ */
+internal fun staleRestoreEndsHandoff(generation: Long, currentGeneration: Long, handoff: Long, input: Long): Boolean =
+    generation == currentGeneration && handoff == input
+
 internal fun visibleImeInset(rawInset: Int, visible: Boolean): Int =
     if (visible) rawInset.coerceAtLeast(0) else 0
 
@@ -1905,7 +1925,15 @@ class PamRenderer(
             else -> null
         }
         adoptedViewState = null
+        // Captured above if this remount keeps the view state; dropped if not.
+        pendingRemountFocus = null
+        remountGeneration++
         remountViewState?.takeIf { it.silent && it.focusedInput != 0L }?.let { remountFocusHandoff = it.focusedInput }
+        remountViewState?.takeIf { it.imeVisible && it.focusedInput != 0L }?.let { state ->
+            // The rebuilt editor gets the keyboard back: the retired one must
+            // not close it on its way out (see PamEditText.keepImeOnRetire).
+            (views[state.focusedInput] as? PamEditText)?.keepImeOnRetire = true
+        }
         if (remountViewState?.focusedInput?.let { it != 0L } == true) {
             // Removing the focused editor drops the IME's served view, so the
             // keyboard hides: that is not the user closing it. Without a
@@ -1913,6 +1941,7 @@ class PamRenderer(
             // the root host's blur on a hidden IME, and it took the focus
             // from the rebuilt input. Held until after the remount.
             (host as? PamRootHost)?.holdInputFocus = true
+            remountViewState?.let(::holdKeyboardFor)
             main.removeCallbacks(releaseConfigurationFocus)
             main.postDelayed(releaseConfigurationFocus, CONFIGURATION_FOCUS_HOLD_MS)
         }
@@ -2008,6 +2037,29 @@ class PamRenderer(
     }
     /** The focused input as the configuration change found it (see [prepareConfigurationRemount]). */
     private var configurationFocus: RemountViewState? = null
+
+    /**
+     * The input node whose keyboard the current focus hold brings back, so a
+     * later change of the same burst still knows it was open (0: none).
+     * Cleared when the hold ends or the user closes the keyboard.
+     */
+    private var heldKeyboardInput = 0L
+
+    /** Bumped by every [resetTree]: a focus restore of an older remount leaves the newer one's handoff alone. */
+    private var remountGeneration = 0L
+
+    /**
+     * The focus a finished remount is still giving back to its rebuilt
+     * editor ([restoreRemountFocus] pending or retrying). A remount that
+     * starts before that editor has the focus takes it over instead of
+     * finding no focused input.
+     */
+    private var pendingRemountFocus: RemountViewState? = null
+
+    private fun holdKeyboardFor(state: RemountViewState) {
+        if (state.focusedInput == 0L) return
+        heldKeyboardInput = if (state.imeVisible) state.focusedInput else 0L
+    }
     private val releaseConfigurationFocus = Runnable { endConfigurationFocusHold() }
     /** The focused input a remount rebuilds: its blur and refocus are not reported to PHP. */
     private var remountFocusHandoff = 0L
@@ -2026,9 +2078,13 @@ class PamRenderer(
      */
     fun prepareConfigurationRemount() {
         check(Looper.myLooper() == Looper.getMainLooper())
-        val focus = focusedInputState(HashMap(), HashMap()) ?: inputBlurredByImeRestart() ?: return
+        val focus = focusedInputState(HashMap(), HashMap())
+            ?: pendingRemountFocus?.takeIf { (views[it.focusedInput] as? EditText)?.isAttachedToWindow == true }
+            ?: inputBlurredByImeRestart()
+            ?: return
         configurationFocus = focus
         (host as? PamRootHost)?.holdInputFocus = true
+        holdKeyboardFor(focus)
         main.removeCallbacks(releaseConfigurationFocus)
         main.postDelayed(releaseConfigurationFocus, CONFIGURATION_FOCUS_HOLD_MS)
     }
@@ -2049,6 +2105,7 @@ class PamRenderer(
         check(Looper.myLooper() == Looper.getMainLooper())
         val focus = focusedInputState(HashMap(), HashMap()) ?: inputBlurredByImeRestart() ?: return
         (host as? PamRootHost)?.holdInputFocus = true
+        holdKeyboardFor(focus)
         main.removeCallbacks(releaseConfigurationFocus)
         main.postDelayed(releaseConfigurationFocus, CONFIGURATION_FOCUS_HOLD_MS)
         // Still focused: the hold keeps it so. Blurred already: refocus it.
@@ -2084,6 +2141,7 @@ class PamRenderer(
     private fun endConfigurationFocusHold() {
         main.removeCallbacks(releaseConfigurationFocus)
         configurationFocus = null
+        heldKeyboardInput = 0L
         (host as? PamRootHost)?.holdInputFocus = false
     }
 
@@ -2101,8 +2159,15 @@ class PamRenderer(
                 input.selectionStart,
                 input.selectionEnd,
                 // A previous change of the same burst (a size, then a density)
-                // may have hidden it under the hold: it was open for the user.
-                remountImeVisible(input) || (host as? PamRootHost)?.imeHiddenUnderHold == true,
+                // may have hidden it under the hold, or asked it back for the
+                // editor it rebuilt and not seen it up yet: it was open for
+                // the user.
+                remountKeyboardWanted(
+                    imeVisible = remountImeVisible(input),
+                    hiddenUnderHold = (host as? PamRootHost)?.imeHiddenUnderHold == true,
+                    heldKeyboardInput = heldKeyboardInput,
+                    input = id,
+                ),
             )
         }
         return null
@@ -2132,10 +2197,11 @@ class PamRenderer(
             return RemountViewState(scrolls, lists, focus.focusedInput, focus.selectionStart, focus.selectionEnd, focus.imeVisible, focus.silent, media)
         }
         val focused = focusedInputState(scrolls, lists)
+            ?: pendingRemountFocus?.takeIf { (views[it.focusedInput] as? EditText)?.isAttachedToWindow == true }
             ?: return RemountViewState(scrolls, lists, 0L, -1, -1, false, media = media)
         return RemountViewState(
-            focused.scrolls,
-            focused.lists,
+            scrolls,
+            lists,
             focused.focusedInput,
             focused.selectionStart,
             focused.selectionEnd,
@@ -2279,7 +2345,8 @@ class PamRenderer(
             remountFocusHandoff = 0L
             return
         }
-        restoreRemountFocus(id, input, state, SystemClock.uptimeMillis() + AUTO_FOCUS_DEADLINE_MS, delay = 0L)
+        pendingRemountFocus = state
+        restoreRemountFocus(id, input, state, SystemClock.uptimeMillis() + AUTO_FOCUS_DEADLINE_MS, delay = 0L, remountGeneration)
     }
 
     /**
@@ -2304,18 +2371,31 @@ class PamRenderer(
      * silent state ends with its handoff; an input the IME blurred
      * ([RemountViewState.silent] false) is refocused in view of PHP.
      */
-    private fun restoreRemountFocus(id: Long, input: PamEditText, state: RemountViewState, deadline: Long, delay: Long) {
+    private fun restoreRemountFocus(
+        id: Long,
+        input: PamEditText,
+        state: RemountViewState,
+        deadline: Long,
+        delay: Long,
+        generation: Long = remountGeneration,
+    ) {
         main.postDelayed({
             if (destroyed || views[id] !== input || (state.silent && remountFocusHandoff != id)) {
-                if (remountFocusHandoff == id) remountFocusHandoff = 0L
+                // A newer remount (the density after the size of one display
+                // change) set the handoff for its own rebuilt editor.
+                if (staleRestoreEndsHandoff(generation, remountGeneration, remountFocusHandoff, id)) remountFocusHandoff = 0L
+                if (pendingRemountFocus === state) pendingRemountFocus = null
+                Log.i(AUTO_FOCUS_LOG, "remount restore skipped: current=${views[id] === input} handoff=${remountFocusHandoff == id}")
                 return@postDelayed
             }
             val focused = input.isAttachedToWindow && input.isShown && (input.hasFocus() || input.requestFocus())
             if (!focused && SystemClock.uptimeMillis() < deadline) {
-                restoreRemountFocus(id, input, state, deadline, AUTO_FOCUS_RETRY_MS)
+                restoreRemountFocus(id, input, state, deadline, AUTO_FOCUS_RETRY_MS, generation)
                 return@postDelayed
             }
             remountFocusHandoff = 0L
+            if (pendingRemountFocus === state) pendingRemountFocus = null
+            Log.i(AUTO_FOCUS_LOG, "remount restore: focused=$focused keyboard=${state.imeVisible}")
             if (!focused) return@postDelayed
             val length = input.text?.length ?: 0
             if (state.selectionStart >= 0) {
@@ -2335,6 +2415,7 @@ class PamRenderer(
         remountViewState = null
         adoptedViewState = null
         remountFocusHandoff = 0L
+        pendingRemountFocus = null
         endConfigurationFocusHold()
         if (remountFocusBlocked) {
             remountFocusBlocked = false
@@ -8028,7 +8109,10 @@ class PamRenderer(
      * hold: the root host blurs the input as without a hold, and a remount
      * still to come must not give the input its focus and keyboard back.
      */
-    private val heldImeCloseListener: () -> Unit = { configurationFocus = null }
+    private val heldImeCloseListener: () -> Unit = {
+        configurationFocus = null
+        heldKeyboardInput = 0L
+    }
 
     init {
         observeFocus(host)

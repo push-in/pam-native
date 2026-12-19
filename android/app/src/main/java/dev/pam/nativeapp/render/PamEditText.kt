@@ -49,6 +49,13 @@ internal class PamEditText @JvmOverloads constructor(
         if (!enabled) clearFocus()
     }
 
+    /**
+     * Set by the renderer on the focused editor a remount retires while the
+     * rebuilt one takes the focus and keyboard back: hiding the soft input
+     * here would close the window's keyboard after that editor asked for it.
+     */
+    var keepImeOnRetire = false
+
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
         if (isVisible) return
@@ -63,7 +70,7 @@ internal class PamEditText @JvmOverloads constructor(
         clearFocus()
         // A destination may already own another editor in the same window.
         // Never hide that editor's keyboard while retiring this input.
-        if (hasWindowFocus() && rootView.findFocus() !is EditText) {
+        if (!keepImeOnRetire && hasWindowFocus() && rootView.findFocus() !is EditText) {
             (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
                 ?.hideSoftInputFromWindow(token, 0)
         }

@@ -121,6 +121,13 @@ after a font size change on Android 11), so a close within those 500 ms is
 still taken for the restart's. Another change, or a remount that rebuilds the
 focused input, starts the 500 ms again.
 
+Changes can come in a burst: a tablet-sized display, or a fold, arrives as a
+new size and then a new density, and each may remount. The keyboard that was
+open when the first one arrived counts as open for every change of the burst,
+even if the second one lands before the IME is back up, and the editor
+rebuilt last gets the focus, selection and keyboard. The editor a remount
+retires does not close the keyboard on its way out.
+
 "Closing" is the IME turning invisible, not its inset reaching 0. A floating
 keyboard (Gboard "Floating") or a fullscreen one (extract mode, common in phone
 landscape) is visible with no inset, because it covers no reserved area of the

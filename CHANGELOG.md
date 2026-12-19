@@ -65,6 +65,13 @@
   absorbs a hide only until the keyboard has stayed up for 500 ms (a restarting
   IME can show and hide more than once, and a resize may not hide it at all);
   a close after that blurs the input as it does outside the hold.
+- Android: after a display change that arrives as two (a size, then a
+  density: a tablet-sized display, a fold), the focused input keeps its
+  keyboard. The second change could read the keyboard as closed while it was
+  coming back for the first, the retired editor closed the window's keyboard
+  on its way out, and a focus restore of the first remount could cancel the
+  second one's, leaving the rebuilt input without its keyboard (or focus)
+  (board #921).
 
 ## 1.59.1 - 2026-12-17
 

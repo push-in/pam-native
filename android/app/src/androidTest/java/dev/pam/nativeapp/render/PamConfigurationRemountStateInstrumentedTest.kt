@@ -370,6 +370,60 @@ class PamConfigurationRemountStateInstrumentedTest {
         focusedInputSurvives(rebuilt = false, timings = "resize") { it.resize() }
 
     /**
+     * A display change that arrives as two (a size, then a density) remounts
+     * twice in a row: the first remount's focus restore runs after the second
+     * one started and must leave it the handoff, so the editor rebuilt last
+     * gets the focus, selection and keyboard back without blur or focus
+     * events (push-in/pam-team#921).
+     */
+    @Test
+    fun aFocusedInputKeepsFocusSelectionAndKeyboardAcrossTwoRemountsInARow() {
+        val events = Collections.synchronizedList(ArrayList<Pair<Long, Int>>())
+        withSurface(::inputTree, events) { surface ->
+            val current = { surface.renderer.viewForNode(INPUT_ID) as EditText }
+            lateinit var before: EditText
+            main {
+                before = current()
+                assertTrue(before.requestFocus())
+                before.setSelection(2, 7)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    (context.getSystemService(InputMethodManager::class.java))
+                        .showSoftInput(before, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+            awaitTrue("input focused") { before.isFocused }
+            val imeShown = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                waitFor(3_000) { imeVisible(before) }
+            events.clear()
+            // One main-thread slice: the first restore is still posted when
+            // the second remount starts.
+            main {
+                repeat(2) {
+                    surface.renderer.prepareConfigurationRemount()
+                    surface.renderer.resetTree(preserveViewState = true)
+                    try {
+                        surface.renderer.commit(listOf(inputTree(1f, false)))
+                    } finally {
+                        surface.renderer.finishRemount()
+                    }
+                }
+            }
+            awaitTrue("the input rebuilt last has the focus") { current().isFocused }
+            main {
+                assertNotSame("the input was rebuilt", before, current())
+                assertEquals("selection start", 2, current().selectionStart)
+                assertEquals("selection end", 7, current().selectionEnd)
+            }
+            if (imeShown) awaitTrue("the keyboard is open again") { imeVisible(current()) }
+            val kinds = synchronized(events) {
+                events.filter { it.first == INPUT_ID && (it.second == EventKind.BLUR.value || it.second == EventKind.FOCUS.value) }
+                    .map { it.second }
+            }
+            assertTrue("no blur or focus reaches PHP across the remounts: $kinds", kinds.isEmpty())
+        }
+    }
+
+    /**
      * [rebuilt]: the change remounts the surface, so the input is a new view.
      * [timings]: name of the file (in the test's additional output) where
      * the IME's hide and return are written, in ms after the configuration
