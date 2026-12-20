@@ -8,7 +8,7 @@ use Closure;
 use InvalidArgumentException;
 use Pam\Native\Element;
 use Pam\Native\EventKind;
-use Pam\Native\Internal\BinaryValue;
+use Pam\Native\Internal\PackedLists;
 use Pam\Native\Internal\Wire;
 use Pam\Native\NodeKind;
 use Pam\Native\PropKey;
@@ -20,19 +20,21 @@ final class NativeList extends Element
     /** @param array<array-key, mixed> $items */
     public static function make(array $items): self
     {
-        $validated = [];
-
-        foreach ($items as $item) {
-            if (!is_string($item)) {
-                throw new InvalidArgumentException('NativeList items must be strings.');
-            }
-
-            $validated[] = $item;
-        }
-
         return (new self(NodeKind::List))->withProperty(
             PropKey::Items,
-            new BinaryValue(Wire::stringList($validated)),
+            PackedLists::reuse('list', $items, static function () use ($items): string {
+                $validated = [];
+
+                foreach ($items as $item) {
+                    if (!is_string($item)) {
+                        throw new InvalidArgumentException('NativeList items must be strings.');
+                    }
+
+                    $validated[] = $item;
+                }
+
+                return Wire::stringList($validated);
+            }),
         );
     }
 

@@ -474,20 +474,20 @@ class PamGestureAnimationInstrumentedTest {
             val toX = origin.first + 140f.dp(scroll) - decorOrigin.first
             val localY = y - decorOrigin.second
             var downTime = 0L
-            fun touch(action: Int, x: Float) {
-                onMain(instrumentation) {
-                    val now = SystemClock.uptimeMillis()
-                    if (action == MotionEvent.ACTION_DOWN) downTime = now
-                    val event = MotionEvent.obtain(downTime, now, action, x, localY, 0).apply {
-                        source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-                    }
-                    try {
-                        decor.dispatchTouchEvent(event)
-                    } finally {
-                        event.recycle()
-                    }
+            // Main thread only.
+            fun dispatch(action: Int, x: Float) {
+                val now = SystemClock.uptimeMillis()
+                if (action == MotionEvent.ACTION_DOWN) downTime = now
+                val event = MotionEvent.obtain(downTime, now, action, x, localY, 0).apply {
+                    source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                }
+                try {
+                    decor.dispatchTouchEvent(event)
+                } finally {
+                    event.recycle()
                 }
             }
+            fun touch(action: Int, x: Float) = onMain(instrumentation) { dispatch(action, x) }
             // Use actual delivery times and controlled window dispatch. Other
             // gesture tests retain OS-level injection through InputDispatcher.
             // The same 160 dp gesture exceeds the 18% displacement threshold;
@@ -509,9 +509,29 @@ class PamGestureAnimationInstrumentedTest {
             SystemClock.sleep(16)
             touch(MotionEvent.ACTION_UP, toX)
             if (tapWhileSettling) {
-                SystemClock.sleep(48)
+                // The tap catches the pager past half a page on its way to
+                // page 1, in the frame that saw it there: it must still rest
+                // on page 1. A fixed delay caught it at a different place on
+                // every emulator, and between 50% and 82% the pager used to
+                // go back to page 0 (pamOnePageTarget).
+                var caughtAt = -1
+                var extentPx = 0
+                waitUntil(2_000) {
+                    val pager = scroll as PamScrollContainer
+                    val offset = pager.snapshotOffsetPixels().first
+                    extentPx = pager.primaryViewportPixels()
+                    val settling = offset > extentPx / 2 && offset < extentPx
+                    if (settling) {
+                        caughtAt = offset
+                        dispatch(MotionEvent.ACTION_DOWN, toX)
+                    }
+                    settling
+                }
+                assertTrue(
+                    "the tap caught the pager between half a page and page 1: offsetPx=$caughtAt extentPx=$extentPx",
+                    caughtAt > 0,
+                )
                 assertTrue("the tap lands before the pager settles", events.none { it.kind == EventKind.MOMENTUM_SCROLL_END.value })
-                touch(MotionEvent.ACTION_DOWN, toX)
                 SystemClock.sleep(32)
                 touch(MotionEvent.ACTION_UP, toX)
             }
