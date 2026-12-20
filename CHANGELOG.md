@@ -358,6 +358,16 @@
   The full URL is in the new `HttpError::$url`; `HttpError::redactUrl()`
   gives the same redaction to apps that log URLs themselves.
 
+- Android: `pam mobile build` in a copy of an already built project
+  (`cp -a app app-v2`) builds the copy. Gradle reused the configuration cache
+  entry copied in `.pam-native/android/.gradle`, which points at the
+  original's files: it rebuilt the original project and the copy failed with
+  "Gradle did not produce an APK". The CLI now passes the project's path as
+  `-Ppam.projectRoot`, which the app build reads, so the cache entry of
+  another path is not reused; a second build of the same project still
+  reuses it. The "did not produce an APK" error now says to delete the
+  project's `.pam-native/` (board #285).
+
 ## 1.59.1 - 2026-12-17
 
 - Android: content dragged by a native pan (`gestureNativeTransform`) is

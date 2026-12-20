@@ -75,7 +75,13 @@ val pamAbis = pamProperties.getProperty("abis", "arm64-v8a,x86_64")
 val pamWebAbis = pamProperties.getProperty("webAbis", "")
     .split(',')
     .filter(String::isNotBlank)
-val pamProjectRoot = pamProperties.getProperty("projectRoot", "")
+// `pam mobile build` also passes the project's path as -Ppam.projectRoot.
+// Reading it here makes it an input of the configuration cache: a project
+// copied with `cp -a` carries the original's cache entry, which still points
+// at the original's files and would build the original instead (board #285).
+val pamProjectRoot = providers.gradleProperty("pam.projectRoot")
+    .orElse(pamProperties.getProperty("projectRoot", ""))
+    .get()
 val pamGoogleServicesSource = listOf(
     file("$pamProjectRoot/.pam/google-services.json"),
     file("$pamProjectRoot/google-services.json"),
