@@ -593,7 +593,9 @@ final class FilesModule: NSObject, NativeModule, ClosableNativeModule {
                 presenter.present(photoPicker, animated: true)
                 return
             }
-            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types)
+            // asCopy: the picker hands over copies in the app's temporary Inbox, never
+            // a reference into another app's or the system's storage.
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
             picker.delegate = self
             picker.allowsMultipleSelection = multiple
             presenter.present(picker, animated: true)
@@ -636,6 +638,8 @@ final class FilesModule: NSObject, NativeModule, ClosableNativeModule {
         let maximumBytes = pendingMaximumBytes
         let selected = Array(urls.prefix(pendingLimit))
         queue.async {
+            // The picker's copies (asCopy) are only needed until they are imported.
+            defer { urls.forEach { try? FileManager.default.removeItem(at: $0) } }
             if multiple {
                 self.importFiles(selected, maximumBytes: maximumBytes, completion: self.takePending())
             } else if let source = selected.first {
@@ -880,10 +884,6 @@ final class FilesModule: NSObject, NativeModule, ClosableNativeModule {
     ) throws -> (url: URL, reference: [String: Any], size: Int) {
         let accessing = source.startAccessingSecurityScopedResource()
         defer { if accessing { source.stopAccessingSecurityScopedResource() } }
-        let values = try source.resourceValues(forKeys: [.fileSizeKey])
-        if let size = values.fileSize, size > maximumBytes {
-            throw FileModuleError("Selected file exceeds \(maximumBytes / 1_024 / 1_024) MiB")
-        }
         let safe = source.lastPathComponent.replacingOccurrences(
             of: "[^A-Za-z0-9_.-]",
             with: "_",
@@ -895,18 +895,8 @@ final class FilesModule: NSObject, NativeModule, ClosableNativeModule {
             at: destination.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        do {
-            try FileManager.default.copyItem(at: source, to: destination)
-        } catch {
-            try? FileManager.default.removeItem(at: destination)
-            throw error
-        }
-        let importedValues = try destination.resourceValues(forKeys: [.fileSizeKey])
-        let importedSize = importedValues.fileSize ?? 0
-        guard importedSize <= maximumBytes else {
-            try? FileManager.default.removeItem(at: destination)
-            throw FileModuleError("Selected file exceeds \(maximumBytes / 1_024 / 1_024) MiB")
-        }
+        // A regular file only, never a symbolic link into the container (PickedFileCopy).
+        let importedSize = try PickedFileCopy.copy(source, to: destination, maximumBytes: maximumBytes)
         let mime = UTType(filenameExtension: source.pathExtension)?.preferredMIMEType
             ?? "application/octet-stream"
 
