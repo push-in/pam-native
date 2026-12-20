@@ -110,6 +110,14 @@
   HTTP, app modules) is handed to the PHP worker under the runtime's state
   lock, as on Android. Closing or reloading the runtime while such a result
   was in flight could free the native state under it (use-after-free).
+- CI: pull requests run the macOS work only when they change what it builds
+  or tests (`scripts/ci-changed-areas.py`). The Swift package contracts run
+  for `ios/`, the C engine and the Swift fixtures; the App Store audit of the
+  empty app's IPA also runs for the PHP SDK and CLI, `ios-host/` and the
+  audit itself. A pull request that changes only Kotlin, docs or benchmarks
+  holds no macOS runner: the Android half of the accessibility evidence is
+  checked on Linux. Pushes to `main`, releases and manual runs still run
+  everything, and a failed classification runs everything too.
 - Plugins: `options.fields` in `pam-native.plugin.json` declares values an
   application sets in `plugins.<configKey>.<field>` of `pam-native.json`
   (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare
