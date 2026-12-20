@@ -164,6 +164,19 @@
   coming back for the first, and a focus restore of the first remount could
   cancel the second one's, leaving the rebuilt input without its keyboard (or
   focus) (board #921).
+- CLI: `pam mobile runtime:install` (and `pam mobile build`, which runs it)
+  no longer reports an Android runtime it did not install. The download comes
+  from the latest PAM release, and when its catalog pins another build of the
+  PHP series than the PAM running the CLI (PAM 2.2.40 pins PHP 8.5.13, PAM
+  2.2.42 ships 8.5.14), the command copied that build next to the PAM and
+  printed "Installed verified PHP 8.5.13", and the build then failed. It now
+  stops with exit 1, names both runtimes and says to run `pam self-update`,
+  then `pam mobile runtime:install`; nothing is copied or locked. A release
+  that holds the pinned build installs as before. `pam mobile doctor` shows
+  the same advice when a newer build of the pinned series is all that is
+  installed, and the advice to run `runtime-builder/android/build.sh` (in
+  `runtime:use` and the build error) only appears in a PAM checkout, where
+  that script exists (board #939).
 
 ## 1.59.1 - 2026-12-17
 
