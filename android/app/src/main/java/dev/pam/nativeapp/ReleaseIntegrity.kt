@@ -20,10 +20,14 @@ import java.util.UUID
  * Format: `pam-release 1 <version> <installation id>`, then one
  * `<size> <relative path>` line per file. The installation id changes on
  * every extraction so caches keyed by path (the OPcache file cache) can tell
- * a re-extracted release from the one they compiled.
+ * a re-extracted release from the one they compiled. An embedded extraction
+ * runs before its marker is sealed (board #798), so its id is also staged
+ * in `.pam-installation` beside the files, where [installationId] finds it
+ * until the marker exists.
  */
 internal object ReleaseIntegrity {
     const val MARKER = ".pam-release"
+    const val STAGED_ID = ".pam-installation"
     private const val HEADER = "pam-release 1 "
     private const val MIN_FILES_PER_THREAD = 256
     private const val SYNC_THREADS = 16
@@ -54,9 +58,14 @@ internal object ReleaseIntegrity {
      * Writes the marker durably (temporary, fsync, rename, directory fsync).
      * Callers fsync every listed file and directory first.
      */
-    fun write(release: File, version: String, files: List<Pair<String, Long>>): String {
+    fun write(
+        release: File,
+        version: String,
+        files: List<Pair<String, Long>>,
+        id: String = newInstallationId(),
+    ): String {
         require(version.isNotEmpty() && version.none { it == ' ' || it == '\n' })
-        val id = UUID.randomUUID().toString().replace("-", "")
+        require(id.isNotEmpty() && id.all { it in '0'..'9' || it in 'a'..'f' }) { "Invalid installation id" }
         val text = StringBuilder(64 + files.size * 64)
         text.append(HEADER).append(version).append(' ').append(id).append('\n')
         files.forEach { (path, size) ->
@@ -125,12 +134,32 @@ internal object ReleaseIntegrity {
         return intact.get()
     }
 
-    /** Installation id of a complete release's marker, or null without one. */
+    private fun newInstallationId(): String = UUID.randomUUID().toString().replace("-", "")
+
+    /**
+     * Picks the installation id of an extraction and writes it to
+     * [STAGED_ID] in its staging directory (no fsync: a release without its
+     * marker is never reused, so the id only has to outlive this process).
+     */
+    fun stageInstallationId(staging: File): String {
+        val id = newInstallationId()
+        File(staging, STAGED_ID).writeText(id, Charsets.UTF_8)
+        return id
+    }
+
+    /**
+     * Installation id of a complete release's marker; before the marker is
+     * sealed, the id staged by [stageInstallationId]; null without either.
+     */
     fun installationId(release: File): String? = try {
         File(release, MARKER).bufferedReader(Charsets.UTF_8).use { it.readLine() }
             ?.takeIf { it.startsWith(HEADER) }
             ?.substringAfterLast(' ')
             ?.takeIf { it.isNotEmpty() }
+    } catch (_: java.io.IOException) {
+        null
+    } ?: try {
+        File(release, STAGED_ID).readText(Charsets.UTF_8).trim().takeIf { it.isNotEmpty() }
     } catch (_: java.io.IOException) {
         null
     }

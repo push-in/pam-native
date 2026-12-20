@@ -204,6 +204,11 @@ component's class and template files are written from the pack the first
 time they are used (beside the pack, or under the runtime state directory
 when the bundle is read-only, as on iOS). An edited component (hot reload)
 compiles into the writable cache passed to `App::components()` as before.
+A launch that boots from the pack does not load the component compiler. The
+compiler loads only when a component has to compile on the device: one that
+was edited, or one under a directory the build does not precompile (only
+`src/` and the component libraries of installed plugins are packed, so keep
+the app's components under `src/`).
 
 On Android the CLI ships the bundle's PHP code as one asset
 (`assets/pam-bundle.pnb`: an index plus independently deflated chunks, stored
