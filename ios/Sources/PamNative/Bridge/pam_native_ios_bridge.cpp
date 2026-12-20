@@ -725,22 +725,32 @@ const zend_function_entry pam_native_functions[] = {
 };
 
 bool register_php_runtime_api(RuntimeState* state) {
-    if (zend_register_functions(
+    // Like PHP registers a SAPI's additional functions: under the standard
+    // module. Registered without one, OPcache's optimizer dereferenced the
+    // NULL module when it folded a literal function_exists('pam_native_…') or
+    // is_callable() call in global code, and the worker crashed (SIGSEGV)
+    // compiling that file. The PAM runtime does the same (native/pam_php.c).
+    EG(current_module) = static_cast<zend_module_entry*>(
+        zend_hash_str_find_ptr(&module_registry, "standard", sizeof("standard") - 1));
+    const bool registered = zend_register_functions(
             nullptr,
             pam_native_functions,
             nullptr,
             MODULE_TEMPORARY
-        ) == FAILURE) {
-        report_error(state, "Pam Native failed to register its PHP runtime API.");
-        return false;
-    }
+        ) == SUCCESS;
     // The native tree encoder (same frames as Pam\\Native\\Internal\\TreeEncoder).
-    if (zend_register_functions(
+    const bool encoder = registered && zend_register_functions(
             nullptr,
             pam_tree_encoder_functions,
             nullptr,
             MODULE_TEMPORARY
-        ) == FAILURE) {
+        ) == SUCCESS;
+    EG(current_module) = nullptr;
+    if (!registered) {
+        report_error(state, "Pam Native failed to register its PHP runtime API.");
+        return false;
+    }
+    if (!encoder) {
         report_error(state, "Pam Native failed to register its native tree encoder.");
         return false;
     }
