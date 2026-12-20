@@ -6,10 +6,14 @@ public enum PamActiveUpdateInstaller {
     private static let maximumBundleBytes = 256 * 1024 * 1024
 
     public static func resolve(embeddedEntry: URL) -> URL {
-        let manager = FileManager.default
-        guard let documents = manager.urls(for: .documentDirectory, in: .userDomainMask).first else {
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
             return embeddedEntry
         }
+        return resolve(embeddedEntry: embeddedEntry, documents: documents)
+    }
+
+    static func resolve(embeddedEntry: URL, documents: URL) -> URL {
+        let manager = FileManager.default
         let updates = documents.appendingPathComponent("pam/updates", isDirectory: true)
         let bundle = updates.appendingPathComponent("active.bundle", isDirectory: false)
         let metadata = updates.appendingPathComponent("active.json", isDirectory: false)
@@ -36,7 +40,7 @@ public enum PamActiveUpdateInstaller {
                   let manifest = try JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
                   manifest["version"] as? Int == 1,
                   let expected = manifest["bundleSha256"] as? String,
-                  expected.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else {
+                  isDigest(expected) else {
                 throw UpdateError.invalidManifest
             }
             let values = try bundle.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
@@ -44,26 +48,48 @@ public enum PamActiveUpdateInstaller {
                   (1...maximumBundleBytes).contains(size) else {
                 throw UpdateError.invalidBundle
             }
+            let destination = documents.appendingPathComponent("pam/ota-releases/\(expected)", isDirectory: true)
+            let entry = destination.appendingPathComponent("index.php", isDirectory: false)
+
+            // The bundle verified into this release is still the one in place
+            // (PamOtaSourceStamp): skip reading and hashing the whole bundle.
+            let source = PamOtaSourceStamp.of(path: bundle.path)
+            if let source, PamOtaSourceStamp.read(slot: destination) == source,
+               PamReleaseIntegrity.isComplete(release: destination, version: expected) {
+                return entry
+            }
+
             let data = try Data(contentsOf: bundle, options: [.mappedIfSafe])
             let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
             guard actual == expected else { throw UpdateError.invalidBundle }
-            let destination = documents.appendingPathComponent("pam/ota-releases/\(expected)", isDirectory: true)
-            let entry = destination.appendingPathComponent("index.php", isDirectory: false)
+            // Only for the bundle that was hashed: a rename during the hash
+            // changes the stat, and the next launch hashes again.
+            func stamp() {
+                if let source, PamOtaSourceStamp.of(path: bundle.path) == source {
+                    try? PamOtaSourceStamp.write(source, slot: destination)
+                }
+            }
             // Reused only when its completion marker lists every file at its
             // size: an extraction interrupted by a killed process is redone,
             // never run truncated.
-            if PamReleaseIntegrity.isComplete(release: destination, version: expected) { return entry }
+            if PamReleaseIntegrity.isComplete(release: destination, version: expected) {
+                stamp()
+                return entry
+            }
             if manager.fileExists(atPath: destination.path) {
                 // Same path, new bytes: opcodes cached from the truncated
                 // sources (keyed by path, never revalidated) must go too.
                 PamPhpRuntimeConfiguration.invalidateOpcache()
             }
-            return try PamDevBundle.extract(
+            PamOtaSourceStamp.remove(slot: destination)
+            let extracted = try PamDevBundle.extract(
                 data,
                 to: destination,
                 maximumBytes: maximumBundleBytes,
                 durableVersion: expected
             )
+            stamp()
+            return extracted
         } catch {
             quarantine(updates: updates, manager: manager)
             return embeddedEntry
@@ -71,6 +97,12 @@ public enum PamActiveUpdateInstaller {
     }
 
     private static let baseStamp = "active.base"
+
+    /// The digest names the release directory: exactly 64 lowercase hex
+    /// digits. A regular expression's `$` would also accept a final newline.
+    static func isDigest(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
+    }
 
     /// Content digest the CLI writes beside the embedded entry (manifest.sha256).
     private static func embeddedReleaseIdentity(embeddedEntry: URL) -> String {
