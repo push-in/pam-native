@@ -20,6 +20,13 @@ public final class HttpModule: NativeModule, ClosableNativeModule, @unchecked Se
         self.init(configuration: .default)
     }
 
+    /// Runs on the transfer queue after a multipart body file was handed to
+    /// the transfer and before the file is created.
+    var multipartBodyWillBeWrittenForTesting: ((HttpStreamTransfer) -> Void)?
+
+    /// Returns once every transfer already started has prepared its body.
+    func drainTransfersForTesting() { queue.sync {} }
+
     init(configuration: URLSessionConfiguration, filesRoot: URL? = nil, uploadCache: URL? = nil) {
         self.filesRoot = filesRoot ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("pam-files")
         self.uploadCache = uploadCache ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("pam-http-uploads")
@@ -355,6 +362,10 @@ public final class HttpModule: NativeModule, ClosableNativeModule, @unchecked Se
             guard let self else { return }
             var request = prepared
             var snapshot: HttpUploadSnapshot?
+            // The multipart body this block creates. A cancel() between
+            // adoptBody() and the file's creation finds nothing to remove,
+            // so the failure path deletes this path itself.
+            var multipartBody: URL?
             do {
                 let bodyURL: URL
                 if multipart {
@@ -365,7 +376,9 @@ public final class HttpModule: NativeModule, ClosableNativeModule, @unchecked Se
                         attributes: [.posixPermissions: 0o700]
                     )
                     bodyURL = self.uploadCache.appendingPathComponent("pam-multipart-\(UUID().uuidString).tmp")
-                    transfer.bodyFile = bodyURL
+                    guard transfer.adoptBody(bodyURL) else { throw RuntimeError("HTTP transfer cancelled") }
+                    multipartBody = bodyURL
+                    self.multipartBodyWillBeWrittenForTesting?(transfer)
                     try body.write(to: bodyURL) { transfer.cancelled || self.closed }
                     request.setValue(body.contentType, forHTTPHeaderField: "Content-Type")
                 } else {
@@ -417,6 +430,7 @@ public final class HttpModule: NativeModule, ClosableNativeModule, @unchecked Se
                 task.resume()
             } catch {
                 transfer.removeBody()
+                if let multipartBody { try? FileManager.default.removeItem(at: multipartBody) }
                 try? snapshot?.close()
                 transfer.channel.offer(HttpTransferEvents.failed(
                     transfer.cancelled ? "HTTP transfer cancelled" : error.localizedDescription
