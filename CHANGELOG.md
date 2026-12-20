@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Performance (board #890, epic #702): a release or benchmark launch
+  registers the bundle's prebuilt components without loading the component
+  compiler. Reading the pack moved to `Internal\PrebuiltComponents`; the
+  compiler (220 KB of opcode cache) now loads only when a component has to
+  compile on the device (an edited one, or one outside `src/` and the
+  plugins' component libraries, which the build does not precompile). The
+  components of installed plugins are served by the pack too: the lookup
+  resolved each plugin's own `composer.json` as the bundle root, so every
+  app using a plugin's components (all `native-ui` apps, through
+  `pam-native-ui`) compiled them on the device at the first launch and
+  loaded the compiler on every launch. On a host boot of a `native-ui`
+  release bundle (5 fresh copies), `App::components` plus the plugins took
+  139–175 ms before and 3.4–8.6 ms after, with 0 files compiled instead of
+  124. The showcase keeps its component under `src/` like an app from
+  `pam init`: it used to compile it on the device at the first launch.
+  On the Android emulator baseline (2 runs per side, medians of 10
+  iterations), the showcase bootstrap (`entryBootstrap`) went from 188/187 to
+  78/56 ms at the first launch and from 67/38 to 21/22 ms on an installed
+  launch (PAM ÷ native, installed: 1.64×/1.66× → 1.44×/1.52×).
 - Android: a tap that catches a paging `ScrollView` while it is still
   settling now leaves it on the nearest page. Caught more than halfway to the
   next page (50% to 82% of the way), it used to go back to the page it came
