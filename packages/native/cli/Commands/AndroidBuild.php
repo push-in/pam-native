@@ -176,8 +176,8 @@ final class AndroidBuild
                 throw new Failure(RuntimeInstall::missingMessage(
                     $runtime->release['php_version'],
                     $abi,
-                    ' (expected ' . Fs::display(Fs::join($runtime->root, $abi[0])) . '; build it with `runtime-builder/android/build.sh --php '
-                        . $project->manifest['runtime']['php'] . ' ' . $abi[0] . '`)',
+                    ' (expected ' . Fs::display(Fs::join($runtime->root, $abi[0])) . '; '
+                        . RuntimeInstall::buildAdvice(Runtime::pamHome(), $project->manifest['runtime']['php'], $abi[0]) . ')',
                 ));
             }
         }

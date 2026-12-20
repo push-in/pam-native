@@ -35,12 +35,62 @@ final class RuntimeInstall
         $missing = self::missingAbis($runtime->root, $abis);
         if ($missing !== []) {
             try {
-                self::installRuntimeBundle($project, $pamHome, $abis);
+                $offered = self::installRuntimeBundle($project, $pamHome, $runtime, $abis);
             } catch (Failure $failure) {
                 throw new Failure($failure->getMessage() . '; ' . self::missingMessage($runtime->release['php_version'], $missing[0], ''));
             }
+            if ($offered !== null) {
+                throw new Failure(self::mismatchMessage($pamHome, $runtime, $offered));
+            }
+            // The archive held the release, so every ABI is in place now; a
+            // copy that left one out must not end in "installed".
+            $missing = self::missingAbis($runtime->root, $abis);
+            if ($missing !== []) {
+                throw new Failure(self::missingMessage(
+                    $runtime->release['php_version'],
+                    $missing[0],
+                    ' after installing the downloaded Android runtime (expected ' . Fs::display(Fs::join($runtime->root, $missing[0][0])) . ')',
+                ));
+            }
         }
         self::writeLock($project, $runtime);
+    }
+
+    /**
+     * The downloaded runtime release carries another build of the PHP series
+     * than this PAM's catalog pins (a PAM CLI older or newer than the release
+     * the download came from).
+     */
+    private static function mismatchMessage(string $pamHome, Runtime $wanted, Runtime $offered): string
+    {
+        $series = $offered->release['php_version'] . ' (' . $offered->id . ')';
+        $message = 'the PAM at ' . Fs::display($pamHome) . ' pins PHP ' . $wanted->release['php_version'] . ' (' . $wanted->id
+            . ') for Android, but the downloaded PAM runtime release ships PHP ' . $series . ' instead';
+
+        return $message . (self::newer($offered, $wanted)
+            ? '; run `pam self-update` to get the PAM that ships PHP ' . $series . ', then `pam mobile runtime:install`'
+            : '; set PAM_RELEASE_BASE_URL to the release of this PAM, or ' . self::buildAdvice($pamHome, $wanted->release['php_version'], 'all'));
+    }
+
+    private static function newer(Runtime $left, Runtime $right): bool
+    {
+        $order = version_compare($left->release['php_version'], $right->release['php_version']);
+
+        return $order !== 0 ? $order > 0 : $left->release['runtime_revision'] > $right->release['runtime_revision'];
+    }
+
+    /**
+     * How to get a runtime that is not installed. `runtime-builder/` exists
+     * only in a PAM checkout; an installed PAM gets runtimes from its release.
+     */
+    public static function buildAdvice(string $pamHome, string $php, string $abi): string
+    {
+        $script = Fs::join($pamHome, 'runtime-builder/android/build.sh');
+        if (is_file($script)) {
+            return 'build it with `' . Fs::display($script) . ' --php ' . $php . ' ' . $abi . '`';
+        }
+
+        return 'run `pam self-update`, then `pam mobile runtime:install`';
     }
 
     /** `.pam-native/runtime.lock.json`. */
@@ -93,8 +143,14 @@ final class RuntimeInstall
         return $directory;
     }
 
-    /** @param list<array{0: string, 1: string}> $abis */
-    private static function installRuntimeBundle(Project $project, string $pamHome, array $abis): void
+    /**
+     * Downloads the runtime release and installs it when it holds `$wanted`.
+     * Returns the runtime the release offers for the project's PHP series
+     * instead, installing nothing, when it does not hold `$wanted`.
+     *
+     * @param list<array{0: string, 1: string}> $abis
+     */
+    private static function installRuntimeBundle(Project $project, string $pamHome, Runtime $wanted, array $abis): ?Runtime
     {
         $configured = getenv('PAM_RELEASE_BASE_URL');
         $base = rtrim(is_string($configured) ? $configured : 'https://github.com/push-in/pam/releases/latest/download', '/');
@@ -129,10 +185,17 @@ final class RuntimeInstall
             if ($status !== 0) {
                 throw new Failure('Android runtime extraction failed with ' . Rust::exitStatus($status));
             }
-            $runtime = Runtime::resolve($project->manifest, $extracted);
-            $missing = self::missingAbis($runtime->root, $abis);
+            $offered = Runtime::resolve($project->manifest, $extracted);
+            $holdsWanted = $offered->id === $wanted->id
+                || is_dir(Fs::join(Fs::join($extracted, 'runtime/android'), $wanted->id));
+            if (!$holdsWanted) {
+                Fs::removeDirAll($temporary);
+
+                return $offered;
+            }
+            $missing = self::missingAbis(Fs::join(Fs::join($extracted, 'runtime/android'), $wanted->id), $abis);
             if ($missing !== []) {
-                throw new Failure(self::missingMessage($runtime->release['php_version'], $missing[0], ' in the downloaded Android runtime archive'));
+                throw new Failure(self::missingMessage($wanted->release['php_version'], $missing[0], ' in the downloaded Android runtime archive'));
             }
             AndroidHost::copyTree(Fs::join($extracted, 'runtime/android'), Fs::join($pamHome, 'runtime/android'), []);
         } catch (Failure $failure) {
@@ -143,6 +206,8 @@ final class RuntimeInstall
         if ($error !== null) {
             throw new Failure('Android runtime installed, but temporary files could not be removed: ' . $error);
         }
+
+        return null;
     }
 
     private static function createDirectory(string $path): void
