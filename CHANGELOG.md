@@ -11,6 +11,14 @@
   Android emulator baseline (two runs started together, equal frame cost),
   the time from decode to mount of the PHP state stream went from 42.9 to
   34.4 ms (median) and from 44.8 to 36.1 ms with a list.
+- Android: sealing an extracted release no longer lists the release tree.
+  The files and sizes of a packed bundle come from its index, verified as
+  they were written, so the seal skips a directory walk that took 160–240 ms
+  of I/O and CPU right after the first frame on the baseline emulator. A
+  file that shows up in the release before the seal (one the first launch
+  writes there) is no longer recorded in the completion marker, so it can
+  neither block nor count toward reusing the release. Bundles without a pack
+  (1.14 listings and older) are still listed.
 - Android: the first launch after an install or update starts PHP as soon
   as the embedded bundle is extracted and verified. The fsync of every file
   and directory and the completion marker now run on a background thread
