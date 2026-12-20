@@ -129,6 +129,32 @@
   and reports in `startup-ota.md`. The Android host traces the two OTA steps
   of a launch inside `PamNative.start.bundleResolve`: `otaDigest` (SHA-256 of
   `active.bundle`) and `otaSlot` (completion check of its extracted release).
+- Android 11+: a floating keyboard (Gboard "Floating") or a fullscreen one
+  (extract mode, common in phone landscape) no longer blurs the focused input.
+  Both are visible with no inset, because they cover no reserved area of the
+  window, and the root host took the inset dropping to 0 for the user closing
+  the keyboard. Closing is now the IME turning invisible
+  (`WindowInsets.isVisible(ime())`), so closing a floating keyboard blurs the
+  input as a docked one does. `Keyboard` in PHP keeps reporting the area the
+  keyboard covers: hidden, height 0, while it floats.
+- Android: closing the keyboard within 2 s of a rotation, a fold, a window
+  resize or a remount (font size, density, locale) keeps it closed. The focus
+  hold of the configuration change took every hide in that window for the
+  restarted IME's own and asked the keyboard back, so closing it with Back
+  (which leaves the input focused) reopened it about 60 ms later. The hold now
+  absorbs a hide only until the keyboard has stayed up for 500 ms (a restarting
+  IME can show and hide more than once, and a resize may not hide it at all);
+  a close after that blurs the input as it does outside the hold. On a slow
+  device whose IME is still restarting when the 2 s are up, the hold waits for
+  the keyboard to settle, for at most 1.5 s more, so the restart's last hide
+  does not blur the input. A keyboard that stayed up across a remount settles
+  from when the IME starts serving the rebuilt input, not from the change.
+- Android: after a display change that arrives as two (a size, then a
+  density: a tablet-sized display, a fold), the focused input keeps its
+  keyboard. The second change could read the keyboard as closed while it was
+  coming back for the first, and a focus restore of the first remount could
+  cancel the second one's, leaving the rebuilt input without its keyboard (or
+  focus) (board #921).
 
 ## 1.59.1 - 2026-12-17
 
