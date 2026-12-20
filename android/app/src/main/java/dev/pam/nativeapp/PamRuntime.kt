@@ -679,7 +679,7 @@ class PamRuntime(
                 onNativeError("Hot reload could not apply the edited files: ${error.message}")
             }
         }
-        main.post { reloadReleases.remove(entryPath)?.invoke() }
+        main.postRuntimeDelivery { reloadReleases.remove(entryPath)?.invoke() }
     }
 
     fun stats(): RuntimeStats {
@@ -751,7 +751,7 @@ class PamRuntime(
                 // The engine already retained this batch: later patches would
                 // target nodes this host never created ("Node N cannot
                 // contain children"). Replay the retained tree instead.
-                main.post(::resynchronize)
+                main.postRuntimeDelivery(::resynchronize)
                 return false
             }
         } finally {
@@ -800,7 +800,7 @@ class PamRuntime(
                 else -> scheduleFrame()
             }
         }
-        main.postRuntimeBatch(deliver)
+        main.postRuntimeDelivery(deliver)
         return true
     }
 
@@ -824,10 +824,10 @@ class PamRuntime(
             null
         }
         val decodeNanos = System.nanoTime() - decodeStarted
-        main.post {
+        main.postRuntimeDelivery {
             if (closed.get() || !attachedSurface) {
                 if (mutations != null) releaseBatch(batchHandle)
-                return@post
+                return@postRuntimeDelivery
             }
             awaitingRemount = false
             dropPendingBatches()
@@ -1028,7 +1028,7 @@ class PamRuntime(
     private fun onNativeError(message: String) {
         completeHotReload(failed = true)
         onDiagnostic(RuntimeDiagnostic(RuntimeDiagnosticKind.ERROR, message.take(120), failed = true))
-        main.post {
+        main.postRuntimeDelivery {
             if (!closed.get()) {
                 reportError(message)
             }
