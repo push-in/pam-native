@@ -32,7 +32,10 @@ call `App::components($path, $cache)` before `App::run()`. That explicit call
 turns the convention off.
 
 The cache directory is created only when a component has to compile. A staged
-release bundle boots from its prebuilt component pack and writes nothing there.
+release bundle boots from its prebuilt component pack and writes nothing there,
+without loading the component compiler. The pack holds the components under
+`src/` and those of installed plugins; components registered from another
+directory compile on the device at the first launch.
 When the cache path is not writable (an iOS app runs its PHP from the signed,
 read-only bundle), components that do compile go to a per-build directory under
 `$HOME/Library/Caches/pam-native/components`, else under `PAM_NATIVE_STATE_DIR`,

@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import struct
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compare
 import evidence
 import gate
+import ota_bundle
 import stages
 import startup
 
@@ -584,6 +590,7 @@ class ColdStartStagesTest(unittest.TestCase):
         name: str,
         iterations: list[dict[str, float]],
         installed: list[dict[str, float]] | None = None,
+        ota: list[dict[str, float]] | None = None,
     ) -> Path:
         directory = root / name
         directory.mkdir()
@@ -600,6 +607,10 @@ class ColdStartStagesTest(unittest.TestCase):
             benchmarks.insert(
                 0,
                 {"name": "dev.pam.nativeapp.benchmark.PamNativeBenchmark.coldStartupInstalled", "metrics": metrics(installed)},
+            )
+        if ota is not None:
+            benchmarks.append(
+                {"name": "dev.pam.nativeapp.benchmark.PamNativeBenchmark.coldStartupOtaActive", "metrics": metrics(ota)},
             )
         payload = {"benchmarks": benchmarks}
         (directory / "dev.pam.nativeapp.benchmark-benchmarkData.json").write_text(json.dumps(payload))
@@ -721,6 +732,117 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertIn("`coldStartupInstalled`, a cold start of an app that has run before", installed)
         self.assertIn("| **launch** | — | intent to first frame drawn | 1,555 | | 100% |", installed)
         self.assertIn("| `awaitBundle` | launch | waits for the engine library and the bundle | 10.0 |", installed)
+
+    def test_ota_scenario_lists_the_digest_and_compares_with_the_installed_native_launch(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            ota = self.pam_iteration()
+            ota["PamNative.start.otaDigestAtMs"] = 245
+            ota["PamNative.start.otaDigestMs"] = 120
+            ota["PamNative.start.otaSlotAtMs"] = 365
+            ota["PamNative.start.otaSlotMs"] = 4
+            pam = [self.report(root, "pam", [self.pam_iteration()], ota=[ota])]
+            native = [self.report(root, "native", [self.native_iteration(900)], installed=[self.native_iteration(600)])]
+            text = startup.report(pam, native, "coldStartupOtaActive", "coldStartupInstalled")
+            with self.assertRaisesRegex(ValueError, "No coldStartupOtaActive results"):
+                startup.report(pam, native, "coldStartupOtaActive")
+            embedded = startup.report(pam, [])
+
+        self.assertIn("`coldStartupOtaActive`, `coldStartupInstalled` with an OTA update active", text)
+        self.assertIn("| `otaDigest` | startup | ↳ SHA-256 of the active OTA bundle | 120 | 245 |", text)
+        self.assertIn("| `otaSlot` | startup | ↳ completion check of the OTA bundle's extracted release | 4.0 | 365 |", text)
+        self.assertIn("(1 iterations of `coldStartupInstalled`); PAM Native takes 1,105 ms more (2.84×).", text)
+        # Without an active update the host has no OTA sections: no rows.
+        self.assertNotIn("otaDigest", embedded)
+
+
+def decode_pna1(bundle: bytes) -> dict[str, bytes]:
+    """What DevBundle.extract reads, with its checks."""
+    assert bundle[:4] == b"PNA1"
+    (count,) = struct.unpack_from("<I", bundle, 4)
+    offset, files = 8, {}
+    for _ in range(count):
+        (length,) = struct.unpack_from("<H", bundle, offset)
+        name = bundle[offset + 2 : offset + 2 + length].decode()
+        offset += 2 + length
+        (size,) = struct.unpack_from("<I", bundle, offset)
+        files[name] = bundle[offset + 4 : offset + 4 + size]
+        offset += 4 + size
+    assert offset == len(bundle), "trailing bytes"
+    return files
+
+
+class OtaBundleTest(unittest.TestCase):
+    """benchmarks/mobile/ota_bundle.py: the OTA update of the coldStartupOtaActive benchmark (board #875)."""
+
+    def release(self, root: Path) -> Path:
+        release = root / "release"
+        (release / "src").mkdir(parents=True)
+        (release / "vendor" / "composer").mkdir(parents=True)
+        (release / "index.php").write_text("<?php require 'src/App.php';\n")
+        (release / "src" / "App.php").write_text("<?php // app\n")
+        (release / "vendor" / "composer" / "autoload_real.php").write_bytes(b"\x00\x01binary")
+        (release / ".pam-release").write_text("marker")
+        (release / ".assets-ready").write_text("")
+        return release
+
+    def test_round_trips_every_release_file_without_the_host_markers(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = ota_bundle.encode(self.release(Path(temporary)))
+
+        self.assertEqual(
+            {
+                "index.php": b"<?php require 'src/App.php';\n",
+                "src/App.php": b"<?php // app\n",
+                "vendor/composer/autoload_real.php": b"\x00\x01binary",
+            },
+            decode_pna1(bundle),
+        )
+
+    def test_a_marker_name_below_the_root_is_an_ordinary_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            release = self.release(Path(temporary))
+            (release / "src" / ".pam-release").write_text("app data")
+            self.assertIn("src/.pam-release", decode_pna1(ota_bundle.encode(release)))
+
+    def test_refuses_what_the_host_would_refuse(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            release = self.release(Path(temporary))
+            os.symlink(release / "index.php", release / "link.php")
+            with self.assertRaisesRegex(ValueError, "Not a regular file: link.php"):
+                ota_bundle.encode(release)
+            (release / "link.php").unlink()
+            (release / "src" / "with space.php").write_text("")
+            with self.assertRaisesRegex(ValueError, "Path the host refuses"):
+                ota_bundle.encode(release)
+            (release / "src" / "with space.php").unlink()
+            (release / "index.php").unlink()
+            with self.assertRaisesRegex(ValueError, "no index.php"):
+                ota_bundle.encode(release)
+
+    def test_command_writes_the_bundle_and_a_manifest_with_its_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            release = self.release(root)
+            printed = subprocess.run(
+                [sys.executable, "-I", str(Path(__file__).with_name("ota_bundle.py")), str(release), str(root / "out")],
+                check=True, capture_output=True, text=True,
+            ).stdout.split()
+            bundle = (root / "out" / "active.bundle").read_bytes()
+            metadata = json.loads((root / "out" / "active.json").read_text())
+
+        digest = hashlib.sha256(bundle).hexdigest()
+        self.assertEqual([digest, str(len(bundle))], printed)
+        self.assertEqual(1, metadata["version"])
+        self.assertEqual(digest, metadata["bundleSha256"])
+        # The keys of SignedUpdateManifest::payload(), sorted as fromPayload() checks them.
+        self.assertEqual(
+            ["abiVersion", "buildId", "bundleSha256", "capabilities", "channel", "protocolVersion", "rolloutBasisPoints", "version"],
+            sorted(metadata),
+        )
+
 
 
 if __name__ == "__main__":

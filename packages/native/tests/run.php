@@ -8043,6 +8043,7 @@ require __DIR__.'/conditional_identity.php';
 require __DIR__.'/accessibility_contract.php';
 require __DIR__.'/expression_codegen.php';
 require __DIR__.'/prebuilt_components.php';
+require __DIR__.'/prebuilt_plugin_components.php';
 require __DIR__.'/prebuilt_recovery.php';
 require __DIR__.'/readonly_bundle_components.php';
 require __DIR__.'/gesture_scope.php';
