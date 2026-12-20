@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Performance (board #924, epic #702): on Android, a PHP state update that
+  arrives while the window already has a frame on its way is mounted in that
+  frame. The host delivered batches with plain UI-thread messages, which the
+  window holds behind its traversal barrier, so a decoded state waited for
+  the next frame. Batches, remounts and runtime errors now reach the UI
+  thread as asynchronous messages, in the same order as before. On the
+  Android emulator baseline (two runs started together, equal frame cost),
+  the time from decode to mount of the PHP state stream went from 42.9 to
+  34.4 ms (median) and from 44.8 to 36.1 ms with a list.
 - Android: the first launch after an install or update starts PHP as soon
   as the embedded bundle is extracted and verified. The fsync of every file
   and directory and the completion marker now run on a background thread
@@ -137,6 +146,14 @@
   (`manifest-schema`, `plugin-schema` and `template-custom-data`) name the files
   under `packages/native/resources/`, where the package ships them. They named a
   `resources/` directory the package root never had.
+- CI: pull requests run the macOS work only when they change what it builds
+  or tests (`scripts/ci-changed-areas.py`). The Swift package contracts run
+  for `ios/`, the C engine and the Swift fixtures; the App Store audit of the
+  empty app's IPA also runs for the PHP SDK and CLI, `ios-host/` and the
+  audit itself. A pull request that changes only Kotlin, docs or benchmarks
+  holds no macOS runner: the Android half of the accessibility evidence is
+  checked on Linux. Pushes to `main`, releases and manual runs still run
+  everything, and a failed classification runs everything too.
 - Plugins: `options.fields` in `pam-native.plugin.json` declares values an
   application sets in `plugins.<configKey>.<field>` of `pam-native.json`
   (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare
@@ -165,6 +182,32 @@
   and reports in `startup-ota.md`. The Android host traces the two OTA steps
   of a launch inside `PamNative.start.bundleResolve`: `otaDigest` (SHA-256 of
   `active.bundle`) and `otaSlot` (completion check of its extracted release).
+- Android 11+: a floating keyboard (Gboard "Floating") or a fullscreen one
+  (extract mode, common in phone landscape) no longer blurs the focused input.
+  Both are visible with no inset, because they cover no reserved area of the
+  window, and the root host took the inset dropping to 0 for the user closing
+  the keyboard. Closing is now the IME turning invisible
+  (`WindowInsets.isVisible(ime())`), so closing a floating keyboard blurs the
+  input as a docked one does. `Keyboard` in PHP keeps reporting the area the
+  keyboard covers: hidden, height 0, while it floats.
+- Android: closing the keyboard within 2 s of a rotation, a fold, a window
+  resize or a remount (font size, density, locale) keeps it closed. The focus
+  hold of the configuration change took every hide in that window for the
+  restarted IME's own and asked the keyboard back, so closing it with Back
+  (which leaves the input focused) reopened it about 60 ms later. The hold now
+  absorbs a hide only until the keyboard has stayed up for 500 ms (a restarting
+  IME can show and hide more than once, and a resize may not hide it at all);
+  a close after that blurs the input as it does outside the hold. On a slow
+  device whose IME is still restarting when the 2 s are up, the hold waits for
+  the keyboard to settle, for at most 1.5 s more, so the restart's last hide
+  does not blur the input. A keyboard that stayed up across a remount settles
+  from when the IME starts serving the rebuilt input, not from the change.
+- Android: after a display change that arrives as two (a size, then a
+  density: a tablet-sized display, a fold), the focused input keeps its
+  keyboard. The second change could read the keyboard as closed while it was
+  coming back for the first, and a focus restore of the first remount could
+  cancel the second one's, leaving the rebuilt input without its keyboard (or
+  focus) (board #921).
 
 ## 1.59.1 - 2026-12-17
 
