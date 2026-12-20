@@ -28,6 +28,9 @@ final class Plugin
     private const int MANIFEST_MAX_BYTES = 1024 * 1024;
     private const int SHARE_MAX_TYPES = 16;
     private const int MAX_OPTIONS = 32;
+    private const int FIELD_MAX_BYTES = 4096;
+    /** Types of `options.fields` values (`int` is 32-bit, like an Android integer resource). */
+    public const array FIELD_TYPES = ['bool', 'int', 'string', 'url'];
 
     private function __construct(
         public readonly string $package,
@@ -293,6 +296,7 @@ final class Plugin
     private static function validateConfig(array $app, array $plugins): void
     {
         $keys = [];
+        $targets = [];
         foreach ($plugins as $plugin) {
             $share = $plugin->manifest['share'];
             if ($share === null) {
@@ -319,6 +323,22 @@ final class Plugin
             }
             $keys["\0" . $options['config_key']] = $plugin->package;
             self::validateOptionConfig($app, $plugin, $options);
+            foreach ($options['fields'] as [$name, $field]) {
+                foreach ([
+                    'Android resource' => $field['android']['resource'],
+                    'Android manifest placeholder' => $field['android']['manifest_placeholder'],
+                    'Info.plist key' => $field['ios']['plist_key'],
+                ] as $kind => $target) {
+                    if ($target === null) {
+                        continue;
+                    }
+                    $owner = $targets["\0" . $kind . "\0" . $target] ?? null;
+                    if ($owner !== null && $owner !== $plugin->package) {
+                        throw new Failure('plugins ' . $owner . ' and ' . $plugin->package . ' both write the ' . $kind . ' ' . Rust::debug($target));
+                    }
+                    $targets["\0" . $kind . "\0" . $target] = $plugin->package;
+                }
+            }
         }
         foreach ($app['plugins'] as [$key]) {
             if (!isset($keys["\0" . $key])) {
@@ -327,27 +347,100 @@ final class Plugin
         }
     }
 
-    /** `plugins.<configKey>` of a plugin with options: an object of its declared flags, each true or false. */
+    /**
+     * `plugins.<configKey>` of a plugin with options: an object of its
+     * declared flags, each true or false, and of its value fields, each of
+     * the field's type; every required field must be there.
+     */
     private static function validateOptionConfig(array $app, self $plugin, array $options): void
     {
         $label = Project::MANIFEST_NAME . ' plugins.' . $options['config_key'];
-        $declared = array_map(static fn (array $flag): string => $flag[0], $options['flags']);
-        foreach ($app['plugins'] as [$key, $value]) {
-            if ($key !== $options['config_key']) {
-                continue;
-            }
-            if (!$value instanceof JsonObject) {
-                throw new Failure($label . ' must be an object of option flags for plugin ' . $plugin->package);
-            }
-            foreach ($value->pairs as [$name, $flag]) {
-                if (!in_array($name, $declared, true)) {
-                    throw new Failure($label . '.' . $name . ' is not an option of plugin ' . $plugin->package . '; it declares ' . implode(', ', $declared));
-                }
-                if (!is_bool($flag)) {
+        $flags = array_map(static fn (array $flag): string => $flag[0], $options['flags']);
+        $fields = [];
+        foreach ($options['fields'] as [$name, $field]) {
+            $fields[$name] = $field;
+        }
+        $declared = [...$flags, ...array_map('strval', array_keys($fields))];
+        $config = self::appConfig($app, $options['config_key']);
+        if ($config !== null && !$config instanceof JsonObject) {
+            throw new Failure($label . ' must be an object of option ' . ($fields === [] ? 'flags' : 'flags and fields') . ' for plugin ' . $plugin->package);
+        }
+        foreach ($config->pairs ?? [] as [$name, $value]) {
+            if (in_array($name, $flags, true)) {
+                if (!is_bool($value)) {
                     throw new Failure($label . '.' . $name . ' must be true or false');
                 }
+                continue;
+            }
+            if (!isset($fields[$name])) {
+                throw new Failure($label . '.' . $name . ' is not an option of plugin ' . $plugin->package . '; it declares ' . implode(', ', $declared));
+            }
+            $error = self::fieldValueError($fields[$name]['type'], $value);
+            if ($error !== null) {
+                throw new Failure($label . '.' . $name . ' ' . $error);
             }
         }
+        foreach ($fields as $name => $field) {
+            if ($field['required'] && !($config?->has((string) $name) ?? false)) {
+                throw new Failure($label . '.' . $name . ' is required by plugin ' . $plugin->package
+                    . ($field['description'] === null ? '' : ' (' . $field['description'] . ')'));
+            }
+        }
+    }
+
+    /** The application's `plugins.<key>` value, or null when it sets none. */
+    private static function appConfig(array $app, string $key): mixed
+    {
+        $config = null;
+        foreach ($app['plugins'] as [$name, $value]) {
+            if ($name === $key) {
+                $config = $value;
+            }
+        }
+
+        return $config;
+    }
+
+    /**
+     * The value of each option field that has one, in declaration order: the
+     * application's, else the field's default. Without an application (the
+     * plugin harness) every field gets its default or a sample of its type,
+     * so the plugin builds with all its resources and placeholders.
+     *
+     * @return list<array{name: string, type: string, value: bool|int|string, resource: ?string, manifest_placeholder: ?string, plist_key: ?string}>
+     */
+    public function fieldValues(?array $app): array
+    {
+        $options = $this->manifest['options'];
+        if ($options === null) {
+            return [];
+        }
+        $config = $app === null ? null : self::appConfig($app, $options['config_key']);
+        $values = [];
+        foreach ($options['fields'] as [$name, $field]) {
+            $value = $config instanceof JsonObject && $config->has($name) ? $config->get($name) : $field['default'];
+            if ($value === null && $app === null) {
+                $value = match ($field['type']) {
+                    'bool' => false,
+                    'int' => 0,
+                    'string' => 'harness',
+                    'url' => 'https://example.invalid/',
+                };
+            }
+            if ($value === null) {
+                continue;
+            }
+            $values[] = [
+                'name' => $name,
+                'type' => $field['type'],
+                'value' => $value,
+                'resource' => $field['android']['resource'],
+                'manifest_placeholder' => $field['android']['manifest_placeholder'],
+                'plist_key' => $field['ios']['plist_key'],
+            ];
+        }
+
+        return $values;
     }
 
     /**
@@ -533,8 +626,9 @@ final class Plugin
         if (!Validate::configKey($options['config_key'])) {
             throw new Failure('plugin ' . $package . ' options configKey ' . Rust::debug($options['config_key']) . ' must be a lowerCamelCase identifier');
         }
-        if ($options['flags'] === [] || count($options['flags']) > self::MAX_OPTIONS) {
-            throw new Failure('plugin ' . $package . ' options must declare 1 to ' . self::MAX_OPTIONS . ' flags');
+        if (($options['flags'] === [] && $options['fields'] === []) || count($options['flags']) > self::MAX_OPTIONS || count($options['fields']) > self::MAX_OPTIONS) {
+            throw new Failure('plugin ' . $package . ' options must declare 1 to ' . self::MAX_OPTIONS . ' flags'
+                . ($options['fields'] === [] ? '' : ' and at most ' . self::MAX_OPTIONS . ' fields'));
         }
         foreach ($options['flags'] as [$name, $option]) {
             $label = 'plugin ' . $package . ' option ' . Rust::debug($name);
@@ -560,6 +654,80 @@ final class Plugin
                 }
             }
         }
+        $flags = array_map(static fn (array $flag): string => $flag[0], $options['flags']);
+        $targets = [];
+        foreach ($options['fields'] as [$name, $field]) {
+            self::validateField($package, $name, $field, $flags);
+            foreach (['android.resource' => $field['android']['resource'], 'android.manifestPlaceholder' => $field['android']['manifest_placeholder'], 'ios.plistKey' => $field['ios']['plist_key']] as $kind => $target) {
+                if ($target !== null && isset($targets[$kind . "\0" . $target])) {
+                    throw new Failure('plugin ' . $package . ' option fields ' . Rust::debug($targets[$kind . "\0" . $target]) . ' and ' . Rust::debug($name) . ' both use ' . $kind . ' ' . Rust::debug($target));
+                }
+                if ($target !== null) {
+                    $targets[$kind . "\0" . $target] = $name;
+                }
+            }
+        }
+    }
+
+    /** A value field of `options.fields`: its type, default and where prepare writes it. */
+    private static function validateField(string $package, string $name, array $field, array $flags): void
+    {
+        $label = 'plugin ' . $package . ' option field ' . Rust::debug($name);
+        if (!Validate::configKey($name)) {
+            throw new Failure($label . ' must be a lowerCamelCase identifier');
+        }
+        if (in_array($name, $flags, true)) {
+            throw new Failure($label . ' has the name of one of its flags');
+        }
+        if (!in_array($field['type'], self::FIELD_TYPES, true)) {
+            throw new Failure($label . ' type must be one of ' . implode(', ', self::FIELD_TYPES) . ', got ' . Rust::debug($field['type']));
+        }
+        $description = $field['description'];
+        if ($description !== null && ($description === '' || strlen($description) > 512 || strpbrk($description, "\n\r\0") !== false)) {
+            throw new Failure($label . ' description must be one line of at most 512 bytes');
+        }
+        if ($field['required'] && $field['default'] !== null) {
+            throw new Failure($label . ' is required, so it cannot have a default');
+        }
+        if ($field['default'] !== null) {
+            $error = self::fieldValueError($field['type'], $field['default']);
+            if ($error !== null) {
+                throw new Failure($label . ' default ' . $error);
+            }
+        }
+        $resource = $field['android']['resource'];
+        $placeholder = $field['android']['manifest_placeholder'];
+        $plistKey = $field['ios']['plist_key'];
+        if ($resource === null && $placeholder === null && $plistKey === null) {
+            throw new Failure($label . ' must declare android.resource, android.manifestPlaceholder or ios.plistKey');
+        }
+        if ($resource !== null && preg_match('/^[a-z][a-z0-9_]{0,127}$/D', $resource) !== 1) {
+            throw new Failure($label . ' android.resource ' . Rust::debug($resource) . ' must be a lowercase Android resource name (a-z, 0-9, _)');
+        }
+        if ($placeholder !== null && preg_match('/^[A-Za-z][A-Za-z0-9_]{0,63}$/D', $placeholder) !== 1) {
+            throw new Failure($label . ' android.manifestPlaceholder ' . Rust::debug($placeholder) . ' must be an identifier of at most 64 characters');
+        }
+        if ($plistKey !== null && (preg_match('/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/D', $plistKey) !== 1 || str_starts_with($plistKey, 'CFBundle'))) {
+            throw new Failure($label . ' ios.plistKey ' . Rust::debug($plistKey) . ' must be an Info.plist key (letters, digits, _ . -) outside CFBundle*');
+        }
+        // An Android resource or placeholder the plugin's code and manifest
+        // reference must always exist, or the app does not compile.
+        if (!$field['required'] && $field['default'] === null && ($resource !== null || $placeholder !== null)) {
+            throw new Failure($label . ' writes an Android resource or manifest placeholder, so it must be required or have a default');
+        }
+    }
+
+    /** Why `$value` is not a value of field type `$type`, or null. */
+    private static function fieldValueError(string $type, mixed $value): ?string
+    {
+        return match ($type) {
+            'bool' => is_bool($value) ? null : 'must be true or false',
+            'int' => is_int($value) && $value >= -2147483648 && $value <= 2147483647 ? null : 'must be an integer from -2147483648 through 2147483647',
+            'string' => is_string($value) && $value !== '' && strlen($value) <= self::FIELD_MAX_BYTES && preg_match('/[\x00-\x1f\x7f]/', $value) !== 1
+                ? null : 'must be a non-empty string of at most ' . self::FIELD_MAX_BYTES . ' bytes without control characters',
+            'url' => is_string($value) && strlen($value) <= self::FIELD_MAX_BYTES && preg_match('~^https://[^\s/?#@]+(?:[/?#][^\s]*)?$~D', $value) === 1
+                && preg_match('/[\x00-\x1f\x7f]/', $value) !== 1 ? null : 'must be an https:// URL of at most ' . self::FIELD_MAX_BYTES . ' bytes',
+        };
     }
 
     /**

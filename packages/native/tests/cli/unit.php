@@ -739,6 +739,114 @@ $lock = json_decode((string) file_get_contents($noOptionsRoot . '/.pam-native/pl
 $assert(is_array($lock['plugins'][0] ?? null) && !array_key_exists('enabledOptions', $lock['plugins'][0]), 'a plugin without options keeps the lock entry it had before options');
 $remove($noOptionsRoot);
 
+// Board #424: option fields, values the app sets in plugins.<configKey>.<field>.
+$health = '{"configKey":"health","flags":{"backgroundSync":{"ios":{"infoPlist":"ios/background.plist"}}},"fields":{'
+    . '"privacyPolicyUrl":{"type":"url","required":true,"description":"Privacy policy shown by Health Connect.","android":{"resource":"pam_health_privacy_policy_url"},"ios":{"plistKey":"PamHealthPrivacyPolicyURL"}},'
+    . '"maxRecords":{"type":"int","default":100,"android":{"resource":"pam_health_max_records"}},'
+    . '"debug":{"type":"bool","default":false,"android":{"manifestPlaceholder":"pamHealthDebug","resource":"pam_health_debug"}},'
+    . '"label":{"type":"string","ios":{"plistKey":"PamHealthLabel"}}}}';
+$fieldsOf = static function (string $options, string $config) use ($optionsPlugin, $remove): array|string {
+    $root = $optionsPlugin($options, $config);
+    try {
+        $loaded = Project::load($root);
+        return array_map(static fn (array $value): array => [$value['name'], $value['value']], $loaded->plugins[0]->fieldValues($loaded->manifest));
+    } catch (Failure $failure) {
+        return $failure->getMessage();
+    } finally {
+        $remove($root);
+    }
+};
+$assert($fieldsOf($health, '{}') === 'pam-native.json plugins.health.privacyPolicyUrl is required by plugin vendor/audio (Privacy policy shown by Health Connect.)', 'a required field the app leaves out fails prepare with its path');
+$assert($fieldsOf($health, '{"health":{"backgroundSync":true}}') === 'pam-native.json plugins.health.privacyPolicyUrl is required by plugin vendor/audio (Privacy policy shown by Health Connect.)', 'flags alone do not satisfy a required field');
+$assert($fieldsOf($health, '{"health":{"privacyPolicyUrl":"https://example.com/privacy"}}')
+    === [['debug', false], ['maxRecords', 100], ['privacyPolicyUrl', 'https://example.com/privacy']], 'app values and defaults; an optional field without default has no value: ' . json_encode($fieldsOf($health, '{"health":{"privacyPolicyUrl":"https://example.com/privacy"}}')));
+$assert($fieldsOf($health, '{"health":{"privacyPolicyUrl":"https://example.com/p","maxRecords":-5,"debug":true,"label":"Steps & sleep","backgroundSync":true}}')
+    === [['debug', true], ['label', 'Steps & sleep'], ['maxRecords', -5], ['privacyPolicyUrl', 'https://example.com/p']], 'the app overrides defaults; flags and fields share the object');
+foreach ([
+    '"privacyPolicyUrl":"http://example.com/privacy"' => 'privacyPolicyUrl must be an https:// URL of at most 4096 bytes',
+    '"privacyPolicyUrl":"https://user@example.com/"' => 'privacyPolicyUrl must be an https:// URL of at most 4096 bytes',
+    '"privacyPolicyUrl":"https://example.com/a b"' => 'privacyPolicyUrl must be an https:// URL of at most 4096 bytes',
+    '"privacyPolicyUrl":true' => 'privacyPolicyUrl must be an https:// URL of at most 4096 bytes',
+    '"privacyPolicyUrl":"https://e.com","maxRecords":"100"' => 'maxRecords must be an integer from -2147483648 through 2147483647',
+    '"privacyPolicyUrl":"https://e.com","maxRecords":2147483648' => 'maxRecords must be an integer from -2147483648 through 2147483647',
+    '"privacyPolicyUrl":"https://e.com","maxRecords":1.5' => 'maxRecords must be an integer from -2147483648 through 2147483647',
+    '"privacyPolicyUrl":"https://e.com","debug":"yes"' => 'debug must be true or false',
+    '"privacyPolicyUrl":"https://e.com","label":""' => 'label must be a non-empty string of at most 4096 bytes without control characters',
+    '"privacyPolicyUrl":"https://e.com","label":"two\nlines"' => 'label must be a non-empty string of at most 4096 bytes without control characters',
+    '"privacyPolicyUrl":"https://e.com","backgroundSync":"on"' => 'backgroundSync must be true or false',
+] as $values => $message) {
+    $error = $fieldsOf($health, '{"health":{' . $values . '}}');
+    $assert($error === 'pam-native.json plugins.health.' . $message, 'invalid field value ' . $values . ': ' . (is_string($error) ? $error : 'accepted'));
+}
+$assert($fieldsOf($health, '{"health":{"privacyPolicyUrl":"https://e.com","maxRecord":1}}')
+    === 'pam-native.json plugins.health.maxRecord is not an option of plugin vendor/audio; it declares backgroundSync, debug, label, maxRecords, privacyPolicyUrl', 'an unknown key lists the flags and fields');
+$assert($fieldsOf($health, '{"health":"https://e.com"}') === 'pam-native.json plugins.health must be an object of option flags and fields for plugin vendor/audio', 'field config is an object');
+$assert($fieldsOf($health, '{"health":{"privacyPolicyUrl":"https://e.com"},"healthy":{"privacyPolicyUrl":"https://e.com"}}') === 'pam-native.json plugins.healthy is not used by any installed plugin', 'an unknown config key still fails');
+$assert($fieldsOf('{"configKey":"maps","fields":{"apiKey":{"type":"string","required":true,"ios":{"plistKey":"GMSApiKey"}}}}', '{"maps":{"apiKey":"AIza-test"}}') === [['apiKey', 'AIza-test']], 'a plugin may declare fields without flags');
+$assert($fieldsOf($background, '{"audio":{"backgroundPlayback":true}}') === [], 'a plugin with flags only has no field values');
+foreach ([
+    '{"configKey":"health","fields":{"url":{"type":"float","ios":{"plistKey":"A"}}}}' => 'plugin vendor/audio option field "url" type must be one of bool, int, string, url, got "float"',
+    '{"configKey":"health","fields":{"url":{"type":"url","required":true,"default":"https://e.com","ios":{"plistKey":"A"}}}}' => 'plugin vendor/audio option field "url" is required, so it cannot have a default',
+    '{"configKey":"health","fields":{"count":{"type":"int","default":"1","ios":{"plistKey":"A"}}}}' => 'plugin vendor/audio option field "count" default must be an integer from -2147483648 through 2147483647',
+    '{"configKey":"health","fields":{"url":{"type":"url","required":true}}}' => 'plugin vendor/audio option field "url" must declare android.resource, android.manifestPlaceholder or ios.plistKey',
+    '{"configKey":"health","fields":{"url":{"type":"url","required":true,"android":{"resource":"Privacy-Url"}}}}' => 'plugin vendor/audio option field "url" android.resource "Privacy-Url" must be a lowercase Android resource name (a-z, 0-9, _)',
+    '{"configKey":"health","fields":{"url":{"type":"url","required":true,"android":{"manifestPlaceholder":"a.b"}}}}' => 'plugin vendor/audio option field "url" android.manifestPlaceholder "a.b" must be an identifier of at most 64 characters',
+    '{"configKey":"health","fields":{"name":{"type":"string","required":true,"ios":{"plistKey":"CFBundleName"}}}}' => 'plugin vendor/audio option field "name" ios.plistKey "CFBundleName" must be an Info.plist key (letters, digits, _ . -) outside CFBundle*',
+    '{"configKey":"health","fields":{"url":{"type":"url","android":{"resource":"pam_url"}}}}' => 'plugin vendor/audio option field "url" writes an Android resource or manifest placeholder, so it must be required or have a default',
+    '{"configKey":"health","flags":{"sync":{"ios":{"infoPlist":"ios/background.plist"}}},"fields":{"sync":{"type":"bool","default":true,"ios":{"plistKey":"A"}}}}' => 'plugin vendor/audio option field "sync" has the name of one of its flags',
+    '{"configKey":"health","fields":{"a":{"type":"bool","default":true,"ios":{"plistKey":"K"}},"b":{"type":"bool","default":true,"ios":{"plistKey":"K"}}}}' => 'plugin vendor/audio option fields "a" and "b" both use ios.plistKey "K"',
+    '{"configKey":"health","fields":{"Url":{"type":"url","required":true,"ios":{"plistKey":"A"}}}}' => 'plugin vendor/audio option field "Url" must be a lowerCamelCase identifier',
+    '{"configKey":"health","fields":{"url":{"type":"url","required":true,"description":"","ios":{"plistKey":"A"}}}}' => 'plugin vendor/audio option field "url" description must be one line of at most 512 bytes',
+    '{"configKey":"health","fields":{"url":{"type":"url","required":true,"ios":{"plistKey":"A","infoPlist":"x"}}}}' => null,
+    '{"configKey":"health"}' => 'plugin vendor/audio options must declare 1 to 32 flags',
+] as $options => $message) {
+    $error = $fieldsOf($options, '{}');
+    $assert(is_string($error) && ($message === null || $error === $message), 'invalid option fields ' . $options . ': ' . (is_string($error) ? $error : 'accepted'));
+}
+
+// Android: fields become resources and manifest placeholders of the plugin's own module.
+$assert(PluginPlans::androidStringResource('It\'s "a" <b> & c\\d') === '"It\\\'s \\"a\\" &lt;b&gt; &amp; c\\\\d"'
+    && PluginPlans::androidStringResource('@string/x') === '"\\@string/x"' && PluginPlans::androidStringResource('?attr') === '"\\?attr"'
+    && PluginPlans::androidStringResource('  50% off  ') === '"  50% off  "', 'Android string resources escape what aapt2 interprets');
+$fieldsRoot = $optionsPlugin($health, '{"health":{"privacyPolicyUrl":"https://example.com/privacy?a=1&b=2","debug":true}}');
+$fieldsProject = Project::load($fieldsRoot);
+$fieldsWorkspace = $fieldsRoot . '/android-workspace';
+PluginPlans::writeAndroidProjects($fieldsProject->plugins, $fieldsWorkspace, $fieldsProject->manifest);
+$resources = (string) @file_get_contents($fieldsWorkspace . '/pam-plugins/plugin-0/src/options/res/values/pam_plugin_options.xml');
+$assert($resources === "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- Generated by pam-native prepare from pam-native.json plugins.health -->\n<resources>\n"
+    . "    <bool name=\"pam_health_debug\">true</bool>\n    <integer name=\"pam_health_max_records\">100</integer>\n"
+    . "    <string name=\"pam_health_privacy_policy_url\" translatable=\"false\" formatted=\"false\">\"https://example.com/privacy?a=1&amp;b=2\"</string>\n</resources>\n", 'field resources: ' . $resources);
+$fieldsScript = (string) file_get_contents($fieldsWorkspace . '/pam-plugins/plugin-0/build.gradle.kts');
+$assert(str_contains($fieldsScript, "        manifestPlaceholders[\"pamHealthDebug\"] = \"true\"\n")
+    && str_contains($fieldsScript, '            res.directories.add("' . $fieldsWorkspace . '/pam-plugins/plugin-0/src/options/res")' . "\n"), 'field placeholders and the resource directory in the plugin module: ' . $fieldsScript);
+PluginPlans::writeAndroidProjects($fieldsProject->plugins, $fieldsWorkspace);
+$harnessResources = (string) @file_get_contents($fieldsWorkspace . '/pam-plugins/plugin-0/src/options/res/values/pam_plugin_options.xml');
+$assert(str_contains($harnessResources, '<bool name="pam_health_debug">false</bool>') && str_contains($harnessResources, '>"https://example.invalid/"</string>')
+    && str_contains((string) file_get_contents($fieldsWorkspace . '/pam-plugins/plugin-0/build.gradle.kts'), 'manifestPlaceholders["pamHealthDebug"] = "false"'), 'without the app (plugin harness) fields get defaults or samples: ' . $harnessResources);
+PluginPlans::writeLock($fieldsProject);
+$lock = json_decode((string) file_get_contents($fieldsRoot . '/.pam-native/plugins.lock.json'), true);
+$assert(($lock['plugins'][0]['optionFields'] ?? null) === ['debug', 'maxRecords', 'privacyPolicyUrl'] && !str_contains((string) file_get_contents($fieldsRoot . '/.pam-native/plugins.lock.json'), 'example.com'), 'the lock names the fields with a value, never the values');
+$remove($fieldsRoot);
+$plainRoot = $optionsPlugin($background, '{}');
+$plainProject = Project::load($plainRoot);
+PluginPlans::writeAndroidProjects($plainProject->plugins, $plainRoot . '/android-workspace', $plainProject->manifest);
+$assert(!str_contains((string) file_get_contents($plainRoot . '/android-workspace/pam-plugins/plugin-0/build.gradle.kts'), 'manifestPlaceholders')
+    && !is_dir($plainRoot . '/android-workspace/pam-plugins/plugin-0/src/options'), 'a plugin without fields gets the module it had before');
+$remove($plainRoot);
+$assert(PluginPlans::hasAndroidPayload(['modules' => [], 'views' => [], 'android' => ['permissions' => [], 'repositories' => [], 'dependencies' => [], 'local_aars' => [], 'source_dirs' => [], 'resource_dirs' => [], 'asset_dirs' => [], 'jni_lib_dirs' => [], 'manifest' => null, 'consumer_rules' => null],
+    'options' => ['fields' => [['key', ['android' => ['resource' => 'pam_key', 'manifest_placeholder' => null]]]]]]), 'a field with an Android target gives the plugin an Android module');
+
+// Two plugins cannot write the same resource, placeholder or Info.plist key.
+$twoRoot = $project('two-fields', '{"version":1,"applicationId":"app.pam.fields","name":"Fields","entry":"index.php"}');
+$write($twoRoot . '/vendor/composer/installed.json', '{"packages":[{"name":"pushinbr/pam-native","version":"1.56.0","install-path":"../pushinbr/pam-native"},'
+    . '{"name":"vendor/one","version":"1.0.0","install-path":"../vendor/one","extra":{"pam-native":{"plugin":"plugin.json"}}},'
+    . '{"name":"vendor/two","version":"1.0.0","install-path":"../vendor/two","extra":{"pam-native":{"plugin":"plugin.json"}}}]}');
+foreach (['one', 'two'] as $name) {
+    $write($twoRoot . '/vendor/vendor/' . $name . '/plugin.json', '{"version":1,"protocol":1,"pamNative":{"minimum":"1.0.0","maximumExclusive":"9.0.0"},"options":{"configKey":"' . $name . '","fields":{"key":{"type":"string","default":"k","android":{"resource":"maps_api_key"}}}}}');
+}
+$assert($fails(static fn () => Project::load($twoRoot)) === 'plugins vendor/one and vendor/two both write the Android resource "maps_api_key"', 'two plugins writing one resource');
+$remove($twoRoot);
+
 // iOS: the option's Info.plist fragment reaches App/Info.plist only when it is on.
 $plutilBin = $temporary('plutil');
 $write($plutilBin . '/plutil', "#!/bin/sh\nexec " . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/parity_plutil.php') . " \"\$@\"\n");
@@ -761,6 +869,32 @@ $assert($backgroundModes('{}') === null, 'option off: no background mode');
 $onModes = $backgroundModes('{"audio":{"backgroundPlayback":true}}');
 $assert($onModes === ['audio'], 'option on: the fragment adds UIBackgroundModes');
 $assert($backgroundModes('{"audio":{"backgroundPlayback":true,"lockScreenOnly":true}}') === $onModes, 'two options with the same key merge once');
+// Board #424: an option field with ios.plistKey reaches App/Info.plist.
+$plistFields = static function (string $fields, string $config, string $infoPlist = '') use ($optionsPlugin, $remove): mixed {
+    $root = $optionsPlugin('{"configKey":"health","fields":' . $fields . '}', $config);
+    if ($infoPlist !== '') {
+        $manifest = json_decode((string) file_get_contents($root . '/vendor/vendor/audio/plugin.json'), true);
+        $manifest['ios'] = ['infoPlist' => $infoPlist];
+        file_put_contents($root . '/vendor/vendor/audio/plugin.json', json_encode($manifest));
+    }
+    try {
+        @mkdir($root . '/ios-workspace/App', 0755, true);
+        copy(dirname(__DIR__, 4) . '/ios-host/App/Info.plist', $root . '/ios-workspace/App/Info.plist');
+        (new ReflectionMethod(AppleHost::class, 'mergeAppMetadata'))->invoke(null, Project::load($root), $root . '/ios-workspace');
+        $info = ApplePlist::read($root . '/ios-workspace/App/Info.plist');
+        return $info instanceof JsonObject ? [$info->get('PamHealthPrivacyPolicyURL'), $info->get('PamHealthLimit'), $info->get('PamHealthDebug'), $info->has('PamHealthLabel')] : null;
+    } catch (Failure $failure) {
+        return $failure->getMessage();
+    } finally {
+        $remove($root);
+    }
+};
+$plistDeclared = '{"url":{"type":"url","required":true,"ios":{"plistKey":"PamHealthPrivacyPolicyURL"}},"limit":{"type":"int","default":7,"ios":{"plistKey":"PamHealthLimit"}},'
+    . '"debug":{"type":"bool","default":false,"ios":{"plistKey":"PamHealthDebug"}},"label":{"type":"string","ios":{"plistKey":"PamHealthLabel"}}}';
+$assert($plistFields($plistDeclared, '{"health":{"url":"https://example.com/privacy","debug":true}}') === ['https://example.com/privacy', 7, true, false], 'fields reach Info.plist with their type; an unset optional field adds no key');
+$assert($plistFields($plistDeclared, '{"health":{"url":"https://example.com/privacy"}}', 'ios/background.plist') === ['https://example.com/privacy', 7, false, false], 'fields merge with the plugin Info.plist');
+$assert($plistFields('{"modes":{"type":"string","default":"fetch","ios":{"plistKey":"UIBackgroundModes"}}}', '{}', 'ios/background.plist')
+    === 'plugin vendor/audio option field modes conflicts with the existing iOS value for UIBackgroundModes', 'a field cannot replace a different Info.plist value');
 
 // iOS: a device permission's code builds into PamNative only with its usage
 // description, or for Photos with a plugin that links it (board #738).

@@ -444,6 +444,20 @@ final class Inspect
             static fn (array $flag): string => $flag[0] . (in_array($flag[0], $enabled, true) ? ' (on)' : ' (off)'),
             $options['flags'],
         );
+        // Field values stay out of the output: one can be an API key.
+        $config = null;
+        foreach ($app['plugins'] as [$key, $value]) {
+            if ($key === $options['config_key']) {
+                $config = $value;
+            }
+        }
+        foreach ($options['fields'] as [$name, $field]) {
+            $states[] = $name . match (true) {
+                $config instanceof JsonObject && $config->has($name) => ' (set)',
+                $field['default'] !== null => ' (default)',
+                default => ' (not set)',
+            };
+        }
 
         return ' · options: ' . implode(', ', $states) . ' · set in plugins.' . $options['config_key'];
     }
