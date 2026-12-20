@@ -22,6 +22,7 @@ import dev.pam.nativeapp.protocol.WireMap
 import dev.pam.nativeapp.protocol.WireValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -433,6 +434,29 @@ class PamGestureAnimationInstrumentedTest {
     fun aTapWhileThePagerSettlesStillEndsItsMomentumOnce() = pageByDragging(tapWhileSettling = true)
 
     private fun pageByDragging(tapWhileSettling: Boolean) {
+        if (!tapWhileSettling) {
+            check(pageByDraggingOnce(tapWhileSettling = false) == null)
+            return
+        }
+        // The tap must land while the pager is still on its way to page 1.
+        // On a loaded emulator the pager can come to rest before the test
+        // gets to tap (the momentum watch saw it still for its frames): that
+        // attempt says nothing about the contract, so it is tried again.
+        // A valid attempt still fails on 0 or 2+ momentum ends.
+        val inconclusive = mutableListOf<String>()
+        repeat(SETTLING_TAP_ATTEMPTS) { attempt ->
+            val reason = pageByDraggingOnce(tapWhileSettling = true) ?: return
+            inconclusive += "attempt ${attempt + 1}: $reason"
+        }
+        fail("the pager settled before the tap in every attempt: ${inconclusive.joinToString("; ")}")
+    }
+
+    /**
+     * Pages by dragging and checks the scroll lifecycle. Returns why the
+     * attempt is inconclusive (the pager came to rest before the settling
+     * tap), or null when the contract was checked.
+     */
+    private fun pageByDraggingOnce(tapWhileSettling: Boolean): String? {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val activity = launchActivity(instrumentation)
         val events = Collections.synchronizedList(mutableListOf<Dispatched>())
@@ -516,10 +540,17 @@ class PamGestureAnimationInstrumentedTest {
                 // go back to page 0 (pamOnePageTarget).
                 var caughtAt = -1
                 var extentPx = 0
+                var lastOffset = -1
+                // Read in the same main-thread turn as the tap: nothing can
+                // end the momentum between the check and the ACTION_DOWN.
+                var endedBeforeTap = emptyList<Dispatched>()
                 waitUntil(2_000) {
                     val pager = scroll as PamScrollContainer
                     val offset = pager.snapshotOffsetPixels().first
+                    lastOffset = offset
                     extentPx = pager.primaryViewportPixels()
+                    endedBeforeTap = events.filter { it.kind == EventKind.MOMENTUM_SCROLL_END.value }
+                    if (endedBeforeTap.isNotEmpty()) return@waitUntil true
                     val settling = offset > extentPx / 2 && offset < extentPx
                     if (settling) {
                         caughtAt = offset
@@ -527,11 +558,15 @@ class PamGestureAnimationInstrumentedTest {
                     }
                     settling
                 }
+                if (endedBeforeTap.isNotEmpty()) {
+                    return "momentum ended before the tap at x=" +
+                        endedBeforeTap.joinToString { "${it.payload["x"]}" } +
+                        " (offsetPx=$lastOffset extentPx=$extentPx)"
+                }
                 assertTrue(
-                    "the tap caught the pager between half a page and page 1: offsetPx=$caughtAt extentPx=$extentPx",
+                    "the tap caught the pager between half a page and page 1: offsetPx=$caughtAt lastOffsetPx=$lastOffset extentPx=$extentPx",
                     caughtAt > 0,
                 )
-                assertTrue("the tap lands before the pager settles", events.none { it.kind == EventKind.MOMENTUM_SCROLL_END.value })
                 SystemClock.sleep(32)
                 touch(MotionEvent.ACTION_UP, toX)
             }
@@ -554,6 +589,7 @@ class PamGestureAnimationInstrumentedTest {
                 assertEquals(detail, 1L, (momentum["page"] as WireValue.Integer).value)
                 assertEquals(detail, 360.0, (momentum["x"] as WireValue.Decimal).value, 1.0)
             }
+            return null
         } finally {
             onMain(instrumentation) {
                 renderer.close()
@@ -779,6 +815,9 @@ class PamGestureAnimationInstrumentedTest {
     private companion object {
         /** PamModalHost's default scrim is argb(82, 0, 0, 0). */
         const val DEFAULT_BACKDROP_ALPHA = 82
+
+        /** Tries of the settling-tap contract before "settled before the tap" fails it. */
+        const val SETTLING_TAP_ATTEMPTS = 3
     }
 
     private fun recordingRenderer(activity: PamTestActivity, events: MutableList<Dispatched>): PamRenderer =
