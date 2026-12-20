@@ -8,6 +8,12 @@ name: Android native baseline
 # that head); run it with workflow_dispatch on the branch instead.
 on:
   workflow_dispatch:
+    inputs:
+      emulator-cores:
+        description: vCPUs for the emulator (2 matches the reference runs)
+        type: choice
+        options: ['2', '4']
+        default: '2'
   pull_request:
     paths:
       - android/macrobenchmark/**
@@ -68,6 +74,7 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
+          cores: ${{ inputs.emulator-cores || '2' }}
           # Compose scales fling and animations by the animator duration
           # scale: at 0 its list would stop at once and measure nothing.
           disable-animations: false

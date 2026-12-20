@@ -284,7 +284,20 @@ final class Schema
                         ['infoPlist', 'info_plist', T::option(T::path()), null],
                         ['entitlements', 'entitlements', T::option(T::path()), null],
                     ]), self::E],
-                ])), self::R],
+                ])), []],
+                ['fields', 'fields', T::map(T::struct('PluginOptionField', [
+                    ['type', 'type', T::string(), self::R],
+                    ['required', 'required', T::bool(), false],
+                    ['default', 'default', T::option(T::value()), null],
+                    ['description', 'description', T::option(T::string()), null],
+                    ['android', 'android', T::struct('PluginOptionFieldAndroid', [
+                        ['resource', 'resource', T::option(T::string()), null],
+                        ['manifestPlaceholder', 'manifest_placeholder', T::option(T::string()), null],
+                    ]), self::E],
+                    ['ios', 'ios', T::struct('PluginOptionFieldIos', [
+                        ['plistKey', 'plist_key', T::option(T::string()), null],
+                    ]), self::E],
+                ])), []],
             ])), null],
         ]);
     }

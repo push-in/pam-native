@@ -540,7 +540,7 @@
         },
         "plugins": {
             "type": "object",
-            "description": "Per-application plugin configuration, keyed by the configKey a plugin declares: share settings, or the plugin's option flags. Example: {\"shareExtension\": {\"accept\": [\"text/plain\", \"image/*\"], \"multiple\": [\"image/*\"]}, \"audio\": {\"backgroundPlayback\": true}}.",
+            "description": "Per-application plugin configuration, keyed by the configKey a plugin declares: share settings, the plugin's option flags or its option fields. Example: {\"shareExtension\": {\"accept\": [\"text/plain\", \"image/*\"], \"multiple\": [\"image/*\"]}, \"audio\": {\"backgroundPlayback\": true}, \"health\": {\"privacyPolicyUrl\": \"https://example.com/privacy\"}}.",
             "propertyNames": {
                 "pattern": "^[a-z][A-Za-z0-9]{0,63}$"
             },
@@ -550,8 +550,12 @@
                     "pattern": "^[a-z][A-Za-z0-9]{0,63}$"
                 },
                 "additionalProperties": {
-                    "type": "boolean",
-                    "description": "An option flag the plugin declares (Pam Native 1.57.0 or later); unknown flags are errors."
+                    "type": [
+                        "boolean",
+                        "string",
+                        "integer"
+                    ],
+                    "description": "An option flag (true or false; Pam Native 1.57.0 or later) or an option field of the type the plugin declares (Pam Native 1.59.2 or later); unknown keys are errors."
                 },
                 "properties": {
                     "accept": {

@@ -26,9 +26,9 @@ use function strlen;
 
 final class PamPhpCompiler
 {
-    private const MAX_COMPONENTS = 10_000;
+    private const MAX_COMPONENTS = PrebuiltComponents::MAX_COMPONENTS;
     private const MAX_SOURCE_BYTES = 2_097_152;
-    private const CACHE_VERSION = 6;
+    private const CACHE_VERSION = PrebuiltComponents::CACHE_VERSION;
 
     /**
      * Content fingerprints of stylesheets read during one compileDirectory()
@@ -142,41 +142,10 @@ final class PamPhpCompiler
      */
     private static function bundledComponents(string $sourceRoot, string $cachePath): ?array
     {
-        $root = self::projectRoot($sourceRoot.DIRECTORY_SEPARATOR.'.');
-        if ($root === null || !is_file($root.DIRECTORY_SEPARATOR.self::BUNDLE_MANIFEST)) {
+        $sources = PrebuiltComponents::sources($sourceRoot);
+        if ($sources === null) {
             return null;
         }
-        $directory = $root.DIRECTORY_SEPARATOR.self::PREBUILT_DIRECTORY;
-        if (!(self::$prebuiltDirectories[$directory] ??= is_dir($directory))) {
-            return null;
-        }
-        $pack = self::$prebuiltPacks[$directory] ??= self::readPrebuiltPack($directory);
-        if ($pack === false || !is_array($pack['sources'] ?? null)) {
-            return null;
-        }
-        $prefix = self::relativeTo($root, $sourceRoot);
-        if ($prefix === null) {
-            return null;
-        }
-        $prefix = str_replace(DIRECTORY_SEPARATOR, '/', $prefix).'/';
-        $sources = [];
-        foreach ($pack['sources'] as $relative) {
-            if (
-                !is_string($relative)
-                || str_contains($relative, "\0")
-                || str_contains('/'.$relative.'/', '/../')
-                || !self::isComponentFile(basename($relative))
-            ) {
-                return null;
-            }
-            if (str_starts_with($relative, $prefix)) {
-                $sources[] = $root.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relative);
-            }
-        }
-        if ($sources === [] || count($sources) > self::MAX_COMPONENTS) {
-            return null;
-        }
-        sort($sources, SORT_STRING);
 
         self::$dependencyFingerprints = [];
         self::$appStylePaths = [];
@@ -186,7 +155,7 @@ final class PamPhpCompiler
         try {
             return array_map(
                 static fn (string $source): PamPhpComponent =>
-                    self::prebuiltComponent($source, null) ?? self::compileFile($source, $cachePath),
+                    PrebuiltComponents::component($source) ?? self::compileFile($source, $cachePath),
                 $sources,
             );
         } finally {
@@ -271,8 +240,7 @@ final class PamPhpCompiler
         return $directory;
     }
 
-    /** Written by the CLI at the root of every staged application bundle. */
-    private const BUNDLE_MANIFEST = 'manifest.sha256';
+    private const BUNDLE_MANIFEST = PrebuiltComponents::BUNDLE_MANIFEST;
 
     /**
      * The device type a variant file is for: `tv` for `Home.tv.pam.php`
@@ -280,9 +248,7 @@ final class PamPhpCompiler
      */
     public static function variantOf(string $source): ?string
     {
-        return preg_match('/\.(tv|phone|tablet)\.pam(?:\.php)?$/D', $source, $match) === 1
-            ? $match[1]
-            : null;
+        return PrebuiltComponents::variantOf($source);
     }
 
     /** `Home.pam.php` (or `Home.pam`) beside the variant `Home.tv.pam.php`. */
@@ -301,8 +267,7 @@ final class PamPhpCompiler
 
     private static function isComponentFile(string $filename): bool
     {
-        return str_ends_with($filename, '.pam')
-            || str_ends_with($filename, '.pam.php');
+        return PrebuiltComponents::isComponentFile($filename);
     }
 
     public static function compileFile(
@@ -577,358 +542,95 @@ final class PamPhpCompiler
      * Directory of the components precompiled into the application bundle,
      * relative to the project root (the directory holding composer.json).
      */
-    public const PREBUILT_DIRECTORY = 'pam-prebuilt/components';
+    public const PREBUILT_DIRECTORY = PrebuiltComponents::DIRECTORY;
 
-    /** @var array<string, ?string> project root per component directory */
-    private static array $projectRoots = [];
-
-    /** @var array<string, bool> */
-    private static array $prebuiltDirectories = [];
+    /** @see PrebuiltComponents::PACK */
+    public const PREBUILT_PACK = PrebuiltComponents::PACK;
 
     private static function projectRoot(string $component): ?string
     {
-        $directory = dirname($component);
-        if (array_key_exists($directory, self::$projectRoots)) {
-            return self::$projectRoots[$directory];
-        }
-        $root = null;
-        $cursor = $directory;
-        while (true) {
-            if (is_file($cursor.DIRECTORY_SEPARATOR.'composer.json')) {
-                $root = $cursor;
-                break;
-            }
-            $parent = dirname($cursor);
-            if ($parent === $cursor) {
-                break;
-            }
-            $cursor = $parent;
-        }
-        if (count(self::$projectRoots) >= 1024) {
-            self::$projectRoots = [];
-        }
-
-        return self::$projectRoots[$directory] = $root;
+        return PrebuiltComponents::projectRoot($component);
     }
 
     private static function relativeTo(string $root, string $path): ?string
     {
-        $prefix = rtrim($root, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
-
-        return str_starts_with($path, $prefix) ? substr($path, strlen($prefix)) : null;
+        return PrebuiltComponents::relativeTo($root, $path);
     }
 
     /**
      * A bundle-precompiled component whose source and stylesheets still have
      * the fingerprints recorded at build time, or null.
      */
-    /**
-     * @param string|null $sourceFingerprint null: a bundle listed by its own
-     *        pack (see bundledComponents()), whose sources and stylesheets
-     *        were compiled together and are not fingerprinted again.
-     */
-    private static function prebuiltComponent(
-        string $source,
-        ?string $sourceFingerprint,
-    ): ?PamPhpComponent
+    private static function prebuiltComponent(string $source, string $sourceFingerprint): ?PamPhpComponent
     {
-        $root = self::projectRoot($source);
-        if ($root === null) {
-            return null;
-        }
-        $directory = $root.DIRECTORY_SEPARATOR.self::PREBUILT_DIRECTORY;
-        if (!(self::$prebuiltDirectories[$directory] ??= is_dir($directory))) {
-            return null;
-        }
-        $relative = self::relativeTo($root, $source);
-        if ($relative === null) {
-            return null;
-        }
-        $key = hash('sha256', str_replace(DIRECTORY_SEPARATOR, '/', $relative));
-        $base = $directory.DIRECTORY_SEPARATOR.$key;
-        $pack = self::$prebuiltPacks[$directory] ??= self::readPrebuiltPack($directory);
-        if ($pack !== false) {
-            $entry = $pack['components'][$key] ?? null;
-            $metadata = is_array($entry) ? ($entry['metadata'] ?? null) : null;
-        } elseif ($sourceFingerprint === null) {
-            return null;
-        } else {
-            // Bundles prebuilt by 1.14: one metadata file per component.
-            $entry = null;
-            $metadata = self::legacyPrebuiltMetadata($base.'.json');
-        }
-        if (
-            !is_array($metadata)
-            || ($metadata['version'] ?? null) !== self::CACHE_VERSION
-            || ($metadata['relocatable'] ?? null) !== true
-            || ($sourceFingerprint !== null && ($metadata['sourceFingerprint'] ?? null) !== $sourceFingerprint)
-            || !self::strictnessFits($metadata['strict'] ?? null)
-            || !is_string($metadata['class'] ?? null)
-            || !is_string($metadata['tag'] ?? null)
-            || !is_int($metadata['language'] ?? null)
-            || !is_array($metadata['dependencies'] ?? null)
-            || !array_key_exists('appStyle', $metadata)
-        ) {
-            return null;
-        }
-        if ($sourceFingerprint !== null) {
-            $appStyle = self::appStylePath($source);
-            $relativeAppStyle = $appStyle === null ? null : self::relativeTo($root, $appStyle);
-            if ($relativeAppStyle !== null) {
-                $relativeAppStyle = str_replace(DIRECTORY_SEPARATOR, '/', $relativeAppStyle);
-            }
-            if ($metadata['appStyle'] !== $relativeAppStyle) {
-                return null;
-            }
-            $theme = self::themeTokensPath($source);
-            $relativeTheme = $theme === null ? null : self::relativeTo($root, $theme);
-            if ($relativeTheme !== null) {
-                $relativeTheme = str_replace(DIRECTORY_SEPARATOR, '/', $relativeTheme);
-            }
-            if (($metadata['theme'] ?? null) !== $relativeTheme) {
-                return null;
-            }
-        }
-        $language = LanguageVersion::tryFrom($metadata['language']);
-        if ($language === null || ($metadata['uiIr'] ?? null) !== UiIr::manifest($language)) {
-            return null;
-        }
-        if ($sourceFingerprint !== null) {
-            foreach ($metadata['dependencies'] as $dependency => $fingerprint) {
-                $path = $root.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, (string) $dependency);
-                if (self::dependencyFingerprint($path) !== $fingerprint) {
-                    return null;
+        return PrebuiltComponents::component(
+            $source,
+            static function (array $metadata, string $root) use ($source, $sourceFingerprint): bool {
+                if (($metadata['sourceFingerprint'] ?? null) !== $sourceFingerprint) {
+                    return false;
                 }
-            }
-        }
-        if ($pack !== false) {
-            $class = $entry['class'] ?? null;
-            $template = $entry['template'] ?? null;
-            if (!self::validPackSlice($class, $pack['size']) || !self::validPackSlice($template, $pack['size'])) {
-                return null;
-            }
-            // Written from the pack the first time they are needed (class on
-            // autoload, template on first render), never all at boot.
-            $target = $pack['files'].DIRECTORY_SEPARATOR.$key;
-            $classFile = $target.'.class.php';
-            $templateFile = $target.'.template.php';
-            self::$pendingPrebuiltFiles[$classFile] = [$pack['path'], $pack['data'] + $class[0], $class[1]];
-            self::$pendingPrebuiltFiles[$templateFile] = [$pack['path'], $pack['data'] + $template[0], $template[1]];
-
-            return new PamPhpComponent(
-                className: $metadata['class'],
-                tag: $metadata['tag'],
-                source: $source,
-                classFile: $classFile,
-                template: self::lazyBundleTemplate($templateFile, $source),
-                language: $language,
-            );
-        }
-        $classFile = $base.'.class.php';
-        $templateFile = $base.'.template.json';
-        if (!is_file($classFile) || !is_file($templateFile)) {
-            return null;
-        }
-
-        return new PamPhpComponent(
-            className: $metadata['class'],
-            tag: $metadata['tag'],
-            source: $source,
-            classFile: $classFile,
-            template: self::lazyTemplate($templateFile, $source, true),
-            language: $language,
-        );
-    }
-
-    /**
-     * One file holding every prebuilt component of a bundle: `PNC1`, a
-     * little-endian u32 index length, the JSON index
-     * (`{"components": {key: {"metadata", "class": [offset, length],
-     * "template": [offset, length]}}}`), then the class and template sources.
-     * A bundle installs it as one file instead of hundreds.
-     */
-    public const PREBUILT_PACK = 'components.pack';
-
-    private const PREBUILT_PACK_MAGIC = 'PNC1';
-
-    private const PREBUILT_PACK_MAX_INDEX_BYTES = 64 * 1024 * 1024;
-
-    /** @var array<string, array{path: string, files: string, data: int, size: int, components: array<array-key, mixed>, sources: array<array-key, mixed>|null}|false> */
-    private static array $prebuiltPacks = [];
-
-    /** @var array<string, array{0: string, 1: int, 2: int}> file => [pack, offset, length] */
-    private static array $pendingPrebuiltFiles = [];
-
-    /**
-     * Reuses a complete prebuilt file or restores it from its bundle pack.
-     * An interrupted device write can leave an empty/truncated derived file
-     * across launches; validate its size once, never on the render hot path.
-     */
-    public static function materializePrebuilt(string $file): void
-    {
-        $slice = self::$pendingPrebuiltFiles[$file] ?? null;
-        if ($slice === null) {
-            return;
-        }
-        [$pack, $offset, $length] = $slice;
-        clearstatcache(true, $file);
-        $cached = is_file($file);
-        if ($cached && filesize($file) === $length) {
-            unset(self::$pendingPrebuiltFiles[$file]);
-            return;
-        }
-        $contents = file_get_contents($pack, false, null, $offset, $length);
-        if (!is_string($contents) || strlen($contents) !== $length) {
-            throw new RuntimeException("PAM prebuilt component pack {$pack} is truncated.");
-        }
-        if ($cached) {
-            // Recovery is exceptional: use the compiler's unique temporary
-            // file and atomic publication, keeping first-install writes lean.
-            self::writeAtomic($file, $contents);
-            if (function_exists('opcache_invalidate')) {
-                // The empty PHP file may already have been compiled before
-                // recovery. Invalidate only this repaired derived file.
-                @opcache_invalidate($file, true);
-            }
-            unset(self::$pendingPrebuiltFiles[$file]);
-            return;
-        }
-        // On the first frame's path: a plain write + rename (no tempnam,
-        // lock or chmod); the rename still never exposes a partial file.
-        $directory = dirname($file);
-        if (!is_dir($directory) && !@mkdir($directory, 0o755, true) && !is_dir($directory)) {
-            throw new RuntimeException("Cannot create PAM cache {$directory}.");
-        }
-        $temporary = $file.'.'.getmypid().'.tmp';
-        if (file_put_contents($temporary, $contents) !== $length || !rename($temporary, $file)) {
-            @unlink($temporary);
-            throw new RuntimeException("Cannot write PAM component cache {$file}.");
-        }
-        unset(self::$pendingPrebuiltFiles[$file]);
-    }
-
-    /** @return array{path: string, files: string, data: int, size: int, components: array<array-key, mixed>, sources: array<array-key, mixed>|null}|false */
-    private static function readPrebuiltPack(string $directory): array|false
-    {
-        $file = $directory.DIRECTORY_SEPARATOR.self::PREBUILT_PACK;
-        $handle = @fopen($file, 'rb');
-        if ($handle === false) {
-            return false;
-        }
-        try {
-            $header = fread($handle, 8);
-            if (!is_string($header) || strlen($header) !== 8 || !str_starts_with($header, self::PREBUILT_PACK_MAGIC)) {
-                return false;
-            }
-            $length = unpack('V', substr($header, 4))[1] ?? 0;
-            if (!is_int($length) || $length < 2 || $length > self::PREBUILT_PACK_MAX_INDEX_BYTES) {
-                return false;
-            }
-            $encoded = stream_get_contents($handle, $length);
-            $size = fstat($handle)['size'] ?? 0;
-            if (!is_string($encoded) || strlen($encoded) !== $length) {
-                return false;
-            }
-            $index = json_decode($encoded, true, 32, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            return false;
-        } finally {
-            fclose($handle);
-        }
-        if (!is_array($index) || !is_array($index['components'] ?? null)) {
-            return false;
-        }
-
-        // The index records every slice and fingerprint: a different pack
-        // never reuses files written from another one.
-        $id = hash('xxh128', $encoded);
-
-        return [
-            'path' => $file,
-            'files' => self::prebuiltFilesDirectory($directory, $id),
-            'data' => 8 + $length,
-            'size' => max(0, $size - 8 - $length),
-            'components' => $index['components'],
-            'sources' => is_array($index['sources'] ?? null) ? $index['sources'] : null,
-        ];
-    }
-
-    /**
-     * Where a pack's component files are written: beside the pack when the
-     * bundle is writable (Android installs it per release, so it is pruned
-     * with the release), otherwise (an iOS app bundle is read-only) under the
-     * runtime state directory, where files of other packs are dropped the
-     * first time this one is used.
-     */
-    private static function prebuiltFilesDirectory(string $directory, string $id): string
-    {
-        if (is_writable($directory)) {
-            return $directory.DIRECTORY_SEPARATOR.'.'.$id;
-        }
-        $state = getenv('PAM_NATIVE_STATE_DIR');
-        if (!is_string($state) || $state === '' || str_contains($state, "\0")) {
-            $state = sys_get_temp_dir().DIRECTORY_SEPARATOR.'pam-native-state';
-        }
-        $root = rtrim($state, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR.'prebuilt-components';
-        $files = $root.DIRECTORY_SEPARATOR.$id;
-        if (!is_dir($files)) {
-            foreach (glob($root.DIRECTORY_SEPARATOR.'*', GLOB_ONLYDIR) ?: [] as $stale) {
-                self::removeTree($stale);
-            }
-        }
-
-        return $files;
-    }
-
-    private static function validPackSlice(mixed $slice, int $size): bool
-    {
-        return is_array($slice)
-            && is_int($slice[0] ?? null)
-            && is_int($slice[1] ?? null)
-            && $slice[0] >= 0
-            && $slice[1] > 0
-            && $slice[0] + $slice[1] <= $size;
-    }
-
-    /** @return array<string, mixed>|null */
-    private static function legacyPrebuiltMetadata(string $file): ?array
-    {
-        $encoded = @file_get_contents($file);
-        if ($encoded === false) {
-            return null;
-        }
-        try {
-            $metadata = json_decode($encoded, true, 16, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            return null;
-        }
-
-        return is_array($metadata) ? $metadata : null;
-    }
-
-    private static function lazyBundleTemplate(string $file, string $source): CompiledTemplateNode
-    {
-        return (new ReflectionClass(CompiledTemplateNode::class))->newLazyProxy(
-            static function () use ($file, $source): CompiledTemplateNode {
-                self::materializePrebuilt($file);
-                $encoded = TemplateExpressionCatalog::loadBundle($file);
-                try {
-                    $tree = $encoded === null ? null : CompiledTemplateNode::hydrate(json_decode(
-                        $encoded,
-                        true,
-                        512,
-                        JSON_THROW_ON_ERROR,
-                    ), $source);
-                } catch (JsonException $error) {
-                    throw new RuntimeException("PAM component cache for {$source} is corrupt.", previous: $error);
+                $appStyle = self::appStylePath($source);
+                $relativeAppStyle = $appStyle === null ? null : self::relativeTo($root, $appStyle);
+                if ($relativeAppStyle !== null) {
+                    $relativeAppStyle = str_replace(DIRECTORY_SEPARATOR, '/', $relativeAppStyle);
                 }
-                if ($tree === null) {
-                    throw new RuntimeException("PAM component cache for {$source} is corrupt.");
+                if ($metadata['appStyle'] !== $relativeAppStyle) {
+                    return false;
+                }
+                $theme = self::themeTokensPath($source);
+                $relativeTheme = $theme === null ? null : self::relativeTo($root, $theme);
+                if ($relativeTheme !== null) {
+                    $relativeTheme = str_replace(DIRECTORY_SEPARATOR, '/', $relativeTheme);
+                }
+                if (($metadata['theme'] ?? null) !== $relativeTheme) {
+                    return false;
+                }
+                $dependencies = $metadata['dependencies'];
+                if (!is_array($dependencies)) {
+                    return false;
+                }
+                foreach ($dependencies as $dependency => $fingerprint) {
+                    $path = $root.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, (string) $dependency);
+                    if (self::dependencyFingerprint($path) !== $fingerprint) {
+                        return false;
+                    }
                 }
 
-                return $tree;
+                return true;
             },
         );
+    }
+
+    /** @see PrebuiltComponents::materialize() */
+    public static function materializePrebuilt(string $file): void
+    {
+        PrebuiltComponents::materialize($file);
+    }
+
+    /**
+     * The template of a 1.14 bundle-precompiled component (relocatable JSON).
+     *
+     * @internal PrebuiltComponents
+     */
+    public static function relocatedTemplate(string $templateFile, string $source): CompiledTemplateNode
+    {
+        return self::lazyTemplate($templateFile, $source, true);
+    }
+
+    /**
+     * Atomically replaces $path (unique temporary file, then rename).
+     *
+     * @internal PrebuiltComponents
+     */
+    public static function replaceFile(string $path, string $contents): void
+    {
+        self::writeAtomic($path, $contents);
+    }
+
+    /** @internal PrebuiltComponents */
+    public static function removeDirectory(string $directory): void
+    {
+        self::removeTree($directory);
     }
 
     /**
@@ -1071,7 +773,7 @@ final class PamPhpCompiler
                 JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES,
             );
             unset($index);
-            $header = self::PREBUILT_PACK_MAGIC.pack('V', strlen($encoded)).$encoded;
+            $header = PrebuiltComponents::PACK_MAGIC.pack('V', strlen($encoded)).$encoded;
             unset($encoded);
             $pack = $output.DIRECTORY_SEPARATOR.self::PREBUILT_PACK;
             $temporary = tempnam($output, 'pam-component-');
@@ -1089,8 +791,7 @@ final class PamPhpCompiler
             }
             @chmod($pack, 0o644);
 
-            self::$prebuiltDirectories = [];
-            self::$prebuiltPacks = [];
+            PrebuiltComponents::forget();
 
             // O aparelho em produção monta os contratos sob demanda e não valida
             // mais os templates no boot: a validação completa roda aqui, no build,
@@ -1386,7 +1087,7 @@ final class PamPhpCompiler
      */
     private static function strictnessFits(mixed $strict): bool
     {
-        return $strict === true || ($strict === false && !BuildConfiguration::strict());
+        return PrebuiltComponents::strictnessFits($strict);
     }
 
     private static function validateHotPath(string $php, string $source): void

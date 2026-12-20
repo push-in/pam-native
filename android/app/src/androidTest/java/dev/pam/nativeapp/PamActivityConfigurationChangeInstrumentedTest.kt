@@ -376,7 +376,12 @@ class PamActivityConfigurationChangeInstrumentedTest {
         displayChanged = true
         shell("wm size $TABLET_SIZE")
         shell("wm density $TABLET_DENSITY")
-        val reached = waitFor { activity.resources.configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP }
+        // Both changes: the size alone can already be sw600dp+ (a 420 dpi
+        // Pixel Fold at 1600 px wide is sw609dp) before the density lands.
+        val reached = waitFor {
+            val configuration = activity.resources.configuration
+            configuration.densityDpi == TABLET_DENSITY && configuration.smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP
+        }
         assertTrue("the tablet display never reached the Activity: ${onMain { describeWindow(activity) }}", reached)
         instrumentation.waitForIdleSync()
     }

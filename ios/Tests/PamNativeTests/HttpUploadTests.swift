@@ -184,9 +184,40 @@ extension HttpUploadTests {
             next.fulfill()
         }
         wait(for: [next], timeout: 5)
-        Thread.sleep(forTimeInterval: 0.5)
+        module.drainTransfersForTesting()
         let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: cache.path)) ?? []
         XCTAssertTrue(leftovers.allSatisfy { !$0.hasPrefix("pam-multipart-") })
+    }
+
+    /// A cancel that lands after the body file was handed to the transfer but
+    /// before the file exists must not leave it behind (push-in/pam-team#919).
+    func testCancelBeforeTheMultipartBodyExistsLeavesNoFile() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = directory.appendingPathComponent("files")
+        let cache = directory.appendingPathComponent("snapshots")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(repeating: 1, count: 4_096).write(to: root.appendingPathComponent("a.txt"))
+        let module = HttpModule(configuration: .ephemeral, filesRoot: root, uploadCache: cache)
+        defer { module.close() }
+        let reachedWriter = expectation(description: "Writer reached the body file")
+        module.multipartBodyWillBeWrittenForTesting = { transfer in
+            transfer.cancel()
+            reachedWriter.fulfill()
+        }
+        let started = expectation(description: "Multipart transfer started")
+        module.invoke(method: "transferStart", payload: try WireMap.encode([
+            "url": .text("http://127.0.0.1:9/never"),
+            "kind": .integer(1),
+            "parts": .text(#"[{"type":1,"name":"caption","value":"oi"},{"type":2,"name":"file","path":"a.txt"}]"#),
+        ])) { status, _ in
+            XCTAssertEqual(status, .success)
+            started.fulfill()
+        }
+        wait(for: [started, reachedWriter], timeout: 5)
+        module.drainTransfersForTesting()
+        let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: cache.path)) ?? []
+        XCTAssertEqual(leftovers.filter { $0.hasPrefix("pam-multipart-") }, [])
     }
 }
 

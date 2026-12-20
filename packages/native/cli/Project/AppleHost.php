@@ -541,6 +541,19 @@ final class AppleHost
                     $hasEntitlements = true;
                 }
             }
+            // Option fields the plugin reads from Info.plist (plugins.<configKey>.<field>).
+            foreach ($plugin->fieldValues($manifest) as $field) {
+                if ($field['plist_key'] === null) {
+                    continue;
+                }
+                if (!$info instanceof JsonObject) {
+                    throw new Failure($notDictionary);
+                }
+                if ($info->has($field['plist_key']) && !ApplePlist::equals($info->get($field['plist_key']), $field['value'])) {
+                    throw new Failure('plugin ' . $plugin->package . ' option field ' . $field['name'] . ' conflicts with the existing iOS value for ' . $field['plist_key']);
+                }
+                $info->set($field['plist_key'], $field['value']);
+            }
             foreach ($ios['usage_descriptions'] as [$key, $value]) {
                 // The app owns the wording of any privacy string it declares;
                 // plugin defaults only fill keys the app left out.

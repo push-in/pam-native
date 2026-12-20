@@ -11,6 +11,8 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.pam.nativeapp.PamTestActivity
@@ -216,6 +218,92 @@ class PamKeyboardInstrumentedTest {
             onMain(instrumentation) { activity.finish() }
         }
     }
+
+    @Test
+    fun aFloatingOrFullscreenKeyboardKeepsTheInputFocusedUntilItCloses() {
+        assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val activity = launchActivity(instrumentation)
+        lateinit var renderer: PamRenderer
+        val events = Collections.synchronizedList(ArrayList<Int>())
+        try {
+            onMain(instrumentation) {
+                renderer = PamRenderer(activity, activity.host) { id, kind, _ ->
+                    if (id == 3L) events += kind
+                }
+                renderer.commit(listOf(listOf(
+                    Mutation.Create(node(1, 0, NodeKind.SCREEN)),
+                    Mutation.Create(node(2, 1, NodeKind.COLUMN)),
+                    Mutation.Create(node(3, 2, NodeKind.INPUT, mapOf(
+                        PropKey.ON_FOCUS to PropValue.Flag(true),
+                        PropKey.ON_BLUR to PropValue.Flag(true),
+                        PropKey.TEST_ID to PropValue.Text("kb-floating-input"),
+                    ))),
+                    Mutation.Layout(1, Frame(0f, 0f, 360f, 640f)),
+                    Mutation.Layout(2, Frame(0f, 0f, 360f, 640f)),
+                    Mutation.Layout(3, Frame(16f, 400f, 328f, 56f)),
+                    Mutation.SetRoot(1),
+                )))
+            }
+            instrumentation.waitForIdleSync()
+            lateinit var input: EditText
+            onMain(instrumentation) {
+                input = requireNotNull(activity.host.findByTransitionName("kb-floating-input")) as EditText
+                input.requestFocus()
+                showKeyboard(input)
+            }
+            run {
+                var asked = SystemClock.uptimeMillis()
+                // Settled: the root host applied the end of the IME animation
+                // (while it animates, dispatched insets are not applied).
+                waitUntil(instrumentation, "docked IME shown and settled", timeoutMs = 20_000) {
+                    val settled = activity.host.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0
+                    val shown = settled > 0 && activity.host.imeBottomInset == settled
+                    if (!shown && SystemClock.uptimeMillis() - asked > 4_000) {
+                        asked = SystemClock.uptimeMillis()
+                        input.requestFocus()
+                        showKeyboard(input)
+                    }
+                    shown
+                }
+            }
+            assertTrue(events.contains(EventKind.FOCUS.value))
+            Thread.sleep(500)
+            // The IME turns floating (Gboard "Floating") or fullscreen
+            // (extract mode in landscape): still up, no area of the window.
+            onMain(instrumentation) { activity.host.dispatchApplyWindowInsets(imeInsets(activity.host, visible = true)) }
+            // Past the blur post and the 350 ms settled-inset reconciliation.
+            Thread.sleep(1_000)
+            instrumentation.waitForIdleSync()
+            onMain(instrumentation) {
+                assertEquals("the layout avoids no keyboard area", 0, activity.host.imeBottomInset)
+                assertTrue("a floating IME must not blur the input", input.hasFocus())
+                assertFalse("PHP must not see a blur: $events", events.contains(EventKind.BLUR.value))
+            }
+            // The user closes the floating keyboard: that blurs, as a docked one does.
+            onMain(instrumentation) { activity.host.dispatchApplyWindowInsets(imeInsets(activity.host, visible = false)) }
+            waitUntil(instrumentation, "input blurred after the floating IME closed") {
+                !input.hasFocus()
+            }
+            assertTrue(events.contains(EventKind.BLUR.value))
+            onMain(instrumentation) { renderer.close() }
+        } finally {
+            onMain(instrumentation) {
+                activity.window.decorView.windowInsetsController?.hide(WindowInsets.Type.ime())
+                activity.finish()
+            }
+        }
+    }
+
+    /** The root's current insets with an IME that reserves no area, [visible] or not. */
+    private fun imeInsets(host: View, visible: Boolean): WindowInsets =
+        requireNotNull(
+            WindowInsetsCompat.Builder(WindowInsetsCompat.toWindowInsetsCompat(requireNotNull(host.rootWindowInsets), host))
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                .setVisible(WindowInsetsCompat.Type.ime(), visible)
+                .build()
+                .toWindowInsets(),
+        )
 
     @Test
     fun staleControlledValueEchoNeverOverwritesNewerImeText() {
