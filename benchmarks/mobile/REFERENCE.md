@@ -364,8 +364,71 @@ the bundle is extracted and the opcache file cache is warm. Three runs on
   the starting window's opaque navigation bar colour: with it transparent
   (`workflow_dispatch` run 49549872461, probe branch, not merged) the bar
   still draws 10 frames in the window and the composer HAL spends 249 ms.
-  A device with GPU composition is where this has to be measured before it
-  becomes a lever.
+  The answer is the appearance; see "Same appearance in both apps" below.
+
+#### Same appearance in both apps
+
+The showcase sets no `appearance.defaultMode`, so on the light emulator it
+launches light. Until 2026-12-18 the `:contract` app used
+`Theme.Material.NoActionBar`, a dark window. On a light launch over the
+launcher the system UI animates the tint of the gesture handle
+(`VRI[NavigationBar0]`, a frame per vsync until shortly after the first
+frame), and on this emulator every one of those frames is composed on the
+CPU. The platform-native app pays the same when it launches light. One run
+per probe on 2026-12-16, 10 `coldStartupInstalled` launches per app,
+medians:
+
+| Run | Appearance PAM / native | Bar frames PAM | Bar frames native | PAM | Native | PAM ÷ native |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 49809235095 | light / dark | 26–61 | 0 | 1,794 ms | 1,106 ms | 1.62× |
+| 49898151369 | light / light | 35–57 | 27–42 | 1,830 ms | 1,490 ms | 1.23× |
+| 49898156704 | dark / dark | 0 | 0 | 1,177 ms | 1,084 ms | 1.09× |
+
+The `:contract` app now uses `Theme.Material.Light.NoActionBar`, the window
+the showcase opens with (its content draws its own dark colours either way),
+so the cold start ratios from here on compare equal launches. The tables
+above, measured before the change, carry the light/dark difference in their
+first draw. A dark app launches dark from the second launch on; its first
+launch after an install is the subject of #834's fix.
+
+#### The first launch without waiting for the seal
+
+2026-12-16 (pam-native runs 49809235095, 49809240324 and 49809245971 on
+`pam-team/798-bundle-first-start`, against 49789334102, 49789344558 and
+49789354518 with only the install's trace sections), 10 `coldStartup`
+launches per app and run. Milliseconds; the median of the three run
+medians.
+
+| Segment | Before | After | Difference |
+| --- | ---: | ---: | ---: |
+| process start (platform) | 366 | 456 | +90 |
+| `bindApplication` (platform) | 346 | 280 | −66 |
+| `PamActivity.onCreate` until it launches PHP | 152 | 121 | −31 |
+| `awaitBundle` | 1,011 | 276 | **−735** |
+| `runtime` + `php_embed_init` | 10 + 25 | 23 + 36 | +24 |
+| `entry` | 341 | 320 | −21 |
+| first draw (platform) | 459 | 487 | +28 |
+| **launch** PAM Native | **2,924** | **2,061** | **−863** |
+| PAM ÷ native (per run) | 2.36×, 2.46×, 2.17× | 1.89×, 2.06×, 1.85× | |
+
+Inside `bundleInstall` (1,240 → 409 ms):
+
+| Step | Before | After | |
+| --- | ---: | ---: | --- |
+| chunks: `inflate` / `verify` / `write` (span) | 225 / 219 / 243 | 201 / 220 / 213 | 3 workers, unchanged |
+| `plain`: assets outside the chunks, one by one | 584 | 195 | no fsync per file |
+| `drain`: waits for the workers and `plain` | 565 | 232 | |
+| `inventory` + `syncFiles` + marker | 497 | — | after the first frame |
+
+- The seal (inventory, fsync of every file on 16 threads, the completion
+  marker) used to run before PHP; then it ran beside the entry script,
+  which took 419–623 ms instead of 332–371 on this 2-vCPU emulator. It now
+  waits until two frames after the first commit. `coldStartupInstalled`
+  reuses the sealed release in every run (no `index` section), so the seal
+  finishes before the next launch.
+- `plain` copies the bundle files that are not PHP (licenses, Markdown,
+  Composer JSON, XSD: 228 in an e2e app). Each one was fsynced before its
+  rename, on the thread the install drains last.
 
 ### Idle memory, where it goes (#732)
 

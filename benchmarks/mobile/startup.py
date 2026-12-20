@@ -83,6 +83,55 @@ DETAILS = (
 )
 
 
+BUNDLE = "PamNative.bundle."
+
+# Inside bundleInstall (board #798): (step, thread, what). PamStartupStagesMetric
+# reports each one's sum over threads, its span (first start to last end) and
+# its count.
+BUNDLE_STEPS = (
+    ("manifest", "asset-install", "reads `pam/manifest.sha256` (the release version)"),
+    ("reuse", "asset-install", "checks for a complete extracted release (marker + one stat per file)"),
+    ("index", "asset-install", "opens the pack and parses its index"),
+    ("backpressure", "asset-install", "waits for the workers to free the 16 MiB in-flight budget"),
+    ("read", "asset-install", "reads the compressed chunks from the APK"),
+    ("inflate", "workers", "inflates the chunks"),
+    ("verify", "workers", "SHA-256 of every file of a chunk against the index"),
+    ("write", "workers", "writes the files of a chunk"),
+    ("plain", "plain", "copies the plain APK assets (not deferred), each verified"),
+    ("drain", "asset-install", "waits for the workers and the plain copy after the last chunk"),
+    ("activate", "asset-install", "renames staging to the release: PHP can start (end of `bundleInstall`)"),
+    ("inventory", "seal", "after `bundleInstall`: lists the release with sizes"),
+    ("syncFiles", "seal + sync", "after `bundleInstall`: fsyncs every file (16 threads)"),
+    ("syncDirectories", "seal", "after `bundleInstall`: fsyncs every directory, deepest first"),
+    ("seal", "seal", "after `bundleInstall`: writes the completion marker"),
+)
+
+
+def bundle_steps(flat: list[dict[str, float]]) -> list[str]:
+    """Markdown rows of the bundle install, step by step (empty without bundle metrics)."""
+    with_steps = [iteration for iteration in flat if f"{BUNDLE}manifestWallMs" in iteration]
+    if not with_steps:
+        return []
+    installs = [it[f"{PREFIX}bundleInstallMs"] for it in with_steps if f"{PREFIX}bundleInstallMs" in it]
+    install = median(installs) if installs else 0.0
+    lines = [
+        "",
+        f"Inside `bundleInstall` ({fmt(install)} ms in median), step by step: the span is the step's first",
+        "start to its last end on the install's timeline; the sum adds up every occurrence on every thread",
+        "(chunk steps run on several workers at once, so it can pass the span).",
+        "",
+        "| Step | Thread | What | Span | Of the install | Sum | Count |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: |",
+    ]
+    for step, thread, what in BUNDLE_STEPS:
+        wall = median([it.get(f"{BUNDLE}{step}WallMs", 0.0) for it in with_steps])
+        total = median([it.get(f"{BUNDLE}{step}SumMs", 0.0) for it in with_steps])
+        count = median([it.get(f"{BUNDLE}{step}Count", 0.0) for it in with_steps])
+        share = f"{100 * wall / install:.0f}%" if install else "—"
+        lines.append(f"| `{step}` | {thread} | {what} | {fmt(wall)} | {share} | {fmt(total)} | {count:.0f} |")
+    return lines
+
+
 def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--pam", required=True, type=Path, nargs="+", help="PAM report directories (runs)")
@@ -250,6 +299,7 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native
         starts = [it[f"{PREFIX}{stage}AtMs"] for it in flat if f"{PREFIX}{stage}AtMs" in it]
         if durations:
             lines.append(f"| `{stage}` | {thread} | {what} | {fmt(median(durations))} | {fmt(median(starts))} |")
+    lines += bundle_steps(flat)
     return "\n".join(lines) + "\n"
 
 

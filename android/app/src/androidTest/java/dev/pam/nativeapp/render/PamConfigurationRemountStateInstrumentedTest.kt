@@ -354,7 +354,7 @@ class PamConfigurationRemountStateInstrumentedTest {
 
     @Test
     fun aFocusedInputKeepsFocusSelectionAndKeyboardWithoutBlurEvents() =
-        focusedInputSurvives(rebuilt = true) { it.remount(fontScale = 1.3f) }
+        focusedInputSurvives(rebuilt = true, timings = "font-scale") { it.remount(fontScale = 1.3f) }
 
     @Test
     fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDeviceRotates() =
@@ -368,6 +368,60 @@ class PamConfigurationRemountStateInstrumentedTest {
     @Test
     fun aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheWindowIsResized() =
         focusedInputSurvives(rebuilt = false, timings = "resize") { it.resize() }
+
+    /**
+     * A display change that arrives as two (a size, then a density) remounts
+     * twice in a row: the first remount's focus restore runs after the second
+     * one started and must leave it the handoff, so the editor rebuilt last
+     * gets the focus, selection and keyboard back without blur or focus
+     * events (push-in/pam-team#921).
+     */
+    @Test
+    fun aFocusedInputKeepsFocusSelectionAndKeyboardAcrossTwoRemountsInARow() {
+        val events = Collections.synchronizedList(ArrayList<Pair<Long, Int>>())
+        withSurface(::inputTree, events) { surface ->
+            val current = { surface.renderer.viewForNode(INPUT_ID) as EditText }
+            lateinit var before: EditText
+            main {
+                before = current()
+                assertTrue(before.requestFocus())
+                before.setSelection(2, 7)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    (context.getSystemService(InputMethodManager::class.java))
+                        .showSoftInput(before, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+            awaitTrue("input focused") { before.isFocused }
+            val imeShown = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                waitFor(3_000) { imeVisible(before) }
+            events.clear()
+            // One main-thread slice: the first restore is still posted when
+            // the second remount starts.
+            main {
+                repeat(2) {
+                    surface.renderer.prepareConfigurationRemount()
+                    surface.renderer.resetTree(preserveViewState = true)
+                    try {
+                        surface.renderer.commit(listOf(inputTree(1f, false)))
+                    } finally {
+                        surface.renderer.finishRemount()
+                    }
+                }
+            }
+            awaitTrue("the input rebuilt last has the focus") { current().isFocused }
+            main {
+                assertNotSame("the input was rebuilt", before, current())
+                assertEquals("selection start", 2, current().selectionStart)
+                assertEquals("selection end", 7, current().selectionEnd)
+            }
+            if (imeShown) awaitTrue("the keyboard is open again") { imeVisible(current()) }
+            val kinds = synchronized(events) {
+                events.filter { it.first == INPUT_ID && (it.second == EventKind.BLUR.value || it.second == EventKind.FOCUS.value) }
+                    .map { it.second }
+            }
+            assertTrue("no blur or focus reaches PHP across the remounts: $kinds", kinds.isEmpty())
+        }
+    }
 
     /**
      * [rebuilt]: the change remounts the surface, so the input is a new view.
@@ -398,6 +452,7 @@ class PamConfigurationRemountStateInstrumentedTest {
             events.clear()
             imeInsets.clear()
             configurationChanges.clear()
+            val changeStartedAt = SystemClock.uptimeMillis()
             change(surface)
             lateinit var after: EditText
             awaitTrue("the input has the focus after the change") {
@@ -413,12 +468,38 @@ class PamConfigurationRemountStateInstrumentedTest {
                 assertEquals("selection start", 2, after.selectionStart)
                 assertEquals("selection end", 7, after.selectionEnd)
             }
-            if (imeShown) awaitTrue("the keyboard is open again") { imeVisible(after) }
-            SystemClock.sleep(200)
-            if (timings != null) writeImeTimings(timings, imeInsets)
+            // A tablet display arrives as two changes (size, then density),
+            // and each may remount: the input is read again at every check.
+            val current = { surface.renderer.viewForNode(INPUT_ID) as EditText }
+            // The user closes the keyboard once it is back for good, still
+            // within the configuration hold (it lasts 2 s, and longer while
+            // the held keyboard has not settled): that is a close, and the
+            // keyboard stays down (push-in/pam-team#909). Before it settles,
+            // a hide is the restarting IME's own: after a font scale remount
+            // on Android 11 the IME shows and hides twice first, and after a
+            // tablet remount on a slow one it settled 2.4 s after the change.
+            // When the keyboard settles only after the hold's 2 s, the hold
+            // ends the moment it does (a window shorter than one poll), so a
+            // keyboard still up once the hold ended is as good: the close
+            // that follows is then an ordinary one.
+            if (imeShown) {
+                awaitTrue("the keyboard is open again") { imeVisible(current()) }
+                awaitTrue("the keyboard settles, within the configuration hold or as it ends") {
+                    val host = surface.activity.host
+                    host.imeSettledUnderHold || (!host.holdInputFocus && imeVisible(current()))
+                }
+            } else {
+                SystemClock.sleep(IME_SETTLED_UNDER_HOLD_MS)
+            }
+            val restartInsets = synchronized(imeInsets) { imeInsets.toList() }
             val focusEvents = synchronized(events) {
                 events.filter { it.first == INPUT_ID && (it.second == EventKind.BLUR.value || it.second == EventKind.FOCUS.value) }
             }
+            val closedWithinHold = main {
+                (context.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(current().windowToken, 0)
+                surface.activity.host.holdInputFocus
+            }
+            if (timings != null) writeImeTimings(timings, restartInsets, closedWithinHold, changeStartedAt)
             // The remount itself is invisible to PHP. Only when the IME,
             // restarted by the same change, hid (and blurred the input) before
             // the change reached the activity does PHP see that blur, and
@@ -428,25 +509,33 @@ class PamConfigurationRemountStateInstrumentedTest {
                 "no blur/focus across the remount, or a blur answered by a focus: $kinds",
                 kinds.isEmpty() || kinds == listOf(EventKind.BLUR.value, EventKind.FOCUS.value),
             )
-            // While the configuration hold lasts, a hidden IME counts as the
-            // restart's own hide and the renderer asks the keyboard back, also
-            // for a close that comes after the keyboard returned (a product
-            // race of its own, push-in/pam-team#909). When the IME came back
-            // quickly, a close 200 ms later fell inside the hold and the
-            // keyboard reopened; close it once the hold is over.
-            awaitTrue("the configuration focus hold ended") { !surface.activity.host.holdInputFocus }
-            main { (context.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(after.windowToken, 0) }
-            if (imeShown) awaitTrue("the keyboard is down again") { !imeVisible(after) }
+            if (imeShown) {
+                awaitTrue("the keyboard is down again") { !imeVisible(current()) }
+                // A close blurs the input, as it does without a hold.
+                awaitTrue("the closed keyboard blurs the input") { !current().isFocused }
+                // The hold used to take that close for the restart's hide and
+                // ask the keyboard back (within 3 s): it must stay down past
+                // the hold and the renderer's last request.
+                awaitTrue("the configuration focus hold ended") { !surface.activity.host.holdInputFocus }
+                SystemClock.sleep(500)
+                assertFalse(
+                    "the keyboard closed by the user stays down (closed within the hold: $closedWithinHold)",
+                    main { imeVisible(current()) },
+                )
+            }
         }
     }
 
     /**
-     * One line per IME inset change after the first configuration change:
-     * `+<ms> <inset px>` (0 is hidden), into the additional test output CI
-     * keeps (connected_android_test_additional_output).
+     * One line per IME inset change after the first configuration change, up
+     * to the user's close: `+<ms> <inset px>` (0 is hidden), into the
+     * additional test output CI keeps (connected_android_test_additional_output).
+     * A hide after the IME stayed up for IME_SETTLED_UNDER_HOLD_MS would be
+     * a restart the hold takes for a close (#909).
      */
-    private fun writeImeTimings(name: String, insets: List<Pair<Long, Int>>) {
-        val changedAt = synchronized(configurationChanges) { configurationChanges.firstOrNull() } ?: return
+    private fun writeImeTimings(name: String, insets: List<Pair<Long, Int>>, closedWithinHold: Boolean, changeStartedAt: Long) {
+        // Without a configuration change reaching the Activity, from when the test started the change.
+        val changedAt = synchronized(configurationChanges) { configurationChanges.firstOrNull() } ?: changeStartedAt
         val lines = synchronized(insets) { insets.map { (at, inset) -> "+${at - changedAt} $inset" } }
         val directory = listOfNotNull(
             InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.takeIf { it.isNotBlank() }?.let(::File),
@@ -455,7 +544,8 @@ class PamConfigurationRemountStateInstrumentedTest {
         File(directory, "ime-timings-$name-api${Build.VERSION.SDK_INT}.txt").writeText(
             "configuration changes at +0" +
                 synchronized(configurationChanges) { configurationChanges.drop(1).joinToString("") { ", +${it - changedAt}" } } +
-                "\n" + lines.joinToString("\n") + "\n",
+                "\n" + lines.joinToString("\n") + "\n" +
+                "closed by the user ${if (closedWithinHold) "within" else "after"} the hold\n",
         )
     }
 
