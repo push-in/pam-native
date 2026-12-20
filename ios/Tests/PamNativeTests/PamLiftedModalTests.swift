@@ -51,12 +51,20 @@ final class PamLiftedModalTests: XCTestCase {
         let modal = PamModalHost(frame: window.bounds)
         window.addSubview(modal)
         modal.setVisible(true)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        // The modal presents on the next main-queue turn. Closing it before
+        // then only hides it (there is nothing on screen to dismiss), so the
+        // wait is for that turn, not a fixed time.
+        XCTAssertTrue(pamDrainMainQueue(), "the main queue did not run the modal's presentation (\(pamSceneState(window)))")
         let field = UITextField(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
         modal.insert(field, index: 0)
-        field.becomeFirstResponder()
+        XCTAssertTrue(field.becomeFirstResponder(), "precondition: the field inside the modal is editing")
         modal.setVisible(false)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
-        XCTAssertFalse(field.isFirstResponder)
+        // A loaded CI simulator (the first responder brings the keyboard up)
+        // can take seconds to turn the run loop: wait for the state, with a
+        // ceiling, instead of 0.6 s.
+        XCTAssertTrue(
+            pamSpin(until: { !field.isFirstResponder }, timeout: 5),
+            "closing the modal did not end editing inside it (\(pamSceneState(window)))"
+        )
     }
 }

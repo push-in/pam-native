@@ -129,6 +129,12 @@
   and reports in `startup-ota.md`. The Android host traces the two OTA steps
   of a launch inside `PamNative.start.bundleResolve`: `otaDigest` (SHA-256 of
   `active.bundle`) and `otaSlot` (completion check of its extracted release).
+- Tests: two CI contracts no longer depend on the simulator's or emulator's
+  speed. The iOS modal test waits for the modal to present and then for
+  editing to end (5 s ceiling) instead of 0.05 s and 0.6 s, and checks that
+  the field was editing first. The Android settling-tap pager test treats a
+  pager that came to rest before the tap as inconclusive and tries again (3
+  attempts); a valid attempt still fails on zero or repeated momentum ends.
 
 ## 1.59.1 - 2026-12-17
 
