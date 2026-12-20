@@ -3,6 +3,7 @@ package dev.pam.nativeapp.modules
 import android.app.Activity
 import android.content.Intent
 import android.content.ContentValues
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -564,9 +565,7 @@ internal class FilesModule(private val activity: PamActivity) : NativeModule, Au
     private fun importContentUri(payload: ByteArray, completion: ModuleCompletion) {
         runCatching {
             val raw = WireMap.decode(payload).requiredText("uri")
-            val uri = Uri.parse(raw)
-            require(uri.scheme == "content") { "Only content URIs can be imported" }
-            val imported = importUri(uri)
+            val imported = importUri(Uri.parse(raw))
             completion.success(imported.file, imported.mime, imported.name)
         }.onFailure { completion.failure(it) }
     }
@@ -652,6 +651,9 @@ internal class FilesModule(private val activity: PamActivity) : NativeModule, Au
     }
 
     private fun importUri(uri: Uri, maximumBytes: Long = MAX_IMPORT_BYTES): ImportedFile {
+        importRefusal(uri.scheme, uri.authority, activity.packageName, ::ownsProvider)?.let { reason ->
+            throw IllegalArgumentException(reason)
+        }
         var name = "document"
         val mime = activity.contentResolver.getType(uri) ?: "application/octet-stream"
         activity.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -680,6 +682,18 @@ internal class FilesModule(private val activity: PamActivity) : NativeModule, Au
             file.delete()
             throw error
         }
+    }
+
+    /** Whether [authority] resolves to a content provider of this app (FileProvider, startup, plugins). */
+    private fun ownsProvider(authority: String): Boolean {
+        val manager = activity.packageManager
+        val provider = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            manager.resolveContentProvider(authority, PackageManager.ComponentInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            manager.resolveContentProvider(authority, 0)
+        }
+        return provider?.packageName == activity.packageName
     }
 
     private fun resolve(path: String): File {
@@ -757,6 +771,28 @@ internal class FilesModule(private val activity: PamActivity) : NativeModule, Au
     )
 
     private data class ImportedFile(val file: File, val mime: String, val name: String)
+}
+
+/**
+ * Why [importUri][FilesModule] refuses a URI, or null when it may be imported. Only
+ * `content://` URIs of another app are imported: a URI of this app's own providers
+ * (its FileProvider, or any authority [ownsProvider] resolves to this package) would copy
+ * the app's private files into a place the caller chose ("Dirty Stream"). The user-id
+ * prefix of a multi-user authority (`10@authority`) is ignored, as the system does.
+ */
+internal fun importRefusal(
+    scheme: String?,
+    authority: String?,
+    packageName: String,
+    ownsProvider: (String) -> Boolean,
+): String? {
+    if (scheme != "content") return "Only content URIs can be imported"
+    val provider = authority?.substringAfterLast('@')?.trim().orEmpty()
+    if (provider.isEmpty()) return "The content URI has no authority"
+    val own = provider.equals(packageName, ignoreCase = true) ||
+        provider.startsWith("$packageName.", ignoreCase = true) ||
+        ownsProvider(provider)
+    return if (own) "Files of this app cannot be imported through a content URI" else null
 }
 
 internal fun copyImportedDocument(input: InputStream, output: OutputStream, maximumBytes: Long): Long {

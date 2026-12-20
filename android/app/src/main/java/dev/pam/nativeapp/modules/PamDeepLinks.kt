@@ -84,6 +84,13 @@ internal object PamDeepLinks {
         }
     }
 
+    /**
+     * [url] when [accepts] says one of the app's declared links matches it, else null. The
+     * activity passes an intent-filter lookup; a blank or oversized URL is never looked up.
+     */
+    fun declared(url: String?, accepts: (String) -> Boolean): String? =
+        validated(url)?.takeIf(accepts)
+
     private fun payload(url: String): ByteArray =
         WireMap.encode(mapOf("url" to WireValue.Text(url)))
 
