@@ -252,7 +252,7 @@ final class HttpStreamTransfer: NSObject, URLSessionTaskDelegate, @unchecked Sen
     private var isCancelled = false
     private var task: URLSessionTask?
     private var throttle = HttpTransferProgressThrottle(total: 0)
-    var bodyFile: URL?
+    private var bodyFile: URL?
 
     var cancelled: Bool {
         lock.lock()
@@ -277,6 +277,17 @@ final class HttpStreamTransfer: NSObject, URLSessionTaskDelegate, @unchecked Sen
         running?.cancel()
         channel.close()
         removeBody()
+    }
+
+    /// Hands the temporary body file to the transfer, so `cancel()` removes
+    /// it. Returns false, and keeps nothing, when the transfer was already
+    /// cancelled: the caller must not create the file then.
+    func adoptBody(_ file: URL) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isCancelled else { return false }
+        bodyFile = file
+        return true
     }
 
     func removeBody() {
