@@ -1943,8 +1943,7 @@ class PamRenderer(
             // close (push-in/pam-team#921, API 30).
             (host as? PamRootHost)?.holdInputFocus = true
             remountViewState?.let(::holdKeyboardFor)
-            main.removeCallbacks(releaseConfigurationFocus)
-            main.postDelayed(releaseConfigurationFocus, CONFIGURATION_FOCUS_HOLD_MS)
+            scheduleConfigurationFocusRelease()
         }
         if (preserveViewState && !remountFocusBlocked && host.hasFocus()) {
             // Removing the focused editor hands focus to the first focusable
@@ -2061,7 +2060,35 @@ class PamRenderer(
         if (state.focusedInput == 0L) return
         heldKeyboardInput = if (state.imeVisible) state.focusedInput else 0L
     }
-    private val releaseConfigurationFocus = Runnable { endConfigurationFocusHold() }
+    private val releaseConfigurationFocus = Runnable { releaseConfigurationFocusOnceSettled() }
+    /** Uptime past which [releaseConfigurationFocusOnceSettled] no longer waits for the keyboard. */
+    private var configurationFocusDeadline = 0L
+
+    /**
+     * (Re)starts the hold's [CONFIGURATION_FOCUS_HOLD_MS], plus at most
+     * [CONFIGURATION_FOCUS_SETTLE_MAX_MS] for a held keyboard to settle.
+     */
+    private fun scheduleConfigurationFocusRelease() {
+        main.removeCallbacks(releaseConfigurationFocus)
+        configurationFocusDeadline = SystemClock.uptimeMillis() + CONFIGURATION_FOCUS_HOLD_MS + CONFIGURATION_FOCUS_SETTLE_MAX_MS
+        main.postDelayed(releaseConfigurationFocus, CONFIGURATION_FOCUS_HOLD_MS)
+    }
+
+    /**
+     * The hold's time is up: it ends, unless the keyboard it keeps for the
+     * input is still restarting (see [configurationHoldExtensionMs]).
+     */
+    private fun releaseConfigurationFocusOnceSettled() {
+        val root = host as? PamRootHost
+        val now = SystemClock.uptimeMillis()
+        val more = if (root == null) 0L else configurationHoldExtensionMs(
+            wantsKeyboard = heldKeyboardInput != 0L,
+            msUntilSettled = root.imeMsUntilSettled(now),
+            now = now,
+            deadline = configurationFocusDeadline,
+        )
+        if (more > 0L) main.postDelayed(releaseConfigurationFocus, more) else endConfigurationFocusHold()
+    }
     /** The focused input a remount rebuilds: its blur and refocus are not reported to PHP. */
     private var remountFocusHandoff = 0L
     private var remountFocusBlocked = false
@@ -2075,7 +2102,8 @@ class PamRenderer(
      * root host blurs on a hidden IME). Its focus, selection and keyboard
      * are captured now and restored by [finishRemount]; the hold ends
      * [CONFIGURATION_FOCUS_HOLD_MS] after the remount (the restarted IME may
-     * still hide then), or after that long if no remount follows.
+     * still hide then), or after that long if no remount follows; a held
+     * keyboard still restarting then delays it ([scheduleConfigurationFocusRelease]).
      */
     fun prepareConfigurationRemount() {
         check(Looper.myLooper() == Looper.getMainLooper())
@@ -2086,8 +2114,7 @@ class PamRenderer(
         configurationFocus = focus
         (host as? PamRootHost)?.holdInputFocus = true
         holdKeyboardFor(focus)
-        main.removeCallbacks(releaseConfigurationFocus)
-        main.postDelayed(releaseConfigurationFocus, CONFIGURATION_FOCUS_HOLD_MS)
+        scheduleConfigurationFocusRelease()
     }
 
     /**
@@ -2107,8 +2134,7 @@ class PamRenderer(
         val focus = focusedInputState(HashMap(), HashMap()) ?: inputBlurredByImeRestart() ?: return
         (host as? PamRootHost)?.holdInputFocus = true
         holdKeyboardFor(focus)
-        main.removeCallbacks(releaseConfigurationFocus)
-        main.postDelayed(releaseConfigurationFocus, CONFIGURATION_FOCUS_HOLD_MS)
+        scheduleConfigurationFocusRelease()
         // Still focused: the hold keeps it so. Blurred already: refocus it.
         if (focus.silent) return
         val input = views[focus.focusedInput] as? PamEditText ?: return
@@ -2333,8 +2359,7 @@ class PamRenderer(
         if ((host as? PamRootHost)?.holdInputFocus == true) {
             // The restarted IME may still hide after the rebuild (and the
             // keyboard is asked back below): the hold outlives the remount.
-            main.removeCallbacks(releaseConfigurationFocus)
-            main.postDelayed(releaseConfigurationFocus, CONFIGURATION_FOCUS_HOLD_MS)
+            scheduleConfigurationFocusRelease()
         }
         if (remountFocusBlocked) {
             remountFocusBlocked = false
@@ -13146,6 +13171,13 @@ class PamRenderer(
          * seconds is six times that, for slower devices.
          */
         const val CONFIGURATION_FOCUS_HOLD_MS = 2_000L
+        /**
+         * How long past [CONFIGURATION_FOCUS_HOLD_MS] the hold may wait for a
+         * held keyboard to settle (push-in/pam-team#909: 0.4 s on a slow
+         * Android 11 emulator). A keyboard still restarting then is left to
+         * the root host, as without a hold.
+         */
+        const val CONFIGURATION_FOCUS_SETTLE_MAX_MS = 1_500L
         /** How recent a blur on a hidden IME counts as the configuration change's IME restart. */
         const val IME_RESTART_BLUR_MS = 1_000L
         val LAYOUT_ONLY_KINDS = setOf(

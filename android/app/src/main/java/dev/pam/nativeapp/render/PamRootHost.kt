@@ -108,6 +108,32 @@ internal class ImeHoldSettle(private val settledMs: Long = IME_SETTLED_UNDER_HOL
 
     /** Whether the keyboard, still up, has settled by [now]. */
     fun settled(now: Long): Boolean = upSince >= 0L && now - upSince >= settledMs
+
+    /** Milliseconds until the keyboard settles: 0 once it has, -1 while it is down. */
+    fun msUntilSettled(now: Long): Long = if (upSince < 0L) -1L else (settledMs - (now - upSince)).coerceAtLeast(0L)
+}
+
+/**
+ * How much longer a configuration hold that reached its end must last, in
+ * milliseconds (0: it ends now). A hold that ends while the restarted IME is
+ * still coming back would take the restart's last hide for a close and blur
+ * the input: on a slow Android 11 emulator the Gboard restarted four more
+ * times after a tablet remount and only stayed up 1.8 s after it, so it settled
+ * 0.4 s after the 2 s hold (push-in/pam-team#909, CI run 50617153203). While
+ * the input still [wantsKeyboard], the hold waits for the keyboard to settle
+ * ([msUntilSettled], -1 while it is down: checked again in [recheckMs]), never
+ * past [deadline]. Times are uptime milliseconds.
+ */
+internal fun configurationHoldExtensionMs(
+    wantsKeyboard: Boolean,
+    msUntilSettled: Long,
+    now: Long,
+    deadline: Long,
+    recheckMs: Long = IME_SETTLED_UNDER_HOLD_MS,
+): Long {
+    if (!wantsKeyboard || now >= deadline || msUntilSettled == 0L) return 0L
+    val wait = if (msUntilSettled < 0L) recheckMs else msUntilSettled
+    return wait.coerceAtMost(deadline - now)
 }
 
 internal fun publishedImeDuringAnimation(target: Int, previous: Int): Int = if (target <= 0) 0 else previous
@@ -407,6 +433,9 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
      */
     internal val imeSettledUnderHold: Boolean
         get() = holdInputFocus && imeVisible && imeSettle.settled(android.os.SystemClock.uptimeMillis())
+
+    /** Milliseconds until the keyboard settles under the hold: 0 once it has, -1 while it is down. */
+    internal fun imeMsUntilSettled(now: Long): Long = if (!imeVisible) -1L else imeSettle.msUntilSettled(now)
 
     /**
      * The IME hid while [holdInputFocus] held the input: the configuration

@@ -472,10 +472,12 @@ class PamConfigurationRemountStateInstrumentedTest {
             // and each may remount: the input is read again at every check.
             val current = { surface.renderer.viewForNode(INPUT_ID) as EditText }
             // The user closes the keyboard once it is back for good, still
-            // within the configuration hold (it lasts 2 s): that is a close,
-            // and the keyboard stays down (push-in/pam-team#909). Before it
-            // settles, a hide is the restarting IME's own: after a font scale
-            // remount on Android 11 the IME shows and hides twice first.
+            // within the configuration hold (it lasts 2 s, and longer while
+            // the held keyboard has not settled): that is a close, and the
+            // keyboard stays down (push-in/pam-team#909). Before it settles,
+            // a hide is the restarting IME's own: after a font scale remount
+            // on Android 11 the IME shows and hides twice first, and after a
+            // tablet remount on a slow one it settled 2.4 s after the change.
             if (imeShown) {
                 awaitTrue("the keyboard is open again") { imeVisible(current()) }
                 awaitTrue("the keyboard settles within the configuration hold") {

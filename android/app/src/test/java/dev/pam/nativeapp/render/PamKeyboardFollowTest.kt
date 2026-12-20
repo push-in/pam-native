@@ -77,6 +77,37 @@ class PamKeyboardFollowTest {
         assertFalse(settle.hidden(10_000))
     }
 
+    @Test fun theHoldWaitsForARestartingKeyboardToSettle() {
+        // CI run 50617153203 (API 30, tablet): the hold reached its 2 s at
+        // +2000 with the Gboard up for good only since +1857; it settles at
+        // +2357. Deadline: 2 s + 1.5 s from the remount.
+        val settle = ImeHoldSettle(settledMs = 500)
+        settle.holdStarted(now = 0, imeVisible = false)
+        settle.shown(1_857)
+        assertEquals(357L, settle.msUntilSettled(2_000))
+        assertEquals(357L, configurationHoldExtensionMs(true, settle.msUntilSettled(2_000), now = 2_000, deadline = 3_500))
+        assertEquals("settled: the hold ends", 0L, configurationHoldExtensionMs(true, settle.msUntilSettled(2_357), now = 2_357, deadline = 3_500))
+    }
+
+    @Test fun aKeyboardStillDownIsCheckedAgainUntilTheDeadline() {
+        val settle = ImeHoldSettle(settledMs = 500)
+        settle.holdStarted(now = 0, imeVisible = false)
+        assertEquals(-1L, settle.msUntilSettled(2_000))
+        assertEquals(500L, configurationHoldExtensionMs(true, -1, now = 2_000, deadline = 3_500))
+        assertEquals("never past the deadline", 300L, configurationHoldExtensionMs(true, -1, now = 3_200, deadline = 3_500))
+        assertEquals(200L, configurationHoldExtensionMs(true, 450, now = 3_300, deadline = 3_500))
+        assertEquals(0L, configurationHoldExtensionMs(true, -1, now = 3_500, deadline = 3_500))
+    }
+
+    @Test fun aHoldWithoutAKeyboardOrWithASettledOneEndsOnTime() {
+        assertEquals("no keyboard was open (or the user closed it)", 0L, configurationHoldExtensionMs(false, -1, now = 2_000, deadline = 3_500))
+        assertEquals(0L, configurationHoldExtensionMs(false, 300, now = 2_000, deadline = 3_500))
+        val settle = ImeHoldSettle(settledMs = 500)
+        settle.shown(-5_000)
+        settle.holdStarted(now = 0, imeVisible = true)
+        assertEquals("up since the change, never hid", 0L, configurationHoldExtensionMs(true, settle.msUntilSettled(2_000), now = 2_000, deadline = 3_500))
+    }
+
     @Test fun thePinnedLastRowEndsFlushWithTheResizedViewport() {
         // 1500 px viewport, 12 px padding each side, a 220 px newest row.
         val offset = pinnedEndOffset(1500, 24, 220)
