@@ -2775,6 +2775,141 @@ try {
 $assert($tooManyPackedItemsRejected, 'Packed string lists must reject item 100,001.');
 unset($maximumPackedItems);
 
+// Board #822: one UTF-8 check for the whole packed list must still reject
+// every malformed item, also when two halves would join into valid text.
+$assert(
+    Wire::stringList(['olá', '', '日本', 'x']) === pack('V', 4).pack('V', 4).'olá'.pack('V', 0).pack('V', 6).'日本'.pack('V', 1).'x',
+    'Packed string lists must keep the count, length and bytes of each item.',
+);
+foreach ([["\xc3", "\xa9"], ['ok', "\xa9"], ["\xe6\x97", "\xa5"], ["ok\xc3"]] as $malformedItems) {
+    $malformedRejected = false;
+    try {
+        Wire::stringList($malformedItems);
+    } catch (InvalidArgumentException) {
+        $malformedRejected = true;
+    }
+    $assert($malformedRejected, 'Packed string lists must reject a malformed item next to another one: '.bin2hex(implode('|', $malformedItems)));
+}
+
+// Board #822: a list rendered again from the same array reuses its packed
+// items instead of validating and packing every row on each state change.
+$packedEntries = static fn (): int => count((new ReflectionProperty(Pam\Native\Internal\PackedLists::class, 'entries'))->getValue() ?? []);
+gc_collect_cycles();
+$packedBaseline = $packedEntries(); // lists earlier checks still hold
+$packedItems = static fn (Pam\Native\Element $list, PropKey $key = PropKey::Items): BinaryValue => $list->properties[$key->value];
+$reusedRows = array_map(static fn (int $row): string => "Row {$row}", range(1, 2_000));
+$firstReusedList = Pam\Native\UI\NativeList::make($reusedRows);
+$assert(
+    $packedItems(Pam\Native\UI\NativeList::make($reusedRows)) === $packedItems($firstReusedList),
+    'A NativeList made again from the same array must reuse its packed items.',
+);
+$assert(
+    $packedItems(FlatList::make($reusedRows)) === $packedItems($firstReusedList)
+        && $packedItems(VirtualizedList::make($reusedRows)) === $packedItems($firstReusedList),
+    'FlatList and the legacy VirtualizedList array must reuse the same packed string list.',
+);
+$equalRows = array_map(static fn (int $row): string => "Row {$row}", range(1, 2_000));
+$assert(
+    $packedItems(Pam\Native\UI\NativeList::make($equalRows))->bytes === $packedItems($firstReusedList)->bytes,
+    'An equal array must pack to the same bytes.',
+);
+$changedRows = $reusedRows;
+$changedRows[1_999] = 'Row changed';
+$assert(
+    $packedItems(Pam\Native\UI\NativeList::make($changedRows))->bytes === Wire::stringList($changedRows),
+    'A changed array must be packed again.',
+);
+$invalidAfterReuse = false;
+try {
+    Pam\Native\UI\NativeList::make([...$reusedRows, 7]);
+} catch (InvalidArgumentException) {
+    $invalidAfterReuse = true;
+}
+$assert($invalidAfterReuse, 'A cached list must not let a new array skip item validation.');
+$reusedSections = ['A' => ['Ana', 'Alice'], 'B' => ['Bia']];
+$firstSectionList = SectionList::make($reusedSections);
+$assert(
+    $packedItems(SectionList::make($reusedSections), PropKey::SectionItems) === $packedItems($firstSectionList, PropKey::SectionItems)
+        && $packedItems($firstSectionList, PropKey::SectionItems)->bytes === Wire::stringSections($reusedSections),
+    'A SectionList made again from the same sections must reuse its packed sections.',
+);
+$assert(
+    $packedItems(FlatList::make([]))->bytes === Wire::stringList([])
+        && $packedItems(SectionList::make([]), PropKey::SectionItems)->bytes === Wire::stringSections([]),
+    'The same array packed as a list and as sections must stay apart.',
+);
+unset($firstReusedList, $firstSectionList);
+gc_collect_cycles();
+$assert(
+    $packedEntries() === $packedBaseline,
+    'Packed lists no element holds anymore must not stay cached ('.($packedEntries() - $packedBaseline).' left).',
+);
+$heldLists = [];
+for ($list = 0; $list < 40; $list++) {
+    $heldLists[] = FlatList::make(["held {$list}"]);
+}
+$assert($packedEntries() <= 16, 'Packed list reuse must compare at most 16 live lists.');
+unset($heldLists, $reusedRows, $equalRows, $changedRows, $reusedSections);
+
+// Board #822 (QA): an element that is a PHP reference changes without
+// separating the array, so the same array (===, same HashTable) can hold new
+// rows. A foreach-by-reference leftover or a property holding &$rows[$i] must
+// not get the packed rows of the previous render.
+$referencedRows = ['Row 1', 'Row 2', 'Row 3'];
+$editedRow = &$referencedRows[0];
+$beforeEdit = Pam\Native\UI\NativeList::make($referencedRows);
+$editedRow = 'Row 1 edited';
+$assert(
+    $packedItems(Pam\Native\UI\NativeList::make($referencedRows))->bytes === Wire::stringList(['Row 1 edited', 'Row 2', 'Row 3']),
+    'A list whose row changed through a reference must be packed again, not reuse the previous rows.',
+);
+$referencedSections = ['A' => ['Ana']];
+$editedSection = &$referencedSections['A'];
+$sectionsBeforeEdit = SectionList::make($referencedSections);
+$editedSection = ['Ana', 'Alice'];
+$assert(
+    $packedItems(SectionList::make($referencedSections), PropKey::SectionItems)->bytes === Wire::stringSections(['A' => ['Ana', 'Alice']]),
+    'Sections whose items changed through a reference must be packed again.',
+);
+// The other ways a reference reaches the rows: taken after the first render
+// (the write separates the caller's array from the kept one), the classic
+// foreach-by-reference leftover, and a reference inside a section's items.
+$laterRows = ['Row 1', 'Row 2'];
+$beforeLaterEdit = Pam\Native\UI\NativeList::make($laterRows);
+$laterRow = &$laterRows[1];
+$laterRow = 'Row 2 edited';
+$assert(
+    $packedItems(Pam\Native\UI\NativeList::make($laterRows))->bytes === Wire::stringList(['Row 1', 'Row 2 edited']),
+    'A reference taken after the first render must not freeze the rows packed before it.',
+);
+$foreachRows = ['a', 'b', 'c'];
+foreach ($foreachRows as &$foreachRow) {
+    $foreachRow = strtoupper($foreachRow);
+}
+$beforeForeachEdit = Pam\Native\UI\NativeList::make($foreachRows);
+$foreachRow = 'z';
+$assert(
+    $packedItems(Pam\Native\UI\NativeList::make($foreachRows))->bytes === Wire::stringList(['A', 'B', 'z']),
+    'A foreach-by-reference leftover that changes the last row must pack the rows again.',
+);
+$innerSections = ['A' => ['Ana', 'Alice']];
+$innerItem = &$innerSections['A'][1];
+$beforeInnerEdit = SectionList::make($innerSections);
+$innerItem = 'Amanda';
+$assert(
+    $packedItems(SectionList::make($innerSections), PropKey::SectionItems)->bytes === Wire::stringSections(['A' => ['Ana', 'Amanda']]),
+    'A reference to an item inside a section must pack the sections again.',
+);
+// Rows that hold a reference but did not change still reuse the packed rows.
+$stillReferenced = Pam\Native\UI\NativeList::make($foreachRows);
+$assert(
+    $packedItems($stillReferenced) === $packedItems(Pam\Native\UI\NativeList::make($foreachRows)),
+    'Unchanged rows that hold a reference must reuse their packed rows.',
+);
+unset($editedRow, $editedSection, $beforeEdit, $sectionsBeforeEdit, $referencedRows, $referencedSections);
+unset($laterRow, $laterRows, $beforeLaterEdit, $foreachRow, $foreachRows, $beforeForeachEdit);
+unset($innerItem, $innerSections, $beforeInnerEdit, $stillReferenced);
+
 $maximumSections = [];
 for ($index = 0; $index < Wire::MAX_SECTIONS; $index++) {
     $maximumSections["s{$index}"] = [];
@@ -6990,8 +7125,8 @@ $assert(
 );
 $nestedStateSubscription->unsubscribe();
 $assert(
-    \Pam\Native\Protocol::SDK_VERSION === '1.58.0',
-    'The runtime SDK contract must match the 1.58.0 release.',
+    \Pam\Native\Protocol::SDK_VERSION === '1.59.1',
+    'The runtime SDK contract must match the 1.59.1 release.',
 );
 $protocolReport = \Pam\Native\Protocol::negotiate(new \Pam\Native\ProtocolHandshake(
     abiVersion: 1,
@@ -7908,6 +8043,7 @@ require __DIR__.'/conditional_identity.php';
 require __DIR__.'/accessibility_contract.php';
 require __DIR__.'/expression_codegen.php';
 require __DIR__.'/prebuilt_components.php';
+require __DIR__.'/prebuilt_plugin_components.php';
 require __DIR__.'/prebuilt_recovery.php';
 require __DIR__.'/readonly_bundle_components.php';
 require __DIR__.'/gesture_scope.php';

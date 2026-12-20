@@ -59,6 +59,7 @@ internal class PamScrollContainer @JvmOverloads constructor(
     private var dragging = false
     private var velocity: VelocityTracker? = null
     private var momentumWatching = false
+    private var touchHeldMomentum = false
     private var momentumStableFrames = 0
     private var momentumLastX = 0
     private var momentumLastY = 0
@@ -1005,6 +1006,7 @@ internal class PamScrollContainer @JvmOverloads constructor(
     private fun observeScrollTouch(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                touchHeldMomentum = momentumWatching
                 stopMomentumWatch()
                 finishOffsetAnimation(jump = true)
                 pointerDown = true
@@ -1028,7 +1030,12 @@ internal class PamScrollContainer @JvmOverloads constructor(
                     dragging = false
                     emitPhase(SCROLL_PHASE_END_DRAG, vx, vy)
                     startMomentumWatch()
+                } else if (touchHeldMomentum) {
+                    // A tap over content still moving only stopped it: the
+                    // momentum that began still has to end once.
+                    startMomentumWatch()
                 }
+                touchHeldMomentum = false
             }
         }
     }
@@ -1559,6 +1566,21 @@ internal class PamScrollContainer @JvmOverloads constructor(
     }
 }
 
+/**
+ * Where a paging gesture that began at [startPosition] and let go at
+ * [position] comes to rest. A fast fling or a drag beyond 18% of a page moves
+ * one page past the page nearest to where it began, in its direction, but
+ * never past the page the finger let go on; anything else rests on the page
+ * boundary (or the end of a partial final page) nearest to [position].
+ *
+ * A gesture usually begins at rest on a page, so this is one page forward,
+ * one back, or the same page. A touch that caught the pager while it was
+ * still settling begins between two pages: a tap (no displacement) then
+ * rests on the nearest page, as on iOS and with AndroidX ViewPager, rather
+ * than one page away from the page nearest to where it was caught (a tap at
+ * 60% of the way to page 1 used to send the pager back to page 0), and a
+ * second swipe that caught it near page 1 still goes on to page 2.
+ */
 internal fun pamOnePageTarget(
     startPosition: Int,
     position: Int,
@@ -1567,8 +1589,7 @@ internal fun pamOnePageTarget(
     maxScroll: Int,
 ): Int {
     if (extent <= 0) return position.coerceIn(0, maxScroll)
-    val startPage = (startPosition.toFloat() / extent).roundToInt()
-    val displacement = position - startPage * extent
+    val displacement = position - startPosition
     val direction = when {
         velocity > 350 -> 1
         velocity < -350 -> -1
@@ -1576,7 +1597,18 @@ internal fun pamOnePageTarget(
         displacement < -extent * 0.18f -> -1
         else -> 0
     }
-    return ((startPage + direction) * extent).coerceIn(0, maxScroll)
+    val startPage = (startPosition.toFloat() / extent).roundToInt()
+    return when (direction) {
+        1 -> (minOf(Math.floorDiv(position, extent), startPage) + 1) * extent
+        -1 -> (maxOf(-Math.floorDiv(-position, extent), startPage) - 1) * extent
+        else -> {
+            // The end of a partial final page is a resting place too.
+            val clamped = position.coerceIn(0, maxScroll)
+            val before = Math.floorDiv(clamped, extent) * extent
+            val after = minOf(before + extent, maxScroll)
+            if (clamped - before < after - clamped) before else after
+        }
+    }.coerceIn(0, maxScroll)
 }
 
 /**

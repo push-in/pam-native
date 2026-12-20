@@ -1,0 +1,52 @@
+Name:	ev.pam.showcase
+Umask:	0077
+State:	S (sleeping)
+Tgid:	20629
+Ngid:	0
+Pid:	20629
+PPid:	338
+TracerPid:	0
+Uid:	10196	10196	10196	10196
+Gid:	10196	10196	10196	10196
+FDSize:	256
+Groups:	3003 9997 20196 50196 
+VmPeak:	14631932 kB
+VmSize:	14007988 kB
+VmLck:	       0 kB
+VmPin:	       0 kB
+VmHWM:	  145580 kB
+VmRSS:	  145560 kB
+RssAnon:	   47448 kB
+RssFile:	   88492 kB
+RssShmem:	    9620 kB
+VmData:	  594208 kB
+VmStk:	    8192 kB
+VmExe:	       8 kB
+VmLib:	  160476 kB
+VmPTE:	    1216 kB
+VmSwap:	   21140 kB
+CoreDumping:	0
+THP_enabled:	1
+Threads:	21
+SigQ:	0/9871
+SigPnd:	0000000000000000
+ShdPnd:	0000000000000000
+SigBlk:	0000000080001204
+SigIgn:	0000000000001000
+SigCgt:	0000006e4400ceff
+CapInh:	0000000000000000
+CapPrm:	0000000000000000
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+CapAmb:	0000000000000000
+NoNewPrivs:	0
+Seccomp:	2
+Seccomp_filters:	1
+Speculation_Store_Bypass:	vulnerable
+SpeculationIndirectBranch:	always enabled
+Cpus_allowed:	3
+Cpus_allowed_list:	0-1
+Mems_allowed:	1
+Mems_allowed_list:	0
+voluntary_ctxt_switches:	80
+nonvoluntary_ctxt_switches:	296

@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2, phpstan:2.2.9
@@ -81,8 +81,10 @@ jobs:
           python3 -m unittest scripts/test_deterministic_zip.py
           python3 -m unittest scripts/test_sbom.py
           python3 -m unittest scripts/test_release_assets.py
+          python3 -m unittest scripts/test_release_ref.py
           python3 -m unittest scripts/test_hot_reload_large_app.py
           python3 -m unittest scripts/test_php_bailout_guard.py
+          python3 -m unittest scripts/test_app_store_audit.py
           python3 -m json.tool benchmarks/mobile/budgets.json >/dev/null
           python3 -m json.tool benchmarks/ios/budgets.json >/dev/null
           python3 -m json.tool benchmarks/package/budgets.json >/dev/null
@@ -93,6 +95,10 @@ jobs:
           node --check editors/vscode/extension.js
           node editors/vscode/test.js
           python3 editors/vscode/test_package.py
+      # Board #734: the host template every iOS app starts from declares no
+      # messaging or calling capability (App Store guideline 2.5.19).
+      - name: App Store hidden features in the iOS host template
+        run: python3 scripts/app-store-audit.py ios ios-host
       - name: Remove regenerable build artifacts
         if: always()
         run: scripts/cleanup-build-artifacts.sh
@@ -128,6 +134,18 @@ jobs:
           :app:assembleDebug
           :macrobenchmark:assembleBenchmark
           :plugin-api:assembleRelease
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+      - name: App Store hidden features in an empty app (merged release manifest)
+        env:
+          PAM_HOME: ${{ github.workspace }}
+          PAM_NATIVE_HOME: ${{ github.workspace }}
+        run: |
+          composer install --working-dir=certification/app-store/empty --no-interaction --no-progress
+          scripts/app-store-audit.sh android certification/app-store/empty dist/app-store
       - name: Package instrumented-test prerequisites
         run: |
           mkdir -p dist
@@ -142,6 +160,7 @@ jobs:
             android/plugin-api/build/outputs/aar/plugin-api-release.aar
             android/app/build/reports/lint-results-debug.html
             android/app/build/test-results/testDebugUnitTest/
+            dist/app-store/
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v7
@@ -196,7 +215,7 @@ jobs:
           java-version: '17'
           cache: gradle
       - uses: android-actions/setup-android@v4
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         if: matrix.api-level == 36 || matrix.page-size == 16
         with:
           php-version: '8.5'
@@ -346,7 +365,9 @@ jobs:
   ios:
     name: Swift and UIKit contracts
     runs-on: macos-26
-    timeout-minutes: 20
+    # 20 for the Swift contracts, plus the engine and app builds of the
+    # App Store audit.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
@@ -404,6 +425,32 @@ jobs:
           SWIFT_COMPILATION_MODE=wholemodule
           DEAD_CODE_STRIPPING=YES
           build
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+      # Board #734: what an empty app ships, as an IPA (App Store guideline
+      # 2.5.19: no messaging or calling capability the app does not offer).
+      - name: App Store hidden features in an empty app (IPA)
+        env:
+          PAM_HOME: ${{ github.workspace }}
+          PAM_NATIVE_HOME: ${{ github.workspace }}
+        run: |
+          composer install --working-dir=certification/app-store/empty --no-interaction --no-progress
+          # No --allow: since board #738 an app without usage descriptions
+          # links none of the device APIs.
+          scripts/app-store-audit.sh ios certification/app-store/empty "${RUNNER_TEMP}/app-store"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pam-native-app-store-audit-ios
+          path: |
+            ${{ runner.temp }}/app-store/*.ipa
+            ${{ runner.temp }}/app-store/*.json
+            ${{ runner.temp }}/app-store/xcodebuild.log
+          if-no-files-found: warn
+          retention-days: 7
       - name: Remove regenerable build artifacts
         if: always()
         run: scripts/cleanup-build-artifacts.sh

@@ -100,6 +100,8 @@ bundle and compiles PHP like on the first launch after an install.
 | `onCreate` | main | host | all of `PamActivity.onCreate` |
 | `library` | `pam-startup` | host | `System.loadLibrary` of the engine |
 | `bundleResolve` | `pam-startup` | host | the embedded or OTA entry (waits for the install) |
+| `otaDigest` | `pam-startup` | host | inside `bundleResolve`, only with an OTA update active: SHA-256 of `active.bundle` |
+| `otaSlot` | `pam-startup` | host | inside `bundleResolve`, only with an OTA update active: completion check of its extracted release |
 | `awaitBundle` | `pam-runtime-launch` | host | the launch thread waiting for `pam-startup` |
 | `runtime` | `pam-runtime-launch` | host | environment, opcache stamp and `nativeStart` |
 | `php` | worker | C bridge | `php_embed_init`: SAPI, modules, opcache, request startup |
@@ -112,6 +114,22 @@ With the first `php.flush`, `php.render`, `engine.commit`, `decode`,
 that add up to the launch (median, range of the run medians, share of the
 launch and of the gap to the platform-native app), the platform stages of
 both apps side by side, and the stages off that path.
+
+`coldStartupOtaActive` (board #875) is `coldStartupInstalled` with an OTA
+update active. Only the PAM app has OTA, and the update has to be in the
+app's private directory before the run, so the test runs only with
+`pamOtaActive=true`, which `measure` passes after it staged one: with a
+rooted adb it pulls the release the app extracted on its first launch, packs
+it again as `PNA1` (`ota_bundle.py`) and installs it as
+`files/pam/updates/active.bundle` and `active.json`, as
+`UpdateSlotManager::activate()` leaves them. The update holds the same PHP as
+the store bundle, so the launch differs from `coldStartupInstalled` only by
+the host's OTA path. The measured launches run unrooted, like the other
+scenarios, so the page cache keeps `active.bundle` warm between them:
+`otaDigest` is the hashing, not the disk reads of a launch after a reboot.
+`measure` fails when the update did not run (quarantined as `failed.bundle`
+or no extracted slot). `report` writes `startup-ota.md` with `--native-scenario
+coldStartupInstalled`, since the platform-native app has no OTA.
 
 ## Platform-native baseline
 
@@ -136,6 +154,30 @@ PAM ÷ native for every contract metric, plus `jankyFrames` (the percentage of
 frames with a positive overrun). CI runs it on an x86_64 API 34 emulator in
 `.github/workflows/android-native-baseline.yml`. An emulator gives the
 proportion between the two apps, not device values.
+
+### Where the idle memory goes
+
+After both runs, `measure` switches adb to root and runs `idleMemory` again in
+both apps with `pamIdleMemoryDetail=true`. Each iteration then saves, 5 s after
+the first frame, `/proc/<pid>/status`, `/proc/<pid>/smaps` and
+`dumpsys meminfo -d`; a last launch, outside the measured iterations, saves a
+Java heap dump (`am dumpheap -g`). The first runs stay unrooted because
+Macrobenchmark drops the page cache before cold starts under root.
+`idle_memory.py` (run by `report`) groups the smaps `Anonymous` memory, whose
+sum is the `RssAnon` behind `memoryRssAnonLastKb`: ART heap spaces, other ART
+runtime memory, scudo (native `malloc`), Zend MM chunks (unnamed private
+mappings of whole 2 MiB-aligned chunks), the PAM engine's and other
+libraries' written data and `.bss`, stacks, and the rest. It also lists the
+`meminfo` rows and the largest Java classes by shallow size. OPcache's shared
+memory is resident but counts as `RssShmem`, not `RssAnon`.
+
+While a trace records the app, the Android bridge writes Perfetto counters of
+the PHP heap (`PamNative.php.heapBytes`, `heapUsedBytes`, `heapPeakBytes`, from
+`memory_get_usage()`) after every event drain, and of OPcache
+(`opcacheUsedBytes`, `internedUsedBytes`, `opcacheScripts`, …, from
+`opcache_get_status(false)`) when PHP has included another file. Without a
+trace, the cost is one `ATrace_isEnabled()` check per drain. `PhpMemoryMetric`
+reports their last values as `php*Kb` metrics of `idleMemory`.
 
 ### Evaluated packages
 

@@ -44,8 +44,8 @@ frame of both apps overruns, and absolute times are not device times.
 | Scenario | Metric | PAM Native (median of runs) | Native | PAM ÷ native |
 | --- | --- | ---: | ---: | ---: |
 | cold startup | time to full display | 2,916 ms | 1,190 ms | 2.40–2.45× |
-| idle, 5 s after first frame | anonymous RSS | 71,264 KiB | 42,340 KiB | 1.66–1.71× (+28.2 MiB) |
-| idle, 5 s after first frame | Java heap | 11,065 KiB | 5,167 KiB | 2.14–2.16× |
+| idle, 5 s after first frame¹ | anonymous RSS | 47,780 KiB | 42,044 KiB | 1.13–1.14× (+5.6 to +5.8 MiB) |
+| idle, 5 s after first frame¹ | Java heap | 5,753 KiB | 5,248 KiB | 1.09–1.10× |
 | 30 property patches | anonymous RSS | 51,004 KiB | 46,316 KiB | 1.10–1.12× |
 | PHP state every 8 ms, 5 s | state changes produced (8 ms ticks completed) | 82–124 (median 92) | 365–424 (median 394) | — |
 | PHP state every 8 ms, 5 s | frames drawn (`frameCount`) | 137–188 (median 154) | 149–207 (median 164) | 0.90–0.98× |
@@ -54,8 +54,15 @@ frame of both apps overruns, and absolute times are not device times.
 | 10,000-row list | frame overrun P99 | 86.5 ms | 86.1 ms | 1.00–1.05× |
 | list with photos | frame overrun P99 | 83.7 ms | 91.7 ms | 0.83–1.12× |
 
-- Startup and idle memory are stable across runs and well above the #702
-  targets (at most 1.2× startup, native + 15 MB idle RAM).
+¹ Runs 49405231794, 49405240136 and 49405245553 (2026-12-14), after
+`idleMemory` stopped reopening the image list the PAM Router had persisted
+(0 bitmap decodes per launch in both apps). The first three runs measured
+71,264 against 42,340 KiB (+28.2 MiB) with that list open; see "Idle memory,
+where it goes" below.
+
+- Startup is stable across runs and well above the #702 target (at most
+  1.2×). Idle memory on the launch screen is within its target (native +
+  15 MB).
 - The state stream asks for 625 state changes in 5 s. The produced counts are
   the producers' own counters (PHP ticks, values the Compose flow wrote into
   its state), not what reached the screen: a frame shows at most one state.
@@ -138,6 +145,86 @@ Fine-grained reactivity (phase 2: skip the unchanged list) alone brings the
 list variant to the bare one: interval 52.9 → about 40 ms (+31% ticks),
 states on screen 76 → about 83 per iteration (+9%). It closes the list
 penalty, not the 2× gap. With both, the list variant matches the bare one.
+
+### Timers off the main thread (phase 3)
+
+Board #797. `TimersModule` fires PHP timers on its own `pam-timers` thread
+(Android) or serial queue (iOS) instead of the main thread. Three runs of
+`android-native-baseline.yml` on 2026-12-16 (pam-native runs 49801096613,
+49801105395 and 49801114275, head `0d00caa8`), 15 iterations per variant,
+against the stream table above:
+
+| | List before | List after | Bare before | Bare after |
+| --- | ---: | ---: | ---: | ---: |
+| `timer` median, 8 ms asked | 41.28 | 8.96 | 34.03 | 9.00 |
+| `timer` P95 | 81.97 | 23.91 | 77.08 | 24.84 |
+| interval between two handled ticks, median | 51.05 | 15.46 | 37.00 | 10.18 |
+| ticks PHP handled per iteration (625 asked) | 87 | 235 | 120 | 369 |
+| frames PAM Native drew | 158 | 171 | 163 | 189 |
+| batches the host mounted (states on screen) | 76 | 124 | 83 | 173 |
+| **states on screen per frame drawn** | 0.48 | **0.73** | 0.51 | **0.91** |
+
+- Bare, the host now has a new batch for 0.91 of the frames (range 0.84–0.99
+  over the 15 iterations), against 1 for the Compose app.
+- With the list, PHP `render()` of the unchanged 10,000-row list is now the
+  limit. It holds the worker for 9.5 ms in median and 45 ms at P95, and the
+  timer result waits for it (`queue.result` P95 39 ms). That is phase 2.
+- `queue.batch` (the batch waiting for its frame, about 41 ms) is unchanged.
+  It is bounded by the emulator's ~55 ms CPU frames, and more ticks per frame
+  only mean that PHP overwrites a state before the frame draws it.
+- The `pam-timers` thread runs 30 ms (list) and 72 ms (bare) of the 5 s
+  stream (1%). It does not exist in the `idleMemory` traces, since no timer
+  was armed (0 threads and 0 slices in all 15).
+- No other scenario moved outside the spread of the three reference runs.
+  The `listWithImages` CPU-frame median ratio is the closest (0.51–0.54× then,
+  0.66–0.74× now; PAM values 11.6–18.8 then, 14.1–22.3 ms now).
+
+### Unchanged list in a re-rendered component (phase 2)
+
+Board #822. With the timers off the main thread (phase 3, board #797), the
+10,000-row list still held the PHP worker: `php.render` 9.52 ms in median and
+45.11 ms at P95, against 0.25 and 2.47 ms bare.
+
+**Where the time went** (headless showcase, `phpStateStream`, 300 ticks after
+20 warm-up ticks, PHP 8.5 on x86): only one component renders on every tick,
+`BenchmarkStream`. The state that changes (`$updates`, `$progress`) is its
+own, so component reuse (`shouldUpdate()`, the dependency snapshot) correctly
+renders it again. The list is not a child component but a
+`NativeList::make($this->rows())` call inside the same `render()`, with the
+same array every time. Packing that array was the repeated work: 2.9 ms per
+call for 10,000 rows, of which `Wire::stringList` (one UTF-8 `preg_match` and
+one size check per row) took nearly all and the `is_string` validation
+0.16 ms.
+
+**Fix.** The string-list components reuse the packed rows when they get the
+same array again (`Internal\PackedLists`, one `===` per live list), the
+encoder writes that packed property once for consecutive frames, and a new
+list is checked for UTF-8 once over its joined rows. Headless, `render` went
+from 2.43 to 0.17 ms in median and from 5.0 to 0.23 ms at P95.
+
+Three runs of `android-native-baseline.yml` on 2026-12-16 with this change
+over phase 3 (pam-native runs 49837142379, 49837156628 and 49837171593, head
+`55a8f3f0`), against the three phase 3 runs (49801096613, 49801105395 and
+49801114275), 15 iterations per variant, in milliseconds:
+
+| | List before | List after | Bare before | Bare after |
+| --- | ---: | ---: | ---: | ---: |
+| `php.render` median | 9.52 | 0.29 | 0.25 | 0.28 |
+| `php.render` P95 | 45.11 | 3.35 | 2.47 | 2.89 |
+| `php.flush` (render pass) P95 | 49.04 | 9.90 | 6.05 | 8.14 |
+| `queue.result` P95 | 39.46 | 16.30 | 10.11 | 12.84 |
+| interval between two handled ticks, median | 15.46 | 10.70 | 10.18 | 10.29 |
+| **states on screen per frame drawn** | 0.73 | **0.91** | 0.91 | 0.91 |
+
+- The list variant now matches the bare one: the range over the 15 iterations
+  is 0.87–1.01 states per frame with the list and 0.82–0.97 bare.
+- The other scenarios did not move against the platform-native app measured
+  in the same run. Run 49837142379 had a slower emulator: the native app,
+  which this change does not touch, drew `propertyPatches` frames with a
+  96 ms overrun median (64–76 ms in the reference runs), and every PAM value
+  of that run is higher with it. `virtualizedListScroll` jank is the noisiest
+  ratio (PAM ÷ native 0.45–0.52× before, 0.34–0.79× after); that scenario
+  renders its list once and scrolls natively.
 
 ### Cold start, stage by stage
 
@@ -279,3 +366,74 @@ the bundle is extracted and the opcache file cache is warm. Three runs on
   still draws 10 frames in the window and the composer HAL spends 249 ms.
   A device with GPU composition is where this has to be measured before it
   becomes a lever.
+
+### Idle memory, where it goes (#732)
+
+The +28.2 MiB of the first three runs (¹ above) was not idle memory of the
+launch screen. A cold start of the PAM app reopens the stack its `Router`
+persisted
+(`Router::restoreState()`, on by default), and in the full contract
+`idleMemory` runs after `listWithImages`. Every measured PAM idle launch of
+the three runs reopened the image list and decoded its 48 bitmaps (48
+`decodeBitmap` slices per iteration in the perfetto traces, 0 for the native
+app, which always opens on its launch screen). That accounts for about
+22.5 MiB: 71,124 KiB in the contract against 48,064 KiB for the same app
+launched alone on its launch screen (run 49388698495). `idleMemory` now pops
+back to the launch screen and stops the process before each measured launch.
+
+On the launch screen, `PamNativeBenchmark.idleMemory` with
+`pamIdleMemoryDetail=true` saves `/proc/<pid>/status`, `/proc/<pid>/smaps`
+and `dumpsys meminfo -d` 5 s after the first frame, and
+`benchmarks/mobile/idle_memory.py` groups the anonymous memory by mapping.
+Three runs on 2026-12-14 (pam-native runs 49387360633, 49388698495 and
+49388704276), medians of 5 launches per app and run; the last column is the
+range of the three runs:
+
+| Group (smaps `Anonymous`, KiB) | PAM Native | Native | PAM − native |
+| --- | ---: | ---: | ---: |
+| Native malloc (scudo) | 16,900 | 14,196 | +2,664 to +2,736 |
+| Zend MM chunks (PHP heap) | 2,424 | 0 | +2,424 |
+| PAM engine .so (.data, .bss, relro) | 636 | 0 | +636 |
+| Java heap (ART spaces) | 4,388 | 4,064 | +308 to +328 |
+| Thread stacks | 504 | 416 | +76 to +116 |
+| Other .so (.data, .bss, relro) | 2,120 | 2,088 | +28 to +32 |
+| Dex, OAT, ART files | 24 | 12 | +12 |
+| ART runtime (other dalvik-*) | 19,644 | 19,724 | −80 to −72 |
+| Other | 608 | 596 | +8 to +12 |
+| **smaps Anonymous** | 47,312 | 41,076 | +6,096 to +6,236 |
+| **RssAnon (`/proc` status)** | 46,860 | 40,808 | +5,924 to +6,052 |
+
+The named groups explain 102–103% of the RssAnon difference (smaps sums a
+few pages more than `/proc` status). The idle gap on the launch screen is
+about 6 MiB, under the #702 target of native + 15 MB.
+
+The engine is mapped straight from `base.apk` (`extractNativeLibs=false`), so
+smaps names its segments after the APK, not `libpam_native_android.so`.
+`idle_memory.py` counts the run of APK mappings around an executable one,
+with its `.bss`, as the engine. Its 636 KiB are mostly the relocated relro
+(564 KiB): fewer relocations in the engine (phase 6, package; #707) shrink
+them.
+
+Outside RssAnon, the OPcache shared memory is resident at 8,728 KiB
+(`RssShmem` 9,592 KiB against 868 KiB; `Other dev` in `dumpsys meminfo`). It
+counts in PSS, not in the `memoryRssAnonLastKb` metric. The PHP counters at
+the idle point: Zend heap 4,096 KiB reserved and 1,399 KiB used, OPcache
+21,036 KiB used by 125 scripts, interned strings 4,698 of 16,384 KiB. The Java
+heap after GC holds 1,294 KiB of app objects, 423 KiB of them `byte[]`.
+
+Levers, largest first, with the #702 phase that owns them:
+
+1. **OPcache shared memory, about 8.5 MiB of PSS (phase 7, arenas).** 21 MiB
+   of 128 MiB are used and 8.7 MiB are resident. To measure: sizing
+   `opcache.memory_consumption` and `opcache.interned_strings_buffer` to the
+   app (4.7 of 16 MiB interned strings used), and loading scripts from the
+   file cache without a shared segment.
+2. **Native malloc, about 2.7 MiB (phase 7).** Allocations outside the Zend
+   heap, not attributed yet (engine start-up, the bridge and ICU are the
+   candidates). The next step is heapprofd on the same scenario.
+3. **Zend MM chunks, about 2.4 MiB (phase 7).** Two 2 MiB chunks are
+   resident for 1.4 MiB in use. Releasing the cached chunk after boot
+   (`gc_mem_caches()`) or a smaller first chunk saves up to about 1 MiB.
+
+The 6 MB of `.apk mmap` PSS that PAM adds over native are file-backed pages of
+the PHP bundle and engine inside the APK (phase 6, package), outside RssAnon.

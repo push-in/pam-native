@@ -830,12 +830,18 @@ zero-based contract on Android and iOS.
 
 ## SMS drafts
 
+`Sms` ships with `pushinbr/pam-native-contacts`. From 0.3.0 the composer is
+the plugin's `sms` option: the app adds `"plugins": {"contacts": {"sms": true}}`
+to `pam-native.json`. Without it, App Review sees no messaging code (guideline
+2.5.19), `Sms::isAvailable()` answers `false` and `Sms::compose()` fails with a
+message that names the option.
+
 Use `Sms::isAvailable()` before presenting an invite action when the product
 requires an SMS app. `Sms::compose()` opens the platform composer with the
 recipients and body already filled; it never sends a message automatically.
 
 ```php
-use Pam\Native\System\Sms;
+use Pam\Native\Contacts\Sms;
 
 Sms::isAvailable(function (bool $available): void {
     if (!$available) {
@@ -974,6 +980,14 @@ scrolls natively; no app code is needed for these (Android and iOS):
   (an autoplay sensor, an impression) does not report the edges a fling
   sweeps past: it reports once the list rests, with the visibility it rests
   at (Android). Under a finger, edges stay live; detaching reports `false`.
+- **String rows are packed once.** `FlatList::make($rows)`, `NativeList::make($rows)`, `SectionList::make($sections)`
+  and the legacy `VirtualizedList::make($rows)` reuse the packed rows of the
+  previous render when they get the same array again, so a component that
+  re-renders on every state change (a timer, a status text next to the list)
+  does not validate and pack 10,000 rows each time. Keep the rows in a
+  property (`$this->rows ??= ...`) rather than building a new array in
+  `render()`: an equal new array is compared item by item, a changed one is
+  packed again.
 
 Covered by `packages/native/tests/list_native_scroll.php`,
 `packages/native/tests/list_window_size.php` and the Android

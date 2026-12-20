@@ -39,13 +39,19 @@ final class Wire
             throw new InvalidArgumentException('String lists cannot contain more than 100,000 items.');
         }
 
-        $output = self::u32(count($items));
+        $count = count($items);
+        // One UTF-8 check for the whole list (a per-item preg_match was most
+        // of the packing time of a 10,000-row list, board #822): joined by an
+        // ASCII byte, the text is valid UTF-8 exactly when every item is.
+        $joined = implode("\n", $items);
+        if (4 + 4 * $count + strlen($joined) - max(0, $count - 1) > self::MAX_VALUE_BYTES) {
+            throw new InvalidArgumentException('String lists cannot exceed one megabyte.');
+        }
+        self::validatedText($joined);
 
+        $output = pack('V', $count);
         foreach ($items as $item) {
-            $output .= self::sized(self::validatedText($item));
-            if (strlen($output) > self::MAX_VALUE_BYTES) {
-                throw new InvalidArgumentException('String lists cannot exceed one megabyte.');
-            }
+            $output .= pack('V', strlen($item)).$item;
         }
 
         return $output;

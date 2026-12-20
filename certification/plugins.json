@@ -126,12 +126,12 @@
         {
             "repository": "pam-native-contacts",
             "package": "pushinbr/pam-native-contacts",
-            "version": "0.1.2",
-            "tag": "v0.1.2",
-            "commit": "28142cc2b71e865d5cdd871de44e08af5d3e9378",
+            "version": "0.2.0",
+            "tag": "v0.2.0",
+            "commit": "658d5909af5747406cb8a9928b6ec9b2f0831b9f",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-credentials",
@@ -306,9 +306,9 @@
         {
             "repository": "pam-native-notifications",
             "package": "pushinbr/pam-native-notifications",
-            "version": "0.3.1",
-            "tag": "v0.3.1",
-            "commit": "6bce6e71d1c34b6a54b53dc66c1407457279c279",
+            "version": "0.3.2",
+            "tag": "v0.3.2",
+            "commit": "6fd0c6fed139e7196ad55089a024e392c42eb6fd",
             "android": true,
             "ios": true,
             "prCi": true
@@ -366,9 +366,9 @@
         {
             "repository": "pam-native-share-extension",
             "package": "pushinbr/pam-native-share-extension",
-            "version": "0.5.2",
-            "tag": "v0.5.2",
-            "commit": "3e95e5932b466ba31fb021419821db15b69145fa",
+            "version": "0.5.3",
+            "tag": "v0.5.3",
+            "commit": "fad6ff28cb2bf0fd9b6d3117c07b6c3ff5ae439a",
             "android": true,
             "ios": true,
             "prCi": true
@@ -416,9 +416,9 @@
         {
             "repository": "pam-native-toast",
             "package": "pushinbr/pam-native-toast",
-            "version": "0.1.2",
-            "tag": "v0.1.2",
-            "commit": "a66f2da31e19dff69d680fa065951b3425d14f96",
+            "version": "0.1.3",
+            "tag": "v0.1.3",
+            "commit": "bdc5d64d62d5c6040e238f1736f957d579d04977",
             "android": true,
             "ios": true,
             "prCi": false
@@ -436,12 +436,12 @@
         {
             "repository": "pam-native-video",
             "package": "pushinbr/pam-native-video",
-            "version": "0.4.1",
-            "tag": "v0.4.1",
-            "commit": "0d6d1522d41375ac3441702f5cf010b4cfd2ed17",
+            "version": "0.5.0",
+            "tag": "v0.5.0",
+            "commit": "9053b346bd8cdb6c2c306a758a58e5df26218ce2",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-web",
@@ -456,9 +456,9 @@
         {
             "repository": "pam-native-webrtc",
             "package": "pushinbr/pam-native-webrtc",
-            "version": "0.4.1",
-            "tag": "v0.4.1",
-            "commit": "63fd7c4aa9b279c9b87c7fbf9ec2e0a172aa4031",
+            "version": "0.4.2",
+            "tag": "v0.4.2",
+            "commit": "31475a0d6620e3dc29b207a9d197410a80e8c11a",
             "android": true,
             "ios": true,
             "prCi": true

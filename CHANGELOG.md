@@ -12,6 +12,123 @@
   an answer without values instead of throwing. Plugins should move to these
   APIs from `Pam\Native\Internal\Wire`, which is now marked `@internal`
   and `@deprecated` for them.
+- Performance (board #890, epic #702): a release or benchmark launch
+  registers the bundle's prebuilt components without loading the component
+  compiler. Reading the pack moved to `Internal\PrebuiltComponents`; the
+  compiler (220 KB of opcode cache) now loads only when a component has to
+  compile on the device (an edited one, or one outside `src/` and the
+  plugins' component libraries, which the build does not precompile). The
+  components of installed plugins are served by the pack too: the lookup
+  resolved each plugin's own `composer.json` as the bundle root, so every
+  app using a plugin's components (all `native-ui` apps, through
+  `pam-native-ui`) compiled them on the device at the first launch and
+  loaded the compiler on every launch. On a host boot of a `native-ui`
+  release bundle (5 fresh copies), `App::components` plus the plugins took
+  139–175 ms before and 3.4–8.6 ms after, with 0 files compiled instead of
+  124. The showcase keeps its component under `src/` like an app from
+  `pam init`: it used to compile it on the device at the first launch.
+  On the Android emulator baseline (2 runs per side, medians of 10
+  iterations), the showcase bootstrap (`entryBootstrap`) went from 188/187 to
+  78/56 ms at the first launch and from 67/38 to 21/22 ms on an installed
+  launch (PAM ÷ native, installed: 1.64×/1.66× → 1.44×/1.52×).
+- Android: a tap that catches a paging `ScrollView` while it is still
+  settling now leaves it on the nearest page. Caught more than halfway to the
+  next page (50% to 82% of the way), it used to go back to the page it came
+  from; a tap at rest at the end of a partial final page shorter than half a
+  page used to pull it back one page. A drag or fling that starts between
+  two pages moves to the next page boundary in its direction (board #657).
+- Performance (board #822, epic #702): a component that renders a string list
+  (`FlatList`, `SectionList`, `NativeList`, the legacy `VirtualizedList`
+  array) and re-renders on every state change no longer validates and packs
+  every row each time: the same array reuses the previous packed rows (an
+  array whose rows hold PHP references is compared row by row, so a change
+  made through a reference is packed again), and their encoded property is
+  built once. Packing a new list checks UTF-8 once for all rows instead of
+  once per row (10,000 rows: 2.9 → 1.0 ms on x86).
+  In the showcase `phpStateStream` screen (10,000 rows, a state change every
+  8 ms), PHP `render` per tick went from 2.43 to 0.17 ms (median) and from
+  5.0 to 0.23 ms (P95). On the Android emulator baseline, the stream with the
+  list went from 0.73 to 0.91 states on screen per frame drawn, the same as
+  without the list (`benchmarks/mobile/REFERENCE.md`).
+- Benchmarks: `benchmarks/mobile/idle_memory.py` breaks the idle memory of
+  PAM Native down against the native app by mapping group (smaps, `/proc`
+  status, `dumpsys meminfo -d`, a Java heap dump and the PHP heap and OPcache
+  counters), from what `PamNativeBenchmark.idleMemory` saves with
+  `pamIdleMemoryDetail=true`; `idleMemory` also reports the PHP counters
+  (`PhpMemoryMetric`). `idleMemory` now measures the launch screen: a
+  cold start used to reopen the image list the Router had persisted from
+  `listWithImages`, which made the idle gap 28.2 MiB instead of about 6 MiB
+  (`benchmarks/mobile/REFERENCE.md`).
+- Android: while a Perfetto trace records the app, the bridge writes counters
+  of the PHP heap (`PamNative.php.heapBytes`, `heapUsedBytes`,
+  `heapPeakBytes`) after every event drain and of OPcache memory
+  (`opcacheUsedBytes`, `internedUsedBytes`, `opcacheScripts`, …) when PHP
+  has included another file. Without a trace the cost is one
+  `ATrace_isEnabled()` check per drain.
+- Android and iOS: PHP timers (`Timers::timeout` / `interval`) fire on a
+  thread of their own (Android `pam-timers`, display priority) or a serial
+  queue (iOS `dev.pam.native.timers`, user-interactive), not on the main
+  thread. On the main looper an 8 ms timer waited for the frame being drawn
+  and fired after 34–41 ms in the CI stream benchmark. Mounting still happens
+  on the main thread. The thread starts with the first timer and sleeps while
+  none is pending. On iOS, `cancel` now stops the pending timer (it used to
+  fire anyway) and fails its wait, as on Android, and closing the runtime
+  cancels every pending timer.
+- iOS: a native module result that completes off the main thread (timers,
+  HTTP, app modules) is handed to the PHP worker under the runtime's state
+  lock, as on Android. Closing or reloading the runtime while such a result
+  was in flight could free the native state under it (use-after-free).
+
+- Android and iOS: a cold start with an OTA update active no longer hashes the whole
+  `active.bundle` (up to 256 MiB, on the startup path) when it is the file
+  already verified into its release: the host compares the bundle's `lstat`
+  with the record it wrote after the last matching hash
+  (`ota-releases/<digest>/.source`). Any other state hashes the bundle as
+  before, so an activation or rollback that left `active.bundle` and
+  `active.json` out of step is still quarantined (`docs/ota.md`). On iOS
+  this skips reading the bundle on the main thread in
+  `application(_:didFinishLaunchingWithOptions:)`, and the manifest digest
+  must be exactly 64 lowercase hex digits (the regular expression used to
+  accept a final newline).
+- Benchmarks: `PamNativeBenchmark.coldStartupOtaActive` measures a cold start
+  with an OTA update active, which `scripts/ci-native-baseline-benchmark.sh`
+  stages from the app's own extracted release (`benchmarks/mobile/ota_bundle.py`)
+  and reports in `startup-ota.md`. The Android host traces the two OTA steps
+  of a launch inside `PamNative.start.bundleResolve`: `otaDigest` (SHA-256 of
+  `active.bundle`) and `otaSlot` (completion check of its extracted release).
+
+## 1.59.1 - 2026-12-17
+
+- Android: content dragged by a native pan (`gestureNativeTransform`) is
+  painted where its transform puts it. While the finger moved, the gesture
+  surface moved its canvas by the same translation and recorded it in its own
+  display list; nothing redrew that surface afterwards, so a zoomed photo that
+  was panned stayed off centre once it returned to 1x, with no way back but
+  leaving the screen.
+- Android: a tap on a pager or list that is still settling no longer loses its
+  `momentumScrollEnd`. The touch stopped the watch that reports it and, with
+  no drag after it, nothing started it again: the app kept waiting for a page
+  that had long stopped.
+- iOS (debug builds): the hot reload client no longer ends the app when it
+  is closed in the middle of a sync, between two of its downloads (a reload,
+  a dev server switch, the owning screen going away). The next download
+  created its task on the invalidated `URLSession`, an Objective-C exception
+  Swift cannot catch. Tasks are now created only while the client is open,
+  under the lock `close()` takes, and that sync ends as unavailable.
+
+## 1.59.0 - 2026-12-16
+
+- CI: `scripts/app-store-audit.py` audits what a built app ships for the
+  capability an App Store reviewer flags as hidden features (guideline
+  2.5.19): messaging and calling intents, symbols, entitlements, linked
+  frameworks (`CallKit`, `PushKit`, `MessageUI`), device APIs the app never
+  asks permission for (bluetooth, location, contacts, photos, camera),
+  background modes, usage descriptions and missing privacy manifests in an
+  IPA, `.app` or Xcode project, and telephony and SMS permissions, services,
+  intent filters and the advertising ID in an Android manifest or APK.
+  `scripts/app-store-audit.sh` builds an app the way the store receives it and
+  audits it; `certification/app-store/empty` is the app every PAM Native app
+  starts from. See `certification/app-store/README.md`.
 - Android: trace sections for each stage of a cold start, shown in Perfetto
   and Android Studio. They cover the embedded bundle install,
   `PamActivity.onCreate`, the engine library load, the bundle resolution,
@@ -75,6 +192,13 @@
   `pushinbr/pam-native-media` brings the camera key and links Photos, which
   keeps the public `PamPhotoAssetURI.asset(_:)`/`primaryResource(for:)` API
   built. See `docs/native-capabilities.md#permissions`.
+- Release process: a release is built from a commit of `main` into a draft
+  GitHub release, and its tag only appears when the draft is published, with
+  the iOS engine and every other asset already attached. Composer no longer
+  offers a version whose engine `ios:prepare` cannot download (1.58.0 was on
+  Packagist 4h30 before its assets). `ios:prepare` now says when the engine of
+  the installed version is not published yet (HTTP 404) and how to stay on
+  the previous release.
 
 ## 1.58.0 - 2026-12-15
 
