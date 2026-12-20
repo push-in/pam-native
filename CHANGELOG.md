@@ -11,6 +11,33 @@
   Android emulator baseline (two runs started together, equal frame cost),
   the time from decode to mount of the PHP state stream went from 42.9 to
   34.4 ms (median) and from 44.8 to 36.1 ms with a list.
+- Android: the first launch after an install or update starts PHP as soon
+  as the embedded bundle is extracted and verified. The fsync of every file
+  and directory and the completion marker now run on a background thread
+  (`pam-release-seal`) once the first frame is drawn (10 s at most in a
+  process that never draws), instead of before it. Plain APK assets of the
+  bundle (licenses, Composer JSON) are no longer fsynced one by one during
+  the extraction: the seal covers them. A release is still reused only once
+  its marker is written, so a process killed before that extracts the
+  bundle again on the next launch. The OPcache stamp of that first launch
+  keys on the installation id staged in `.pam-installation`. On the CI
+  emulator the launch thread waits 276 ms for the bundle instead of 1,011
+  (median of 3 runs), and the first launch takes 1.89× the platform-native
+  app instead of 2.36×.
+- Android: trace sections inside the embedded bundle install (manifest,
+  release reuse check, pack index, chunk read, inflate, SHA-256 check and
+  write on each worker, plain assets, fsync of files and directories,
+  activation). The `coldStartup` macrobenchmark reports each step's span,
+  its sum over threads and its count, and `benchmarks/mobile/startup.py`
+  adds the table. Every file of a packed chunk is now checked before the
+  first one is written, so a chunk that fails verification leaves none of
+  its files behind.
+- Benchmarks: the platform-native `:contract` app opens with a light window
+  (`Theme.Material.Light.NoActionBar`), like the showcase on the light
+  emulator. With a dark window it skipped the gesture-handle animation the
+  system UI runs on a light launch, which made the cold start ratio 1.62×
+  instead of 1.23× (`benchmarks/mobile/REFERENCE.md`, "Same appearance in
+  both apps").
 - Performance (board #890, epic #702): a release or benchmark launch
   registers the bundle's prebuilt components without loading the component
   compiler. Reading the pack moved to `Internal\PrebuiltComponents`; the
@@ -30,6 +57,12 @@
   iterations), the showcase bootstrap (`entryBootstrap`) went from 188/187 to
   78/56 ms at the first launch and from 67/38 to 21/22 ms on an installed
   launch (PAM ÷ native, installed: 1.64×/1.66× → 1.44×/1.52×).
+- iOS: cancelling an `Http::multipart()` upload right after it starts no
+  longer leaves the partial request body (`pam-multipart-*.tmp`, with the
+  form fields and possibly bytes of the uploaded file) in the app's
+  `Caches`. A cancel that landed between choosing the body file and creating
+  it found nothing to delete, and the writer then created the file and lost
+  track of it; it also made `HttpUploadTests` flaky (board #919).
 - Android: a tap that catches a paging `ScrollView` while it is still
   settling now leaves it on the nearest page. Caught more than halfway to the
   next page (50% to 82% of the way), it used to go back to the page it came
@@ -105,6 +138,32 @@
   and reports in `startup-ota.md`. The Android host traces the two OTA steps
   of a launch inside `PamNative.start.bundleResolve`: `otaDigest` (SHA-256 of
   `active.bundle`) and `otaSlot` (completion check of its extracted release).
+- Android 11+: a floating keyboard (Gboard "Floating") or a fullscreen one
+  (extract mode, common in phone landscape) no longer blurs the focused input.
+  Both are visible with no inset, because they cover no reserved area of the
+  window, and the root host took the inset dropping to 0 for the user closing
+  the keyboard. Closing is now the IME turning invisible
+  (`WindowInsets.isVisible(ime())`), so closing a floating keyboard blurs the
+  input as a docked one does. `Keyboard` in PHP keeps reporting the area the
+  keyboard covers: hidden, height 0, while it floats.
+- Android: closing the keyboard within 2 s of a rotation, a fold, a window
+  resize or a remount (font size, density, locale) keeps it closed. The focus
+  hold of the configuration change took every hide in that window for the
+  restarted IME's own and asked the keyboard back, so closing it with Back
+  (which leaves the input focused) reopened it about 60 ms later. The hold now
+  absorbs a hide only until the keyboard has stayed up for 500 ms (a restarting
+  IME can show and hide more than once, and a resize may not hide it at all);
+  a close after that blurs the input as it does outside the hold. On a slow
+  device whose IME is still restarting when the 2 s are up, the hold waits for
+  the keyboard to settle, for at most 1.5 s more, so the restart's last hide
+  does not blur the input. A keyboard that stayed up across a remount settles
+  from when the IME starts serving the rebuilt input, not from the change.
+- Android: after a display change that arrives as two (a size, then a
+  density: a tablet-sized display, a fold), the focused input keeps its
+  keyboard. The second change could read the keyboard as closed while it was
+  coming back for the first, and a focus restore of the first remount could
+  cancel the second one's, leaving the rebuilt input without its keyboard (or
+  focus) (board #921).
 
 ## 1.59.1 - 2026-12-17
 
