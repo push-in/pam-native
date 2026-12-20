@@ -375,7 +375,7 @@ final class Plugin
             if (!isset($fields[$name])) {
                 throw new Failure($label . '.' . $name . ' is not an option of plugin ' . $plugin->package . '; it declares ' . implode(', ', $declared));
             }
-            $error = self::fieldValueError($fields[$name]['type'], $value);
+            $error = self::fieldValueError($fields[$name], $value);
             if ($error !== null) {
                 throw new Failure($label . '.' . $name . ' ' . $error);
             }
@@ -695,7 +695,7 @@ final class Plugin
             throw new Failure($label . ' is required, so it cannot have a default');
         }
         if ($field['default'] !== null) {
-            $error = self::fieldValueError($field['type'], $field['default']);
+            $error = self::fieldValueError($field, $field['default']);
             if ($error !== null) {
                 throw new Failure($label . ' default ' . $error);
             }
@@ -722,8 +722,38 @@ final class Plugin
         }
     }
 
+    /**
+     * Why `$value` cannot be a value of `$field`, or null: not of its type, or
+     * text its targets would not keep as is (push-in/pam-team#922). The
+     * Android manifest merger expands `${name}` again in the value a library
+     * placeholder put in the manifest, and aapt2 reads an attribute starting
+     * with `@` or `?` as a resource reference; Xcode expands `$(NAME)` and
+     * `${NAME}` in Info.plist strings. An Android resource keeps any text
+     * (`androidStringResource` escapes it).
+     */
+    private static function fieldValueError(array $field, mixed $value): ?string
+    {
+        $error = self::fieldTypeError($field['type'], $value);
+        if ($error !== null || !is_string($value)) {
+            return $error;
+        }
+        if ($field['android']['manifest_placeholder'] !== null) {
+            if (str_contains($value, '${')) {
+                return 'cannot contain "${": the Android manifest merger reads it as a placeholder of android.manifestPlaceholder; text like this needs a field with android.resource';
+            }
+            if (str_starts_with($value, '@') || str_starts_with($value, '?')) {
+                return 'cannot start with "@" or "?": Android reads it as a resource reference in android.manifestPlaceholder; text like this needs a field with android.resource';
+            }
+        }
+        if ($field['ios']['plist_key'] !== null && (str_contains($value, '${') || str_contains($value, '$('))) {
+            return 'cannot contain "$(" or "${": Xcode expands them as build settings in ios.plistKey';
+        }
+
+        return null;
+    }
+
     /** Why `$value` is not a value of field type `$type`, or null. */
-    private static function fieldValueError(string $type, mixed $value): ?string
+    private static function fieldTypeError(string $type, mixed $value): ?string
     {
         return match ($type) {
             'bool' => is_bool($value) ? null : 'must be true or false',

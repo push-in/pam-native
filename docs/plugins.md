@@ -482,7 +482,12 @@ During prepare Pam Native:
 
 - fails when a required field is missing, naming it
   (`pam-native.json plugins.health.privacyPolicyUrl is required by plugin
-  vendor/health (…)`), or when a value has the wrong type;
+  vendor/health (…)`), when a value has the wrong type, or when its target
+  would not keep the text as is: `${` anywhere or `@`/`?` at the start of a
+  `string` or `url` with `android.manifestPlaceholder` (the manifest merger
+  expands placeholders again, and Android reads `@`/`?` as a resource
+  reference), and `$(` or `${` in one with `ios.plistKey` (Xcode expands
+  build settings in `Info.plist`). The same checks apply to a `default`;
 - writes `android.resource` into a generated resource directory of the
   plugin's Android library: a `<string>` for `string` and `url`, a `<bool>`
   or an `<integer>`. Read it with `R.string.<name>` (or `R.bool`,
@@ -490,7 +495,11 @@ During prepare Pam Native:
   the plugin's own resources;
 - sets `android.manifestPlaceholder` in the `manifestPlaceholders` of the
   plugin's library, so `${name}` in the plugin's `AndroidManifest.xml` gets
-  the value;
+  the value. aapt2 types a manifest value by its text: in a `<meta-data
+  android:value>`, `0123` becomes the integer 123 and `true` a boolean, so
+  `getString()` returns `null` for them. Put free text (names, labels, keys
+  that may look like numbers) in `android.resource`, which keeps any text,
+  and use a placeholder for values the manifest itself needs;
 - sets `ios.plistKey` in `App/Info.plist`, as a string, a boolean or an
   integer. Read it with `Bundle.main.object(forInfoDictionaryKey:)`. A key
   that the host template or a plugin `Info.plist` already sets to another

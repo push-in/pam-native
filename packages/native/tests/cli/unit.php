@@ -676,6 +676,33 @@ foreach ([
     $assert(is_string($error) && ($message === null || $error === $message), 'invalid option fields ' . $options . ': ' . (is_string($error) ? $error : 'accepted'));
 }
 
+// Board #922: text a target would not keep as is fails prepare (the QA table of #424).
+$targets = '{"configKey":"qa","fields":{'
+    . '"label":{"type":"string","default":"plain","android":{"manifestPlaceholder":"qaLabel"}},'
+    . '"site":{"type":"url","default":"https://e.com/","android":{"manifestPlaceholder":"qaSite"},"ios":{"plistKey":"QaSite"}},'
+    . '"title":{"type":"string","ios":{"plistKey":"QaTitle"}},'
+    . '"note":{"type":"string","default":"n","android":{"resource":"qa_note"}}}}';
+$placeholderText = 'cannot contain "${": the Android manifest merger reads it as a placeholder of android.manifestPlaceholder; text like this needs a field with android.resource';
+$referenceText = 'cannot start with "@" or "?": Android reads it as a resource reference in android.manifestPlaceholder; text like this needs a field with android.resource';
+$buildSettingText = 'cannot contain "$(" or "${": Xcode expands them as build settings in ios.plistKey';
+foreach ([
+    '"label":"a ${x} b"' => 'label ' . $placeholderText,
+    '"label":"${x}"' => 'label ' . $placeholderText,
+    '"label":"@string/app_name and more"' => 'label ' . $referenceText,
+    '"label":"?attr/colorPrimary"' => 'label ' . $referenceText,
+    '"site":"https://e.com/${x}"' => 'site ' . $placeholderText,
+    '"title":"$(PRODUCT_NAME)"' => 'title ' . $buildSettingText,
+    '"title":"Hi ${USER}"' => 'title ' . $buildSettingText,
+] as $values => $message) {
+    $error = $fieldsOf($targets, '{"qa":{' . $values . '}}');
+    $assert($error === 'pam-native.json plugins.qa.' . $message, 'field value its target would change ' . $values . ': ' . (is_string($error) ? $error : 'accepted'));
+}
+$kept = $fieldsOf($targets, '{"qa":{"label":"0123","title":"costs $5 (now) @home","note":"@string/x ${y} $(Z) ?a"}}');
+$assert($kept === [['label', '0123'], ['note', '@string/x ${y} $(Z) ?a'], ['site', 'https://e.com/'], ['title', 'costs $5 (now) @home']], 'a numeric placeholder (aapt2 types it), "$" or "@" inside plist text and any resource text pass: ' . json_encode($kept));
+$assert($fieldsOf($targets, '{"qa":{"label":"true","site":"https://e.com/a@b"}}') === [['label', 'true'], ['note', 'n'], ['site', 'https://e.com/a@b']], 'a boolean-looking placeholder and "@" past the start pass');
+$assert($fieldsOf('{"configKey":"qa","fields":{"label":{"type":"string","default":"@null","android":{"manifestPlaceholder":"qaLabel"}}}}', '{}')
+    === 'plugin vendor/audio option field "label" default ' . $referenceText, 'a plugin default is checked against its targets too');
+
 // Android: fields become resources and manifest placeholders of the plugin's own module.
 $assert(PluginPlans::androidStringResource('It\'s "a" <b> & c\\d') === '"It\\\'s \\"a\\" &lt;b&gt; &amp; c\\\\d"'
     && PluginPlans::androidStringResource('@string/x') === '"\\@string/x"' && PluginPlans::androidStringResource('?attr') === '"\\?attr"'

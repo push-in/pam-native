@@ -151,7 +151,9 @@
 - Plugins: `options.fields` in `pam-native.plugin.json` declares values an
   application sets in `plugins.<configKey>.<field>` of `pam-native.json`
   (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare
-  fails on a missing required field or a value of the wrong type, then writes
+  fails on a missing required field, a value of the wrong type, or text its
+  target would not keep as is (`${` or a leading `@`/`?` in a manifest
+  placeholder, `$(` or `${` in an Info.plist string; board #922), then writes
   each value as an Android resource or manifest placeholder of the plugin's
   library and as an `App/Info.plist` key. The plugin lock and
   `plugin:doctor` name the fields that have a value, never the values. A
