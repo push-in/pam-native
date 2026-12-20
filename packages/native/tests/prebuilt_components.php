@@ -194,6 +194,83 @@ try {
     putenv($previousMode === false ? 'PAM_NATIVE_MODE' : 'PAM_NATIVE_MODE='.$previousMode);
     putenv($previousStrict === false ? 'PAM_NATIVE_STRICT' : 'PAM_NATIVE_STRICT='.$previousStrict);
 }
+// A release launch registers a staged bundle's components without loading
+// the compiler (board #890: 220 KB of opcode cache on the launch path): the
+// pack listing and metadata are read by PrebuiltComponents, a component's
+// files are written from the pack on first use. A component the pack does not
+// serve still compiles, through the compiler, as before.
+$bootRoot = $prebuiltRoot.'-boot';
+$previousBootMode = getenv('PAM_NATIVE_MODE');
+$previousBootStrict = getenv('PAM_NATIVE_STRICT');
+$bootChild = static function (string $root): array {
+    $command = escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/prebuilt_boot_child.php')
+        .' '.escapeshellarg($root.'/src').' '.escapeshellarg($root.'/.cache').' 2>&1';
+    exec($command, $lines, $status);
+    $output = implode("\n", $lines);
+    if ($status !== 0) {
+        throw new RuntimeException("Prebuilt boot child failed ({$status}): {$output}");
+    }
+
+    return json_decode((string) end($lines), true, 8, JSON_THROW_ON_ERROR);
+};
+try {
+    exec('rm -rf '.escapeshellarg($bootRoot));
+    exec('cp -R '.escapeshellarg($prebuiltRoot).' '.escapeshellarg($bootRoot));
+    exec('rm -rf '.escapeshellarg($bootRoot.'/'.PamPhpCompiler::PREBUILT_DIRECTORY));
+    putenv('PAM_NATIVE_STRICT=1');
+    PamPhpCompiler::prebuild($bootRoot, $bootRoot.'/src');
+    putenv('PAM_NATIVE_STRICT');
+    file_put_contents($bootRoot.'/manifest.sha256', "staged\n");
+    putenv('PAM_NATIVE_MODE=production');
+
+    $packed = $bootChild($bootRoot);
+    $assert(
+        $packed['compilerAfterBoot'] === false
+            && $packed['compilerAfterRender'] === false
+            && $packed['tag'] === true
+            && $packed['classes'] === ['badge', 'badge-active']
+            && $packed['cache'] === [],
+        'A staged bundle must boot and render its prebuilt components without loading the compiler: '.json_encode($packed),
+    );
+
+    // A component added after the build is not in the pack: the directory
+    // falls back to the compiler, which serves the packed one from the pack
+    // and compiles only the new one.
+    file_put_contents($bootRoot.'/src/Components/Extra.pam.php', str_replace(
+        ['final class Badge', "'New'"],
+        ['final class Extra', "'Extra'"],
+        $prebuiltSource,
+    ));
+    $packIndexPath = $bootRoot.'/'.PamPhpCompiler::PREBUILT_DIRECTORY.'/'.PamPhpCompiler::PREBUILT_PACK;
+    $packBytes = (string) file_get_contents($packIndexPath);
+    $packLength = unpack('V', substr($packBytes, 4, 4))[1];
+    $packIndexData = json_decode(substr($packBytes, 8, $packLength), true, 32, JSON_THROW_ON_ERROR);
+    $packIndexData['sources'][] = 'src/Components/Extra.pam.php';
+    $packEncoded = json_encode($packIndexData, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    file_put_contents($packIndexPath, 'PNC1'.pack('V', strlen($packEncoded)).$packEncoded.substr($packBytes, 8 + $packLength));
+    \Pam\Native\Internal\PrebuiltComponents::forget();
+    $assert(
+        \Pam\Native\Internal\PrebuiltComponents::directory($bootRoot.'/src') === null,
+        'A directory with a component the pack does not serve must not boot from the pack alone.',
+    );
+    $mixed = $bootChild($bootRoot);
+    $assert(
+        $mixed['compilerAfterBoot'] === true
+            && $mixed['tag'] === true
+            && $mixed['classes'] === ['badge', 'badge-active']
+            && count($mixed['cache']) > 0,
+        'A component missing from the pack must compile into the cache while the packed ones still boot: '.json_encode($mixed),
+    );
+    $assert(
+        \Pam\Native\Internal\PrebuiltComponents::directory($bootRoot.'/missing') === null
+            && \Pam\Native\Internal\PrebuiltComponents::directory($prebuiltRoot.'/src') === null,
+        'Only a staged bundle (manifest.sha256 and a pack listing) boots from the pack.',
+    );
+} finally {
+    putenv($previousBootMode === false ? 'PAM_NATIVE_MODE' : 'PAM_NATIVE_MODE='.$previousBootMode);
+    putenv($previousBootStrict === false ? 'PAM_NATIVE_STRICT' : 'PAM_NATIVE_STRICT='.$previousBootStrict);
+    exec('rm -rf '.escapeshellarg($bootRoot));
+}
 foreach ([$prebuiltRoot, $prebuiltCopy] as $prebuiltDirectory) {
     exec('rm -rf '.escapeshellarg($prebuiltDirectory));
 }

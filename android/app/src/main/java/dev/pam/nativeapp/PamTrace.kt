@@ -24,6 +24,10 @@ internal object PamTrace {
     const val START_ON_CREATE = "PamNative.start.onCreate"
     const val START_LIBRARY = "PamNative.start.library"
     const val START_BUNDLE_RESOLVE = "PamNative.start.bundleResolve"
+
+    /** Inside [START_BUNDLE_RESOLVE], only with an active OTA update. */
+    const val START_OTA_DIGEST = "PamNative.start.otaDigest"
+    const val START_OTA_SLOT = "PamNative.start.otaSlot"
     const val START_AWAIT_BUNDLE = "PamNative.start.awaitBundle"
     const val START_RUNTIME = "PamNative.start.runtime"
     const val START_FULLY_DRAWN = "PamNative.start.reportFullyDrawn"

@@ -24,7 +24,9 @@ import androidx.benchmark.traceprocessor.TraceProcessor
  * - `pam-asset-install`: `bundleInstall` (embedded bundle extracted and
  *   verified);
  * - `pam-startup`: `library` (`System.loadLibrary` of the engine) and
- *   `bundleResolve` (embedded or OTA entry);
+ *   `bundleResolve` (embedded or OTA entry), and inside it, only with an
+ *   active OTA update, `otaDigest` (SHA-256 of `active.bundle`) and
+ *   `otaSlot` (completion check of its extracted release);
  * - `pam-runtime-launch`: `awaitBundle` (waits for `pam-startup`) and
  *   `runtime` (environment, opcache stamp, `nativeStart`);
  * - PHP worker: `php` (`php_embed_init`: SAPI, modules, opcache, request
@@ -137,6 +139,8 @@ class PamStartupStagesMetric : TraceMetric() {
             "onCreate",
             "library",
             "bundleResolve",
+            "otaDigest",
+            "otaSlot",
             "awaitBundle",
             "runtime",
             "php",
@@ -151,10 +155,11 @@ class PamStartupStagesMetric : TraceMetric() {
         )
 
         /**
-         * Platform slices whose names changed across releases, and
-         * `queue.batch`, an async slice (API 29+).
+         * Platform slices whose names changed across releases,
+         * `queue.batch`, an async slice (API 29+), and the OTA stages inside
+         * `bundleResolve`, only when an OTA update is active.
          */
-        val OPTIONAL = setOf("ActivityThreadMain", ACTIVITY_START, ACTIVITY_RESUME, "queue.batch")
+        val OPTIONAL = setOf("ActivityThreadMain", ACTIVITY_START, ACTIVITY_RESUME, "queue.batch", "otaDigest", "otaSlot")
 
         // system_server's async slice for the launch: from the intent to the
         // first frame drawn (the end of a cold launch).

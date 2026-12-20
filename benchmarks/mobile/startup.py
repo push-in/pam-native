@@ -3,7 +3,8 @@
 
 Reads the ``PamNative.start.*`` metrics that ``PamStartupStagesMetric`` adds
 to the ``coldStartup`` scenario, the first launch after an install, and to
-``coldStartupInstalled``, a cold start of an app that has run before (when
+``coldStartupInstalled``, a cold start of an app that has run before, and to
+``coldStartupOtaActive``, the same with an OTA update active (when
 each stage started and how long it took, from the start of the platform's ``launching: <package>`` slice, and
 that slice's length) and writes a Markdown table of the path to the first
 frame.
@@ -36,6 +37,7 @@ SCENARIO = "coldStartup"
 SCENARIOS = {
     "coldStartup": "the first launch after an install (`pm clear` before every iteration)",
     "coldStartupInstalled": "a cold start of an app that has run before (bundle extracted, opcache file cache warm)",
+    "coldStartupOtaActive": "`coldStartupInstalled` with an OTA update active (the host verifies `active.bundle`, then runs its extracted release)",
 }
 PREFIX = "PamNative.start."
 TTFD = "timeToFullDisplayMs"
@@ -73,6 +75,8 @@ DETAILS = (
     ("bundleInstall", "asset-install", "embedded bundle extracted and verified (starts with the process)"),
     ("library", "startup", "System.loadLibrary of the engine"),
     ("bundleResolve", "startup", "embedded or OTA entry resolved (waits for the install)"),
+    ("otaDigest", "startup", "↳ SHA-256 of the active OTA bundle"),
+    ("otaSlot", "startup", "↳ completion check of the OTA bundle's extracted release"),
     ("php.flush", "worker", "first render pass"),
     ("php.render", "worker", "↳ render() of the first screen"),
     ("engine.commit", "worker", "↳ C engine commits the first frame"),
@@ -134,6 +138,12 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--native", type=Path, nargs="*", default=[], help="platform-native report directories")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--scenario", choices=sorted(SCENARIOS), default=SCENARIO)
+    parser.add_argument(
+        "--native-scenario",
+        choices=sorted(SCENARIOS),
+        help="scenario of the platform-native runs (default: --scenario; it has no OTA, so coldStartupInstalled"
+        " stands in for coldStartupOtaActive)",
+    )
     return parser.parse_args()
 
 
@@ -199,7 +209,7 @@ def fmt(value: float) -> str:
     return f"{value:,.0f}" if abs(value) >= 100 else f"{value:.1f}"
 
 
-def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO) -> str:
+def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native_scenario: str | None = None) -> str:
     runs = [iterations(cold_start(path, scenario)) for path in pam]
     if not all(runs):
         raise ValueError(f"A PAM run has no {scenario} iterations")
@@ -208,7 +218,8 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO) -> str
     flat = [iteration for run in runs for iteration in run]
     launch = median([iteration[f"{PREFIX}{LAUNCH}Ms"] for iteration in flat])
     ttfd = median([iteration[TTFD] for iteration in flat if TTFD in iteration])
-    native_runs = [iterations(cold_start(path, scenario)) for path in native]
+    native_scenario = native_scenario or scenario
+    native_runs = [iterations(cold_start(path, native_scenario)) for path in native]
     native_flat = [iteration for run in native_runs for iteration in run]
     native_launches = [it[f"{PREFIX}{LAUNCH}Ms"] for it in native_flat if f"{PREFIX}{LAUNCH}Ms" in it]
     gap = launch - median(native_launches) if native_launches else None
@@ -255,8 +266,9 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO) -> str
     ]
     if gap is not None:
         native_segments = [segments(iteration, NATIVE_PATH) for iteration in native_flat]
+        against = "" if native_scenario == scenario else f" of `{native_scenario}`"
         lines.append(
-            f"- Platform-native app: {fmt(median(native_launches))} ms in median ({len(native_launches)} iterations);"
+            f"- Platform-native app: {fmt(median(native_launches))} ms in median ({len(native_launches)} iterations{against});"
             f" PAM Native takes {fmt(gap)} ms more ({launch / median(native_launches):.2f}×)."
         )
         lines += [
@@ -293,7 +305,7 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO) -> str
 
 def main() -> int:
     options = arguments()
-    options.output.write_text(report(options.pam, options.native, options.scenario), encoding="utf-8")
+    options.output.write_text(report(options.pam, options.native, options.scenario, options.native_scenario), encoding="utf-8")
     print(options.output)
     return 0
 
