@@ -84,6 +84,9 @@ internal fun imeHideAbsorbedByHold(hold: Boolean, settled: Boolean): Boolean = h
  */
 internal const val IME_SETTLED_UNDER_HOLD_MS = 500L
 
+/** Logcat tag of the hold's keyboard decisions: the renderer's auto-focus log, read together in CI. */
+private const val IME_HOLD_LOG = "PamAutoFocus"
+
 /**
  * Tells a restarting IME's own hides from a close while a configuration hold
  * lasts (push-in/pam-team#909). The keyboard settles once it has been up for
@@ -94,7 +97,11 @@ internal const val IME_SETTLED_UNDER_HOLD_MS = 500L
 internal class ImeHoldSettle(private val settledMs: Long = IME_SETTLED_UNDER_HOLD_MS) {
     private var upSince = -1L
 
-    /** A hold started or was renewed (another change, another remount). */
+    /**
+     * A hold started or was renewed (another change, another remount), or the
+     * IME started serving the held input again (a new input connection, as
+     * for the editor a remount rebuilt): the restart begins now.
+     */
     fun holdStarted(now: Long, imeVisible: Boolean) {
         upSince = if (imeVisible) now else -1L
     }
@@ -438,6 +445,21 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
     internal fun imeMsUntilSettled(now: Long): Long = if (!imeVisible) -1L else imeSettle.msUntilSettled(now)
 
     /**
+     * The IME created an input connection for an editor of this host. Under
+     * [holdInputFocus], it is restarting for that editor (the one a remount
+     * rebuilt, a rotation's new window): a keyboard that stayed up across the
+     * remount settles from now, not from the start of the hold. Otherwise
+     * the restart's hide, 0.2 s after the rebuilt editor took the focus on
+     * Android 11, read as the user's close (push-in/pam-team#909, CI run
+     * 50624815102).
+     */
+    internal fun imeStartedServingInput() {
+        if (!holdInputFocus) return
+        imeSettle.holdStarted(android.os.SystemClock.uptimeMillis(), imeVisible)
+        android.util.Log.i(IME_HOLD_LOG, "hold: IME serves a new connection (visible=$imeVisible)")
+    }
+
+    /**
      * The IME hid while [holdInputFocus] held the input: the configuration
      * change closed it, so the input it served wants it back. Cleared when
      * the IME shows again or the hold ends.
@@ -464,6 +486,9 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
 
     private fun blurInputAfterImeHidden() {
         if (imeVisible || !isAttachedToWindow) return
+        if (holdInputFocus) {
+            android.util.Log.i(IME_HOLD_LOG, "hold: IME hidden, ${if (imeHidAfterSettling) "closed after settling" else "restart's hide"}")
+        }
         if (imeHideAbsorbedByHold(holdInputFocus, imeHidAfterSettling)) {
             imeHiddenUnderHold = true
             onImeHiddenUnderHold?.invoke()

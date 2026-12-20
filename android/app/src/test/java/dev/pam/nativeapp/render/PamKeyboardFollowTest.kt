@@ -70,6 +70,20 @@ class PamKeyboardFollowTest {
         assertTrue("closed 600 ms after the last change", settle.hidden(1_600))
     }
 
+    @Test fun aKeyboardLeftUpAcrossARemountSettlesFromTheRebuiltEditorsConnection() {
+        // CI run 50624815102 (API 30, font scale): the keyboard stayed up
+        // across the remount; the rebuilt editor took the focus 1.2 s into
+        // the hold and the restarting Gboard hid 233 ms later. Counted from
+        // the start of the hold, that hide read as the user's close.
+        val settle = ImeHoldSettle(settledMs = 500)
+        settle.holdStarted(now = 0, imeVisible = true)
+        assertTrue("from the hold alone, it reads as settled", settle.settled(1_200))
+        settle.holdStarted(now = 1_200, imeVisible = true) // the IME serves the rebuilt editor
+        assertFalse("the restart's hide is absorbed", settle.hidden(1_433))
+        settle.shown(1_600)
+        assertTrue("a close once it is back for good", settle.hidden(2_100))
+    }
+
     @Test fun aHiddenKeyboardHasNotSettled() {
         val settle = ImeHoldSettle(settledMs = 500)
         settle.holdStarted(now = 0, imeVisible = false)

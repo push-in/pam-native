@@ -118,8 +118,9 @@ stays down, even within those 2 s, as without a configuration change, and a
 remount that follows does not give that input its focus or keyboard back. A
 restarting IME can show and hide more than once before it stays up (twice
 after a font size change on Android 11), so a close within those 500 ms is
-still taken for the restart's. Another change, or a remount that rebuilds the
-focused input, starts the 500 ms again. If the keyboard that was open has not
+still taken for the restart's. Another change, a remount that rebuilds the
+focused input, or the IME starting to serve that input again (a new input
+connection, as for the rebuilt input) starts the 500 ms again. If the keyboard that was open has not
 settled when the 2 s are up (a slow device whose IME keeps restarting), the
 hold waits for it, for at most 1.5 s more; a keyboard the user closed is not
 waited for.

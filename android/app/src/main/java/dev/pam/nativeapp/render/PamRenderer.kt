@@ -1940,7 +1940,9 @@ class PamRenderer(
             // keyboard settles from its show for the rebuilt editor. A
             // keyboard left up across the remount would read as settled and
             // the restarting IME's hide (font scale, density) as the user's
-            // close (push-in/pam-team#921, API 30).
+            // close (push-in/pam-team#921, API 30), so it also settles from
+            // the IME's new connection to the rebuilt editor
+            // (PamRootHost.imeStartedServingInput, push-in/pam-team#909).
             (host as? PamRootHost)?.holdInputFocus = true
             remountViewState?.let(::holdKeyboardFor)
             scheduleConfigurationFocusRelease()
@@ -2087,6 +2089,7 @@ class PamRenderer(
             now = now,
             deadline = configurationFocusDeadline,
         )
+        Log.i(AUTO_FOCUS_LOG, if (more > 0L) "hold: waits $more ms for the keyboard to settle" else "hold: ended")
         if (more > 0L) main.postDelayed(releaseConfigurationFocus, more) else endConfigurationFocusHold()
     }
     /** The focused input a remount rebuilds: its blur and refocus are not reported to PHP. */
@@ -8136,6 +8139,7 @@ class PamRenderer(
      * still to come must not give the input its focus and keyboard back.
      */
     private val heldImeCloseListener: () -> Unit = {
+        Log.i(AUTO_FOCUS_LOG, "hold: keyboard closed, focus and keyboard no longer restored")
         configurationFocus = null
         heldKeyboardInput = 0L
     }

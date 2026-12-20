@@ -67,7 +67,8 @@
   a close after that blurs the input as it does outside the hold. On a slow
   device whose IME is still restarting when the 2 s are up, the hold waits for
   the keyboard to settle, for at most 1.5 s more, so the restart's last hide
-  does not blur the input.
+  does not blur the input. A keyboard that stayed up across a remount settles
+  from when the IME starts serving the rebuilt input, not from the change.
 - Android: after a display change that arrives as two (a size, then a
   density: a tablet-sized display, a fold), the focused input keeps its
   keyboard. The second change could read the keyboard as closed while it was
