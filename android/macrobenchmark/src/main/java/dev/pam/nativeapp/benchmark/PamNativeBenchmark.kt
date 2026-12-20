@@ -79,6 +79,41 @@ class PamNativeBenchmark {
         )
     }
 
+    /**
+     * `coldStartupInstalled` with an OTA update active (board #875): the
+     * host verifies `files/pam/updates/active.bundle` and runs its extracted
+     * release. Only the PAM app has OTA, and the update must be staged from
+     * outside the app first, so this runs only when
+     * `scripts/ci-native-baseline-benchmark.sh` has staged one and passes
+     * `pamOtaActive=true`. Unlike `coldStartupInstalled`, no `pm clear`: it
+     * would delete the update. The first launch, not measured, extracts it.
+     */
+    @Test
+    fun coldStartupOtaActive() {
+        assumeTrue(
+            "pamOtaActive=true: an OTA update was staged before this run",
+            InstrumentationRegistry.getArguments().getString("pamOtaActive") == "true",
+        )
+        var launchedOnce = false
+        benchmarkRule.measureRepeated(
+            packageName = BuildConfig.TARGET_PACKAGE,
+            metrics = listOf(StartupTimingMetric(), PamStartupStagesMetric()),
+            compilationMode = CompilationMode.None(),
+            startupMode = StartupMode.COLD,
+            iterations = STARTUP_ITERATIONS,
+            setupBlock = {
+                pressHome()
+                if (!launchedOnce) {
+                    startActivityAndWait()
+                    pressHome()
+                    killProcess()
+                    launchedOnce = true
+                }
+            },
+            measureBlock = { startActivityAndWait() },
+        )
+    }
+
     @Test
     fun propertyPatches() = benchmarkRule.measureRepeated(
         packageName = BuildConfig.TARGET_PACKAGE,

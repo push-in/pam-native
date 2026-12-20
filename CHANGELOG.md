@@ -2,6 +2,77 @@
 
 ## Unreleased
 
+- Android: the first launch after an install or update starts PHP as soon
+  as the embedded bundle is extracted and verified. The fsync of every file
+  and directory and the completion marker now run on a background thread
+  (`pam-release-seal`) once the first frame is drawn (10 s at most in a
+  process that never draws), instead of before it. Plain APK assets of the
+  bundle (licenses, Composer JSON) are no longer fsynced one by one during
+  the extraction: the seal covers them. A release is still reused only once
+  its marker is written, so a process killed before that extracts the
+  bundle again on the next launch. The OPcache stamp of that first launch
+  keys on the installation id staged in `.pam-installation`. On the CI
+  emulator the launch thread waits 276 ms for the bundle instead of 1,011
+  (median of 3 runs), and the first launch takes 1.89× the platform-native
+  app instead of 2.36×.
+- Android: trace sections inside the embedded bundle install (manifest,
+  release reuse check, pack index, chunk read, inflate, SHA-256 check and
+  write on each worker, plain assets, fsync of files and directories,
+  activation). The `coldStartup` macrobenchmark reports each step's span,
+  its sum over threads and its count, and `benchmarks/mobile/startup.py`
+  adds the table. Every file of a packed chunk is now checked before the
+  first one is written, so a chunk that fails verification leaves none of
+  its files behind.
+- Benchmarks: the platform-native `:contract` app opens with a light window
+  (`Theme.Material.Light.NoActionBar`), like the showcase on the light
+  emulator. With a dark window it skipped the gesture-handle animation the
+  system UI runs on a light launch, which made the cold start ratio 1.62×
+  instead of 1.23× (`benchmarks/mobile/REFERENCE.md`, "Same appearance in
+  both apps").
+- Performance (board #890, epic #702): a release or benchmark launch
+  registers the bundle's prebuilt components without loading the component
+  compiler. Reading the pack moved to `Internal\PrebuiltComponents`; the
+  compiler (220 KB of opcode cache) now loads only when a component has to
+  compile on the device (an edited one, or one outside `src/` and the
+  plugins' component libraries, which the build does not precompile). The
+  components of installed plugins are served by the pack too: the lookup
+  resolved each plugin's own `composer.json` as the bundle root, so every
+  app using a plugin's components (all `native-ui` apps, through
+  `pam-native-ui`) compiled them on the device at the first launch and
+  loaded the compiler on every launch. On a host boot of a `native-ui`
+  release bundle (5 fresh copies), `App::components` plus the plugins took
+  139–175 ms before and 3.4–8.6 ms after, with 0 files compiled instead of
+  124. The showcase keeps its component under `src/` like an app from
+  `pam init`: it used to compile it on the device at the first launch.
+  On the Android emulator baseline (2 runs per side, medians of 10
+  iterations), the showcase bootstrap (`entryBootstrap`) went from 188/187 to
+  78/56 ms at the first launch and from 67/38 to 21/22 ms on an installed
+  launch (PAM ÷ native, installed: 1.64×/1.66× → 1.44×/1.52×).
+- iOS: cancelling an `Http::multipart()` upload right after it starts no
+  longer leaves the partial request body (`pam-multipart-*.tmp`, with the
+  form fields and possibly bytes of the uploaded file) in the app's
+  `Caches`. A cancel that landed between choosing the body file and creating
+  it found nothing to delete, and the writer then created the file and lost
+  track of it; it also made `HttpUploadTests` flaky (board #919).
+- Android: a tap that catches a paging `ScrollView` while it is still
+  settling now leaves it on the nearest page. Caught more than halfway to the
+  next page (50% to 82% of the way), it used to go back to the page it came
+  from; a tap at rest at the end of a partial final page shorter than half a
+  page used to pull it back one page. A drag or fling that starts between
+  two pages moves to the next page boundary in its direction (board #657).
+- Performance (board #822, epic #702): a component that renders a string list
+  (`FlatList`, `SectionList`, `NativeList`, the legacy `VirtualizedList`
+  array) and re-renders on every state change no longer validates and packs
+  every row each time: the same array reuses the previous packed rows (an
+  array whose rows hold PHP references is compared row by row, so a change
+  made through a reference is packed again), and their encoded property is
+  built once. Packing a new list checks UTF-8 once for all rows instead of
+  once per row (10,000 rows: 2.9 → 1.0 ms on x86).
+  In the showcase `phpStateStream` screen (10,000 rows, a state change every
+  8 ms), PHP `render` per tick went from 2.43 to 0.17 ms (median) and from
+  5.0 to 0.23 ms (P95). On the Android emulator baseline, the stream with the
+  list went from 0.73 to 0.91 states on screen per frame drawn, the same as
+  without the list (`benchmarks/mobile/REFERENCE.md`).
 - Benchmarks: `benchmarks/mobile/idle_memory.py` breaks the idle memory of
   PAM Native down against the native app by mapping group (smaps, `/proc`
   status, `dumpsys meminfo -d`, a Java heap dump and the PHP heap and OPcache
@@ -38,6 +109,34 @@
   holds no macOS runner: the Android half of the accessibility evidence is
   checked on Linux. Pushes to `main`, releases and manual runs still run
   everything, and a failed classification runs everything too.
+- Plugins: `options.fields` in `pam-native.plugin.json` declares values an
+  application sets in `plugins.<configKey>.<field>` of `pam-native.json`
+  (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare
+  fails on a missing required field or a value of the wrong type, then writes
+  each value as an Android resource or manifest placeholder of the plugin's
+  library and as an `App/Info.plist` key. The plugin lock and
+  `plugin:doctor` name the fields that have a value, never the values. A
+  plugin may now declare fields without flags. Plugins that use fields need
+  `pamNative.minimum` 1.59.2 (`docs/plugins.md`, "Values an application
+  sets").
+
+- Android and iOS: a cold start with an OTA update active no longer hashes the whole
+  `active.bundle` (up to 256 MiB, on the startup path) when it is the file
+  already verified into its release: the host compares the bundle's `lstat`
+  with the record it wrote after the last matching hash
+  (`ota-releases/<digest>/.source`). Any other state hashes the bundle as
+  before, so an activation or rollback that left `active.bundle` and
+  `active.json` out of step is still quarantined (`docs/ota.md`). On iOS
+  this skips reading the bundle on the main thread in
+  `application(_:didFinishLaunchingWithOptions:)`, and the manifest digest
+  must be exactly 64 lowercase hex digits (the regular expression used to
+  accept a final newline).
+- Benchmarks: `PamNativeBenchmark.coldStartupOtaActive` measures a cold start
+  with an OTA update active, which `scripts/ci-native-baseline-benchmark.sh`
+  stages from the app's own extracted release (`benchmarks/mobile/ota_bundle.py`)
+  and reports in `startup-ota.md`. The Android host traces the two OTA steps
+  of a launch inside `PamNative.start.bundleResolve`: `otaDigest` (SHA-256 of
+  `active.bundle`) and `otaSlot` (completion check of its extracted release).
 
 ## 1.59.1 - 2026-12-17
 
