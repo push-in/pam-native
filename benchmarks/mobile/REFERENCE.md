@@ -179,6 +179,53 @@ against the stream table above:
   The `listWithImages` CPU-frame median ratio is the closest (0.51–0.54× then,
   0.66–0.74× now; PAM values 11.6–18.8 then, 14.1–22.3 ms now).
 
+### Unchanged list in a re-rendered component (phase 2)
+
+Board #822. With the timers off the main thread (phase 3, board #797), the
+10,000-row list still held the PHP worker: `php.render` 9.52 ms in median and
+45.11 ms at P95, against 0.25 and 2.47 ms bare.
+
+**Where the time went** (headless showcase, `phpStateStream`, 300 ticks after
+20 warm-up ticks, PHP 8.5 on x86): only one component renders on every tick,
+`BenchmarkStream`. The state that changes (`$updates`, `$progress`) is its
+own, so component reuse (`shouldUpdate()`, the dependency snapshot) correctly
+renders it again. The list is not a child component but a
+`NativeList::make($this->rows())` call inside the same `render()`, with the
+same array every time. Packing that array was the repeated work: 2.9 ms per
+call for 10,000 rows, of which `Wire::stringList` (one UTF-8 `preg_match` and
+one size check per row) took nearly all and the `is_string` validation
+0.16 ms.
+
+**Fix.** The string-list components reuse the packed rows when they get the
+same array again (`Internal\PackedLists`, one `===` per live list), the
+encoder writes that packed property once for consecutive frames, and a new
+list is checked for UTF-8 once over its joined rows. Headless, `render` went
+from 2.43 to 0.17 ms in median and from 5.0 to 0.23 ms at P95.
+
+Three runs of `android-native-baseline.yml` on 2026-12-16 with this change
+over phase 3 (pam-native runs 49837142379, 49837156628 and 49837171593, head
+`55a8f3f0`), against the three phase 3 runs (49801096613, 49801105395 and
+49801114275), 15 iterations per variant, in milliseconds:
+
+| | List before | List after | Bare before | Bare after |
+| --- | ---: | ---: | ---: | ---: |
+| `php.render` median | 9.52 | 0.29 | 0.25 | 0.28 |
+| `php.render` P95 | 45.11 | 3.35 | 2.47 | 2.89 |
+| `php.flush` (render pass) P95 | 49.04 | 9.90 | 6.05 | 8.14 |
+| `queue.result` P95 | 39.46 | 16.30 | 10.11 | 12.84 |
+| interval between two handled ticks, median | 15.46 | 10.70 | 10.18 | 10.29 |
+| **states on screen per frame drawn** | 0.73 | **0.91** | 0.91 | 0.91 |
+
+- The list variant now matches the bare one: the range over the 15 iterations
+  is 0.87–1.01 states per frame with the list and 0.82–0.97 bare.
+- The other scenarios did not move against the platform-native app measured
+  in the same run. Run 49837142379 had a slower emulator: the native app,
+  which this change does not touch, drew `propertyPatches` frames with a
+  96 ms overrun median (64–76 ms in the reference runs), and every PAM value
+  of that run is higher with it. `virtualizedListScroll` jank is the noisiest
+  ratio (PAM ÷ native 0.45–0.52× before, 0.34–0.79× after); that scenario
+  renders its list once and scrolls natively.
+
 ### Cold start, stage by stage
 
 Board #731. Every stage of a cold start is a trace section in the same
@@ -317,8 +364,71 @@ the bundle is extracted and the opcache file cache is warm. Three runs on
   the starting window's opaque navigation bar colour: with it transparent
   (`workflow_dispatch` run 49549872461, probe branch, not merged) the bar
   still draws 10 frames in the window and the composer HAL spends 249 ms.
-  A device with GPU composition is where this has to be measured before it
-  becomes a lever.
+  The answer is the appearance; see "Same appearance in both apps" below.
+
+#### Same appearance in both apps
+
+The showcase sets no `appearance.defaultMode`, so on the light emulator it
+launches light. Until 2026-12-18 the `:contract` app used
+`Theme.Material.NoActionBar`, a dark window. On a light launch over the
+launcher the system UI animates the tint of the gesture handle
+(`VRI[NavigationBar0]`, a frame per vsync until shortly after the first
+frame), and on this emulator every one of those frames is composed on the
+CPU. The platform-native app pays the same when it launches light. One run
+per probe on 2026-12-16, 10 `coldStartupInstalled` launches per app,
+medians:
+
+| Run | Appearance PAM / native | Bar frames PAM | Bar frames native | PAM | Native | PAM ÷ native |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 49809235095 | light / dark | 26–61 | 0 | 1,794 ms | 1,106 ms | 1.62× |
+| 49898151369 | light / light | 35–57 | 27–42 | 1,830 ms | 1,490 ms | 1.23× |
+| 49898156704 | dark / dark | 0 | 0 | 1,177 ms | 1,084 ms | 1.09× |
+
+The `:contract` app now uses `Theme.Material.Light.NoActionBar`, the window
+the showcase opens with (its content draws its own dark colours either way),
+so the cold start ratios from here on compare equal launches. The tables
+above, measured before the change, carry the light/dark difference in their
+first draw. A dark app launches dark from the second launch on; its first
+launch after an install is the subject of #834's fix.
+
+#### The first launch without waiting for the seal
+
+2026-12-16 (pam-native runs 49809235095, 49809240324 and 49809245971 on
+`pam-team/798-bundle-first-start`, against 49789334102, 49789344558 and
+49789354518 with only the install's trace sections), 10 `coldStartup`
+launches per app and run. Milliseconds; the median of the three run
+medians.
+
+| Segment | Before | After | Difference |
+| --- | ---: | ---: | ---: |
+| process start (platform) | 366 | 456 | +90 |
+| `bindApplication` (platform) | 346 | 280 | −66 |
+| `PamActivity.onCreate` until it launches PHP | 152 | 121 | −31 |
+| `awaitBundle` | 1,011 | 276 | **−735** |
+| `runtime` + `php_embed_init` | 10 + 25 | 23 + 36 | +24 |
+| `entry` | 341 | 320 | −21 |
+| first draw (platform) | 459 | 487 | +28 |
+| **launch** PAM Native | **2,924** | **2,061** | **−863** |
+| PAM ÷ native (per run) | 2.36×, 2.46×, 2.17× | 1.89×, 2.06×, 1.85× | |
+
+Inside `bundleInstall` (1,240 → 409 ms):
+
+| Step | Before | After | |
+| --- | ---: | ---: | --- |
+| chunks: `inflate` / `verify` / `write` (span) | 225 / 219 / 243 | 201 / 220 / 213 | 3 workers, unchanged |
+| `plain`: assets outside the chunks, one by one | 584 | 195 | no fsync per file |
+| `drain`: waits for the workers and `plain` | 565 | 232 | |
+| `inventory` + `syncFiles` + marker | 497 | — | after the first frame |
+
+- The seal (inventory, fsync of every file on 16 threads, the completion
+  marker) used to run before PHP; then it ran beside the entry script,
+  which took 419–623 ms instead of 332–371 on this 2-vCPU emulator. It now
+  waits until two frames after the first commit. `coldStartupInstalled`
+  reuses the sealed release in every run (no `index` section), so the seal
+  finishes before the next launch.
+- `plain` copies the bundle files that are not PHP (licenses, Markdown,
+  Composer JSON, XSD: 228 in an e2e app). Each one was fsynced before its
+  rename, on the thread the install drains last.
 
 ### Idle memory, where it goes (#732)
 

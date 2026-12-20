@@ -141,9 +141,17 @@ class PamMediaNetworkResilienceInstrumentedTest {
     @Test
     fun visibleImagesGoBeforeHiddenOnesAndRecycledOnesAreNeverRequested() {
         val gate = Semaphore(0)
+        // The blockers trickle their body while held (see Response.holdUntil):
+        // held silently, they hit the loader's 7 s read timeout on a slow
+        // emulator, and their retries queued again behind the gate while the
+        // abandoned server threads took its permits, so the hidden image
+        // never got a thread.
         server = TestServer { request ->
-            if (request.path.startsWith("/block")) gate.tryAcquire(30, TimeUnit.SECONDS)
-            image()
+            if (request.path.startsWith("/block")) {
+                image(holdUntil = { timeoutMs -> gate.tryAcquire(timeoutMs, TimeUnit.MILLISECONDS) })
+            } else {
+                image()
+            }
         }
         val blockers = (0 until IMAGE_NETWORK_THREADS).map { loadImage("/block$it.png") }
         awaitHits(IMAGE_NETWORK_THREADS) { it.path.startsWith("/block") }
@@ -175,8 +183,13 @@ class PamMediaNetworkResilienceInstrumentedTest {
         )
         gate.release(IMAGE_NETWORK_THREADS)
         assertTrue(visible.loaded.await(10, TimeUnit.SECONDS))
-        assertTrue(hidden.loaded.await(10, TimeUnit.SECONDS))
+        assertTrue(
+            "hidden image loads (errors=${hidden.errors.get()}, " +
+                "queued=${loader.queuedNetworkSources()}, requests=${server.requests.map { it.path }})",
+            hidden.loaded.await(10, TimeUnit.SECONDS),
+        )
         blockers.forEach { assertTrue(it.loaded.await(10, TimeUnit.SECONDS)) }
+        assertEquals("No blocker timed out and asked again", IMAGE_NETWORK_THREADS, server.requests.count { it.path.startsWith("/block") })
         SystemClock.sleep(300)
         assertEquals("A recycled cell's queued image is dropped", 0, server.hits("/recycled.png"))
     }
@@ -347,7 +360,8 @@ class PamMediaNetworkResilienceInstrumentedTest {
         assertTrue("Expected $count requests, saw ${server.requests.map { it.path }}", server.requests.count(filter) >= count)
     }
 
-    private fun image() = Response(200, mapOf("Content-Type" to "image/png"), png)
+    private fun image(holdUntil: ((Long) -> Boolean)? = null) =
+        Response(200, mapOf("Content-Type" to "image/png"), png, holdUntil = holdUntil)
 
     private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
 
@@ -356,6 +370,13 @@ class PamMediaNetworkResilienceInstrumentedTest {
         val headers: Map<String, String> = emptyMap(),
         val body: ByteArray = ByteArray(0),
         val holdMs: Long = 0,
+        /**
+         * Holds the response open until it returns true (it is given the
+         * milliseconds to wait), sending the head at once and a byte of the
+         * body each wait: a slow server rather than a silent one, so the
+         * client's read timeout never fires however long the test holds it.
+         */
+        val holdUntil: ((Long) -> Boolean)? = null,
     )
 
     /** One request per connection; records every request with its arrival time. */
@@ -398,6 +419,7 @@ class PamMediaNetworkResilienceInstrumentedTest {
                 val response = handler(request)
                 if (response.holdMs > 0) Thread.sleep(response.holdMs)
                 val out = client.getOutputStream()
+                var sent = 0
                 val head = buildString {
                     append("HTTP/1.1 ${response.status} Test\r\n")
                     response.headers.forEach { (name, value) -> append("$name: $value\r\n") }
@@ -405,7 +427,17 @@ class PamMediaNetworkResilienceInstrumentedTest {
                     append("Connection: close\r\n\r\n")
                 }
                 out.write(head.toByteArray())
-                out.write(response.body)
+                response.holdUntil?.let { released ->
+                    out.flush()
+                    val deadline = SystemClock.uptimeMillis() + HOLD_MAX_MS
+                    while (!released(HOLD_TICK_MS) && SystemClock.uptimeMillis() < deadline) {
+                        if (sent < response.body.size - 1) {
+                            out.write(response.body[sent++].toInt())
+                            out.flush()
+                        }
+                    }
+                }
+                out.write(response.body, sent, response.body.size - sent)
                 out.flush()
             }
         }
@@ -426,3 +458,9 @@ class PamMediaNetworkResilienceInstrumentedTest {
         }
     }
 }
+
+/** A held response sends a byte this often: well under the loader's shortest read timeout (7 s). */
+private const val HOLD_TICK_MS = 1_000L
+
+/** A held response ends by itself after this, like the gate wait it replaced. */
+private const val HOLD_MAX_MS = 30_000L
