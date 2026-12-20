@@ -478,10 +478,15 @@ class PamConfigurationRemountStateInstrumentedTest {
             // a hide is the restarting IME's own: after a font scale remount
             // on Android 11 the IME shows and hides twice first, and after a
             // tablet remount on a slow one it settled 2.4 s after the change.
+            // When the keyboard settles only after the hold's 2 s, the hold
+            // ends the moment it does (a window shorter than one poll), so a
+            // keyboard still up once the hold ended is as good: the close
+            // that follows is then an ordinary one.
             if (imeShown) {
                 awaitTrue("the keyboard is open again") { imeVisible(current()) }
-                awaitTrue("the keyboard settles within the configuration hold") {
-                    surface.activity.host.imeSettledUnderHold
+                awaitTrue("the keyboard settles, within the configuration hold or as it ends") {
+                    val host = surface.activity.host
+                    host.imeSettledUnderHold || (!host.holdInputFocus && imeVisible(current()))
                 }
             } else {
                 SystemClock.sleep(IME_SETTLED_UNDER_HOLD_MS)
