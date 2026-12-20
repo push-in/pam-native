@@ -49,7 +49,10 @@ final class AndroidDevAdb
     /**
      * The device-side `pam dev` port of an Android package: 39100-39899 from
      * an FNV-1a hash of the package name (HotReloadClient computes the same),
-     * so two apps on one phone never reach each other's server.
+     * so two apps on one phone never reach each other's server. The range
+     * lies inside the Linux ephemeral range, so the same number on the host
+     * may be held by any outgoing connection; the host side therefore falls
+     * back to a port the OS picks (see `Dev`).
      */
     public static function devicePort(string $package): int
     {
@@ -62,12 +65,16 @@ final class AndroidDevAdb
         return 39_100 + $hash % 800;
     }
 
-    /** The host port: `PAM_NATIVE_ANDROID_DEV_PORT` or the device port. */
-    public static function hostPort(int $default): int
+    /**
+     * The host port `PAM_NATIVE_ANDROID_DEV_PORT` asks for, or null when it is
+     * not set (the session then listens on the device port, or on a port the
+     * OS picks when that one is taken; `adb reverse` maps either).
+     */
+    public static function configuredHostPort(): ?int
     {
         $value = getenv('PAM_NATIVE_ANDROID_DEV_PORT');
         if (!is_string($value)) {
-            return $default;
+            return null;
         }
         if (preg_match('//u', $value) !== 1) {
             throw new Failure('PAM_NATIVE_ANDROID_DEV_PORT must be valid UTF-8');

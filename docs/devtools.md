@@ -151,6 +151,15 @@ Transport:
   `PAM_NATIVE_ANDROID_DEV_PORT`). This works the same over USB and over adb
   Wi-Fi (`adb pair` / `adb connect`, or the `adb-tls-connect` mDNS
   transports).
+- 39100-39899 lies inside the Linux ephemeral port range (32768-60999), so
+  any outgoing connection on the computer (adb, Gradle, a browser) can hold
+  that number for a while. When the host port is taken and
+  `PAM_NATIVE_ANDROID_DEV_PORT` is not set, `pam dev` listens on a free port
+  the OS picks, says so, and `adb reverse` maps the device port to it; the
+  app needs no change. A port set through `PAM_NATIVE_ANDROID_DEV_PORT` is
+  never replaced: if it is taken, `pam dev` stops with the error. So does
+  `dev:serve` with `PAM_NATIVE_DEV_NO_ADB=1`, since nothing would map the
+  device port to another one.
 - Every adb call names one device (`-s`): `ANDROID_SERIAL`, or the only
   connected device. With several devices and no `ANDROID_SERIAL`, `pam dev`
   stops and lists them.

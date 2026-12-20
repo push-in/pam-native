@@ -1264,6 +1264,81 @@ foreach (['S tcp:39573 tcp:39573\nS tcp:39100 tcp:39100\n' => true, 'S tcp:39573
 }
 array_map('unlink', glob($teardownRoot . '/*') ?: []);
 rmdir($teardownRoot);
+// `pam dev` when another program holds the device port on the host (39100-
+// 39899 lies inside the Linux ephemeral range): dev:serve against a fake adb
+// listens on a port the OS picks and maps the device port to it; a port set
+// through PAM_NATIVE_ANDROID_DEV_PORT, or a session without adb, keeps the
+// error. Board #945.
+$portRoot = $temporary('dev-port');
+mkdir($portRoot . '/app/vendor/composer', 0755, true);
+mkdir($portRoot . '/bin');
+file_put_contents($portRoot . '/app/pam-native.json', json_encode(['version' => 1, 'applicationId' => 'dev.pam.portfallback', 'name' => 'Port fallback',
+    'entry' => 'index.php', 'runtime' => ['php' => '8.5', 'channel' => 'stable'], 'android' => ['minSdk' => 26, 'targetSdk' => 36], 'modules' => [], 'views' => []]));
+file_put_contents($portRoot . '/app/index.php', "<?php\n");
+file_put_contents($portRoot . '/app/vendor/autoload.php', "<?php\n");
+file_put_contents($portRoot . '/app/vendor/composer/installed.json', '{"packages": []}');
+// A stateful adb: `reverse --no-rebind` adds to a file that `reverse --list` prints.
+file_put_contents($portRoot . '/bin/adb', "#!/bin/sh\necho \"\$*\" >> '{$portRoot}/adb.log'\ncase \"\$*\" in\n"
+    . "  *'reverse --list'*) cat '{$portRoot}/reverses' 2>/dev/null ;;\n"
+    . "  *'reverse --no-rebind'*) echo \"\$2 \$5 \$6\" >> '{$portRoot}/reverses' ;;\n"
+    . "  *'reverse --remove'*) grep -v \" \$5 \" '{$portRoot}/reverses' > '{$portRoot}/reverses.new'; mv '{$portRoot}/reverses.new' '{$portRoot}/reverses' ;;\nesac\n");
+chmod($portRoot . '/bin/adb', 0755);
+$portDevice = AndroidDevAdb::devicePort('dev.pam.portfallback.debug');
+$occupier = @stream_socket_server('tcp://127.0.0.1:' . $portDevice, $errno, $message);
+$assert(is_resource($occupier), "the test occupies device port {$portDevice}: {$message}");
+// Runs dev:serve until it is ready (or exits); returns [exit status or null, output].
+$serve = static function (array $environment, ?Closure $whileReady = null) use ($portRoot): array {
+    $environment += ['PATH' => $portRoot . '/bin:' . getenv('PATH'), 'HOME' => (string) getenv('HOME'), 'ANDROID_SERIAL' => 'S'];
+    $process = proc_open([PHP_BINARY, dirname(__DIR__, 2) . '/bin/pam-native', 'dev:serve', $portRoot . '/app'],
+        [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, $environment);
+    $output = '';
+    $deadline = microtime(true) + 60;
+    while (microtime(true) < $deadline && !str_contains($output, 'sync: indexed') && ($line = fgets($pipes[1])) !== false) {
+        $output .= $line;
+    }
+    if (str_contains($output, 'sync: indexed')) {
+        $whileReady?->__invoke($output);
+        proc_terminate($process);
+    } else {
+        $output .= stream_get_contents($pipes[1]);
+    }
+    fclose($pipes[1]);
+    $status = proc_close($process);
+    $exit = str_contains($output, 'sync: indexed') ? null : $status;
+
+    return [$exit, $output];
+};
+$fallbackStatus = null;
+[$exit, $output] = $serve([], static function (string $output) use (&$fallbackStatus): void {
+    if (preg_match('/listening on 127\.0\.0\.1:(\d+) /', $output, $match) === 1) {
+        $socket = @stream_socket_client('tcp://127.0.0.1:' . $match[1], $errno, $error, 5);
+        if (is_resource($socket)) {
+            fwrite($socket, "GET /status HTTP/1.1\r\n\r\n");
+            $fallbackStatus = strtok((string) stream_get_contents($socket), "\r\n");
+            fclose($socket);
+        }
+    }
+});
+$fallbackPort = preg_match('/listening on 127\.0\.0\.1:(\d+) \(device port ' . $portDevice . ' /', $output, $match) === 1 ? (int) $match[1] : 0;
+$assert($exit === null && $fallbackPort !== 0 && $fallbackPort !== $portDevice
+    && str_contains($output, 'host port ' . $portDevice . ' is taken by another program; using ' . $fallbackPort), "a busy device port falls back to a port the OS picks:\n" . $output);
+$assert($fallbackStatus === 'HTTP/1.1 200 OK', 'the session serves on the port it reports');
+$assert(str_contains((string) @file_get_contents($portRoot . '/adb.log'), '-s S reverse --no-rebind tcp:' . $portDevice . ' tcp:' . $fallbackPort . "\n"),
+    "adb reverse maps the device port to the fallback port:\n" . @file_get_contents($portRoot . '/adb.log'));
+// The teardown watcher removes the mapping once dev:serve ends.
+for ($wait = 0; $wait < 100 && trim((string) @file_get_contents($portRoot . '/reverses')) !== ''; $wait++) {
+    usleep(100_000);
+}
+$assert(trim((string) @file_get_contents($portRoot . '/reverses')) === '', 'the teardown removes the fallback mapping');
+[$exit, $output] = $serve(['PAM_NATIVE_ANDROID_DEV_PORT' => (string) $portDevice]);
+$assert($exit === 1 && str_contains($output, 'cannot bind hot reload server on 127.0.0.1:' . $portDevice . ': Address already in use')
+    && str_contains($output, 'PAM_NATIVE_ANDROID_DEV_PORT=' . $portDevice . ' is taken by another program') && !str_contains($output, 'another `pam dev`'),
+    "a busy port set through PAM_NATIVE_ANDROID_DEV_PORT is never replaced:\n" . $output);
+[$exit, $output] = $serve(['PAM_NATIVE_DEV_NO_ADB' => '1']);
+$assert($exit === 1 && str_contains($output, 'cannot bind hot reload server on 127.0.0.1:' . $portDevice . ': Address already in use')
+    && str_contains($output, 'without adb the device reaches only this port'), "without adb nothing maps a fallback port:\n" . $output);
+fclose($occupier);
+$remove($portRoot);
 // The server in a child PHP: long poll woken with a delta, manifests,
 // objects, reports, method errors and a file edited after publication.
 $serverRoot = sys_get_temp_dir() . '/pam-dev-sync-' . getmypid() . '-' . hrtime(true);

@@ -198,7 +198,10 @@ The distributable production bootstrap is available at
 
 ## Concurrent local Android verification
 
-Use `PAM_NATIVE_ANDROID_DEV_PORT=39102 pam dev .` when another project owns
-the default host port 39100. Accepted host ports are 1024–65535. Set
-`ANDROID_SERIAL` to isolate each project/device pair; the app keeps device
-port 39100 and ADB reverses it to the selected host port.
+Each app has its own device port (39100-39899, from its debug package name),
+and the host port follows it. When another program holds that host port,
+`pam dev` picks a free one and `adb reverse` maps the device port to it. Use
+`PAM_NATIVE_ANDROID_DEV_PORT=39102 pam dev .` to choose the host port
+yourself; accepted host ports are 1024–65535, and a port set this way is
+never replaced. Set `ANDROID_SERIAL` to isolate each project/device pair; the
+app keeps its device port and ADB reverses it to the host port.

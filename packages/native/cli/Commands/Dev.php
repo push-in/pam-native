@@ -52,17 +52,20 @@ final class Dev
         $project = $apk['project'];
         $package = $project->debugApplicationId();
         $devicePort = AndroidDevAdb::devicePort($package);
-        $hostPort = AndroidDevAdb::hostPort($devicePort);
+        $configuredPort = AndroidDevAdb::configuredHostPort();
         $serial = AndroidDevAdb::resolveSerial();
         DevEvent::emit(DevEvent::SESSION_STARTING, DevEvent::SURFACE_ANDROID, $project->root, []);
-        // The mapping and its teardown exist before the app starts, so the dev
-        // client never connects to a port this session will not clean up.
+        // The listener comes first: the mapping must point at the port this
+        // session actually holds. The mapping and its teardown exist before
+        // the app starts, so the dev client never connects to a port this
+        // session will not clean up.
+        [$listener, $hostPort] = self::bindAndroid($devicePort, $configuredPort, true);
         $transport = new AdbReverse($serial, $package, $devicePort, $hostPort);
         try {
             $transport->establish();
             AndroidBuild::installAndLaunch($project, $apk['path'], false);
 
-            return self::hotReloadServer($project, $devicePort, $hostPort, $transport);
+            return self::hotReloadServer($project, $listener, $devicePort, $hostPort, $transport);
         } finally {
             $transport->finish();
         }
@@ -78,9 +81,13 @@ final class Dev
         $project = Project::load($path);
         $package = $project->debugApplicationId();
         $devicePort = AndroidDevAdb::devicePort($package);
-        $hostPort = AndroidDevAdb::hostPort($devicePort);
+        $configuredPort = AndroidDevAdb::configuredHostPort();
+        $adb = getenv('PAM_NATIVE_DEV_NO_ADB') !== '1';
+        // Without adb nothing maps the device port, so the device can only
+        // reach the port it expects: no fallback to a port the OS picks.
+        [$listener, $hostPort] = self::bindAndroid($devicePort, $configuredPort, $adb);
         $transport = null;
-        if (getenv('PAM_NATIVE_DEV_NO_ADB') !== '1') {
+        if ($adb) {
             try {
                 $serial = AndroidDevAdb::resolveSerial();
             } catch (Failure) {
@@ -94,7 +101,7 @@ final class Dev
             }
         }
         try {
-            return self::hotReloadServer($project, $devicePort, $hostPort, $transport);
+            return self::hotReloadServer($project, $listener, $devicePort, $hostPort, $transport);
         } finally {
             $transport?->finish();
         }
@@ -123,13 +130,49 @@ final class Dev
         });
     }
 
-    private static function hotReloadServer(Project $project, int $devicePort, int $hostPort, ?AdbReverse $transport): int
+    /**
+     * The Android hot reload listener and its host port. Without
+     * `PAM_NATIVE_ANDROID_DEV_PORT` the host port is the device port; when
+     * another program holds it (the 39100-39899 range lies inside the Linux
+     * ephemeral range, so any outgoing connection may) and adb maps the
+     * device port, the OS picks a free port and `adb reverse` points at it.
+     * A port set through the variable is never replaced.
+     *
+     * @return array{0: resource, 1: int}
+     */
+    private static function bindAndroid(int $devicePort, ?int $configuredPort, bool $adbMapsPort): array
     {
-        $listener = self::bind($hostPort, $error);
-        if ($listener === null) {
-            throw new Failure('cannot bind hot reload server on 127.0.0.1:' . $hostPort . ': ' . $error
-                . ' (another `pam dev`? set PAM_NATIVE_ANDROID_DEV_PORT to a free port)');
+        $port = $configuredPort ?? $devicePort;
+        $listener = self::bind($port, $error, $errno);
+        if ($listener !== null) {
+            return [$listener, $port];
         }
+        $inUse = $errno === self::BIND_ERRORS['Address already in use'][PHP_OS_FAMILY === 'Darwin' ? 1 : 0];
+        if ($inUse && $configuredPort === null && $adbMapsPort) {
+            $listener = self::bind(0, $fallbackError);
+            $address = $listener === null ? false : stream_socket_get_name($listener, false);
+            if ($listener !== null && is_string($address)) {
+                $fallback = (int) substr($address, (int) strrpos($address, ':') + 1);
+                echo 'Pam Native hot reload: host port ' . $port . ' is taken by another program; using ' . $fallback
+                    . ' (adb reverse maps device port ' . $devicePort . " to it)\n";
+
+                return [$listener, $fallback];
+            }
+            $error .= '; no free port either: ' . ($fallbackError ?? 'no address');
+        }
+        $hint = match (true) {
+            !$inUse => '',
+            $configuredPort !== null => ' (PAM_NATIVE_ANDROID_DEV_PORT=' . $configuredPort . ' is taken by another program; set it to a free port, or unset it to let pam dev pick one)',
+            !$adbMapsPort => ' (another program holds it; without adb the device reaches only this port: set PAM_NATIVE_ANDROID_DEV_PORT to a free port and map device port ' . $devicePort . ' to it)',
+            default => '',
+        };
+
+        throw new Failure('cannot bind hot reload server on 127.0.0.1:' . $port . ': ' . $error . $hint);
+    }
+
+    /** @param resource $listener */
+    private static function hotReloadServer(Project $project, $listener, int $devicePort, int $hostPort, ?AdbReverse $transport): int
+    {
         echo 'Pam Native hot reload listening on 127.0.0.1:' . $hostPort . ' (device port ' . $devicePort . ' for '
             . $project->debugApplicationId() . "). Press Ctrl+C to stop.\n";
 
@@ -139,7 +182,7 @@ final class Dev
     }
 
     /** `TcpListener::bind(("127.0.0.1", port))`. @return resource|null */
-    private static function bind(int $port, ?string &$error = null)
+    private static function bind(int $port, ?string &$error = null, ?int &$errno = null)
     {
         $errno = 0;
         $message = '';
