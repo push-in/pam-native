@@ -14,6 +14,12 @@ Reads what ``PamNativeBenchmark.idleMemory`` saves with
 
 and writes a Markdown table (and ``--json``) of the anonymous memory by
 mapping group, median of the iterations, PAM minus native.
+
+``--scenario`` reads another snapshot instead of ``idleMemory``: the
+``phpStateStream`` and ``phpStateStreamBare`` tests save the same three
+files with ``pamStreamMemoryDetail=true`` just before the stream starts
+(``<test>Start-<n>-*``) and at its end (``<test>End-<n>-*``), where the
+``memoryRssAnonMaxKb`` peak is (board #702).
 """
 
 from __future__ import annotations
@@ -30,6 +36,27 @@ from typing import Any, BinaryIO, Iterable
 
 KIB = 1024
 ZEND_CHUNK = 2 * 1024 * 1024
+
+# What each snapshot is: report title, and what its iterations are.
+SCENARIOS = {
+    "idleMemory": ("Idle memory", "idle launches, 5 s after the first frame"),
+    "phpStateStreamStart": (
+        "Before the 120 Hz PHP state stream",
+        "streams, the list on screen, just before Start",
+    ),
+    "phpStateStreamEnd": (
+        "At the end of the 120 Hz PHP state stream",
+        "streams, the list on screen, 5 s after Start",
+    ),
+    "phpStateStreamBareStart": (
+        "Before the bare 120 Hz PHP state stream",
+        "bare streams, the list on screen, just before Bare",
+    ),
+    "phpStateStreamBareEnd": (
+        "At the end of the bare 120 Hz PHP state stream",
+        "bare streams (no list), 5 s after Bare",
+    ),
+}
 
 # Groups of smaps mappings, in table order.
 GROUPS = (
@@ -439,8 +466,8 @@ def value_size(kind: int, id_size: int) -> int:
 # The whole report.
 
 
-def php_metrics(root: Path) -> dict[str, float]:
-    """Median of each ``php*`` metric of the ``idleMemory`` test."""
+def php_metrics(root: Path, test: str = "idleMemory") -> dict[str, float]:
+    """Median of each ``php*`` and ``memory*`` metric of ``test``."""
     result: dict[str, float] = {}
     for file in sorted(root.rglob("*.json")):
         try:
@@ -448,7 +475,7 @@ def php_metrics(root: Path) -> dict[str, float]:
         except (ValueError, UnicodeDecodeError):
             continue
         for entry in payload.get("benchmarks", []) if isinstance(payload, dict) else []:
-            if entry.get("name") != "idleMemory":
+            if entry.get("name") != test:
                 continue
             for name, values in entry.get("metrics", {}).items():
                 if name.startswith(("php", "memory")) and isinstance(values, dict):
@@ -456,9 +483,10 @@ def php_metrics(root: Path) -> dict[str, float]:
     return result
 
 
-def iterations(root: Path, engine_in_apk: bool = False) -> list[dict[str, Any]]:
+def iterations(root: Path, engine_in_apk: bool = False, scenario: str = "idleMemory") -> list[dict[str, Any]]:
     result = []
-    for status in sorted(root.rglob("idleMemory-*-status.txt"), key=lambda path: iteration_index(path)):
+    statuses = root.rglob(f"{scenario}-*-status.txt")
+    for status in sorted(statuses, key=lambda path: iteration_index(path, scenario)):
         prefix = status.name.removesuffix("-status.txt")
         smaps = status.with_name(f"{prefix}-smaps.txt")
         meminfo = status.with_name(f"{prefix}-meminfo.txt")
@@ -470,12 +498,12 @@ def iterations(root: Path, engine_in_apk: bool = False) -> list[dict[str, Any]]:
             }
         )
     if not result:
-        raise ValueError(f"no idleMemory-<n>-status.txt under {root}")
+        raise ValueError(f"no {scenario}-<n>-status.txt under {root}")
     return result
 
 
-def iteration_index(path: Path) -> int:
-    match = re.search(r"idleMemory-(\d+)-", path.name)
+def iteration_index(path: Path, scenario: str = "idleMemory") -> int:
+    match = re.fullmatch(rf"{re.escape(scenario)}-(\d+)-status\.txt", path.name)
     return int(match[1]) if match else -1
 
 
@@ -484,9 +512,11 @@ def median(values: Iterable[float]) -> float:
     return float(statistics.median(numbers)) if numbers else 0.0
 
 
-def summarize(root: Path, engine_in_apk: bool = False) -> dict[str, Any]:
+def summarize(root: Path, engine_in_apk: bool = False, scenario: str = "idleMemory") -> dict[str, Any]:
     """``engine_in_apk``: the app is PAM Native (see ``apk_libraries``)."""
-    runs = iterations(root, engine_in_apk)
+    if scenario not in SCENARIOS:
+        raise ValueError(f"unknown scenario {scenario}; one of {', '.join(SCENARIOS)}")
+    runs = iterations(root, engine_in_apk, scenario)
     groups = {
         group: {
             key: median(run["groups"][group].get(key, 0) for run in runs)
@@ -503,18 +533,19 @@ def summarize(root: Path, engine_in_apk: bool = False) -> dict[str, Any]:
         for label in meminfo_rows
     }
     heap = None
-    dumps = sorted(root.rglob("idleMemory-heap.hprof"))
+    dumps = sorted(root.rglob(f"{scenario}-heap.hprof"))
     if dumps:
         with dumps[0].open("rb") as stream:
             heap = java_heap_classes(stream)
     return {
+        "scenario": scenario,
         "iterations": len(runs),
         "rssAnonKb": median(run["status"]["RssAnon"] for run in runs),
         "rssShmemKb": median(run["status"].get("RssShmem", 0) for run in runs),
         "smapsAnonymousKb": median(sum(run["groups"][g].get("Anonymous", 0) for g in GROUPS) for run in runs),
         "groups": groups,
         "meminfo": meminfo,
-        "php": php_metrics(root),
+        "php": php_metrics(root) if scenario == "idleMemory" else {},
         "javaClasses": heap,
     }
 
@@ -529,11 +560,12 @@ def signed(value: float) -> str:
 
 def markdown(pam: dict[str, Any], native: dict[str, Any], top: int = 12) -> str:
     difference = pam["rssAnonKb"] - native["rssAnonKb"]
+    title, what = SCENARIOS[pam.get("scenario", "idleMemory")]
     lines = [
-        "## Idle memory, where the difference goes",
+        f"## {title}, where the difference goes",
         "",
-        f"Medians of {pam['iterations']} (PAM) and {native['iterations']} (native) idle launches,"
-        " 5 s after the first frame. KiB of anonymous memory (`Anonymous` of smaps,"
+        f"Medians of {pam['iterations']} (PAM) and {native['iterations']} (native) {what}."
+        " KiB of anonymous memory (`Anonymous` of smaps,"
         " close to `RssAnon`, a few pages above it).",
         "",
         "| Group | PAM Native | Native | PAM − native |",
@@ -592,9 +624,10 @@ def main() -> None:
     parser.add_argument("--native", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--scenario", default="idleMemory", choices=sorted(SCENARIOS))
     options = parser.parse_args()
-    pam = summarize(options.pam, engine_in_apk=True)
-    native = summarize(options.native)
+    pam = summarize(options.pam, engine_in_apk=True, scenario=options.scenario)
+    native = summarize(options.native, scenario=options.scenario)
     options.output.write_text(markdown(pam, native), encoding="utf-8")
     if options.json:
         options.json.write_text(json.dumps({"pam": pam, "native": native}, indent=2) + "\n", encoding="utf-8")

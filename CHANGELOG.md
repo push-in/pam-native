@@ -6,7 +6,10 @@
   `phpStateStreamBare` scenarios also report the peak anonymous memory of
   each iteration (`memoryRssAnonMaxKb`) in PAM Native and in the
   platform-native app, so the native baseline compares RAM while PHP state
-  changes every 8 ms, not only at idle and after 30 patches.
+  changes every 8 ms, not only at idle and after 30 patches. The rooted
+  memory-detail pass also snapshots `smaps`, `status` and `meminfo` before
+  and at the end of each stream, and `idle_memory.py --scenario` reports
+  where that memory goes (`stream-memory.md`).
 - README: the install section starts with the PAM CLI install line
   (`curl -fsSL https://pamphp.com/install | sh`), so `pam init` works on a
   machine without PAM (board #981).

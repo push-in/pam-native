@@ -11,13 +11,16 @@
 #   build    photos, showcase prepare, both apps and their test APKs, and the
 #            native app's dependency tree (it must not contain PAM);
 #   measure  inside the emulator: both benchmarks, reports in results-dir,
-#            then idleMemory again with the memory detail (rooted adb), then
+#            then idleMemory and the two state streams again with the memory
+#            detail (rooted adb), then
 #            coldStartupOtaActive of the PAM app (an OTA update staged with
 #            rooted adb; #875);
 #   report   compare.py --pam --native, plus the stream updates and the
 #            emulator, into results-dir/comparison.md (and the job summary),
 #            idle_memory.py (where the idle RAM goes; #732) into
-#            results-dir/idle-memory.md, stages.py --pam (time per stream
+#            results-dir/idle-memory.md and, with --scenario, where the RAM of
+#            the state streams goes (before and at the end; #702) into
+#            results-dir/stream-memory.md, stages.py --pam (time per stream
 #            update, by stage; #730) into results-dir/stages.md and startup.py
 #            (the cold-start path to the first full frame; #731) into
 #            results-dir/startup.md (first launch), startup-installed.md
@@ -110,13 +113,19 @@ measure() {
 }
 
 # idleMemory again, with pamIdleMemoryDetail=true: smaps, meminfo and a heap
-# dump at the idle point (board #732). /proc/<pid>/smaps of another app needs
-# a rooted adb (google_apis images allow it). Separate from the runs above,
-# which stay unrooted: as root, Macrobenchmark drops the page cache before
-# each cold start and the startup numbers would no longer compare.
+# dump at the idle point (board #732); then phpStateStream and
+# phpStateStreamBare with pamStreamMemoryDetail=true: the same snapshot just
+# before each stream and at its end, where its RAM peak is (board #702).
+# /proc/<pid>/smaps of another app needs a rooted adb (google_apis images
+# allow it). Separate from the runs above, which stay unrooted: as root,
+# Macrobenchmark drops the page cache before each cold start and the startup
+# numbers would no longer compare.
 idle_memory_detail() {
   local detail=("${gradle_args[@]/%PamNativeBenchmark/PamNativeBenchmark#idleMemory}")
   detail+=(-Pandroid.testInstrumentationRunnerArguments.pamIdleMemoryDetail=true)
+  local test=dev.pam.nativeapp.benchmark.PamNativeBenchmark
+  local stream=("${gradle_args[@]/%$test/$test#phpStateStream,$test#phpStateStreamBare}")
+  stream+=(-Pandroid.testInstrumentationRunnerArguments.pamStreamMemoryDetail=true)
   local failed=0
   adb root
   adb wait-for-device
@@ -130,6 +139,12 @@ idle_memory_detail() {
   "$root/android/gradlew" -p "$baseline" "${detail[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
     || failed=1
   collect "$baseline" "$results/native-idle-memory"
+  "$pam_android/gradlew" -p "$pam_android" "${stream[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
+    || failed=1
+  collect "$pam_android" "$results/pam-stream-memory"
+  "$root/android/gradlew" -p "$baseline" "${stream[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
+    || failed=1
+  collect "$baseline" "$results/native-stream-memory"
   adb unroot || true
   adb wait-for-device
   return "$failed"
@@ -228,6 +243,14 @@ report() {
   python3 "$root/benchmarks/mobile/idle_memory.py" \
     --pam "$results/pam-idle-memory" --native "$results/native-idle-memory" \
     --output "$results/idle-memory.md" --json "$results/idle-memory.json"
+  : > "$results/stream-memory.md"
+  local scenario
+  for scenario in phpStateStreamBareStart phpStateStreamBareEnd phpStateStreamStart phpStateStreamEnd; do
+    python3 "$root/benchmarks/mobile/idle_memory.py" --scenario "$scenario" \
+      --pam "$results/pam-stream-memory" --native "$results/native-stream-memory" \
+      --output "$results/stream-memory-$scenario.md" --json "$results/stream-memory-$scenario.json" >/dev/null
+    cat "$results/stream-memory-$scenario.md" >> "$results/stream-memory.md"
+  done
   python3 "$root/benchmarks/mobile/stages.py" --pam "$results/pam" --output "$results/stages.md"
   python3 "$root/benchmarks/mobile/startup.py" \
     --pam "$results/pam" --native "$results/native" --output "$results/startup.md"
@@ -236,7 +259,7 @@ report() {
   python3 "$root/benchmarks/mobile/startup.py" --scenario coldStartupOtaActive \
     --native-scenario coldStartupInstalled \
     --pam "$results/pam-ota" --native "$results/native" --output "$results/startup-ota.md"
-  local reports=(comparison idle-memory stages startup startup-installed startup-ota)
+  local reports=(comparison idle-memory stream-memory stages startup startup-installed startup-ota)
   if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
     for report in "${reports[@]}"; do cat "$results/$report.md"; done >> "$GITHUB_STEP_SUMMARY"
   fi

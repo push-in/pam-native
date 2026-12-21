@@ -301,6 +301,51 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(47956, pam["smapsAnonymousKb"])
         self.assertEqual(42308, native["smapsAnonymousKb"])
 
+    def test_stream_snapshots_are_read_by_scenario(self) -> None:
+        # pamStreamMemoryDetail=true saves <test>Start-<n> and <test>End-<n>
+        # next to each other (and next to idleMemory-<n> in a full run): each
+        # report reads only its own scenario's files.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for app, base in (("pam", 40000), ("native", 38000)):
+                directory = root / app
+                directory.mkdir()
+                for scenario, extra in (
+                    ("idleMemory", 0),
+                    ("phpStateStreamBareStart", 1000),
+                    ("phpStateStreamBareEnd", 20000 if app == "pam" else 4000),
+                    ("phpStateStreamEnd", 7000),
+                ):
+                    for index in range(2):
+                        rss_anon = base + extra + index
+                        smaps = smaps_entry(0x7000_2000_0000, 65536, "rw-p", "[anon:scudo:primary]", rss_anon)
+                        (directory / f"{scenario}-{index}-smaps.txt").write_text(smaps)
+                        (directory / f"{scenario}-{index}-status.txt").write_text(
+                            f"Name:\tx\nVmRSS:\t{rss_anon} kB\nRssAnon:\t{rss_anon} kB\nRssShmem:\t0 kB\n"
+                        )
+                        (directory / f"{scenario}-{index}-meminfo.txt").write_text(MEMINFO)
+            pam = idle_memory.summarize(root / "pam", scenario="phpStateStreamBareEnd")
+            native = idle_memory.summarize(root / "native", scenario="phpStateStreamBareEnd")
+            report = idle_memory.markdown(pam, native)
+            start = idle_memory.summarize(root / "pam", scenario="phpStateStreamBareStart")
+            idle = idle_memory.summarize(root / "pam")
+
+        self.assertEqual(2, pam["iterations"])
+        self.assertEqual(60000.5, pam["rssAnonKb"])
+        self.assertEqual(41000.5, start["rssAnonKb"])
+        self.assertEqual(40000.5, idle["rssAnonKb"])
+        self.assertEqual({}, pam["php"])
+        self.assertTrue(report.startswith("## At the end of the bare 120 Hz PHP state stream, where the difference goes\n"))
+        self.assertIn("Medians of 2 (PAM) and 2 (native) bare streams (no list), 5 s after Bare.", report)
+        self.assertIn("| **RssAnon (/proc status)** | 60,000 | 42,000 | +18,000 |", report)
+
+    def test_unknown_scenario_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaisesRegex(ValueError, "unknown scenario phpStateStreamPeak"):
+                idle_memory.summarize(Path(temporary), scenario="phpStateStreamPeak")
+            with self.assertRaisesRegex(ValueError, "no phpStateStreamEnd-<n>-status.txt"):
+                idle_memory.summarize(Path(temporary), scenario="phpStateStreamEnd")
+
     def test_missing_snapshots_fail(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaisesRegex(ValueError, "no idleMemory"):

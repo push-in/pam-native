@@ -179,8 +179,18 @@ class PamNativeBenchmark {
     @Test
     fun phpStateStreamBare() = stateStream("benchmark-stream-start-bare", "phpStateStreamBare")
 
+    /**
+     * With `pamStreamMemoryDetail=true` (root for smaps, as in [idleMemory])
+     * every iteration also saves the `/proc/<pid>/status`, `smaps` and
+     * `dumpsys meminfo -d` snapshot just before the stream starts
+     * (`<scenario>Start-<n>-*`) and when its 5 s are over (`<scenario>End-<n>-*`),
+     * where the `memoryRssAnonMaxKb` peak is (board #702;
+     * `benchmarks/mobile/idle_memory.py --scenario` reads them).
+     */
     private fun stateStream(start: String, scenario: String) {
         assumeContractScenarios()
+        val detail = InstrumentationRegistry.getArguments().getString("pamStreamMemoryDetail") == "true"
+        var iteration = 0
         val updates = mutableListOf<Int>()
         benchmarkRule.measureRepeated(
             packageName = BuildConfig.TARGET_PACKAGE,
@@ -202,6 +212,7 @@ class PamNativeBenchmark {
                     device.requireObject("benchmark-stream-route").click()
                 }
                 device.requireObject("benchmark-stream-list")
+                if (detail) snapshotMemory("${scenario}Start-$iteration")
             },
             measureBlock = {
                 // A screen that changes every 8 ms is never idle, and every
@@ -219,6 +230,7 @@ class PamNativeBenchmark {
                         if (up) device.swipeUp() else device.swipeDown()
                         up = !up
                     }
+                    if (detail) snapshotMemory("${scenario}End-${iteration++}")
                     val done = device.requireObject("benchmark-stream-done", STREAM_DURATION_MS)
                     updates += DONE.find(done.text.orEmpty())?.groupValues?.get(1)?.toInt()
                         ?: error("Unexpected stream status: ${done.text}")

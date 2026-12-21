@@ -174,6 +174,15 @@ libraries' written data and `.bss`, stacks, and the rest. It also lists the
 `meminfo` rows and the largest Java classes by shallow size. OPcache's shared
 memory is resident but counts as `RssShmem`, not `RssAnon`.
 
+The same rooted pass then runs `phpStateStream` and `phpStateStreamBare` with
+`pamStreamMemoryDetail=true` in both apps: each iteration saves the same three
+files just before the stream starts (`<test>Start-<n>-*`, the list on screen)
+and when its 5 s are over (`<test>End-<n>-*`), where the `memoryRssAnonMaxKb`
+peak is. `report` runs `idle_memory.py --scenario` on each of the four
+snapshots into `stream-memory.md`: the End table says in which group the RAM
+of a stream goes, and End minus Start how much the stream itself added
+(board #702).
+
 While a trace records the app, the Android bridge writes Perfetto counters of
 the PHP heap (`PamNative.php.heapBytes`, `heapUsedBytes`, `heapPeakBytes`, from
 `memory_get_usage()`) after every event drain, and of OPcache
