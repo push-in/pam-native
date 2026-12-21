@@ -791,6 +791,22 @@ Settings) and `PhoneState` (9, `READ_PHONE_STATE`). `PermissionStatus::Unavailab
 `PhoneState` on iOS). Declare the Android permissions in `pam-native.json`
 `android.permissions`; generation adds only declared permissions.
 
+On Android, `requestKind()` asks only for the kind's permissions that the
+application's merged manifest declares (its own `android.permissions` plus
+the plugins'), because Android denies an undeclared permission without a
+dialog and logs the denial. `LocationWhenInUse` with only
+`ACCESS_COARSE_LOCATION` declared (as `pushinbr/pam-native-location` does)
+asks for the approximate location alone and answers `Limited` once granted.
+`Photos` is `Granted` when every declared library permission is
+(`READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO` on Android 13+, so an app that
+declares only images is `Granted` with images) and `Limited` with part of
+them or the Android 14 selected-photos access. A kind whose permissions the
+app declares none of answers `Unavailable` (5) from `status()` and
+`requestKind()` without showing anything, and `requestKind()` logs (logcat
+tag `PamNativePermissions`) the lines to add, for example
+`"android.permission.READ_MEDIA_IMAGES"` for `Photos` since
+`pushinbr/pam-native-media` 0.8.0 leaves the media permissions to the app.
+
 On iOS, the code behind a permission is built into the app only when the app
 declares its usage description in `ios.usageDescriptions` (or a plugin
 declares it): App Store review rejects a binary that references a protected

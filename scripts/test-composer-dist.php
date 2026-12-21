@@ -15,6 +15,14 @@ declare(strict_types=1);
  * larger than MAX_FILE_BYTES (a committed APK or video), when a path listed in
  * .gitattributes as export-ignore is still in it, or when a path the CLI or the
  * native builds read is missing.
+ *
+ * It also fails when the archive's two Composer manifests disagree. Packagist
+ * publishes the root composer.json, which every application resolves; the
+ * repository's own checks (composer validate, the App Store audit's empty app)
+ * install the core from packages/native/composer.json. Their `require` and
+ * `conflict` must be the same, and neither may require a pushinbr/pam-native-*
+ * plugin: a plugin there would be linked into every application, the class
+ * of the App Store 2.5.19 rejection, while the checks still saw the core alone.
  */
 
 const MAX_ARCHIVE_BYTES = 8 * 1024 * 1024;
@@ -33,6 +41,11 @@ const REQUIRED = [
     'ios-host/',
     'scripts/build-ios-engine.sh',
 ];
+
+/** Packagist's manifest first, then the one the repository's checks install. */
+const MANIFESTS = ['composer.json', 'packages/native/composer.json'];
+/** The manifest fields that decide what an application installs with the core. */
+const MANIFEST_LINKS = ['require', 'conflict'];
 
 /** @return never */
 function fail(string $message): void
@@ -86,7 +99,37 @@ for ($i = 0; $i < $zip->numFiles; $i++) {
         }
     }
 }
+$manifests = [];
+foreach (MANIFESTS as $path) {
+    $contents = $zip->getFromName($path);
+    $manifest = is_string($contents) ? json_decode($contents, true) : null;
+    if (!is_array($manifest)) {
+        fail("{$path} in the archive is missing or is not a JSON object");
+    }
+    $manifests[$path] = $manifest;
+}
 $zip->close();
+[$published, $package] = array_values($manifests);
+foreach (MANIFEST_LINKS as $key) {
+    $left = $published[$key] ?? [];
+    $right = $package[$key] ?? [];
+    if (!is_array($left) || !is_array($right)) {
+        fail("`{$key}` of a Composer manifest is not an object");
+    }
+    ksort($left);
+    ksort($right);
+    if ($left !== $right) {
+        fail(sprintf('`%s` of %s (what Packagist publishes) differs from %s (what the checks install): %s against %s',
+            $key, MANIFESTS[0], MANIFESTS[1], json_encode($left, JSON_UNESCAPED_SLASHES), json_encode($right, JSON_UNESCAPED_SLASHES)));
+    }
+}
+foreach ($manifests as $path => $manifest) {
+    foreach (array_keys(is_array($manifest['require'] ?? null) ? $manifest['require'] : []) as $name) {
+        if (str_starts_with(strtolower((string) $name), 'pushinbr/pam-native-')) {
+            fail("{$path} requires the plugin {$name}: every application would link it; an application installs the plugins it uses");
+        }
+    }
+}
 
 foreach (REQUIRED as $path) {
     $found = false;

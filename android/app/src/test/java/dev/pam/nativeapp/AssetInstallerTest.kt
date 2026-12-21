@@ -12,10 +12,27 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AssetInstallerTest {
+    /** Board #886: the release name comes from the manifest alone, before any extraction. */
+    @Test
+    fun embeddedReleaseNameIsTheFirstManifestLine() {
+        val release = "ab".repeat(32)
+        val opened = mutableListOf<String>()
+        val name = embeddedReleaseName { path ->
+            opened += path
+            "$release \nsrc/App.php ${"0".repeat(64)}\n".byteInputStream()
+        }
+        assertEquals(release, name)
+        assertEquals(listOf("pam/manifest.sha256"), opened)
+        for (bad in listOf("", "AB".repeat(32), "ab".repeat(31), "../" + "a".repeat(61))) {
+            assertThrows(bad, IllegalArgumentException::class.java) { embeddedReleaseName { bad.byteInputStream() } }
+        }
+    }
+
     @Test
     fun installsListedBundleInParallelAndVerifiesEveryFile() {
         val source = Files.createTempDirectory("pam-listed-source")
@@ -114,14 +131,20 @@ class AssetInstallerTest {
                 }.toByteArray()
             }
             val open = { path: String -> assets.resolve(path).toFile().inputStream() }
-            installPackedBundle(pack(packed).inputStream(), destination.toFile(), 3, openAsset = open)
+            val written = installPackedBundle(pack(packed).inputStream(), destination.toFile(), 3, openAsset = open)
             (packed + plain).forEach { (path, text) ->
                 assertEquals(text, destination.resolve(path).toFile().readText())
             }
+            // What the seal lists instead of walking the tree (board #898): the same files at the same sizes.
+            assertEquals(
+                ReleaseIntegrity.inventory(destination.toFile()).sortedBy { it.first },
+                written.sortedBy { it.first },
+            )
+            assertEquals("Index order: plain assets, then the chunks", (plain.keys + packed.keys).toList(), written.map { it.first })
 
             destination.toFile().deleteRecursively()
             var deferred = emptyList<PackedBundleFile>()
-            installPackedBundle(pack(packed).inputStream(), destination.toFile(), 2,
+            val writtenNow = installPackedBundle(pack(packed).inputStream(), destination.toFile(), 2,
                 deferAssets = { deferred = it }, openAsset = { path ->
                     check(!path.startsWith("assets/")) { "Assets must not block PHP readiness" }
                     open(path)
@@ -130,6 +153,11 @@ class AssetInstallerTest {
             assertTrue(destination.resolve("index.php").toFile().isFile)
             assertTrue(destination.resolve("manifest.sha256").toFile().isFile)
             assertTrue(!destination.resolve("assets/logo.svg").toFile().exists())
+            assertEquals(
+                "A deferred asset is not among the files written",
+                ReleaseIntegrity.inventory(destination.toFile()).sortedBy { it.first },
+                writtenNow.sortedBy { it.first },
+            )
 
             val tampered = pack(packed, packed.values.joinToString("").replace("echo 1", "echo 2"))
             assertTrue(
@@ -332,6 +360,74 @@ class AssetInstallerTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun theSealListsThePackIndexAsTheTreeListingWouldWithoutWalkingTheRelease() {
+        val root = Files.createTempDirectory("pam-seal-index").toFile()
+        try {
+            val bundle = PackedTestBundle(
+                mapOf(
+                    "index.php" to "<?php echo 1;",
+                    "src/Empty.php" to "",
+                    "vendor/composer/autoload_real.php" to "<?php // real",
+                ),
+                plain = mapOf(
+                    "vendor/composer/installed.json" to "{\"packages\":[]}",
+                    "assets/logo.svg" to "<svg/>",
+                ),
+            )
+            val pending = ArrayList<Runnable>()
+            val launch = AssetInstaller(root, bundle::open, { emptyArray() }, sealer = { pending += it }).launch()
+            val release = checkNotNull(launch.entry.parentFile)
+            pending.removeAt(0).run()
+
+            // Without a stray file, the marker lists what listing the tree
+            // lists: every file at its size, the staged id included (the
+            // order differs: the index's, not the directory walk's).
+            val inventory = ReleaseIntegrity.inventory(release)
+                .filterNot { it.first.startsWith("assets/") || it.first == ".assets-ready" }
+            assertEquals(inventory.map { "${it.second} ${it.first}" }.toSet(), markerEntries(release))
+            assertTrue(markerEntries(release).contains("0 src/Empty.php"))
+            assertTrue(markerEntries(release).any { it.endsWith(" ${ReleaseIntegrity.STAGED_ID}") })
+            assertTrue(ReleaseIntegrity.isComplete(release, bundle.version))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aFileThatAppearsInTheReleaseBeforeTheSealIsNotInTheMarker() {
+        val root = Files.createTempDirectory("pam-seal-stray").toFile()
+        try {
+            val bundle = PackedTestBundle(mapOf("index.php" to "<?php echo 1;", "src/App.php" to "<?php final class App {}"))
+            val pending = ArrayList<Runnable>()
+            val launch = AssetInstaller(root, bundle::open, { emptyArray() }, sealer = { pending += it }).launch()
+            val release = checkNotNull(launch.entry.parentFile)
+            // Written while the first launch runs and the seal waits for its first frame.
+            val stray = File(release, "storage/cache.tmp").apply {
+                checkNotNull(parentFile).mkdirs()
+                writeText("partial")
+            }
+            pending.removeAt(0).run()
+
+            assertFalse(
+                "Only files verified against the index are sealed",
+                markerEntries(release).any { it.endsWith(" storage/cache.tmp") },
+            )
+            // Intended (see the seal in AssetInstaller.launch): the file never
+            // came from the bundle, so it neither keeps the release from being
+            // reused nor makes it complete.
+            stray.writeText("grown since the seal")
+            assertTrue(ReleaseIntegrity.isComplete(release, bundle.version))
+            stray.delete()
+            assertTrue(ReleaseIntegrity.isComplete(release, bundle.version))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private fun markerEntries(release: File): Set<String> =
+        File(release, ReleaseIntegrity.MARKER).readLines().drop(1).filter { it.isNotEmpty() }.toSet()
 
     @Test
     fun aFirstLaunchRefusesABundleWithOneCorruptedByteAndActivatesNothing() {
