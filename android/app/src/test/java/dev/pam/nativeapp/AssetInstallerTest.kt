@@ -12,10 +12,27 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AssetInstallerTest {
+    /** Board #886: the release name comes from the manifest alone, before any extraction. */
+    @Test
+    fun embeddedReleaseNameIsTheFirstManifestLine() {
+        val release = "ab".repeat(32)
+        val opened = mutableListOf<String>()
+        val name = embeddedReleaseName { path ->
+            opened += path
+            "$release \nsrc/App.php ${"0".repeat(64)}\n".byteInputStream()
+        }
+        assertEquals(release, name)
+        assertEquals(listOf("pam/manifest.sha256"), opened)
+        for (bad in listOf("", "AB".repeat(32), "ab".repeat(31), "../" + "a".repeat(61))) {
+            assertThrows(bad, IllegalArgumentException::class.java) { embeddedReleaseName { bad.byteInputStream() } }
+        }
+    }
+
     @Test
     fun installsListedBundleInParallelAndVerifiesEveryFile() {
         val source = Files.createTempDirectory("pam-listed-source")

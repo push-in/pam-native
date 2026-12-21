@@ -193,6 +193,13 @@
   installed, and the advice to run `runtime-builder/android/build.sh` (in
   `runtime:use` and the build error) only appears in a PAM checkout, where
   that script exists (board #939).
+- Android: a cold start with a valid OTA update active no longer waits for
+  the embedded bundle's install, which it does not run: the host reads the
+  embedded release name from the APK's bundle manifest and checks the OTA
+  slot right away. The embedded install still completes in the background as
+  the fallback of a later launch, and every fallback (digest mismatch,
+  quarantine, a slot over another embedded release, no update) waits for it
+  as before (board #886).
 
 ## 1.59.1 - 2026-12-17
 
