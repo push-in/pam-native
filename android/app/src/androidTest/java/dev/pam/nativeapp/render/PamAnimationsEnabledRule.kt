@@ -34,6 +34,23 @@ class PamAnimationsEnabledRule : TestRule {
         }
     }
 
+    /**
+     * Runs [block] with the animator scale at [scale], then back at 1x. A slower
+     * animation keeps its middle observable when a CI emulator draws a new
+     * window's first frame late: the animator clock still advances, so at 1x
+     * the next frame can land past the part of the motion a test asserts on.
+     */
+    fun <T> withAnimatorScale(scale: Float, block: () -> T): T {
+        writeScale(ANIMATOR_SCALE, scale)
+        try {
+            awaitProcessScale(scale)
+            return block()
+        } finally {
+            writeScale(ANIMATOR_SCALE, 1f)
+            awaitProcessScale(1f)
+        }
+    }
+
     private fun readScale(name: String): Float =
         shell("settings get global $name").trim().toFloatOrNull() ?: 1f
 
