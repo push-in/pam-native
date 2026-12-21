@@ -8,6 +8,7 @@ declare(strict_types=1);
  */
 
 use Pam\Native\Cli\Application;
+use Pam\Native\Cli\Commands\Android;
 use Pam\Native\Cli\Commands\AndroidBuild;
 use Pam\Native\Cli\Commands\Apple;
 use Pam\Native\Cli\Commands\Audit;
@@ -42,6 +43,7 @@ use Pam\Native\Cli\Project\PluginHarness;
 use Pam\Native\Cli\Project\PluginPlans;
 use Pam\Native\Cli\Project\Project;
 use Pam\Native\Cli\Project\Routes;
+use Pam\Native\Cli\Project\Runtime;
 use Pam\Native\Cli\Project\RuntimeInstall;
 use Pam\Native\Cli\Project\Schema;
 use Pam\Native\Cli\Project\Tools;
@@ -2105,6 +2107,140 @@ try {
         putenv($value === false ? $name : $name . '=' . $value);
     }
     $remove($engineServerRoot);
+}
+
+// runtime_install_refuses_a_runtime_of_another_pam_release (#939): the
+// download comes from the latest PAM release, whose catalog can pin another
+// build of the PHP series than the catalog of the PAM that runs the CLI.
+$runtimeInstallRoot = $temporary('runtime-install');
+$catalogTemplate = json_decode((string) file_get_contents(dirname(__DIR__, 4) . '/runtime/catalog.json'), true);
+$runtimeCatalog = static function (string $pinned, string ...$others) use ($catalogTemplate): string {
+    $template = $catalogTemplate['releases'][$catalogTemplate['channels']['8.5']];
+    $releases = [];
+    foreach ([$pinned, ...$others] as $id) {
+        $releases[$id] = ['phpVersion' => strstr($id, '-r', true), 'runtimeRevision' => (int) substr(strstr($id, '-r'), 2)] + $template;
+    }
+
+    return (string) json_encode(['schemaVersion' => 1, 'default' => '8.5', 'channels' => ['8.5' => $pinned], 'releases' => $releases]);
+};
+$runtimeFiles = static function (string $directory, string $id, array $abis = ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64']) use ($write): void {
+    foreach ($abis as $abi) {
+        foreach (['lib/libphp.a', 'include/php/main/php.h', 'include/php/sapi/embed/php_embed.h'] as $file) {
+            $write($directory . '/runtime/android/' . $id . '/' . $abi . '/' . $file, $id . ' ' . $abi . "\n");
+        }
+    }
+};
+// The release the curl stub serves: catalog pinning $offered, runtime trees for $ids.
+$runtimeRelease = static function (string $offered, array $ids) use ($runtimeInstallRoot, $runtimeCatalog, $runtimeFiles, $write, $remove): void {
+    $remove($runtimeInstallRoot . '/release');
+    $tree = $runtimeInstallRoot . '/release/tree';
+    $write($tree . '/runtime/catalog.json', $runtimeCatalog($offered, ...array_values(array_diff($ids, [$offered]))));
+    foreach ($ids as $id) {
+        $runtimeFiles($tree, $id);
+    }
+    $archive = $runtimeInstallRoot . '/release/pam-android-runtime.tar.gz';
+    exec('tar -czf ' . escapeshellarg($archive) . ' -C ' . escapeshellarg($tree) . ' runtime', $ignored, $status);
+    file_put_contents($archive . '.sha256', hash_file('sha256', $archive) . "  pam-android-runtime.tar.gz\n");
+};
+$write($runtimeInstallRoot . '/bin/curl', "#!/bin/sh\n"
+    . "while [ \$# -gt 1 ]; do [ \"\$1\" = --output ] && output=\$2; shift; done\n"
+    . 'cp "' . $runtimeInstallRoot . "/release/\$(basename \"\$1\")\" \"\$output\" || { printf 404; exit 22; }\nprintf 200\n");
+chmod($runtimeInstallRoot . '/bin/curl', 0755);
+$runtimeApp = $project('runtime-install-app', '{"version":1,"applicationId":"app.pam.runtime","name":"Runtime","entry":"index.php"}');
+$runtimeHome = $runtimeInstallRoot . '/pam/share/pam';
+$previousRuntimeEnvironment = [];
+foreach (['PAM_HOME', 'PAM_RELEASE_BASE_URL', 'PATH'] as $name) {
+    $previousRuntimeEnvironment[$name] = getenv($name);
+}
+try {
+    putenv('PAM_HOME=' . $runtimeHome);
+    putenv('PAM_RELEASE_BASE_URL=http://127.0.0.1:9/pam');
+    putenv('PATH=' . $runtimeInstallRoot . '/bin:' . $previousRuntimeEnvironment['PATH']);
+    $write($runtimeHome . '/runtime/catalog.json', $runtimeCatalog('8.5.13-r1'));
+    $install = static function () use ($quiet, $fails, $runtimeApp): array {
+        $error = null;
+        $output = $quiet(static function () use ($fails, $runtimeApp, &$error): void {
+            $error = $fails(static fn () => Android::runtimeInstall($runtimeApp));
+        });
+
+        return [$output, $error];
+    };
+
+    // pam 2.2.40 (8.5.13-r1) against a newer release (8.5.14-r1).
+    $runtimeRelease('8.5.14-r1', ['8.4.29-r1', '8.5.14-r1']);
+    [$output, $error] = $install();
+    $assert(
+        $error !== null && str_contains($error, 'pins PHP 8.5.13 (8.5.13-r1)') && str_contains($error, 'ships PHP 8.5.14 (8.5.14-r1)')
+            && str_contains($error, 'run `pam self-update` to get the PAM that ships PHP 8.5.14 (8.5.14-r1), then `pam mobile runtime:install`')
+            && !str_contains($error, 'build.sh'),
+        'runtime:install names the pinned and the downloaded runtime and points to pam self-update (' . $error . ')',
+    );
+    $assert($output === '' && !str_contains($output, 'Installed'), 'a runtime of another release is not reported as installed (' . $output . ')');
+    $assert(!is_dir($runtimeHome . '/runtime/android'), 'a runtime of another release is not copied into the PAM home');
+    $assert(!is_file($runtimeApp . '/.pam-native/runtime.lock.json'), 'a refused runtime is not locked');
+
+    // A PAM newer than the release it downloads from (a checkout or a pre-release).
+    $runtimeRelease('8.5.12-r1', ['8.5.12-r1']);
+    [, $error] = $install();
+    $assert(
+        $error !== null && str_contains($error, 'ships PHP 8.5.12 (8.5.12-r1)') && str_contains($error, 'set PAM_RELEASE_BASE_URL to the release of this PAM')
+            && !str_contains($error, 'build.sh'),
+        'an older release points to the release of this PAM, not to pam self-update (' . $error . ')',
+    );
+    $write($runtimeHome . '/runtime-builder/android/build.sh', "#!/bin/sh\n");
+    [, $error] = $install();
+    $assert(
+        $error !== null && str_contains($error, 'build it with `' . Fs::display($runtimeHome . '/runtime-builder/android/build.sh') . ' --php 8.5.13 all`'),
+        'in a PAM checkout the advice names its runtime builder (' . $error . ')',
+    );
+    $remove($runtimeHome . '/runtime-builder');
+
+    // runtime:use without the runtime: build.sh only where it exists.
+    $selected = $quiet(static fn () => Android::runtimeUse(['project' => $runtimeApp, 'php' => '8.5']));
+    $assert(
+        str_contains($selected, 'Selected PHP 8.5.13 (8.5.13-r1)') && !str_contains($selected, 'build.sh')
+            && str_contains($selected, 'run `pam self-update`, then `pam mobile runtime:install`'),
+        'runtime:use in an installed PAM does not send to runtime-builder (' . $selected . ')',
+    );
+    $write($runtimeHome . '/runtime-builder/android/build.sh', "#!/bin/sh\n");
+    $selected = $quiet(static fn () => Android::runtimeUse(['project' => $runtimeApp, 'php' => '8.5']));
+    $assert(str_contains($selected, Fs::display($runtimeHome . '/runtime-builder/android/build.sh') . ' --php 8.5 all'), 'runtime:use in a PAM checkout names its runtime builder (' . $selected . ')');
+    $remove($runtimeHome . '/runtime-builder');
+
+    // The release holds the pinned build beside its own: installed as before.
+    $runtimeRelease('8.5.14-r1', ['8.5.13-r1', '8.5.14-r1']);
+    [$output, $error] = $install();
+    $assert($error === null && $output === "Installed verified PHP 8.5.13 Android runtime and PAM Native engines.\n", 'a release that holds the pinned runtime installs it (' . $error . $output . ')');
+    $assert(Runtime::readyAt($runtimeHome . '/runtime/android/8.5.13-r1', 'x86_64') && is_file($runtimeApp . '/.pam-native/runtime.lock.json'), 'the pinned runtime is installed and locked');
+
+    // The same release as the PAM: the happy path, and a second run downloads nothing.
+    $remove($runtimeHome . '/runtime/android');
+    $runtimeRelease('8.5.13-r1', ['8.4.28-r1', '8.5.13-r1']);
+    [$output, $error] = $install();
+    $assert($error === null && $output === "Installed verified PHP 8.5.13 Android runtime and PAM Native engines.\n", 'runtime:install of the release of this PAM succeeds (' . $error . $output . ')');
+    $remove($runtimeInstallRoot . '/release');
+    [$output, $error] = $install();
+    $assert($error === null && str_starts_with($output, 'Installed verified PHP 8.5.13'), 'an installed runtime needs no download');
+
+    // doctor: an earlier Pam Native left the newer release's build behind.
+    $otherBuild = new ReflectionMethod(Inspect::class, 'otherBuildOfSeries');
+    $pinned = Runtime::resolve(Project::load($runtimeApp)->manifest, $runtimeHome);
+    $remove($runtimeHome . '/runtime/android');
+    $runtimeFiles($runtimeHome, '8.4.29-r1');
+    $runtimeFiles($runtimeHome, '8.5.12-r1');
+    $assert($otherBuild->invoke(null, $pinned, ['arm64-v8a']) === null, 'doctor ignores other series and older builds');
+    $runtimeFiles($runtimeHome, '8.5.14-r1', ['arm64-v8a']);
+    $runtimeFiles($runtimeHome, '8.5.9-r2');
+    $assert($otherBuild->invoke(null, $pinned, ['arm64-v8a']) === '8.5.14-r1', 'doctor finds the newer build of the pinned series');
+    $assert($otherBuild->invoke(null, $pinned, ['arm64-v8a', 'x86_64']) === null, 'doctor needs the newer build ready for every missing ABI');
+    $runtimeFiles($runtimeHome, '8.5.13-r2');
+    $assert($otherBuild->invoke(null, $pinned, ['x86_64']) === '8.5.13-r2', 'a newer revision of the same PHP counts');
+} finally {
+    foreach ($previousRuntimeEnvironment as $name => $value) {
+        putenv($value === false ? $name : $name . '=' . $value);
+    }
+    $remove($runtimeInstallRoot);
+    $remove($runtimeApp);
 }
 
 /** A PNG signature and IHDR of the given width. */

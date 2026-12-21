@@ -33,6 +33,14 @@
   Android emulator baseline (two runs started together, equal frame cost),
   the time from decode to mount of the PHP state stream went from 42.9 to
   34.4 ms (median) and from 44.8 to 36.1 ms with a list.
+- Android: sealing an extracted release no longer lists the release tree.
+  The files and sizes of a packed bundle come from its index, verified as
+  they were written, so the seal skips a directory walk that took 160–240 ms
+  of I/O and CPU right after the first frame on the baseline emulator. A
+  file that shows up in the release before the seal (one the first launch
+  writes there) is no longer recorded in the completion marker, so it can
+  neither block nor count toward reusing the release. Bundles without a pack
+  (1.14 listings and older) are still listed.
 - Android: the first launch after an install or update starts PHP as soon
   as the embedded bundle is extracted and verified. The fsync of every file
   and directory and the completion marker now run on a background thread
@@ -132,6 +140,14 @@
   HTTP, app modules) is handed to the PHP worker under the runtime's state
   lock, as on Android. Closing or reloading the runtime while such a result
   was in flight could free the native state under it (use-after-free).
+- CI: pull requests run the macOS work only when they change what it builds
+  or tests (`scripts/ci-changed-areas.py`). The Swift package contracts run
+  for `ios/`, the C engine and the Swift fixtures; the App Store audit of the
+  empty app's IPA also runs for the PHP SDK and CLI, `ios-host/` and the
+  audit itself. A pull request that changes only Kotlin, docs or benchmarks
+  holds no macOS runner: the Android half of the accessibility evidence is
+  checked on Linux. Pushes to `main`, releases and manual runs still run
+  everything, and a failed classification runs everything too.
 - Plugins: `options.fields` in `pam-native.plugin.json` declares values an
   application sets in `plugins.<configKey>.<field>` of `pam-native.json`
   (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare
@@ -186,6 +202,19 @@
   coming back for the first, and a focus restore of the first remount could
   cancel the second one's, leaving the rebuilt input without its keyboard (or
   focus) (board #921).
+- CLI: `pam mobile runtime:install` (and `pam mobile build`, which runs it)
+  no longer reports an Android runtime it did not install. The download comes
+  from the latest PAM release, and when its catalog pins another build of the
+  PHP series than the PAM running the CLI (PAM 2.2.40 pins PHP 8.5.13, PAM
+  2.2.42 ships 8.5.14), the command copied that build next to the PAM and
+  printed "Installed verified PHP 8.5.13", and the build then failed. It now
+  stops with exit 1, names both runtimes and says to run `pam self-update`,
+  then `pam mobile runtime:install`; nothing is copied or locked. A release
+  that holds the pinned build installs as before. `pam mobile doctor` shows
+  the same advice when a newer build of the pinned series is all that is
+  installed, and the advice to run `runtime-builder/android/build.sh` (in
+  `runtime:use` and the build error) only appears in a PAM checkout, where
+  that script exists (board #939).
 
 ## 1.59.1 - 2026-12-17
 
