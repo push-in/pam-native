@@ -27,7 +27,7 @@ permissions:
   contents: read
 
 env:
-  PAM_RUNTIME_RELEASE_TAG: v2.2.30
+  PAM_RUNTIME_RELEASE_TAG: v2.2.42
   # The tag the published release will create, and the commit every job
   # checks out; release-ref validates both before any other job starts.
   PAM_RELEASE_TAG: v${{ inputs.version }}
@@ -36,7 +36,7 @@ env:
   # community-experience-gate.sh). Empty: the latest push-in/pam release and
   # pam main. It must read Protocol::SDK_VERSION from PAM_NATIVE_PACKAGE_PATH
   # (pam v2.2.29 and later).
-  PAM_CLI_RELEASE: v2.2.30
+  PAM_CLI_RELEASE: v2.2.42
 
 defaults:
   run:
