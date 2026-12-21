@@ -727,9 +727,9 @@ final class Plugin
      * text its targets would not keep as is (push-in/pam-team#922). The
      * Android manifest merger expands `${name}` again in the value a library
      * placeholder put in the manifest, and aapt2 reads an attribute starting
-     * with `@` or `?` as a resource reference; Xcode expands `$(NAME)` and
-     * `${NAME}` in Info.plist strings. An Android resource keeps any text
-     * (`androidStringResource` escapes it).
+     * with `@` or `?`, after any white space, as a resource reference; Xcode
+     * expands `$(NAME)` and `${NAME}` in Info.plist strings. An Android
+     * resource keeps any text (`androidStringResource` escapes it).
      */
     private static function fieldValueError(array $field, mixed $value): ?string
     {
@@ -741,8 +741,10 @@ final class Plugin
             if (str_contains($value, '${')) {
                 return 'cannot contain "${": the Android manifest merger reads it as a placeholder of android.manifestPlaceholder; text like this needs a field with android.resource';
             }
-            if (str_starts_with($value, '@') || str_starts_with($value, '?')) {
-                return 'cannot start with "@" or "?": Android reads it as a resource reference in android.manifestPlaceholder; text like this needs a field with android.resource';
+            // aapt2 trims white space before it looks for a reference
+            $start = ltrim($value, " \t\n\r\v\f");
+            if (str_starts_with($start, '@') || str_starts_with($start, '?')) {
+                return 'cannot start with "@" or "?", spaces before them included: Android reads it as a resource reference in android.manifestPlaceholder; text like this needs a field with android.resource';
             }
         }
         if ($field['ios']['plist_key'] !== null && (str_contains($value, '${') || str_contains($value, '$('))) {

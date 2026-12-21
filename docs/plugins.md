@@ -483,10 +483,10 @@ During prepare Pam Native:
 - fails when a required field is missing, naming it
   (`pam-native.json plugins.health.privacyPolicyUrl is required by plugin
   vendor/health (…)`), when a value has the wrong type, or when its target
-  would not keep the text as is: `${` anywhere or `@`/`?` at the start of a
-  `string` or `url` with `android.manifestPlaceholder` (the manifest merger
-  expands placeholders again, and Android reads `@`/`?` as a resource
-  reference), and `$(` or `${` in one with `ios.plistKey` (Xcode expands
+  would not keep the text as is: `${` anywhere or `@`/`?` at the start
+  (spaces before them included) of a `string` or `url` with
+  `android.manifestPlaceholder` (the manifest merger expands placeholders
+  again, and Android reads `@`/`?` as a resource reference), and `$(` or `${` in one with `ios.plistKey` (Xcode expands
   build settings in `Info.plist`). The same checks apply to a `default`;
 - writes `android.resource` into a generated resource directory of the
   plugin's Android library: a `<string>` for `string` and `url`, a `<bool>`
@@ -496,9 +496,10 @@ During prepare Pam Native:
 - sets `android.manifestPlaceholder` in the `manifestPlaceholders` of the
   plugin's library, so `${name}` in the plugin's `AndroidManifest.xml` gets
   the value. aapt2 types a manifest value by its text: in a `<meta-data
-  android:value>`, `0123` becomes the integer 123 and `true` a boolean, so
-  `getString()` returns `null` for them. Put free text (names, labels, keys
-  that may look like numbers) in `android.resource`, which keeps any text,
+  android:value>`, `0123` and `0x10` become integers, `1.5` a float,
+  `#ff0000` a color and `true` a boolean, so `getString()` returns `null` for
+  them. Put free text (names, labels, keys that may look like numbers or
+  colors) in `android.resource`, which keeps any text,
   and use a placeholder for values the manifest itself needs;
 - sets `ios.plistKey` in `App/Info.plist`, as a string, a boolean or an
   integer. Read it with `Bundle.main.object(forInfoDictionaryKey:)`. A key

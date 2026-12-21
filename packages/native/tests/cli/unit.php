@@ -683,13 +683,15 @@ $targets = '{"configKey":"qa","fields":{'
     . '"title":{"type":"string","ios":{"plistKey":"QaTitle"}},'
     . '"note":{"type":"string","default":"n","android":{"resource":"qa_note"}}}}';
 $placeholderText = 'cannot contain "${": the Android manifest merger reads it as a placeholder of android.manifestPlaceholder; text like this needs a field with android.resource';
-$referenceText = 'cannot start with "@" or "?": Android reads it as a resource reference in android.manifestPlaceholder; text like this needs a field with android.resource';
+$referenceText = 'cannot start with "@" or "?", spaces before them included: Android reads it as a resource reference in android.manifestPlaceholder; text like this needs a field with android.resource';
 $buildSettingText = 'cannot contain "$(" or "${": Xcode expands them as build settings in ios.plistKey';
 foreach ([
     '"label":"a ${x} b"' => 'label ' . $placeholderText,
     '"label":"${x}"' => 'label ' . $placeholderText,
     '"label":"@string/app_name and more"' => 'label ' . $referenceText,
     '"label":"?attr/colorPrimary"' => 'label ' . $referenceText,
+    '"label":" @string/app_name"' => 'label ' . $referenceText,
+    '"label":"   ?attr/x"' => 'label ' . $referenceText,
     '"site":"https://e.com/${x}"' => 'site ' . $placeholderText,
     '"title":"$(PRODUCT_NAME)"' => 'title ' . $buildSettingText,
     '"title":"Hi ${USER}"' => 'title ' . $buildSettingText,
