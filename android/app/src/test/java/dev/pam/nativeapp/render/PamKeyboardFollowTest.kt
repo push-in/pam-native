@@ -146,6 +146,28 @@ class PamKeyboardFollowTest {
         assertFalse("up 450 ms since its height came back", settle.hidden(900))
     }
 
+    @Test fun aDockedKeyboardChangingItsHeightKeepsSettlingFromWhenItCameBack() {
+        // A suggestion strip or a new layout resizes the keyboard while it is
+        // up: still the same keyboard, so the settle keeps its start.
+        val settle = dockedBeforeTheHold()
+        settle.holdStarted(now = 0)
+        settle.changed(100, visible = true, inset = docked, holding = true)
+        settle.changed(400, visible = true, inset = 700, holding = true)
+        assertTrue("up since +100", settle.settled(600))
+        assertTrue("a close", settle.hidden(650))
+    }
+
+    @Test fun aNewConnectionWhileTheDockedKeyboardHasNoHeightDoesNotStartTheSettle() {
+        // The rebuilt editor's connection may come after the IME reads visible
+        // with no inset: the keyboard is still not up.
+        val settle = dockedBeforeTheHold()
+        settle.holdStarted(now = 0)
+        settle.changed(300, visible = true, inset = 0, holding = true)
+        settle.holdStarted(now = 332)
+        assertEquals(-1L, settle.msUntilSettled(900))
+        assertFalse("the restart's hide, not a close", settle.hidden(900))
+    }
+
     @Test fun aFloatingKeyboardIsUpWhileVisible() {
         // Gboard "Floating" reserves no area of the window, also outside a
         // hold: the hold counts it up from when it is visible, as before #993.
