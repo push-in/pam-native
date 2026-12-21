@@ -18,9 +18,11 @@ use function Pam\Native\onMounted;
 /**
  * Asks the firebase plugin for the FCM token once, at launch, and writes the
  * outcome where scripts/app-store-firebase-check.sh reads it:
- * `firebase-messaging-check.txt` in PAM_NATIVE_STATE_DIR, as `ok <token>` or
- * `error <message>`. The module is called directly because
- * Firebase::messagingToken() reports a failure as null, without its message.
+ * `firebase-messaging-check.txt` in PAM_NATIVE_STATE_DIR. The last line is
+ * `ok <token>` or `error <message>`; the lines before it (`mounted`,
+ * `called <request id>`) tell the script how far the app got when no outcome
+ * arrives. The module is called directly because Firebase::messagingToken()
+ * reports a failure as null, without its message.
  */
 final class MessagingCheck extends Component
 {
@@ -33,16 +35,26 @@ final class MessagingCheck extends Component
 
     private function askForTheToken(): void
     {
-        NativeModules::call('firebase', 'messagingToken', [], static function (NativeModuleResult $result): void {
-            $token = $result->values()['token'] ?? null;
-            $outcome = $result->succeeded()
-                ? 'ok '.(is_string($token) ? $token : '')
-                : 'error '.$result->message();
-            $directory = getenv('PAM_NATIVE_STATE_DIR');
-            if (is_string($directory) && $directory !== '') {
-                file_put_contents($directory.'/'.self::FILE, $outcome."\n");
+        self::write('mounted');
+        $request = NativeModules::call('firebase', 'messagingToken', [], static function (NativeModuleResult $result): void {
+            if (!$result->succeeded()) {
+                // A failure carries the module's message, not a wire map.
+                self::write('error '.$result->message());
+
+                return;
             }
+            $token = $result->values()['token'] ?? null;
+            self::write('ok '.(is_string($token) ? $token : ''));
         });
+        self::write('called '.$request);
+    }
+
+    private static function write(string $line): void
+    {
+        $directory = getenv('PAM_NATIVE_STATE_DIR');
+        if (is_string($directory) && $directory !== '') {
+            file_put_contents($directory.'/'.self::FILE, $line."\n", FILE_APPEND);
+        }
     }
 
     public function render(): Element

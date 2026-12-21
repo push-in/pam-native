@@ -89,7 +89,7 @@ ipa_executable() {
 }
 
 check() {
-    local variant=$1 project="${out}/$1/app" work="${out}/$1" exe derived app id container outcome deadline alive
+    local variant=$1 project="${out}/$1/app" work="${out}/$1" exe derived app id container outcome progress deadline alive
     local audit=()
     # Push needs its background mode (data-only pushes).
     [ "${variant}" = firebase-notifications ] && audit=(--allow-background-mode remote-notification)
@@ -150,9 +150,12 @@ check() {
     container=$(xcrun simctl get_app_container "${udid}" "${id}" data)
     xcrun simctl launch "${udid}" "${id}" >/dev/null
     outcome=
+    progress=
     deadline=$((SECONDS + 120))
     while [ "${SECONDS}" -lt "${deadline}" ]; do
-        outcome=$(find "${container}" -name "${result_file}" -exec cat {} \; 2>/dev/null | head -1)
+        # The app appends "mounted" and "called <id>" before the outcome line.
+        progress=$(find "${container}" -name "${result_file}" -exec cat {} \; 2>/dev/null || true)
+        outcome=$(printf '%s\n' "${progress}" | grep -E '^(ok|error) ' | head -1 || true)
         [ -n "${outcome}" ] && break
         sleep 2
     done
@@ -170,7 +173,7 @@ check() {
     xcrun simctl uninstall "${udid}" "${id}" >/dev/null 2>&1 || true
     rm -rf "${derived}"
     echo "${variant}: messagingToken() -> ${outcome:-nothing}; app running afterwards: ${alive}"
-    [ -n "${outcome}" ] || die "${variant}: the app wrote no outcome in 120 s (crash or no callback; ${work}/simulator.log)"
+    [ -n "${outcome}" ] || die "${variant}: the app wrote no outcome in 120 s (progress: $(printf '%s' "${progress:-none}" | tr '\n' ' '); ${work}/simulator.log)"
     [ "${alive}" = yes ] || die "${variant}: the app is gone after messagingToken() (${work}/simulator.log)"
     if [ "${variant}" = firebase ]; then
         [ "${outcome}" = "error ${missing}" ] || die "${variant}: expected \"error ${missing}\""
