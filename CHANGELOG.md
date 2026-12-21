@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- README: the install section starts with the PAM CLI install line
+  (`curl -fsSL https://pamphp.com/install | sh`), so `pam init` works on a
+  machine without PAM (board #981).
 - Android and iOS: a Firebase client file (`google-services.json`,
   `GoogleService-Info.plist`) no longer turns on Firebase Cloud Messaging by
   itself. An app with `pushinbr/pam-native-firebase` for Analytics or Remote

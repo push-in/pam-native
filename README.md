@@ -36,9 +36,10 @@ Zé Chat is a production chat app that was rewritten from React Native to PHP wi
 <a id="install"></a>
 ## <picture><img src=".github/assets/icons/terminal.svg" width="22" height="22" alt=""></picture> Install
 
-Create a PAM Native project and run it:
+Install the PAM CLI once, then create a PAM Native project and run it:
 
 ```sh
+curl -fsSL https://pamphp.com/install | sh
 pam init my-app --template native
 cd my-app
 pam doctor --fix
@@ -214,7 +215,7 @@ Install `pushinbr/pam-native-drawer` for Drawer and `pushinbr/pam-native-toast` 
 <a id="community"></a>
 ## <picture><img src=".github/assets/icons/heart.svg" width="22" height="22" alt=""></picture> Community
 
-Bug reports, focused feature proposals, documentation fixes, components and plugins are welcome. Start with the [contribution guide](https://pamphp.com/community/contributing/) or open a discussion describing the application you want to build.
+Bug reports, focused feature proposals, documentation fixes, components and plugins are welcome. Start with the [contribution guide](https://pamphp.com/community/contributing/) or [open a discussion](https://github.com/push-in/pam-native/discussions) describing the application you want to build.
 
 PAM Native is open source under Apache-2.0. You may build and sell proprietary or open applications with it without a revenue limit or runtime royalty. See [LICENSING.md](LICENSING.md) for the plain-language grant and the full [LICENSE](LICENSE) for controlling terms.
 
