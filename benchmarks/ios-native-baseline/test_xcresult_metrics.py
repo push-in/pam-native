@@ -359,6 +359,14 @@ class ContractTests(unittest.TestCase):
         self.assertIn('[self.output stringByAppendingString:@".next"]', probe)
         self.assertIn("_ = Self.wait(for: result(number))", self.swift)
         self.assertIn('@"%@.%@", self.output, self.iteration', probe)
+        # The flings drag between coordinates resolved before the measure:
+        # an element query inside it snapshots the app's accessibility tree
+        # on the app's main thread, in the measured window.
+        scroll = self.swift[self.swift.index("func testVirtualizedListScroll"):self.swift.index("private func measureOptions")]
+        block = scroll[scroll.index("measure("):]
+        self.assertIn("from.press(forDuration:", block)
+        self.assertNotIn("require(", block)
+        self.assertNotIn("swipeUp", scroll)
 
     def test_the_script_injects_the_probe_only_through_the_ui_tests(self):
         script = (ROOT / "scripts" / "ci-ios-native-baseline-benchmark.sh").read_text(encoding="utf-8")

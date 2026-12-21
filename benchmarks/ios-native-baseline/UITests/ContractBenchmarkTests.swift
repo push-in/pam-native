@@ -100,19 +100,30 @@ final class ContractBenchmarkTests: XCTestCase {
     /// Six fast flings through the 10,000-row list. The frame probe
     /// (Probe/FrameProbe.m, injected into the app) gives the hitch time ratio
     /// on the simulator; UIKit's scroll signposts give it on a device only.
+    ///
+    /// The list is found once, before the measure: `list.swipeUp` resolves
+    /// its query again on every swipe, and that snapshot of the app's
+    /// accessibility tree runs on the app's main thread, inside the measured
+    /// window (about 90 s of CPU per iteration in the UIKit app). The
+    /// flings drag between two points of the list's frame, relative to the
+    /// app, which XCTest resolves without searching the tree.
     @MainActor
     func testVirtualizedListScroll() throws {
         let app = XCUIApplication(bundleIdentifier: bundle)
         let frames = try FrameProbeMetric(app: app, scrolling: Self.largeList)
         try openLab(app)
         try require(Self.listRoute, in: app).tap()
-        let list = try require(Self.largeList, in: app)
+        let area = try require(Self.largeList, in: app).frame
+        frames.swipeArea = "\(area)"
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let from = origin.withOffset(CGVector(dx: area.midX, dy: area.minY + area.height * 0.8))
+        let to = origin.withOffset(CGVector(dx: area.midX, dy: area.minY + area.height * 0.2))
         measure(
             metrics: [frames, XCTOSSignpostMetric.scrollingAndDecelerationMetric, XCTCPUMetric(application: app)],
             options: measureOptions(Self.interactionIterations)
         ) {
             for _ in 0..<Self.scrollsPerIteration {
-                list.swipeUp(velocity: .fast)
+                from.press(forDuration: 0.01, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
             }
         }
     }
@@ -188,6 +199,14 @@ final class FrameProbeMetric: NSObject, XCTMetric {
         var next = 0
         var started: Set<Int> = []
         var unreported: [Int] = []
+        var swipeArea = ""
+    }
+
+    /// Where the test swipes (the list's frame as XCTest sees it), quoted
+    /// when the list did not move: compare it with the probe's `scrollView`.
+    var swipeArea: String {
+        get { iterations.swipeArea }
+        set { iterations.swipeArea = newValue }
     }
 
     @MainActor
@@ -292,7 +311,9 @@ final class FrameProbeMetric: NSObject, XCTMetric {
                 throw BenchmarkError("the frame probe found no scroll view labeled \(scrolling) on screen")
             }
             guard scrolled >= 1 else {
-                throw BenchmarkError("the swipes did not scroll \(scrolling): \(String(decoding: data, as: UTF8.self))")
+                throw BenchmarkError(
+                    "the swipes in \(swipeArea) did not scroll \(scrolling): \(String(decoding: data, as: UTF8.self))"
+                )
             }
         }
         func value(_ key: String, _ name: String, _ unit: String) -> XCTPerformanceMeasurement {
