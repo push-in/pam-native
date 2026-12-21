@@ -184,7 +184,14 @@ class PamNativeBenchmark {
         val updates = mutableListOf<Int>()
         benchmarkRule.measureRepeated(
             packageName = BuildConfig.TARGET_PACKAGE,
-            metrics = listOf(FrameTimingMetric(), PamUpdateStagesMetric()),
+            // Max, not Last: the peak while PHP state changes every 8 ms is
+            // what the #702 RAM target bounds (the iOS scoreboard reports
+            // the same peak); Last would sample after the stream has ended.
+            metrics = listOf(
+                FrameTimingMetric(),
+                MemoryUsageMetric(MemoryUsageMetric.Mode.Max),
+                PamUpdateStagesMetric(),
+            ),
             compilationMode = CompilationMode.Full(),
             iterations = INTERACTION_ITERATIONS,
             setupBlock = {

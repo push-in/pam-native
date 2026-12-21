@@ -49,7 +49,8 @@
             "durationMs": 5000,
             "metrics": [
                 "frameOverrunMs",
-                "frameDurationCpuMs"
+                "frameDurationCpuMs",
+                "memoryRssAnonMaxKb"
             ],
             "pamMetrics": [
                 "PamNative.resultIntervalMs",
@@ -68,7 +69,8 @@
             "durationMs": 5000,
             "metrics": [
                 "frameOverrunMs",
-                "frameDurationCpuMs"
+                "frameDurationCpuMs",
+                "memoryRssAnonMaxKb"
             ],
             "pamMetrics": [
                 "PamNative.resultIntervalMs",

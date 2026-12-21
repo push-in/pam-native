@@ -249,6 +249,14 @@ class CompareReportsTest(unittest.TestCase):
             compare.contract_scenarios(self.contract()),
         )
 
+    def test_both_apps_report_the_memory_peak_of_the_state_streams(self) -> None:
+        # #702 bounds RAM while PHP state keeps changing: the stream
+        # scenarios carry the peak on both sides, not only on PAM Native.
+        for pam in (True, False):
+            required = compare.required_metrics(self.contract(), pam=pam)
+            for scenario in ("phpStateStream", "phpStateStreamBare"):
+                self.assertIn((scenario, "memoryRssAnonMaxKb"), required)
+
     def test_refuses_a_native_report_without_the_php_state_stream(self) -> None:
         native = {
             key: value for key, value in self.full_report(pam=False).items()

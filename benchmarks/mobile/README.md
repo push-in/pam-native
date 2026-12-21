@@ -33,7 +33,10 @@ keep the three above):
    `phpStateStreamBare` is the same stream started with
    `benchmark-stream-start-bare`, with the list off the screen (text and
    progress bar only, same swipes): the fixed cost of an update, apart from
-   the cost of a large tree. Both report the stages of every update (below);
+   the cost of a large tree. Both report the stages of every update (below)
+   and, in both apps, the peak anonymous memory of the iteration
+   (`memoryRssAnonMaxKb`): the RAM the #702 target bounds while PHP state
+   keeps changing;
 5. `listWithImages`: 10,000 rows with a local photo each (the 32 photos of
    `benchmarks/mount-scenarios/generate-photos.py`, cycled);
 6. `idleMemory`: memory of the launch screen 5 s after its first frame,
