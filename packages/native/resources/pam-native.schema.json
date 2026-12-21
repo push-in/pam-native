@@ -103,7 +103,7 @@
                 "debugFirebase": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Set to false to build debug variants without Firebase Messaging, e.g. when google-services.json has no client for the debug application id."
+                    "description": "Set to false to build debug variants without Firebase (and its Messaging), e.g. when google-services.json has no client for the debug application id."
                 },
                 "permissions": {
                     "type": "array",
@@ -359,7 +359,7 @@
                 "firebaseMessaging": {
                     "type": "boolean",
                     "default": true,
-                    "description": "Set to false to keep push on raw APNs tokens (PushProvider::Apns) while GoogleService-Info.plist still configures Firebase for other SDKs, such as Analytics. Firebase Messaging is then not compiled."
+                    "description": "Firebase Messaging is compiled only when an installed plugin asks for it (pam-native-notifications). Set to false to keep push on raw APNs tokens (PushProvider::Apns) anyway, while GoogleService-Info.plist still configures Firebase for other SDKs, such as Analytics."
                 }
             }
         },

@@ -348,9 +348,10 @@ putting it in the plugin's `android.manifest` or `ios.infoPlist`. Set
 }
 ```
 
-Each flag has an Android manifest fragment, an Info.plist fragment, or both
-(package-relative files), and an optional one-line `description`. An
-application turns flags on in its `pam-native.json`:
+Each flag has an Android manifest fragment, an Info.plist fragment, an
+entitlements fragment (`ios.entitlements`, 1.59.2 or later), or any of them
+together (package-relative files), and an optional one-line `description`.
+An application turns flags on in its `pam-native.json`:
 
 ```json
 {
@@ -368,6 +369,12 @@ During prepare Pam Native:
 - merges the Info.plist fragment of each enabled flag into `App/Info.plist`
   like the plugin's own `ios.infoPlist` (arrays such as `UIBackgroundModes`
   are unioned);
+- merges the entitlements fragment of each enabled flag into the app's
+  entitlements like the plugin's own `ios.entitlements`. Use it for a
+  capability that needs the provisioning profile to allow it, such as Sign in
+  with Apple (`com.apple.developer.applesignin`): a profile without the
+  capability refuses an app that carries the entitlement, so a plugin-wide
+  `ios.entitlements` would stop every other app from signing;
 - compiles the plugin's Swift target with the condition `PAM_OPTION_<FLAG>`
   for each enabled flag (`backgroundPlayback` becomes
   `PAM_OPTION_BACKGROUND_PLAYBACK`; 1.58.0 or later);
@@ -394,6 +401,30 @@ a flag of your own: on Android ask the `PackageManager` for the declared
 component (or read a `<meta-data>` entry the fragment adds to
 `<application>`), on iOS read `UIBackgroundModes` from the main bundle or rely
 on the `#if PAM_OPTION_<FLAG>` condition.
+
+### Firebase Cloud Messaging
+
+The host app adds Firebase Cloud Messaging only when an installed plugin asks
+for it (1.59.2 or later):
+
+```json
+{
+    "android": { "firebaseMessaging": true },
+    "ios": { "firebaseMessaging": true }
+}
+```
+
+With the app's Firebase client file (`google-services.json`,
+`GoogleService-Info.plist`) and a plugin that sets the field, prepare adds
+`firebase-messaging` and the FCM service on Android, and on iOS links
+`FirebaseMessaging`, bridges the FCM token and adds `aps-environment`. An
+application can still turn it off on iOS with `"ios": { "firebaseMessaging":
+false }`. Without a plugin that asks, the client file only configures
+Firebase for the SDKs other plugins link (Analytics, Remote Config,
+Crashlytics): the app gets no `POST_NOTIFICATIONS`, no C2DM receiver and no
+push entitlement. `pushinbr/pam-native-notifications` asks for it; a plugin
+that only reads the FCM token of an app that has push reaches
+`FirebaseMessaging` at runtime and does not ask.
 
 ### Values an application sets
 

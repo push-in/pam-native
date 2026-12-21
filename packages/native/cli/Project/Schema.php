@@ -236,6 +236,7 @@ final class Schema
                 ['jniLibDirs', 'jni_lib_dirs', self::paths(), []],
                 ['manifest', 'manifest', T::option(T::path()), null],
                 ['consumerRules', 'consumer_rules', T::option(T::path()), null],
+                ['firebaseMessaging', 'firebase_messaging', T::bool(), false],
             ]), self::E],
             ['ios', 'ios', T::struct('PluginIos', [
                 ['minimumVersion', 'minimum_version', T::string(), '15.0'],
@@ -253,6 +254,7 @@ final class Schema
                 ['usageDescriptions', 'usage_descriptions', T::map(T::string()), []],
                 ['entitlements', 'entitlements', T::option(T::path()), null],
                 ['infoPlist', 'info_plist', T::option(T::path()), null],
+                ['firebaseMessaging', 'firebase_messaging', T::bool(), false],
                 ['extensions', 'extensions', T::vec(T::struct('PluginIosExtension', [
                     ['kind', 'kind', $kind('iOS extension kind must be an integer from 1 through 5'), self::R],
                     ['name', 'name', T::string(), self::R],
@@ -280,6 +282,7 @@ final class Schema
                     ]), self::E],
                     ['ios', 'ios', T::struct('PluginOptionIos', [
                         ['infoPlist', 'info_plist', T::option(T::path()), null],
+                        ['entitlements', 'entitlements', T::option(T::path()), null],
                     ]), self::E],
                 ])), []],
                 ['fields', 'fields', T::map(T::struct('PluginOptionField', [

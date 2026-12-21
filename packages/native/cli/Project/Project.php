@@ -360,6 +360,27 @@ final class Project
         }
     }
 
+    /**
+     * Whether Firebase Cloud Messaging goes into the `android` or `ios` host:
+     * an installed plugin asks for it (`<platform>.firebaseMessaging`, ADR
+     * 0034), and on iOS the app has not turned it off
+     * (`ios.firebaseMessaging: false`). The Firebase config file alone only
+     * configures Firebase; whether it exists is checked where it is used.
+     */
+    public function firebaseMessaging(string $platform): bool
+    {
+        if ($platform === 'ios' && !$this->manifest['ios']['firebase_messaging']) {
+            return false;
+        }
+        foreach ($this->plugins as $plugin) {
+            if ($plugin->manifest[$platform]['firebase_messaging']) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** The debug application id (`debug_application_id_for`). */
     public function debugApplicationId(): string
     {

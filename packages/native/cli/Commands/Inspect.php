@@ -62,7 +62,11 @@ final class Inspect
         $installLater = self::androidRuntimeRows($runtime->root, $phpVersion);
         $engine = self::engineCheck($nativeHome, 'compiled by CMake with the app');
         $healthy = $healthy && $engine;
-        if ($installLater !== []) {
+        $other = $installLater === [] ? null : self::otherBuildOfSeries($runtime, $installLater);
+        if ($other !== null) {
+            echo "\nPHP " . $phpVersion . ' (' . $runtime->id . ') is the Android runtime this PAM pins, but ' . Fs::display(dirname($runtime->root))
+                . ' holds ' . $other . " instead (a newer PAM release installed it): run `pam self-update`, then `pam mobile runtime:install`.\n";
+        } elseif ($installLater !== []) {
             echo "\nThe PHP " . $phpVersion . ' runtime for ' . implode(', ', $installLater)
                 . " is not installed yet: `pam mobile build` installs it, or run `pam mobile doctor --fix` to install it now.\n";
         }
@@ -95,6 +99,52 @@ final class Inspect
         }
 
         return $missing;
+    }
+
+    /**
+     * The newest runtime build of the pinned PHP series that is newer than
+     * the pinned one (8.5.14-r1 beside a pinned 8.5.13-r1) and ready for
+     * every ABI in `$abis`: what an older PAM is left with after an earlier
+     * Pam Native downloaded the runtime of a newer PAM release.
+     *
+     * @param list<string> $abis
+     */
+    private static function otherBuildOfSeries(Runtime $runtime, array $abis): ?string
+    {
+        $pinned = self::runtimeBuild($runtime->id);
+        $parent = dirname($runtime->root);
+        $found = null;
+        foreach (is_dir($parent) ? (scandir($parent) ?: []) : [] as $id) {
+            $build = self::runtimeBuild($id);
+            if ($pinned === null || $build === null || $build[0] !== $pinned[0] || self::compareBuilds($build, $pinned) <= 0
+                || ($found !== null && self::compareBuilds($build, $found) <= 0)) {
+                continue;
+            }
+            if (array_filter($abis, static fn (string $abi): bool => !Runtime::readyAt(Fs::join($parent, $id), $abi)) === []) {
+                $found = $build;
+            }
+        }
+
+        return $found === null ? null : $found[0] . '.' . $found[1] . '-r' . $found[2];
+    }
+
+    /** `8.5.13-r1` as [series, patch, revision]. @return array{0: string, 1: int, 2: int}|null */
+    private static function runtimeBuild(string $id): ?array
+    {
+        if (preg_match('/^([0-9]+\.[0-9]+)\.([0-9]+)-r([0-9]+)$/D', $id, $match) !== 1) {
+            return null;
+        }
+
+        return [$match[1], (int) $match[2], (int) $match[3]];
+    }
+
+    /**
+     * @param array{0: string, 1: int, 2: int} $left
+     * @param array{0: string, 1: int, 2: int} $right
+     */
+    private static function compareBuilds(array $left, array $right): int
+    {
+        return [$left[1], $left[2]] <=> [$right[1], $right[2]];
     }
 
     /** `android_sdk`: ANDROID_HOME, ANDROID_SDK_ROOT, then ~/Android/Sdk. */

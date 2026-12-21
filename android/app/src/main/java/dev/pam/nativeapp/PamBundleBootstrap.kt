@@ -3,6 +3,7 @@ package dev.pam.nativeapp
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
+import android.content.res.AssetManager
 import android.database.Cursor
 import android.net.Uri
 import android.os.SystemClock
@@ -64,6 +65,18 @@ internal object PamBundleBootstrap {
     fun onFirstFrameDrawn() = firstFrame.open()
 
     private fun sealAfterFirstFrame(work: Runnable) = firstFrame.after("pam-release-seal", work)
+
+    @Volatile
+    private var release: String? = null
+
+    /**
+     * The embedded release name, read from the APK's bundle manifest without
+     * waiting for the install: all a launch with an active OTA slot needs of
+     * the embedded bundle (board #886).
+     */
+    fun embeddedRelease(context: Context): String = release ?: embeddedReleaseName { path ->
+        (context.applicationContext ?: context).assets.open(path, AssetManager.ACCESS_STREAMING)
+    }.also { release = it }
 
     /** The embedded entry (`releases/<version>/index.php`); a failure is retried next call. */
     fun embeddedEntry(context: Context): File {

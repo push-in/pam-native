@@ -129,6 +129,35 @@ final class AndroidHost
         }
     }
 
+    /**
+     * `pam-native.properties`, what the Gradle build reads from the CLI: paths,
+     * identity, SDK levels, ABIs and the switches that gate optional native
+     * code (`firebaseMessaging` compiles the FCM service in only when a
+     * plugin asks for it, ADR 0034).
+     */
+    public static function nativeProperties(Project $project, string $nativeHome, string $runtimeRoot, string $gradleAbis, string $webAbis): string
+    {
+        $manifest = $project->manifest;
+        $android = $manifest['android'];
+        $value = PluginPlans::propertyValue(...);
+
+        return 'nativeHome=' . $value(Rust::lossy($nativeHome))
+            . "\nruntimeHome=" . $value(Rust::lossy($runtimeRoot))
+            . "\nprojectRoot=" . $value(Rust::lossy($project->root))
+            . "\napplicationId=" . $manifest['application_id']
+            . "\ndebugApplicationIdSuffix=" . ($android['debug_application_id_suffix'] ?? '')
+            . "\ndebugFirebase=" . ($android['debug_firebase'] ? 'true' : 'false')
+            . "\nfirebaseMessaging=" . ($project->firebaseMessaging('android') ? 'true' : 'false')
+            . "\nbenchmarkApplicationIdSuffix=" . ($android['benchmark_application_id_suffix'] ?? '')
+            . "\napplicationName=" . $value($manifest['name'])
+            . "\nminSdk=" . $android['min_sdk']
+            . "\ntargetSdk=" . $android['target_sdk']
+            . "\nversionCode=" . $manifest['version_code']
+            . "\nversionName=" . $value($manifest['version_name'])
+            . "\nabis=" . $gradleAbis
+            . "\nwebAbis=" . $webAbis . "\n";
+    }
+
     /** `configure_android`. @param list<string> $abis Android ABI names */
     public static function configure(Project $project, string $nativeHome, Runtime $runtime, string $workspace, array $abis): void
     {
@@ -150,20 +179,7 @@ final class AndroidHost
         $gradleAbis = implode(',', $abis) . ($webAbis === '' ? '' : ',' . $webAbis);
         $value = PluginPlans::propertyValue(...);
         Fs::writeAtomic(Fs::join($workspace, 'local.properties'), 'sdk.dir=' . $value(Rust::lossy($sdk)) . "\n");
-        Fs::writeAtomic(Fs::join($workspace, 'pam-native.properties'), 'nativeHome=' . $value(Rust::lossy($nativeHome))
-            . "\nruntimeHome=" . $value(Rust::lossy($runtime->root))
-            . "\nprojectRoot=" . $value(Rust::lossy($project->root))
-            . "\napplicationId=" . $manifest['application_id']
-            . "\ndebugApplicationIdSuffix=" . ($android['debug_application_id_suffix'] ?? '')
-            . "\ndebugFirebase=" . ($android['debug_firebase'] ? 'true' : 'false')
-            . "\nbenchmarkApplicationIdSuffix=" . ($android['benchmark_application_id_suffix'] ?? '')
-            . "\napplicationName=" . $value($manifest['name'])
-            . "\nminSdk=" . $android['min_sdk']
-            . "\ntargetSdk=" . $android['target_sdk']
-            . "\nversionCode=" . $manifest['version_code']
-            . "\nversionName=" . $value($manifest['version_name'])
-            . "\nabis=" . $gradleAbis
-            . "\nwebAbis=" . $webAbis . "\n");
+        Fs::writeAtomic(Fs::join($workspace, 'pam-native.properties'), self::nativeProperties($project, $nativeHome, $runtime->root, $gradleAbis, $webAbis));
         $res = Fs::join($workspace, 'app/src/main/res');
         AndroidResources::writeAppearance($manifest['appearance'], $res);
         AndroidResources::syncSplashLogos($project, $res);

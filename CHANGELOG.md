@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- Android and iOS: a Firebase client file (`google-services.json`,
+  `GoogleService-Info.plist`) no longer turns on Firebase Cloud Messaging by
+  itself. An app with `pushinbr/pam-native-firebase` for Analytics or Remote
+  Config and no notifications plugin got `firebase-messaging`,
+  `POST_NOTIFICATIONS`, the C2DM receiver and the FCM service on Android, and
+  `FirebaseMessaging` with `aps-environment` on iOS: push capabilities the app
+  does not use, which the Play Console and App Review ask about. FCM now
+  comes only when an installed plugin asks for it with
+  `android.firebaseMessaging` / `ios.firebaseMessaging` in its descriptor
+  (ADR 0034); the file alone only configures Firebase. On iOS the app's
+  `ios.firebaseMessaging: false` still turns it off. **Migration:** an app
+  that receives FCM pushes updates `pushinbr/pam-native-notifications` to
+  0.4.0, which asks for Firebase Messaging, together with the core
+  (`pam composer update pushinbr/pam-native
+  pushinbr/pam-native-notifications`). The package conflicts with
+  `pushinbr/pam-native-notifications` below 0.4.0, so Composer refuses the
+  partial update instead of building an app whose pushes stop arriving.
+- Plugin options: a flag can carry an entitlements fragment
+  (`options.flags.<flag>.ios.entitlements`), merged only into the apps that
+  turn the flag on. A capability the provisioning profile must allow, such as
+  Sign in with Apple, no longer reaches every app that installs the plugin.
+  See "Options an application turns on" in `docs/plugins.md`.
 - Performance (board #924, epic #702): on Android, a PHP state update that
   arrives while the window already has a frame on its way is mounted in that
   frame. The host delivered batches with plain UI-thread messages, which the
@@ -11,6 +33,14 @@
   Android emulator baseline (two runs started together, equal frame cost),
   the time from decode to mount of the PHP state stream went from 42.9 to
   34.4 ms (median) and from 44.8 to 36.1 ms with a list.
+- Android: sealing an extracted release no longer lists the release tree.
+  The files and sizes of a packed bundle come from its index, verified as
+  they were written, so the seal skips a directory walk that took 160–240 ms
+  of I/O and CPU right after the first frame on the baseline emulator. A
+  file that shows up in the release before the seal (one the first launch
+  writes there) is no longer recorded in the completion marker, so it can
+  neither block nor count toward reusing the release. Bundles without a pack
+  (1.14 listings and older) are still listed.
 - Android: the first launch after an install or update starts PHP as soon
   as the embedded bundle is extracted and verified. The fsync of every file
   and directory and the completion marker now run on a background thread
@@ -172,6 +202,37 @@
   coming back for the first, and a focus restore of the first remount could
   cancel the second one's, leaving the rebuilt input without its keyboard (or
   focus) (board #921).
+- Android: `Permissions::requestKind()` asks only for the permissions the
+  app's merged manifest declares. `LocationWhenInUse` with only the
+  approximate location declared (`pushinbr/pam-native-location` 0.2.0) no
+  longer asks for `ACCESS_FINE_LOCATION`, which Android denied on the spot and
+  logged. A kind the app declares none of (`Photos` without the media lines
+  that `pushinbr/pam-native-media` 0.8.0 leaves to the app) answers
+  `Unavailable` from `status()` and `requestKind()` instead of `Blocked`,
+  which sent the user to a Settings page without that permission, and logcat
+  names the `android.permissions` lines to add. `Photos` is `Granted` once
+  every declared library permission is, so an images-only app is no longer
+  `Limited` forever.
+- CLI: `pam mobile runtime:install` (and `pam mobile build`, which runs it)
+  no longer reports an Android runtime it did not install. The download comes
+  from the latest PAM release, and when its catalog pins another build of the
+  PHP series than the PAM running the CLI (PAM 2.2.40 pins PHP 8.5.13, PAM
+  2.2.42 ships 8.5.14), the command copied that build next to the PAM and
+  printed "Installed verified PHP 8.5.13", and the build then failed. It now
+  stops with exit 1, names both runtimes and says to run `pam self-update`,
+  then `pam mobile runtime:install`; nothing is copied or locked. A release
+  that holds the pinned build installs as before. `pam mobile doctor` shows
+  the same advice when a newer build of the pinned series is all that is
+  installed, and the advice to run `runtime-builder/android/build.sh` (in
+  `runtime:use` and the build error) only appears in a PAM checkout, where
+  that script exists (board #939).
+- Android: a cold start with a valid OTA update active no longer waits for
+  the embedded bundle's install, which it does not run: the host reads the
+  embedded release name from the APK's bundle manifest and checks the OTA
+  slot right away. The embedded install still completes in the background as
+  the fallback of a later launch, and every fallback (digest mismatch,
+  quarantine, a slot over another embedded release, no update) waits for it
+  as before (board #886).
 - Android: `onMomentumScrollEnd` of a paging or `snapToInterval` ScrollView
   reports the page the scroll snaps to. A release without a fling starts its
   snap on the next message, and when the main thread was busy as the finger
