@@ -8280,6 +8280,7 @@ passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/showcase_benchm
 $assert($showcaseScreensStatus === 0, 'The showcase screens the macrobenchmark drives must render their state changes.');
 require __DIR__.'/media_idle_surface.php';
 require __DIR__.'/media_tracks.php';
+require __DIR__.'/sensitive.php';
 require __DIR__.'/media_autoplay_visible.php';
 require __DIR__.'/native_time.php';
 require __DIR__.'/arch_v2_signals.php';
@@ -8304,5 +8305,6 @@ require __DIR__.'/arch_v2_navigation_modes.php';
 require __DIR__.'/arch_v2_focus_order.php';
 require __DIR__.'/navigation_press_prewarm.php';
 require __DIR__.'/component_model.php';
+require __DIR__.'/view_event.php';
 
 echo "Pam Native PHP SDK tests passed.\n";

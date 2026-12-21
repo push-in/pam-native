@@ -482,7 +482,12 @@ During prepare Pam Native:
 
 - fails when a required field is missing, naming it
   (`pam-native.json plugins.health.privacyPolicyUrl is required by plugin
-  vendor/health (…)`), or when a value has the wrong type;
+  vendor/health (…)`), when a value has the wrong type, or when its target
+  would not keep the text as is: `${` anywhere or `@`/`?` at the start
+  (spaces before them included) of a `string` or `url` with
+  `android.manifestPlaceholder` (the manifest merger expands placeholders
+  again, and Android reads `@`/`?` as a resource reference), and `$(` or `${` in one with `ios.plistKey` (Xcode expands
+  build settings in `Info.plist`). The same checks apply to a `default`;
 - writes `android.resource` into a generated resource directory of the
   plugin's Android library: a `<string>` for `string` and `url`, a `<bool>`
   or an `<integer>`. Read it with `R.string.<name>` (or `R.bool`,
@@ -490,7 +495,12 @@ During prepare Pam Native:
   the plugin's own resources;
 - sets `android.manifestPlaceholder` in the `manifestPlaceholders` of the
   plugin's library, so `${name}` in the plugin's `AndroidManifest.xml` gets
-  the value;
+  the value. aapt2 types a manifest value by its text: in a `<meta-data
+  android:value>`, `0123` and `0x10` become integers, `1.5` a float,
+  `#ff0000` a color and `true` a boolean, so `getString()` returns `null` for
+  them. Put free text (names, labels, keys that may look like numbers or
+  colors) in `android.resource`, which keeps any text,
+  and use a placeholder for values the manifest itself needs;
 - sets `ios.plistKey` in `App/Info.plist`, as a string, a boolean or an
   integer. Read it with `Bundle.main.object(forInfoDictionaryKey:)`. A key
   that the host template or a plugin `Info.plist` already sets to another
@@ -548,6 +558,7 @@ namespace Vendor\Maps;
 use Pam\Native\Plugin\PluginProvider;
 use Pam\Native\TemplateRegistry;
 use Pam\Native\UI\CustomView;
+use Pam\Native\UI\ViewEvent;
 
 final class MapsPluginProvider implements PluginProvider
 {
@@ -563,13 +574,16 @@ final class MapsPluginProvider implements PluginProvider
                 ],
             ),
         );
+        // The template's handler gets the tapped route id, not the raw payload.
         TemplateRegistry::eventAdapter(
             'RouteMap',
             static fn (
                 \Pam\Native\EventKind $_kind,
                 \Closure $handler,
                 array $_props,
-            ): \Closure => $handler,
+            ): \Closure => static fn (string $payload): mixed => $handler(
+                ViewEvent::fromPayload($payload)->string('routeId'),
+            ),
         );
     }
 
@@ -780,8 +794,36 @@ public final class RouteMapFactory: NativeViewFactory {
 }
 ```
 
-`emit` sends a payload to the handler the PHP side registered with
-`onNativeEvent()`. PAM guarantees `create`, `update`, and `release` run on Android's UI thread
+`emit` sends a payload to the handler the PHP side registered on the
+`CustomView`. `onViewEvent()` hands that handler the decoded `ViewEvent`:
+
+```php
+use Pam\Native\UI\CustomView;
+use Pam\Native\UI\ViewEvent;
+
+CustomView::make('maps.route', ['routeId' => $routeId])
+    ->onViewEvent(static function (ViewEvent $event) use ($onRouteTap): void {
+        $onRouteTap($event->string('routeId'));
+    });
+```
+
+`ViewEvent` reads the map the native side encoded:
+
+- `values()` returns every value;
+- `has()` tells you if a key is present;
+- `string()`, `int()`, `float()` and `bool()` return the value, or the
+  default you pass when the key is missing or holds another type. `float()`
+  also accepts an integer.
+
+A payload that is not a wire map throws `InvalidArgumentException` before
+your handler runs. `onNativeEvent()` still passes the raw string, and
+`ViewEvent::fromPayload()` decodes it. A module's answer is decoded by
+`NativeModuleResult::values()`, which returns an empty array when the module
+answered without values. Plugins should not use the `Pam\Native\Internal\Wire`
+class: it is internal to the core, and plugins can rely on it only until
+the next minor release.
+
+PAM guarantees `create`, `update`, and `release` run on Android's UI thread
 and on the iOS main thread.
 Network, disk, large decoding, and other blocking work must leave that thread.
 Native gesture recognition, focus, scrolling, pressed state, and view-local

@@ -381,7 +381,7 @@
             "commit": "fa10b248a356a9c0442b9fb07d00e0fd29d9ab19",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-svg",
