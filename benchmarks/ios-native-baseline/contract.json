@@ -17,7 +17,8 @@
             "metrics": [
                 "clockMs",
                 "cpuTimeMs",
-                "memoryPeakPhysicalKb"
+                "memoryPeakPhysicalKb",
+                "memoryPhysicalDeltaKb"
             ]
         },
         {

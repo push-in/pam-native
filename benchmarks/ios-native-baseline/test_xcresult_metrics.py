@@ -368,6 +368,15 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("require(", block)
         self.assertNotIn("swipeUp", scroll)
 
+    def test_counter_presses_tap_a_coordinate_resolved_before_the_measure(self):
+        # Like the flings: an element tap resolves its query on every press,
+        # in the measured window, so the patches tap a resolved coordinate.
+        patches = self.swift[self.swift.index("func testPropertyPatches"):self.swift.index("func testVirtualizedListScroll")]
+        block = patches[patches.index("measure("):]
+        self.assertIn("center.tap()", block)
+        self.assertNotIn("require(", block)
+        self.assertNotIn("counter.tap()", patches)
+
     def test_the_script_injects_the_probe_only_through_the_ui_tests(self):
         script = (ROOT / "scripts" / "ci-ios-native-baseline-benchmark.sh").read_text(encoding="utf-8")
         self.assertIn("Probe/FrameProbe.m", script)

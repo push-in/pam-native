@@ -82,17 +82,30 @@ final class ContractBenchmarkTests: XCTestCase {
     }
 
     /// 30 presses of the lab counter, each one a state change on screen.
+    ///
+    /// The counter is found once, before the measure: `counter.tap()`
+    /// resolves its query again on every press, and that snapshot of the
+    /// app's accessibility tree runs on the app's main thread, inside the
+    /// measured window (the CPU and memory of the scene would be XCTest's).
+    /// The presses tap the counter's center, relative to the app; the lab
+    /// does not move between them.
     @MainActor
     func testPropertyPatches() throws {
         let app = XCUIApplication(bundleIdentifier: bundle)
         try openLab(app)
         let counter = try require(Self.counter, in: app)
+        guard counter.isHittable else {
+            throw BenchmarkError("\(Self.counter) is on screen but not hittable at \(counter.frame)")
+        }
+        let area = counter.frame
+        let center = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: area.midX, dy: area.midY))
         measure(
             metrics: [XCTClockMetric(), XCTCPUMetric(application: app), XCTMemoryMetric(application: app)],
             options: measureOptions(Self.interactionIterations)
         ) {
             for _ in 0..<Self.patchesPerIteration {
-                counter.tap()
+                center.tap()
             }
         }
     }

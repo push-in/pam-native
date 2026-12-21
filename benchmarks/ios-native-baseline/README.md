@@ -28,7 +28,7 @@ of #702). The Android counterpart is `benchmarks/baseline/android`.
 | --- | --- | --- |
 | `coldStartup` | `testColdStartup` | `launchDurationMs`: `XCTApplicationLaunchMetric(waitUntilResponsive: true)`, 10 launches |
 | `coldStartup` | `testColdStartupToContent` | `timeToFullDisplayMs`: `XCTClockMetric` from `launch()` to the launch screen's lab button, 10 launches |
-| `propertyPatches` | `testPropertyPatches` | `clockMs`, `cpuTimeMs` and `memoryPeakPhysicalKb` of 30 counter presses, 5 iterations |
+| `propertyPatches` | `testPropertyPatches` | `clockMs`, `cpuTimeMs`, `memoryPeakPhysicalKb` (the lab's resident memory, peak) and `memoryPhysicalDeltaKb` (what the 30 presses added) of 30 counter presses on a coordinate resolved before the measure, 5 iterations |
 | `virtualizedListScroll` | `testVirtualizedListScroll` | `frameProbeHitchTimeRatioMsPerS` (the frame probe below) and `cpuTimeMs` of 6 fast flings, 5 iterations; on a device also `hitchTimeRatioMsPerS` (UIKit scroll signposts, `XCTOSSignpostMetric.scrollingAndDecelerationMetric`) |
 | `idleMemory` | `testIdleMemory` | `memoryPeakPhysicalKb` of the launch screen in the 5 s after its content showed, 5 cold launches |
 
