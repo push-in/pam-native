@@ -558,6 +558,7 @@ namespace Vendor\Maps;
 use Pam\Native\Plugin\PluginProvider;
 use Pam\Native\TemplateRegistry;
 use Pam\Native\UI\CustomView;
+use Pam\Native\UI\ViewEvent;
 
 final class MapsPluginProvider implements PluginProvider
 {
@@ -573,13 +574,16 @@ final class MapsPluginProvider implements PluginProvider
                 ],
             ),
         );
+        // The template's handler gets the tapped route id, not the raw payload.
         TemplateRegistry::eventAdapter(
             'RouteMap',
             static fn (
                 \Pam\Native\EventKind $_kind,
                 \Closure $handler,
                 array $_props,
-            ): \Closure => $handler,
+            ): \Closure => static fn (string $payload): mixed => $handler(
+                ViewEvent::fromPayload($payload)->string('routeId'),
+            ),
         );
     }
 
@@ -790,8 +794,36 @@ public final class RouteMapFactory: NativeViewFactory {
 }
 ```
 
-`emit` sends a payload to the handler the PHP side registered with
-`onNativeEvent()`. PAM guarantees `create`, `update`, and `release` run on Android's UI thread
+`emit` sends a payload to the handler the PHP side registered on the
+`CustomView`. `onViewEvent()` hands that handler the decoded `ViewEvent`:
+
+```php
+use Pam\Native\UI\CustomView;
+use Pam\Native\UI\ViewEvent;
+
+CustomView::make('maps.route', ['routeId' => $routeId])
+    ->onViewEvent(static function (ViewEvent $event) use ($onRouteTap): void {
+        $onRouteTap($event->string('routeId'));
+    });
+```
+
+`ViewEvent` reads the map the native side encoded:
+
+- `values()` returns every value;
+- `has()` tells you if a key is present;
+- `string()`, `int()`, `float()` and `bool()` return the value, or the
+  default you pass when the key is missing or holds another type. `float()`
+  also accepts an integer.
+
+A payload that is not a wire map throws `InvalidArgumentException` before
+your handler runs. `onNativeEvent()` still passes the raw string, and
+`ViewEvent::fromPayload()` decodes it. A module's answer is decoded by
+`NativeModuleResult::values()`, which returns an empty array when the module
+answered without values. Plugins should not use the `Pam\Native\Internal\Wire`
+class: it is internal to the core, and plugins can rely on it only until
+the next minor release.
+
+PAM guarantees `create`, `update`, and `release` run on Android's UI thread
 and on the iOS main thread.
 Network, disk, large decoding, and other blocking work must leave that thread.
 Native gesture recognition, focus, scrolling, pressed state, and view-local

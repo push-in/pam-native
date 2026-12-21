@@ -71,6 +71,16 @@
   system UI runs on a light launch, which made the cold start ratio 1.62×
   instead of 1.23× (`benchmarks/mobile/REFERENCE.md`, "Same appearance in
   both apps").
+- PHP: `Pam\Native\UI\ViewEvent` decodes the payload a native view sends with
+  `emit` (`ViewEvent::fromValues()` builds one for tests). It has
+  `values()`, `has()`, and typed `string()`, `int()`,
+  `float()` and `bool()` readers that return a default instead of casting.
+  `CustomView::onViewEvent()` hands the handler the decoded event, and a
+  malformed payload throws before the handler runs. `onNativeEvent()` is
+  unchanged. `NativeModuleResult::values()` now returns an empty array for
+  an answer without values instead of throwing. Plugins should move to these
+  APIs from `Pam\Native\Internal\Wire`, which is now marked `@internal`
+  and `@deprecated` for them.
 - Performance (board #890, epic #702): a release or benchmark launch
   registers the bundle's prebuilt components without loading the component
   compiler. Reading the pack moved to `Internal\PrebuiltComponents`; the
