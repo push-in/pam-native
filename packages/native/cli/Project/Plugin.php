@@ -615,8 +615,9 @@ final class Plugin
 
     /**
      * `options`: capabilities an app turns on in `plugins.<configKey>`, each
-     * one an Android manifest fragment and/or an Info.plist fragment that only
-     * the apps enabling it receive (ADR 0022).
+     * one an Android manifest fragment, an Info.plist fragment and/or an
+     * entitlements fragment that only the apps enabling it receive (ADR 0022,
+     * entitlements: ADR 0034).
      */
     private static function validateOptions(string $package, string $root, ?array $options): void
     {
@@ -641,10 +642,11 @@ final class Plugin
             }
             $manifest = $option['android']['manifest'];
             $infoPlist = $option['ios']['info_plist'];
-            if ($manifest === null && $infoPlist === null) {
-                throw new Failure($label . ' must declare android.manifest or ios.infoPlist');
+            $entitlements = $option['ios']['entitlements'];
+            if ($manifest === null && $infoPlist === null && $entitlements === null) {
+                throw new Failure($label . ' must declare android.manifest, ios.infoPlist or ios.entitlements');
             }
-            foreach ([$manifest, $infoPlist] as $path) {
+            foreach ([$manifest, $infoPlist, $entitlements] as $path) {
                 if ($path === null) {
                     continue;
                 }
@@ -763,7 +765,12 @@ final class Plugin
     {
         foreach ($this->manifest['options']['flags'] ?? [] as [$flag, $option]) {
             if ($flag === $name) {
-                return ['manifest' => $option['android']['manifest'], 'info_plist' => $option['ios']['info_plist'], 'description' => $option['description']];
+                return [
+                    'manifest' => $option['android']['manifest'],
+                    'info_plist' => $option['ios']['info_plist'],
+                    'entitlements' => $option['ios']['entitlements'],
+                    'description' => $option['description'],
+                ];
             }
         }
         throw new Failure('plugin ' . $this->package . ' has no option ' . Rust::debug($name));

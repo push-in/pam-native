@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- Android and iOS: a Firebase client file (`google-services.json`,
+  `GoogleService-Info.plist`) no longer turns on Firebase Cloud Messaging by
+  itself. An app with `pushinbr/pam-native-firebase` for Analytics or Remote
+  Config and no notifications plugin got `firebase-messaging`,
+  `POST_NOTIFICATIONS`, the C2DM receiver and the FCM service on Android, and
+  `FirebaseMessaging` with `aps-environment` on iOS: push capabilities the app
+  does not use, which the Play Console and App Review ask about. FCM now
+  comes only when an installed plugin asks for it with
+  `android.firebaseMessaging` / `ios.firebaseMessaging` in its descriptor
+  (ADR 0034); the file alone only configures Firebase. On iOS the app's
+  `ios.firebaseMessaging: false` still turns it off. **Migration:** an app
+  that receives FCM pushes updates `pushinbr/pam-native-notifications` to
+  0.4.0, which asks for Firebase Messaging, together with the core
+  (`pam composer update pushinbr/pam-native
+  pushinbr/pam-native-notifications`). The package conflicts with
+  `pushinbr/pam-native-notifications` below 0.4.0, so Composer refuses the
+  partial update instead of building an app whose pushes stop arriving.
+- Plugin options: a flag can carry an entitlements fragment
+  (`options.flags.<flag>.ios.entitlements`), merged only into the apps that
+  turn the flag on. A capability the provisioning profile must allow, such as
+  Sign in with Apple, no longer reaches every app that installs the plugin.
+  See "Options an application turns on" in `docs/plugins.md`.
 - Performance (board #924, epic #702): on Android, a PHP state update that
   arrives while the window already has a frame on its way is mounted in that
   frame. The host delivered batches with plain UI-thread messages, which the
