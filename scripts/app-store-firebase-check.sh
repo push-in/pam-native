@@ -112,6 +112,17 @@ check() {
             composer require --no-update 'pushinbr/pam-native-notifications:dev-pam-team/739-ask-for-firebase-messaging-v2 as 0.4.0'
         fi
         composer update --no-interaction --no-progress --prefer-dist
+        if [ "${variant}" = firebase-notifications ]; then
+            # Scratch only: this branch's core still says SDK 1.59.1, and the
+            # notifications branch asks for 1.59.2 (the release it ships in).
+            # shellcheck disable=SC2016 # PHP code, not shell
+            "${php}" -r 'require "vendor/autoload.php";
+                $f = "vendor/pushinbr/pam-native-notifications/pam-native.plugin.json";
+                $c = json_decode(file_get_contents($f), true, flags: JSON_THROW_ON_ERROR);
+                $c["pamNative"]["minimum"] = \Pam\Native\Protocol::SDK_VERSION;
+                file_put_contents($f, json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)."\n");
+                echo "scratch: notifications minimum -> ", $c["pamNative"]["minimum"], "\n";'
+        fi
         composer show 'pushinbr/pam-native*'
     ) >"${work}/composer.log" 2>&1 || { cat "${work}/composer.log"; die "${variant}: composer failed"; }
     grep '^pushinbr/pam-native' "${work}/composer.log" || true
