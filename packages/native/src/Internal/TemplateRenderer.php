@@ -5556,6 +5556,8 @@ final class TemplateRenderer
                 ? null
                 : self::boundedString($value, "Template {$key->name}"),
             PropKey::GestureDragSnapIndex => Drag::snapRequestValue($value),
+            // Like sensitive(false): nothing is sent, so a host without 1042 still renders.
+            PropKey::Sensitive => $value !== null && self::boolValue($value, 'Template sensitive') ? true : null,
             PropKey::AnimationRestartKey => max(0, self::intValue($value, "Template {$key->name}")),
             default => is_string($value) || is_int($value) || is_float($value) || is_bool($value)
                 ? $value

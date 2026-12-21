@@ -404,7 +404,8 @@ That is the protection, not a bug.
 The last two layers also exist per element, without blocking screenshots:
 `->sensitive()` on any element (or `sensitive="true"` in a template) protects
 it and everything inside it, for a balance, a card number or a one-time code
-on an ordinary screen. A password field (`Input::make()->secure()`, single
+on an ordinary screen. `sensitive="false"` or a false `:sensitive` binding sends
+nothing, like `->sensitive(false)`. A password field (`Input::make()->secure()`, single
 line) gets them by default. iOS has no equivalent and ignores `sensitive`.
 
 ```php

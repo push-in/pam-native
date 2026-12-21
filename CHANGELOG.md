@@ -244,7 +244,9 @@
   `FLAG_SECURE` too; before, a screenshot taken with one open captured it.
   New `->sensitive()` on any element (template attribute `sensitive`,
   extension property 1042) applies the two view layers to that element only;
-  single-line password inputs get them by default. iOS ignores `sensitive`.
+  single-line password inputs get them by default. A false template
+  `sensitive` sends nothing, and a value that is not a boolean is a template
+  error. iOS ignores `sensitive`.
   See "Screen privacy and accessibility" in `docs/native-capabilities.md`.
 
 ## 1.59.1 - 2026-12-17
