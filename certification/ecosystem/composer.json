@@ -49,6 +49,10 @@
     },
     "config": {
         "platform-check": true,
-        "sort-packages": true
+        "sort-packages": true,
+        "process-timeout": 0
+    },
+    "scripts": {
+        "pre-install-cmd": "bash ../../scripts/scratch-739.sh"
     }
 }

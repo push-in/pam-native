@@ -109,7 +109,7 @@ check() {
             file_put_contents($f, json_encode($c, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)."\n");' \
             "${root}/packages/native"
         if [ "${variant}" = firebase-notifications ]; then
-            composer require --no-update 'pushinbr/pam-native-notifications:^0.4'
+            composer require --no-update 'pushinbr/pam-native-notifications:dev-pam-team/739-ask-for-firebase-messaging-v2 as 0.4.0'
         fi
         composer update --no-interaction --no-progress --prefer-dist
         composer show 'pushinbr/pam-native*'
