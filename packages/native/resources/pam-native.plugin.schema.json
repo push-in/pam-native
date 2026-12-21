@@ -120,6 +120,11 @@
                 },
                 "consumerRules": {
                     "$ref": "#/$defs/path"
+                },
+                "firebaseMessaging": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "The plugin needs Firebase Cloud Messaging: with google-services.json, the host adds firebase-messaging and its service. Without any plugin asking, the file only configures Firebase."
                 }
             }
         },
@@ -168,6 +173,11 @@
                 },
                 "infoPlist": {
                     "$ref": "#/$defs/path"
+                },
+                "firebaseMessaging": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "The plugin needs Firebase Cloud Messaging: with GoogleService-Info.plist, the host links FirebaseMessaging, bridges FCM tokens and adds aps-environment, unless the app sets ios.firebaseMessaging to false."
                 },
                 "extensions": {
                     "type": "array",
@@ -221,10 +231,21 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-                "configKey",
-                "flags"
+                "configKey"
             ],
-            "description": "Opt-in capabilities. An application turns a flag on with plugins.<configKey>.<flag>: true in pam-native.json; only then does it receive the flag's Android manifest fragment (services, permissions) and Info.plist fragment (for example UIBackgroundModes). Requires PAM Native 1.57.0 or later.",
+            "anyOf": [
+                {
+                    "required": [
+                        "flags"
+                    ]
+                },
+                {
+                    "required": [
+                        "fields"
+                    ]
+                }
+            ],
+            "description": "Opt-in capabilities and values an application sets in plugins.<configKey> of pam-native.json. A flag (plugins.<configKey>.<flag>: true) adds its Android manifest fragment (services, permissions) and Info.plist fragment (for example UIBackgroundModes); flags require PAM Native 1.57.0 or later. A field (plugins.<configKey>.<field>: value) is written as an Android resource, an Android manifest placeholder or an Info.plist key; fields require PAM Native 1.59.2 or later.",
             "properties": {
                 "configKey": {
                     "type": "string",
@@ -264,6 +285,83 @@
                                     "infoPlist": {
                                         "$ref": "#/$defs/path",
                                         "description": "Info.plist fragment merged into the app only when the flag is on; arrays are unioned."
+                                    },
+                                    "entitlements": {
+                                        "$ref": "#/$defs/path",
+                                        "description": "Entitlements fragment merged into the app only when the flag is on, so only apps whose provisioning profile has the capability carry it."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "fields": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "maxProperties": 32,
+                    "propertyNames": {
+                        "pattern": "^[a-z][A-Za-z0-9]{0,63}$"
+                    },
+                    "description": "Values an application sets in plugins.<configKey>.<field>. prepare validates the type, fails when a required field is missing and writes the value only where the field says. Field names must differ from flag names.",
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "type"
+                        ],
+                        "properties": {
+                            "type": {
+                                "enum": [
+                                    "string",
+                                    "url",
+                                    "bool",
+                                    "int"
+                                ],
+                                "description": "string: 1 to 4096 bytes without control characters; url: an https:// URL; bool: true or false; int: a 32-bit integer."
+                            },
+                            "required": {
+                                "type": "boolean",
+                                "default": false,
+                                "description": "prepare fails when the application leaves the field out."
+                            },
+                            "default": {
+                                "type": [
+                                    "string",
+                                    "boolean",
+                                    "integer"
+                                ],
+                                "description": "Value used when the application sets none; not allowed on a required field. A field that writes an Android resource or placeholder must be required or have a default."
+                            },
+                            "description": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512,
+                                "description": "One line, shown in the error for a missing required field."
+                            },
+                            "android": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "resource": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9_]{0,127}$",
+                                        "description": "Resource name in the plugin's Android library: <string> for string and url, <bool> for bool, <integer> for int. Do not declare it in the plugin's own resources."
+                                    },
+                                    "manifestPlaceholder": {
+                                        "type": "string",
+                                        "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$",
+                                        "description": "Manifest placeholder of the plugin's Android library: ${name} in its AndroidManifest.xml."
+                                    }
+                                }
+                            },
+                            "ios": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "plistKey": {
+                                        "type": "string",
+                                        "pattern": "^(?!CFBundle)[A-Za-z][A-Za-z0-9_.-]{0,127}$",
+                                        "description": "Key of the app's Info.plist; read it with Bundle.main.object(forInfoDictionaryKey:)."
                                     }
                                 }
                             }

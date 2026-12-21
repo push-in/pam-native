@@ -2,6 +2,72 @@
 
 ## Unreleased
 
+- Android and iOS: a Firebase client file (`google-services.json`,
+  `GoogleService-Info.plist`) no longer turns on Firebase Cloud Messaging by
+  itself. An app with `pushinbr/pam-native-firebase` for Analytics or Remote
+  Config and no notifications plugin got `firebase-messaging`,
+  `POST_NOTIFICATIONS`, the C2DM receiver and the FCM service on Android, and
+  `FirebaseMessaging` with `aps-environment` on iOS: push capabilities the app
+  does not use, which the Play Console and App Review ask about. FCM now
+  comes only when an installed plugin asks for it with
+  `android.firebaseMessaging` / `ios.firebaseMessaging` in its descriptor
+  (ADR 0034); the file alone only configures Firebase. On iOS the app's
+  `ios.firebaseMessaging: false` still turns it off. **Migration:** an app
+  that receives FCM pushes updates `pushinbr/pam-native-notifications` to
+  0.4.0, which asks for Firebase Messaging, together with the core
+  (`pam composer update pushinbr/pam-native
+  pushinbr/pam-native-notifications`). The package conflicts with
+  `pushinbr/pam-native-notifications` below 0.4.0, so Composer refuses the
+  partial update instead of building an app whose pushes stop arriving.
+- Plugin options: a flag can carry an entitlements fragment
+  (`options.flags.<flag>.ios.entitlements`), merged only into the apps that
+  turn the flag on. A capability the provisioning profile must allow, such as
+  Sign in with Apple, no longer reaches every app that installs the plugin.
+  See "Options an application turns on" in `docs/plugins.md`.
+- Performance (board #924, epic #702): on Android, a PHP state update that
+  arrives while the window already has a frame on its way is mounted in that
+  frame. The host delivered batches with plain UI-thread messages, which the
+  window holds behind its traversal barrier, so a decoded state waited for
+  the next frame. Batches, remounts and runtime errors now reach the UI
+  thread as asynchronous messages, in the same order as before. On the
+  Android emulator baseline (two runs started together, equal frame cost),
+  the time from decode to mount of the PHP state stream went from 42.9 to
+  34.4 ms (median) and from 44.8 to 36.1 ms with a list.
+- Android: sealing an extracted release no longer lists the release tree.
+  The files and sizes of a packed bundle come from its index, verified as
+  they were written, so the seal skips a directory walk that took 160–240 ms
+  of I/O and CPU right after the first frame on the baseline emulator. A
+  file that shows up in the release before the seal (one the first launch
+  writes there) is no longer recorded in the completion marker, so it can
+  neither block nor count toward reusing the release. Bundles without a pack
+  (1.14 listings and older) are still listed.
+- Android: the first launch after an install or update starts PHP as soon
+  as the embedded bundle is extracted and verified. The fsync of every file
+  and directory and the completion marker now run on a background thread
+  (`pam-release-seal`) once the first frame is drawn (10 s at most in a
+  process that never draws), instead of before it. Plain APK assets of the
+  bundle (licenses, Composer JSON) are no longer fsynced one by one during
+  the extraction: the seal covers them. A release is still reused only once
+  its marker is written, so a process killed before that extracts the
+  bundle again on the next launch. The OPcache stamp of that first launch
+  keys on the installation id staged in `.pam-installation`. On the CI
+  emulator the launch thread waits 276 ms for the bundle instead of 1,011
+  (median of 3 runs), and the first launch takes 1.89× the platform-native
+  app instead of 2.36×.
+- Android: trace sections inside the embedded bundle install (manifest,
+  release reuse check, pack index, chunk read, inflate, SHA-256 check and
+  write on each worker, plain assets, fsync of files and directories,
+  activation). The `coldStartup` macrobenchmark reports each step's span,
+  its sum over threads and its count, and `benchmarks/mobile/startup.py`
+  adds the table. Every file of a packed chunk is now checked before the
+  first one is written, so a chunk that fails verification leaves none of
+  its files behind.
+- Benchmarks: the platform-native `:contract` app opens with a light window
+  (`Theme.Material.Light.NoActionBar`), like the showcase on the light
+  emulator. With a dark window it skipped the gesture-handle animation the
+  system UI runs on a light launch, which made the cold start ratio 1.62×
+  instead of 1.23× (`benchmarks/mobile/REFERENCE.md`, "Same appearance in
+  both apps").
 - PHP: `Pam\Native\UI\ViewEvent` decodes the payload a native view sends with
   `emit` (`ViewEvent::fromValues()` builds one for tests). It has
   `values()`, `has()`, and typed `string()`, `int()`,
@@ -31,6 +97,12 @@
   iterations), the showcase bootstrap (`entryBootstrap`) went from 188/187 to
   78/56 ms at the first launch and from 67/38 to 21/22 ms on an installed
   launch (PAM ÷ native, installed: 1.64×/1.66× → 1.44×/1.52×).
+- iOS: cancelling an `Http::multipart()` upload right after it starts no
+  longer leaves the partial request body (`pam-multipart-*.tmp`, with the
+  form fields and possibly bytes of the uploaded file) in the app's
+  `Caches`. A cancel that landed between choosing the body file and creating
+  it found nothing to delete, and the writer then created the file and lost
+  track of it; it also made `HttpUploadTests` flaky (board #919).
 - Android: a tap that catches a paging `ScrollView` while it is still
   settling now leaves it on the nearest page. Caught more than halfway to the
   next page (50% to 82% of the way), it used to go back to the page it came
@@ -78,6 +150,24 @@
   HTTP, app modules) is handed to the PHP worker under the runtime's state
   lock, as on Android. Closing or reloading the runtime while such a result
   was in flight could free the native state under it (use-after-free).
+- CI: pull requests run the macOS work only when they change what it builds
+  or tests (`scripts/ci-changed-areas.py`). The Swift package contracts run
+  for `ios/`, the C engine and the Swift fixtures; the App Store audit of the
+  empty app's IPA also runs for the PHP SDK and CLI, `ios-host/` and the
+  audit itself. A pull request that changes only Kotlin, docs or benchmarks
+  holds no macOS runner: the Android half of the accessibility evidence is
+  checked on Linux. Pushes to `main`, releases and manual runs still run
+  everything, and a failed classification runs everything too.
+- Plugins: `options.fields` in `pam-native.plugin.json` declares values an
+  application sets in `plugins.<configKey>.<field>` of `pam-native.json`
+  (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare
+  fails on a missing required field or a value of the wrong type, then writes
+  each value as an Android resource or manifest placeholder of the plugin's
+  library and as an `App/Info.plist` key. The plugin lock and
+  `plugin:doctor` name the fields that have a value, never the values. A
+  plugin may now declare fields without flags. Plugins that use fields need
+  `pamNative.minimum` 1.59.2 (`docs/plugins.md`, "Values an application
+  sets").
 
 - Android and iOS: a cold start with an OTA update active no longer hashes the whole
   `active.bundle` (up to 256 MiB, on the startup path) when it is the file
@@ -96,6 +186,63 @@
   and reports in `startup-ota.md`. The Android host traces the two OTA steps
   of a launch inside `PamNative.start.bundleResolve`: `otaDigest` (SHA-256 of
   `active.bundle`) and `otaSlot` (completion check of its extracted release).
+- Android 11+: a floating keyboard (Gboard "Floating") or a fullscreen one
+  (extract mode, common in phone landscape) no longer blurs the focused input.
+  Both are visible with no inset, because they cover no reserved area of the
+  window, and the root host took the inset dropping to 0 for the user closing
+  the keyboard. Closing is now the IME turning invisible
+  (`WindowInsets.isVisible(ime())`), so closing a floating keyboard blurs the
+  input as a docked one does. `Keyboard` in PHP keeps reporting the area the
+  keyboard covers: hidden, height 0, while it floats.
+- Android: closing the keyboard within 2 s of a rotation, a fold, a window
+  resize or a remount (font size, density, locale) keeps it closed. The focus
+  hold of the configuration change took every hide in that window for the
+  restarted IME's own and asked the keyboard back, so closing it with Back
+  (which leaves the input focused) reopened it about 60 ms later. The hold now
+  absorbs a hide only until the keyboard has stayed up for 500 ms (a restarting
+  IME can show and hide more than once, and a resize may not hide it at all);
+  a close after that blurs the input as it does outside the hold. On a slow
+  device whose IME is still restarting when the 2 s are up, the hold waits for
+  the keyboard to settle, for at most 1.5 s more, so the restart's last hide
+  does not blur the input. A keyboard that stayed up across a remount settles
+  from when the IME starts serving the rebuilt input, not from the change.
+- Android: after a display change that arrives as two (a size, then a
+  density: a tablet-sized display, a fold), the focused input keeps its
+  keyboard. The second change could read the keyboard as closed while it was
+  coming back for the first, and a focus restore of the first remount could
+  cancel the second one's, leaving the rebuilt input without its keyboard (or
+  focus) (board #921).
+- Android: `Permissions::requestKind()` asks only for the permissions the
+  app's merged manifest declares. `LocationWhenInUse` with only the
+  approximate location declared (`pushinbr/pam-native-location` 0.2.0) no
+  longer asks for `ACCESS_FINE_LOCATION`, which Android denied on the spot and
+  logged. A kind the app declares none of (`Photos` without the media lines
+  that `pushinbr/pam-native-media` 0.8.0 leaves to the app) answers
+  `Unavailable` from `status()` and `requestKind()` instead of `Blocked`,
+  which sent the user to a Settings page without that permission, and logcat
+  names the `android.permissions` lines to add. `Photos` is `Granted` once
+  every declared library permission is, so an images-only app is no longer
+  `Limited` forever.
+- CLI: `pam mobile runtime:install` (and `pam mobile build`, which runs it)
+  no longer reports an Android runtime it did not install. The download comes
+  from the latest PAM release, and when its catalog pins another build of the
+  PHP series than the PAM running the CLI (PAM 2.2.40 pins PHP 8.5.13, PAM
+  2.2.42 ships 8.5.14), the command copied that build next to the PAM and
+  printed "Installed verified PHP 8.5.13", and the build then failed. It now
+  stops with exit 1, names both runtimes and says to run `pam self-update`,
+  then `pam mobile runtime:install`; nothing is copied or locked. A release
+  that holds the pinned build installs as before. `pam mobile doctor` shows
+  the same advice when a newer build of the pinned series is all that is
+  installed, and the advice to run `runtime-builder/android/build.sh` (in
+  `runtime:use` and the build error) only appears in a PAM checkout, where
+  that script exists (board #939).
+- Android: a cold start with a valid OTA update active no longer waits for
+  the embedded bundle's install, which it does not run: the host reads the
+  embedded release name from the APK's bundle manifest and checks the OTA
+  slot right away. The embedded install still completes in the background as
+  the fallback of a later launch, and every fallback (digest mismatch,
+  quarantine, a slot over another embedded release, no update) waits for it
+  as before (board #886).
 
 ## 1.59.1 - 2026-12-17
 

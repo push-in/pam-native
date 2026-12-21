@@ -348,9 +348,10 @@ putting it in the plugin's `android.manifest` or `ios.infoPlist`. Set
 }
 ```
 
-Each flag has an Android manifest fragment, an Info.plist fragment, or both
-(package-relative files), and an optional one-line `description`. An
-application turns flags on in its `pam-native.json`:
+Each flag has an Android manifest fragment, an Info.plist fragment, an
+entitlements fragment (`ios.entitlements`, 1.59.2 or later), or any of them
+together (package-relative files), and an optional one-line `description`.
+An application turns flags on in its `pam-native.json`:
 
 ```json
 {
@@ -368,6 +369,12 @@ During prepare Pam Native:
 - merges the Info.plist fragment of each enabled flag into `App/Info.plist`
   like the plugin's own `ios.infoPlist` (arrays such as `UIBackgroundModes`
   are unioned);
+- merges the entitlements fragment of each enabled flag into the app's
+  entitlements like the plugin's own `ios.entitlements`. Use it for a
+  capability that needs the provisioning profile to allow it, such as Sign in
+  with Apple (`com.apple.developer.applesignin`): a profile without the
+  capability refuses an app that carries the entitlement, so a plugin-wide
+  `ios.entitlements` would stop every other app from signing;
 - compiles the plugin's Swift target with the condition `PAM_OPTION_<FLAG>`
   for each enabled flag (`backgroundPlayback` becomes
   `PAM_OPTION_BACKGROUND_PLAYBACK`; 1.58.0 or later);
@@ -394,6 +401,116 @@ a flag of your own: on Android ask the `PackageManager` for the declared
 component (or read a `<meta-data>` entry the fragment adds to
 `<application>`), on iOS read `UIBackgroundModes` from the main bundle or rely
 on the `#if PAM_OPTION_<FLAG>` condition.
+
+### Firebase Cloud Messaging
+
+The host app adds Firebase Cloud Messaging only when an installed plugin asks
+for it (1.59.2 or later):
+
+```json
+{
+    "android": { "firebaseMessaging": true },
+    "ios": { "firebaseMessaging": true }
+}
+```
+
+With the app's Firebase client file (`google-services.json`,
+`GoogleService-Info.plist`) and a plugin that sets the field, prepare adds
+`firebase-messaging` and the FCM service on Android, and on iOS links
+`FirebaseMessaging`, bridges the FCM token and adds `aps-environment`. An
+application can still turn it off on iOS with `"ios": { "firebaseMessaging":
+false }`. Without a plugin that asks, the client file only configures
+Firebase for the SDKs other plugins link (Analytics, Remote Config,
+Crashlytics): the app gets no `POST_NOTIFICATIONS`, no C2DM receiver and no
+push entitlement. `pushinbr/pam-native-notifications` asks for it; a plugin
+that only reads the FCM token of an app that has push reaches
+`FirebaseMessaging` at runtime and does not ask.
+
+### Values an application sets
+
+Some plugins need a value only the application knows: the privacy policy URL
+Health Connect shows, a maps API key, a scope list. Declare it as a field of
+`options`, and the application sets it next to the flags. Prepare checks it
+before the build starts, instead of the plugin failing on the first call at
+runtime. Set `pamNative.minimum` (and the Composer requirement) to 1.59.2 or
+later.
+
+```json
+{
+    "options": {
+        "configKey": "health",
+        "fields": {
+            "privacyPolicyUrl": {
+                "type": "url",
+                "required": true,
+                "description": "Privacy policy that Health Connect links to.",
+                "android": { "resource": "pam_health_privacy_policy_url" },
+                "ios": { "plistKey": "PamHealthPrivacyPolicyURL" }
+            },
+            "pageSize": {
+                "type": "int",
+                "default": 100,
+                "android": { "manifestPlaceholder": "pamHealthPageSize" }
+            }
+        }
+    }
+}
+```
+
+`options` may declare `flags`, `fields` or both (up to 32 of each); a field
+cannot have the name of a flag. Each field has:
+
+- `type`: `string` (1 to 4096 bytes, no control characters), `url` (an
+  `https://` URL without user info), `bool` or `int` (32-bit);
+- `required` (default `false`) or a `default` of that type, not both;
+- an optional one-line `description`, repeated in the error for a missing
+  required field;
+- at least one target: `android.resource`, `android.manifestPlaceholder`,
+  `ios.plistKey`.
+
+The application sets the values in its `pam-native.json`:
+
+```json
+{
+    "plugins": {
+        "health": { "privacyPolicyUrl": "https://example.com/privacy" }
+    }
+}
+```
+
+During prepare Pam Native:
+
+- fails when a required field is missing, naming it
+  (`pam-native.json plugins.health.privacyPolicyUrl is required by plugin
+  vendor/health (…)`), or when a value has the wrong type;
+- writes `android.resource` into a generated resource directory of the
+  plugin's Android library: a `<string>` for `string` and `url`, a `<bool>`
+  or an `<integer>`. Read it with `R.string.<name>` (or `R.bool`,
+  `R.integer`) in the plugin's Kotlin, and do not declare the same name in
+  the plugin's own resources;
+- sets `android.manifestPlaceholder` in the `manifestPlaceholders` of the
+  plugin's library, so `${name}` in the plugin's `AndroidManifest.xml` gets
+  the value;
+- sets `ios.plistKey` in `App/Info.plist`, as a string, a boolean or an
+  integer. Read it with `Bundle.main.object(forInfoDictionaryKey:)`. A key
+  that the host template or a plugin `Info.plist` already sets to another
+  value fails prepare;
+- records in `.pam-native/plugins.lock.json` which fields have a value
+  (`optionFields`), never the values; `pam-native plugin:doctor` shows each
+  field as set, default or not set, also without the value.
+
+A field that writes an Android resource or placeholder must be `required` or
+have a `default`: the plugin's code and manifest refer to it in every build.
+An optional field with only `ios.plistKey` and no value adds no key, so check
+for `nil`. Two plugins cannot write the same resource, placeholder or
+Info.plist key, and `CFBundle*` keys stay with the host.
+`pam-native plugin:harness` builds the plugin with each field's default, or
+with a sample of its type (`https://example.invalid/`, `harness`, `0`,
+`false`).
+
+The values end up in the APK and the IPA. Anyone with the app can read them,
+so a field is no place for a secret: a maps API key is fine when the provider
+restricts it to the app's package and signature.
 
 ## Component libraries
 

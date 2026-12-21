@@ -109,8 +109,35 @@ the input. Every such change holds that blur as a remount does: until 2 s after
 the change, a hidden keyboard does not blur the focused input, which keeps its
 selection, and the keyboard comes back. If the IME hid before the change
 reached the Activity, the input it blurred gets its focus, selection and
-keyboard back, and PHP sees that blur, then the focus. Closing the keyboard
-yourself (back or a gesture) still blurs the input.
+keyboard back, and PHP sees that blur, then the focus.
+
+The hold covers only the restart's own hides. Once the keyboard has stayed up
+for 500 ms, counted from when it came back (or from the change, if it never
+went down), closing it (back, or a gesture) blurs the input and the keyboard
+stays down, even within those 2 s, as without a configuration change, and a
+remount that follows does not give that input its focus or keyboard back. A
+restarting IME can show and hide more than once before it stays up (twice
+after a font size change on Android 11), so a close within those 500 ms is
+still taken for the restart's. Another change, a remount that rebuilds the
+focused input, or the IME starting to serve that input again (a new input
+connection, as for the rebuilt input) starts the 500 ms again. If the keyboard that was open has not
+settled when the 2 s are up (a slow device whose IME keeps restarting), the
+hold waits for it, for at most 1.5 s more; a keyboard the user closed is not
+waited for.
+
+Changes can come in a burst: a tablet-sized display, or a fold, arrives as a
+new size and then a new density, and each may remount. The keyboard that was
+open when the first one arrived counts as open for every change of the burst,
+even if the second one lands before the IME is back up, and the editor
+rebuilt last gets the focus, selection and keyboard.
+
+"Closing" is the IME turning invisible, not its inset reaching 0. A floating
+keyboard (Gboard "Floating") or a fullscreen one (extract mode, common in phone
+landscape) is visible with no inset, because it covers no reserved area of the
+window: the input keeps its focus, and closing that keyboard blurs it as a
+docked one does. `Keyboard` in PHP reports the area the keyboard covers, so
+it reads hidden with height 0 while the keyboard floats (see
+[Keyboard visibility and height](keyboard.md#floating-and-fullscreen-keyboards-android)).
 
 ### Recreated Activity
 

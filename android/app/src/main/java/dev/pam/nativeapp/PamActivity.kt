@@ -220,6 +220,12 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
                         )
                     }
                     PamTrace.section(PamTrace.START_FULLY_DRAWN) { reportFullyDrawn() }
+                    // This frame is drawn by the traversal that follows; two frames
+                    // later it is on screen, and the bundle seal may compete for I/O.
+                    val choreographer = android.view.Choreographer.getInstance()
+                    choreographer.postFrameCallback {
+                        choreographer.postFrameCallback { PamBundleBootstrap.onFirstFrameDrawn() }
+                    }
                 }
                 // Same Choreographer frame: the traversal that follows draws it.
                 releaseSplash()

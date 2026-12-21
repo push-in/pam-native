@@ -14,6 +14,16 @@ internal class AssetInstaller(
     private val openAsset: (String) -> InputStream,
     /** Lists an APK asset directory (empty for a file or a missing path). */
     private val listAssets: (String) -> Array<out String>,
+    /** Runs [launch]'s sealing (fsync and completion marker) off the caller's thread. */
+    private val sealer: (Runnable) -> Unit = { work ->
+        Thread({
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            work.run()
+        }, "pam-release-seal").apply {
+            isDaemon = true
+            start()
+        }
+    },
 ) {
     constructor(context: Context) : this(
         context.filesDir,
@@ -21,11 +31,40 @@ internal class AssetInstaller(
         { path -> context.assets.list(path).orEmpty() },
     )
 
+    constructor(context: Context, sealer: (Runnable) -> Unit) : this(
+        context.filesDir,
+        { path -> context.assets.open(path, AssetManager.ACCESS_STREAMING) },
+        { path -> context.assets.list(path).orEmpty() },
+        sealer,
+    )
+
+    /** An extracted release ready to run, and its sealing (done once a later launch may reuse it). */
+    class Installation(val entry: File, val sealed: Future<*>)
+
+    /** Installs the embedded bundle and returns once the release is sealed (durable and marked complete). */
     fun install(): File {
-        val version = openAsset("$ASSET_ROOT/manifest.sha256").bufferedReader().use {
-            it.readLine()?.trim().orEmpty()
+        val installation = launch()
+        try {
+            installation.sealed.get()
+        } catch (error: java.util.concurrent.ExecutionException) {
+            throw error.cause ?: error
         }
-        require(version.matches(Regex("[a-f0-9]{64}"))) { "Invalid Pam Native asset manifest" }
+        return installation.entry
+    }
+
+    /**
+     * Installs the embedded bundle and returns as soon as PHP can run it
+     * (board #798). An extraction is renamed to its release right after the
+     * last file is verified and written; the fsync of every file and
+     * directory and the completion marker (written last) follow on the
+     * sealing thread, off the first launch's path to its first frame. The
+     * release is reused on a later launch only once that marker is there: a
+     * process killed before the seal finished leaves a release without one,
+     * which the next launch discards and extracts again, exactly as an
+     * extraction killed halfway.
+     */
+    fun launch(): Installation {
+        val version = PamTrace.section(PamTrace.BUNDLE_MANIFEST) { embeddedReleaseName(openAsset) }
         val release = File(filesDirectory, "pam/releases/$version")
         val entry = File(release, "index.php")
         // Reuse only a release whose completion marker lists every file at its
@@ -33,10 +72,10 @@ internal class AssetInstaller(
         // index.php beside zero-byte or missing sources (the rename reached
         // the disk, their data did not), and that tree would fail on every
         // launch until the app was reinstalled.
-        if (ReleaseIntegrity.isComplete(release, version)) {
+        if (PamTrace.section(PamTrace.BUNDLE_REUSE) { ReleaseIntegrity.isComplete(release, version) }) {
             prepareDeferredAssets(release)
             scheduleReleaseCleanup(release)
-            return entry
+            return Installation(entry, java.util.concurrent.CompletableFuture.completedFuture(Unit))
         }
         // Android may purge cacheDir while a large Composer tree is being
         // copied, producing a valid entry path whose nested templates vanish
@@ -46,11 +85,14 @@ internal class AssetInstaller(
         staging.deleteRecursively()
         check(staging.mkdirs()) { "Cannot create Pam Native staging directory" }
         var deferred = emptyList<PackedBundleFile>()
+        // The files a pack extraction wrote, each verified against the index:
+        // what the seal fsyncs and the marker lists (null: list the tree).
+        var written: List<Pair<String, Long>>? = null
         val pack = runCatching { openAsset(BUNDLE_PACK) }.getOrNull()
         if (pack != null) {
             // One packed asset: a single sequential stream (no per-file
             // AssetManager open/lock), files written and verified in parallel.
-            pack.use { input ->
+            written = pack.use { input ->
                 installPackedBundle(input, staging, installThreads(), deferAssets = { deferred = it }) { path ->
                     openAsset("$ASSET_ROOT/$path")
                 }
@@ -70,27 +112,48 @@ internal class AssetInstaller(
                 verifyManifest(staging, version)
             }
         }
-        // Data and directory entries durable before the tree becomes visible
-        // under its release name (writers do not fsync: one wide batch lets
-        // the filesystem merge the flushes).
-        val files = ReleaseIntegrity.inventory(staging)
-        ReleaseIntegrity.syncFiles(staging, files)
-        ReleaseIntegrity.syncDirectories(staging, files)
+        // The id the completion marker will carry, readable before it is
+        // written: the OPcache stamp of this first launch keys on it.
+        val installation = ReleaseIntegrity.stageInstallationId(staging)
+        val sealed = written?.plus(ReleaseIntegrity.STAGED_ID to installation.length.toLong())
         val releases = checkNotNull(release.parentFile)
-        releases.mkdirs()
-        if (release.exists()) {
-            check(release.deleteRecursively()) {
-                "Cannot remove an incomplete Pam Native application bundle"
+        PamTrace.section(PamTrace.BUNDLE_ACTIVATE) {
+            releases.mkdirs()
+            if (release.exists()) {
+                check(release.deleteRecursively()) {
+                    "Cannot remove an incomplete Pam Native application bundle"
+                }
             }
+            check(staging.renameTo(release)) { "Cannot activate Pam Native application bundle" }
+            require(entry.isFile) { "Pam Native bundle does not contain index.php" }
         }
-        check(staging.renameTo(release)) { "Cannot activate Pam Native application bundle" }
-        ReleaseIntegrity.syncDirectory(releases)
-        require(entry.isFile) { "Pam Native bundle does not contain index.php" }
-        // Last: only a fully durable tree is ever marked complete.
-        ReleaseIntegrity.write(release, version, files)
-        if (deferred.isNotEmpty()) enqueueDeferredAssets(release, deferred)
-        scheduleReleaseCleanup(release)
-        return entry
+        val seal = java.util.concurrent.FutureTask {
+            try {
+                // Writers do not fsync: one wide batch lets the filesystem merge the flushes.
+                // A pack's extraction already knows its files (board #898):
+                // listing the tree again cost 160-240 ms of I/O and CPU right
+                // after the first frame, and would also list a file that
+                // appeared in the release since (the marker covers only what
+                // was verified against the index).
+                val files = sealed
+                    ?: PamTrace.section(PamTrace.BUNDLE_INVENTORY) { ReleaseIntegrity.inventory(release) }
+                PamTrace.section(PamTrace.BUNDLE_SYNC_FILES) { ReleaseIntegrity.syncFiles(release, files) }
+                PamTrace.section(PamTrace.BUNDLE_SYNC_DIRECTORIES) {
+                    ReleaseIntegrity.syncDirectories(release, files)
+                    ReleaseIntegrity.syncDirectory(releases)
+                }
+                // Last: only a fully durable tree is ever marked complete.
+                PamTrace.section(PamTrace.BUNDLE_SEAL) { ReleaseIntegrity.write(release, version, files, installation) }
+            } catch (error: Throwable) {
+                // No marker: the next launch extracts again. Say why, once per launch.
+                runCatching { android.util.Log.w("PamNative", "Cannot seal the application bundle", error) }
+                throw error
+            }
+            if (deferred.isNotEmpty()) enqueueDeferredAssets(release, deferred)
+            runCatching { pruneReleases(release) }
+        }
+        sealer(seal)
+        return Installation(entry, seal)
     }
 
     private fun prepareDeferredAssets(release: File) {
@@ -325,6 +388,18 @@ internal fun staleReleaseDirectories(
         .toList()
 }
 
+/**
+ * The embedded release name (`releases/<name>`): the first line of the bundle
+ * manifest (`pam/manifest.sha256`), a SHA-256. Reading it extracts nothing.
+ */
+internal fun embeddedReleaseName(openAsset: (String) -> InputStream): String {
+    val version = openAsset("pam/manifest.sha256").bufferedReader().use {
+        it.readLine()?.trim().orEmpty()
+    }
+    require(version.matches(Regex("[a-f0-9]{64}"))) { "Invalid Pam Native asset manifest" }
+    return version
+}
+
 internal fun installationStagingDirectory(filesDirectory: File, version: String): File {
     require(version.matches(Regex("[a-f0-9]{64}")))
     return File(filesDirectory, "pam/staging/pam-install-$version")
@@ -464,8 +539,13 @@ internal fun isSafeBundlePath(path: String): Boolean {
  * supplies compressed chunks (one sequential read, no per-file AssetManager
  * open); [threads] workers inflate them, verify every file's size and
  * SHA-256 against the index and write it. Plain APK assets are copied on
- * their own thread meanwhile. At most [MAX_PACK_BYTES_IN_FLIGHT] chunk bytes
+ * their own thread meanwhile, unsynced like the chunks: the caller fsyncs
+ * the whole tree before marking it complete. At most [MAX_PACK_BYTES_IN_FLIGHT] chunk bytes
  * are buffered ahead of the workers.
+ *
+ * Returns the files written, as `(relative path, size)` in index order:
+ * the plain assets that were not deferred, then every chunk's files. The
+ * caller fsyncs and seals exactly these, without listing [destination].
  */
 internal fun installPackedBundle(
     pack: InputStream,
@@ -473,10 +553,11 @@ internal fun installPackedBundle(
     threads: Int,
     deferAssets: ((List<PackedBundleFile>) -> Unit)? = null,
     openAsset: (String) -> InputStream,
-) {
+): List<Pair<String, Long>> {
     val input = java.io.DataInputStream(java.io.BufferedInputStream(pack, 64 * 1024))
-    val index = readPackedBundleIndex(input)
+    val index = PamTrace.section(PamTrace.BUNDLE_INDEX) { readPackedBundleIndex(input) }
     val deferred = if (deferAssets != null) index.plain.filter { isDeferredBundleAsset(it.path) } else emptyList()
+    val plainNow = if (deferred.isEmpty()) index.plain else index.plain.filterNot { isDeferredBundleAsset(it.path) }
     val pool = Executors.newFixedThreadPool(threads.coerceAtLeast(1)) { runnable ->
         Thread({
             // On the first launch's critical path: ahead of default-priority work.
@@ -487,9 +568,11 @@ internal fun installPackedBundle(
     val budget = java.util.concurrent.Semaphore(MAX_PACK_BYTES_IN_FLIGHT)
     val tasks = ArrayList<Future<*>>(index.chunks.size + 1)
     val plainTask = java.util.concurrent.FutureTask {
-        index.plain.filterNot { deferAssets != null && isDeferredBundleAsset(it.path) }.forEach { file ->
-            check(!Thread.currentThread().isInterrupted) { "Pam Native bundle install was cancelled" }
-            installPlainBundleFile(destination, file, openAsset)
+        PamTrace.section(PamTrace.BUNDLE_PLAIN) {
+            plainNow.forEach { file ->
+                check(!Thread.currentThread().isInterrupted) { "Pam Native bundle install was cancelled" }
+                installPlainBundleFile(destination, file, sync = false, open = openAsset)
+            }
         }
     }
     try {
@@ -500,10 +583,12 @@ internal fun installPackedBundle(
         tasks += plainTask
         index.chunks.forEach { chunk ->
             val permits = (chunk.compressedSize + chunk.size).coerceAtMost(MAX_PACK_BYTES_IN_FLIGHT)
-            budget.acquire(permits)
+            PamTrace.section(PamTrace.BUNDLE_BACKPRESSURE) { budget.acquire(permits) }
             // One spare zero byte: raw (nowrap) inflate may need input past the stream end.
             val compressed = try {
-                ByteArray(chunk.compressedSize + 1).also { input.readFully(it, 0, chunk.compressedSize) }
+                PamTrace.section(PamTrace.BUNDLE_READ) {
+                    ByteArray(chunk.compressedSize + 1).also { input.readFully(it, 0, chunk.compressedSize) }
+                }
             } catch (error: Throwable) {
                 budget.release(permits)
                 throw error
@@ -517,11 +602,13 @@ internal fun installPackedBundle(
             }
         }
         require(input.read() < 0) { "Pam Native bundle pack contains trailing bytes" }
-        tasks.forEach { task ->
-            try {
-                task.get()
-            } catch (error: java.util.concurrent.ExecutionException) {
-                throw error.cause ?: error
+        PamTrace.section(PamTrace.BUNDLE_DRAIN) {
+            tasks.forEach { task ->
+                try {
+                    task.get()
+                } catch (error: java.util.concurrent.ExecutionException) {
+                    throw error.cause ?: error
+                }
             }
         }
         deferAssets?.invoke(deferred)
@@ -529,6 +616,10 @@ internal fun installPackedBundle(
         plainTask.cancel(true)
         pool.shutdownNow()
     }
+    val written = ArrayList<Pair<String, Long>>(plainNow.size + index.chunks.sumOf { it.files.size })
+    plainNow.forEach { written += it.path to it.size.toLong() }
+    index.chunks.forEach { chunk -> chunk.files.forEach { written += it.path to it.size.toLong() } }
+    return written
 }
 
 internal fun readPackedBundleIndex(input: java.io.DataInputStream): PackedBundleIndex {
@@ -543,8 +634,20 @@ internal fun readPackedBundleIndex(input: java.io.DataInputStream): PackedBundle
 // Runtime metadata outside assets/ stays synchronous, including Composer JSON.
 internal fun isDeferredBundleAsset(path: String): Boolean = path.startsWith("assets/")
 
-/** Stream, verify, then publish atomically; retries never expose a partial file. */
-internal fun installPlainBundleFile(destination: File, file: PackedBundleFile, open: (String) -> InputStream) {
+private val RELEASE_NAME = Regex("[a-f0-9]{64}")
+
+/**
+ * Stream, verify, then publish atomically; retries never expose a partial
+ * file. [sync] fsyncs the file before it is published: an asset added to a
+ * live release needs it, a file of a tree fsynced as a whole later does not
+ * (one serial fsync per plain asset was 0.5 s of the first launch, #798).
+ */
+internal fun installPlainBundleFile(
+    destination: File,
+    file: PackedBundleFile,
+    sync: Boolean = true,
+    open: (String) -> InputStream,
+) {
     val target = File(destination, file.path)
     fun matches(candidate: File): Boolean = candidate.isFile && candidate.length() == file.size.toLong() &&
         candidate.inputStream().use { input ->
@@ -563,7 +666,7 @@ internal fun installPlainBundleFile(destination: File, file: PackedBundleFile, o
         // Reuse unchanged assets from the previous release by digest, without
         // reopening/decompressing their APK entries on an application update.
         val previous = destination.parentFile?.listFiles().orEmpty().asSequence()
-            .filter { it != destination && it.name.matches(Regex("[a-f0-9]{64}")) }
+            .filter { it != destination && it.name.matches(RELEASE_NAME) }
             .map { File(it, file.path) }.firstOrNull(::matches)
         val digest = MessageDigest.getInstance("SHA-256")
         var copied = 0L
@@ -579,7 +682,7 @@ internal fun installPlainBundleFile(destination: File, file: PackedBundleFile, o
                     digest.update(buffer, 0, count)
                     output.write(buffer, 0, count)
                 }
-                output.fd.sync()
+                if (sync) output.fd.sync()
             }
         }
         require(copied == file.size.toLong() && MessageDigest.isEqual(digest.digest(), file.sha256)) {
@@ -592,6 +695,25 @@ internal fun installPlainBundleFile(destination: File, file: PackedBundleFile, o
 }
 
 private fun installChunk(destination: File, chunk: PackedBundleChunk, compressed: ByteArray) {
+    val bytes = PamTrace.section(PamTrace.BUNDLE_INFLATE) { inflateChunk(chunk, compressed) }
+    // Every file of the chunk is checked before the first one is written.
+    PamTrace.section(PamTrace.BUNDLE_VERIFY) {
+        var offset = 0
+        chunk.files.forEach { file ->
+            verifyBundleFile(file, bytes, offset)
+            offset += file.size
+        }
+    }
+    PamTrace.section(PamTrace.BUNDLE_WRITE) {
+        var offset = 0
+        chunk.files.forEach { file ->
+            openBundleOutput(File(destination, file.path)).use { it.write(bytes, offset, file.size) }
+            offset += file.size
+        }
+    }
+}
+
+private fun inflateChunk(chunk: PackedBundleChunk, compressed: ByteArray): ByteArray {
     val bytes = ByteArray(chunk.size)
     val inflater = java.util.zip.Inflater(true)
     try {
@@ -615,14 +737,10 @@ private fun installChunk(destination: File, chunk: PackedBundleChunk, compressed
     } finally {
         inflater.end()
     }
-    var offset = 0
-    chunk.files.forEach { file ->
-        writeVerifiedBundleFile(destination, file, bytes, offset)
-        offset += file.size
-    }
+    return bytes
 }
 
-private fun writeVerifiedBundleFile(destination: File, file: PackedBundleFile, bytes: ByteArray, offset: Int) {
+private fun verifyBundleFile(file: PackedBundleFile, bytes: ByteArray, offset: Int) {
     require(offset >= 0 && bytes.size - offset >= file.size) {
         "Pam Native application bundle failed integrity verification"
     }
@@ -631,7 +749,6 @@ private fun writeVerifiedBundleFile(destination: File, file: PackedBundleFile, b
     require((file.packed || bytes.size == file.size) && MessageDigest.isEqual(digest.digest(), file.sha256)) {
         "Pam Native application bundle failed integrity verification"
     }
-    openBundleOutput(File(destination, file.path)).use { it.write(bytes, offset, file.size) }
 }
 
 /** Creates the file; its directory is made on first use (no upfront serial mkdir pass). */

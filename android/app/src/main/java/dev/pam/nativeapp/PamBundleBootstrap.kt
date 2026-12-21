@@ -3,22 +3,32 @@ package dev.pam.nativeapp
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
+import android.content.res.AssetManager
 import android.database.Cursor
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 /**
  * Installs the embedded application bundle once per process, starting as
  * early as the process does (see [PamBundleInstallProvider]): on the first
  * launch after an install or update the extraction overlaps Application and
- * Activity creation instead of starting after them.
+ * Activity creation instead of starting after them. The release is sealed
+ * (fsynced and marked complete) on its own thread after the entry is
+ * returned ([AssetInstaller.launch]), once the first frame is drawn: on a
+ * device with few cores its fsync of every file slowed the entry script and
+ * the first draw by 100-300 ms (#798).
  */
 internal object PamBundleBootstrap {
     private var pending: FutureTask<File>? = null
+
+    /** A process that never draws (no Activity, PHP failed to start) still seals, this much later. */
+    private val firstFrame = FrameGate(limitMillis = 10_000L)
 
     @Volatile
     var lastInstallMillis = -1L
@@ -29,7 +39,9 @@ internal object PamBundleBootstrap {
             val application = context.applicationContext ?: context
             FutureTask {
                 val started = SystemClock.elapsedRealtime()
-                PamTrace.section(PamTrace.START_BUNDLE_INSTALL) { AssetInstaller(application).install() }.also {
+                PamTrace.section(PamTrace.START_BUNDLE_INSTALL) {
+                    AssetInstaller(application, ::sealAfterFirstFrame).launch().entry
+                }.also {
                     lastInstallMillis = SystemClock.elapsedRealtime() - started
                 }
             }.also { task ->
@@ -49,6 +61,23 @@ internal object PamBundleBootstrap {
         }
     }
 
+    /** The first frame of the process was drawn: the seal held for it may start. */
+    fun onFirstFrameDrawn() = firstFrame.open()
+
+    private fun sealAfterFirstFrame(work: Runnable) = firstFrame.after("pam-release-seal", work)
+
+    @Volatile
+    private var release: String? = null
+
+    /**
+     * The embedded release name, read from the APK's bundle manifest without
+     * waiting for the install: all a launch with an active OTA slot needs of
+     * the embedded bundle (board #886).
+     */
+    fun embeddedRelease(context: Context): String = release ?: embeddedReleaseName { path ->
+        (context.applicationContext ?: context).assets.open(path, AssetManager.ACCESS_STREAMING)
+    }.also { release = it }
+
     /** The embedded entry (`releases/<version>/index.php`); a failure is retried next call. */
     fun embeddedEntry(context: Context): File {
         val task = start(context)
@@ -60,6 +89,27 @@ internal object PamBundleBootstrap {
             }
             throw error.cause ?: error
         }
+    }
+}
+
+/** Holds background work until [open] (the first drawn frame), [limitMillis] at most. */
+internal class FrameGate(private val limitMillis: Long) {
+    private val latch = CountDownLatch(1)
+
+    fun open() = latch.countDown()
+
+    /** Runs [work] on a new background-priority thread named [name] once the gate opens or times out. */
+    fun after(name: String, work: Runnable): Thread = Thread(
+        {
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            // Interrupted or timed out, the work still runs: only a sealed release is reused.
+            runCatching { latch.await(limitMillis, TimeUnit.MILLISECONDS) }
+            work.run()
+        },
+        name,
+    ).apply {
+        isDaemon = true
+        start()
     }
 }
 

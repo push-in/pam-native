@@ -58,6 +58,91 @@ internal fun cutoutMetrics(cutout: androidx.core.graphics.Insets, density: Float
     "cutoutLeft" to (cutout.left / density).toDouble(),
 )
 
+/**
+ * Whether the user closed the keyboard: the IME went from visible to hidden.
+ * Its inset alone does not say so: a floating IME (Gboard "Floating") and a
+ * fullscreen one (extract mode, common in phone landscape) are visible with no
+ * inset, because they reserve no area of the window.
+ */
+internal fun imeClosed(wasVisible: Boolean, visible: Boolean): Boolean = wasVisible && !visible
+
+/**
+ * Whether a hidden IME is the configuration change's own hide, kept from
+ * blurring the focused input: only while the focus [hold] lasts and while the
+ * keyboard had not [settled] before it hid (see [ImeHoldSettle]). A settled
+ * keyboard's hide is the user (Back, a scroll that dismisses the keyboard, a
+ * submit) or the app closing it.
+ */
+internal fun imeHideAbsorbedByHold(hold: Boolean, settled: Boolean): Boolean = hold && !settled
+
+/**
+ * How long the keyboard must stay up, under a configuration hold, before its
+ * next hide counts as a close. The restarted IME can show and hide more than
+ * once: after a font scale remount on Android 11 it read visible for 281 ms,
+ * hid, came back for 45 ms and hid again before it stayed up
+ * (push-in/pam-team#909, ime-timings-font-scale-api30).
+ */
+internal const val IME_SETTLED_UNDER_HOLD_MS = 500L
+
+/** Logcat tag of the hold's keyboard decisions: the renderer's auto-focus log, read together in CI. */
+private const val IME_HOLD_LOG = "PamAutoFocus"
+
+/**
+ * Tells a restarting IME's own hides from a close while a configuration hold
+ * lasts (push-in/pam-team#909). The keyboard settles once it has been up for
+ * [settledMs] in a row, counted from when it showed or from the start of the
+ * hold if it was already up (a resize or a rotation may never hide it, and a
+ * new change may restart it again). Times are uptime milliseconds.
+ */
+internal class ImeHoldSettle(private val settledMs: Long = IME_SETTLED_UNDER_HOLD_MS) {
+    private var upSince = -1L
+
+    /**
+     * A hold started or was renewed (another change, another remount), or the
+     * IME started serving the held input again (a new input connection, as
+     * for the editor a remount rebuilt): the restart begins now.
+     */
+    fun holdStarted(now: Long, imeVisible: Boolean) {
+        upSince = if (imeVisible) now else -1L
+    }
+
+    fun shown(now: Long) {
+        upSince = now
+    }
+
+    /** The IME hid at [now]: whether it had settled before (a close). */
+    fun hidden(now: Long): Boolean = settled(now).also { upSince = -1L }
+
+    /** Whether the keyboard, still up, has settled by [now]. */
+    fun settled(now: Long): Boolean = upSince >= 0L && now - upSince >= settledMs
+
+    /** Milliseconds until the keyboard settles: 0 once it has, -1 while it is down. */
+    fun msUntilSettled(now: Long): Long = if (upSince < 0L) -1L else (settledMs - (now - upSince)).coerceAtLeast(0L)
+}
+
+/**
+ * How much longer a configuration hold that reached its end must last, in
+ * milliseconds (0: it ends now). A hold that ends while the restarted IME is
+ * still coming back would take the restart's last hide for a close and blur
+ * the input: on a slow Android 11 emulator the Gboard restarted four more
+ * times after a tablet remount and only stayed up 1.8 s after it, so it settled
+ * 0.4 s after the 2 s hold (push-in/pam-team#909, CI run 50617153203). While
+ * the input still [wantsKeyboard], the hold waits for the keyboard to settle
+ * ([msUntilSettled], -1 while it is down: checked again in [recheckMs]), never
+ * past [deadline]. Times are uptime milliseconds.
+ */
+internal fun configurationHoldExtensionMs(
+    wantsKeyboard: Boolean,
+    msUntilSettled: Long,
+    now: Long,
+    deadline: Long,
+    recheckMs: Long = IME_SETTLED_UNDER_HOLD_MS,
+): Long {
+    if (!wantsKeyboard || now >= deadline || msUntilSettled == 0L) return 0L
+    val wait = if (msUntilSettled < 0L) recheckMs else msUntilSettled
+    return wait.coerceAtMost(deadline - now)
+}
+
 internal fun publishedImeDuringAnimation(target: Int, previous: Int): Int = if (target <= 0) 0 else previous
 
 internal fun imeAnimationFrameInset(frameInset: Int, current: Int): Int =
@@ -82,6 +167,14 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
 
     /** Visible IME height in pixels from the window bottom (0 when hidden). */
     var imeBottomInset: Int = 0
+        private set
+
+    /**
+     * Whether the IME is up for this window (Android 11+), with or without
+     * [imeBottomInset]: a floating or fullscreen IME is visible with no inset.
+     * Closing the keyboard is this turning false, not the inset reaching 0.
+     */
+    var imeVisible: Boolean = false
         private set
 
     /** Called synchronously while insets are dispatched, before layout. */
@@ -156,7 +249,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
             imeTarget = imeInsetOf(insets)
             updateImeInset(imeBottomInset)
         } else {
-            updateImeInset(imeInsetOf(insets))
+            updateImeInset(imeInsetOf(insets), imeVisibleOf(insets))
         }
         // The end-state insets dispatched before an IME animation can differ
         // from the settled IME (a suggestion strip appearing or not); the
@@ -215,7 +308,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
                 override fun onEnd(animation: WindowInsetsAnimation) {
                     if (animation.typeMask and WindowInsets.Type.ime() != 0) {
                         imeAnimating = false
-                        rootWindowInsets?.let { updateImeInset(imeInsetOf(it)) }
+                        rootWindowInsets?.let { updateImeInset(imeInsetOf(it), imeVisibleOf(it)) }
                     }
                     delegateInsetsAnimation?.onEnd(animation)
                 }
@@ -255,10 +348,13 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
             0
         }
 
+    private fun imeVisibleOf(insets: WindowInsets): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && insets.isVisible(WindowInsets.Type.ime())
+
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         if (hasWindowFocus) {
-            rootWindowInsets?.let { updateImeInset(imeInsetOf(it)) }
+            rootWindowInsets?.let { updateImeInset(imeInsetOf(it), imeVisibleOf(it)) }
             // Re-read the real insets that were retained while unfocused.
             requestApplyInsets()
         }
@@ -276,21 +372,30 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         if ((settled > 0) == (imeBottomInset > 0)) updateImeInset(settled)
     }
 
-    private fun updateImeInset(ime: Int) {
+    /**
+     * Applies the IME [ime] inset and, from dispatched or settled insets (not
+     * animation frames, which keep it), its [visible] state.
+     */
+    private fun updateImeInset(ime: Int, visible: Boolean = imeVisible) {
         val published = if (imeAnimating) {
             publishedImeDuringAnimation(imeTarget, publishedImeInset)
         } else {
             ime
         }
-        if (ime == imeBottomInset && published == publishedImeInset) return
+        val insetChanged = ime != imeBottomInset || published != publishedImeInset
+        if (!insetChanged && visible == imeVisible) return
         // The IME of another (dialog) window does not cover this window's
         // composer; only hiding is applied while unfocused.
-        if (ime > 0 && !windowFocused()) return
-        val hidden = imeBottomInset > 0 && ime == 0
+        if ((ime > 0 || (visible && !imeVisible)) && !windowFocused()) return
+        val hidden = imeClosed(imeVisible, visible)
+        val now = android.os.SystemClock.uptimeMillis()
+        if (visible && !imeVisible) imeSettle.shown(now)
+        if (hidden) imeHidAfterSettling = imeSettle.hidden(now)
         imeBottomInset = ime
         publishedImeInset = published
-        if (ime > 0) imeHiddenUnderHold = false
-        onImeInsetChanged?.invoke(ime)
+        imeVisible = visible
+        if (ime > 0 || visible) imeHiddenUnderHold = false
+        if (insetChanged) onImeInsetChanged?.invoke(ime)
         if (hidden) post(::blurInputAfterImeHidden)
     }
 
@@ -314,8 +419,45 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
     internal var holdInputFocus = false
         set(value) {
             field = value
+            // A new hold (another change, or the app remounting the focused
+            // input) may restart the IME again: a keyboard already up settles
+            // from now.
+            if (value) imeSettle.holdStarted(android.os.SystemClock.uptimeMillis(), imeVisible)
             if (!value) imeHiddenUnderHold = false
         }
+
+    private val imeSettle = ImeHoldSettle()
+
+    /**
+     * The last hide came after the keyboard had settled ([ImeHoldSettle]):
+     * under a hold, it is a close and blurs the input (push-in/pam-team#909).
+     */
+    private var imeHidAfterSettling = false
+
+    /**
+     * Under [holdInputFocus], the keyboard is up and has settled: its next
+     * hide is a close, not the restart's (tests close it from here).
+     */
+    internal val imeSettledUnderHold: Boolean
+        get() = holdInputFocus && imeVisible && imeSettle.settled(android.os.SystemClock.uptimeMillis())
+
+    /** Milliseconds until the keyboard settles under the hold: 0 once it has, -1 while it is down. */
+    internal fun imeMsUntilSettled(now: Long): Long = if (!imeVisible) -1L else imeSettle.msUntilSettled(now)
+
+    /**
+     * The IME created an input connection for an editor of this host. Under
+     * [holdInputFocus], it is restarting for that editor (the one a remount
+     * rebuilt, a rotation's new window): a keyboard that stayed up across the
+     * remount settles from now, not from the start of the hold. Otherwise
+     * the restart's hide, 0.2 s after the rebuilt editor took the focus on
+     * Android 11, read as the user's close (push-in/pam-team#909, CI run
+     * 50624815102).
+     */
+    internal fun imeStartedServingInput() {
+        if (!holdInputFocus) return
+        imeSettle.holdStarted(android.os.SystemClock.uptimeMillis(), imeVisible)
+        android.util.Log.i(IME_HOLD_LOG, "hold: IME serves a new connection (visible=$imeVisible)")
+    }
 
     /**
      * The IME hid while [holdInputFocus] held the input: the configuration
@@ -328,6 +470,13 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
     /** Told when [holdInputFocus] kept a hidden IME from blurring the input (the renderer asks the keyboard back). */
     internal var onImeHiddenUnderHold: (() -> Unit)? = null
 
+    /**
+     * Told when the keyboard was closed during [holdInputFocus] after it had
+     * settled: the renderer drops the focus and keyboard it saved for the
+     * change, so a remount that follows does not reopen them.
+     */
+    internal var onImeClosedUnderHold: (() -> Unit)? = null
+
     private var imeBlurredInput: java.lang.ref.WeakReference<View>? = null
     private var imeBlurAt = 0L
 
@@ -336,12 +485,16 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         imeBlurredInput?.get()?.takeIf { android.os.SystemClock.uptimeMillis() - imeBlurAt <= withinMs }
 
     private fun blurInputAfterImeHidden() {
-        if (imeBottomInset != 0 || !isAttachedToWindow) return
+        if (imeVisible || !isAttachedToWindow) return
         if (holdInputFocus) {
+            android.util.Log.i(IME_HOLD_LOG, "hold: IME hidden, ${if (imeHidAfterSettling) "closed after settling" else "restart's hide"}")
+        }
+        if (imeHideAbsorbedByHold(holdInputFocus, imeHidAfterSettling)) {
             imeHiddenUnderHold = true
             onImeHiddenUnderHold?.invoke()
             return
         }
+        if (holdInputFocus) onImeClosedUnderHold?.invoke()
         val focused = findFocus() as? android.widget.EditText ?: return
         imeBlurredInput = java.lang.ref.WeakReference(focused)
         imeBlurAt = android.os.SystemClock.uptimeMillis()

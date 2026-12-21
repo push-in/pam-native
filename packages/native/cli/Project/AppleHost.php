@@ -527,13 +527,32 @@ final class AppleHost
                 $value = ApplePlist::replaceApplicationId(ApplePlist::read($path), $applicationId);
                 ApplePlist::merge($info, $value, 'plugin ' . $plugin->package . ' Info.plist');
             }
-            // Options the app enabled in plugins.<configKey> (ADR 0022).
+            // Options the app enabled in plugins.<configKey> (ADR 0022); an
+            // option's entitlements reach only those apps (ADR 0034).
             foreach ($plugin->enabledOptions($manifest) as $option) {
-                $fragment = $plugin->option($option)['info_plist'];
-                if ($fragment !== null) {
-                    $value = ApplePlist::replaceApplicationId(ApplePlist::read(PluginPlans::canonicalPath($plugin, $fragment)), $applicationId);
+                $fragments = $plugin->option($option);
+                if ($fragments['info_plist'] !== null) {
+                    $value = ApplePlist::replaceApplicationId(ApplePlist::read(PluginPlans::canonicalPath($plugin, $fragments['info_plist'])), $applicationId);
                     ApplePlist::merge($info, $value, 'plugin ' . $plugin->package . ' option ' . $option . ' Info.plist');
                 }
+                if ($fragments['entitlements'] !== null) {
+                    $value = ApplePlist::replaceApplicationId(ApplePlist::read(PluginPlans::canonicalPath($plugin, $fragments['entitlements'])), $applicationId);
+                    ApplePlist::merge($entitlements, $value, 'plugin ' . $plugin->package . ' option ' . $option . ' entitlements');
+                    $hasEntitlements = true;
+                }
+            }
+            // Option fields the plugin reads from Info.plist (plugins.<configKey>.<field>).
+            foreach ($plugin->fieldValues($manifest) as $field) {
+                if ($field['plist_key'] === null) {
+                    continue;
+                }
+                if (!$info instanceof JsonObject) {
+                    throw new Failure($notDictionary);
+                }
+                if ($info->has($field['plist_key']) && !ApplePlist::equals($info->get($field['plist_key']), $field['value'])) {
+                    throw new Failure('plugin ' . $plugin->package . ' option field ' . $field['name'] . ' conflicts with the existing iOS value for ' . $field['plist_key']);
+                }
+                $info->set($field['plist_key'], $field['value']);
             }
             foreach ($ios['usage_descriptions'] as [$key, $value]) {
                 // The app owns the wording of any privacy string it declares;
@@ -567,9 +586,11 @@ final class AppleHost
         $info->set('CFBundleDisplayName', $manifest['name']);
         $info->set('CFBundleName', $manifest['name']);
         $firebase = self::firebaseConfig($project->root);
-        // The plist keeps `aps-environment` with or without Firebase Messaging:
-        // `firebaseMessaging: false` still registers for raw APNs tokens.
-        $hasEntitlements = self::applyPushEntitlement($entitlements, $firebase !== null) || $hasEntitlements;
+        // Firebase Messaging (a plugin asked for it, ADR 0034) needs
+        // `aps-environment`. Without it the entitlement comes only from a
+        // plugin that declares it (raw APNs tokens), and a Firebase config
+        // used for Analytics alone adds no push capability.
+        $hasEntitlements = self::applyPushEntitlement($entitlements, $firebase !== null && $project->firebaseMessaging('ios')) || $hasEntitlements;
         if ($firebase !== null) {
             self::warnFirebaseBundle($firebase, $applicationId);
             // PamAppDelegate owns notifications; Firebase gets the APNs token
