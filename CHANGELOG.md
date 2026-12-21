@@ -9,7 +9,10 @@
   changes every 8 ms, not only at idle and after 30 patches. The rooted
   memory-detail pass also snapshots `smaps`, `status` and `meminfo` before
   and at the end of each stream, and `idle_memory.py --scenario` reports
-  where that memory goes (`stream-memory.md`).
+  where that memory goes (`stream-memory.md`). The Compose lab of the
+  native app now draws the whole showcase lab (stat tiles, name input and
+  greeting, the tags and service buttons), so `propertyPatches` compares
+  the same screen in both apps, as the UIKit lab does since #725.
 - README: the install section starts with the PAM CLI install line
   (`curl -fsSL https://pamphp.com/install | sh`), so `pam init` works on a
   machine without PAM (board #981).

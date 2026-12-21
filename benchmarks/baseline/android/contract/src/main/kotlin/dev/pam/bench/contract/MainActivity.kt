@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -45,9 +46,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -241,26 +244,90 @@ private fun Lab(count: Int, onPatch: () -> Unit, push: (Route) -> Unit) {
     ) {
         Text("PAM NATIVE LAB", Modifier.height(28.dp), color = Color(0xFF86EFAC), fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
         Row(Modifier.height(52.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LabButton("Patch #$count", "benchmark-counter", Color(0xFF22C55E), Color(0xFF052E16), onPatch)
+            LabButton("Patch #$count", "benchmark-counter", Color(0xFF22C55E), Color(0xFF052E16), onClick = onPatch)
             LabButton("10K list", "benchmark-list-route", Color(0xFF334155), Color(0xFFF8FAFC)) { push(Route.Details) }
         }
         Row(Modifier.height(44.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LabButton("PHP stream", "benchmark-stream-route", Color(0xFF334155), Color(0xFFF8FAFC)) { push(Route.Stream) }
-            LabButton("Photo list", "benchmark-images-route", Color(0xFF334155), Color(0xFFF8FAFC)) { push(Route.Images) }
+            LabButton("PHP stream", "benchmark-stream-route", Color(0xFF334155), Color(0xFFF8FAFC), bold = false) { push(Route.Stream) }
+            LabButton("Photo list", "benchmark-images-route", Color(0xFF334155), Color(0xFFF8FAFC), bold = false) { push(Route.Images) }
         }
         Text("PHP logic. Native pixels.", Modifier.height(76.dp), color = Color(0xFFF8FAFC), fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp)
         Text("Real Android views, persistent PHP and incremental C diffing.", Modifier.height(52.dp), color = Color(0xFFCBD5E1), fontSize = 15.sp, lineHeight = 21.sp)
+        // The benchmark presses only the counter and the route buttons. The
+        // rest is here so this lab lays out and keeps the same views as the
+        // showcase's (board #702): their screens and services are not part of
+        // the contract, so they have no action.
+        Row(Modifier.height(84.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LabStat("10K", "recycled rows")
+            LabStat("UI", "native thread")
+        }
+        var name by remember { mutableStateOf("PHP") }
+        BasicTextField(
+            value = name,
+            onValueChange = { name = it },
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+                .semantics { contentDescription = "Your name" }
+                .background(LabCard, RoundedCornerShape(10.dp))
+                .border(1.dp, LabBorder, RoundedCornerShape(10.dp))
+                .padding(horizontal = 14.dp),
+            textStyle = TextStyle(color = Color(0xFFF8FAFC), fontSize = 16.sp),
+            singleLine = true,
+            cursorBrush = SolidColor(Color(0xFFF8FAFC)),
+            decorationBox = { field ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (name.isEmpty()) Text("Your name", color = Color(0xFF94A3B8), fontSize = 16.sp)
+                    field()
+                }
+            },
+        )
+        Button(
+            onClick = {},
+            modifier = Modifier.fillMaxWidth().height(50.dp).border(1.dp, LabBorder, RoundedCornerShape(10.dp)),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = LabCard, contentColor = Color(0xFFF8FAFC)),
+        ) { Text("Tags, classes, props and slots") }
+        Text("Hello, $name.", Modifier.height(32.dp), color = Color(0xFFF8FAFC), fontSize = 17.sp)
+        Button(onClick = {}, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Test HTTPS") }
+        Text("HTTP has not run yet.", Modifier.height(28.dp), color = Color(0xFFCBD5E1), fontSize = 13.sp)
+        Button(onClick = {}, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Persist counter") }
+        Text("Storage has not run yet.", Modifier.height(28.dp), color = Color(0xFFCBD5E1), fontSize = 13.sp)
+        Button(onClick = {}, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Run Singularity local flow") }
+        Text("Local-first and in-process HTTP are ready.", Modifier.height(36.dp), color = Color(0xFF86EFAC), fontSize = 13.sp)
     }
 }
 
+private val LabCard = Color(0xFF1E293B)
+private val LabBorder = Color(0xFF475569)
+
 @Composable
-private fun RowScope.LabButton(label: String, description: String, container: Color, content: Color, onClick: () -> Unit) {
+private fun RowScope.LabButton(
+    label: String,
+    description: String,
+    container: Color,
+    content: Color,
+    bold: Boolean = true,
+    onClick: () -> Unit,
+) {
     Button(
         onClick = onClick,
         modifier = Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = description },
         shape = RoundedCornerShape(10.dp),
         colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
-    ) { Text(label, fontWeight = FontWeight.Bold) }
+    ) { Text(label, fontWeight = if (bold) FontWeight.Bold else null) }
+}
+
+@Composable
+private fun RowScope.LabStat(value: String, caption: String) {
+    Column(
+        Modifier.weight(1f).fillMaxHeight()
+            .background(LabCard, RoundedCornerShape(12.dp))
+            .border(1.dp, LabBorder, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(value, Modifier.height(32.dp), color = Color(0xFF86EFAC), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(caption, Modifier.height(24.dp), color = Color(0xFFCBD5E1), fontSize = 13.sp)
+    }
 }
 
 @Composable
