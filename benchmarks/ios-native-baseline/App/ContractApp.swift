@@ -94,11 +94,15 @@ private func scrollingPage(in controller: UIViewController, background: UInt32, 
 }
 
 private final class Tile: UIView {
-    init(background: UInt32, radius: CGFloat, padding: CGFloat, content: UIView) {
+    init(background: UInt32, radius: CGFloat, padding: CGFloat, border: UInt32? = nil, content: UIView) {
         super.init(frame: .zero)
         backgroundColor = color(background)
         layer.cornerRadius = radius
         layer.cornerCurve = .continuous
+        if let border {
+            layer.borderWidth = 1
+            layer.borderColor = color(border).cgColor
+        }
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
         NSLayoutConstraint.activate([
@@ -224,6 +228,7 @@ final class GalleryViewController: UIViewController {
 final class LabViewController: UIViewController {
     private var count = 0
     private let counter = UIButton(type: .system)
+    private let greeting = label("Hello, PHP.", height: 32, color: 0xFFF8_FAFC, size: 17)
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
@@ -239,19 +244,92 @@ final class LabViewController: UIViewController {
         let actions = stack([counter, list], axis: .horizontal, spacing: 10)
         actions.distribution = .fillEqually
         actions.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        // The benchmark presses only the counter and the list button. The
+        // other controls are here so this lab lays out and keeps the same
+        // views as the showcase's: their routes and services are not part
+        // of the contract, so they have no action.
+        let stream = UIButton(type: .system)
+        style(stream, title: "PHP stream", background: 0xFF33_4155, foreground: 0xFFF8_FAFC, bold: false)
+        stream.accessibilityLabel = "benchmark-stream-route"
+        let images = UIButton(type: .system)
+        style(images, title: "Photo list", background: 0xFF33_4155, foreground: 0xFFF8_FAFC, bold: false)
+        images.accessibilityLabel = "benchmark-images-route"
+        let routes = stack([stream, images], axis: .horizontal, spacing: 10)
+        routes.distribution = .fillEqually
+        routes.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        let stats = stack([
+            stat("10K", "recycled rows"),
+            stat("UI", "native thread"),
+        ], axis: .horizontal, spacing: 10)
+        stats.distribution = .fillEqually
+        stats.heightAnchor.constraint(equalToConstant: 84).isActive = true
+        let tags = UIButton(type: .system)
+        style(tags, title: "Tags, classes, props and slots", background: 0xFF1E_293B, foreground: 0xFFF8_FAFC, bold: false)
+        tags.layer.borderWidth = 1
+        tags.layer.borderColor = color(0xFF47_5569).cgColor
+        tags.heightAnchor.constraint(equalToConstant: 50).isActive = true
         scrollingPage(in: self, background: 0xFF0F_172A, spacing: 10, rows: [
             label("PAM NATIVE LAB", height: 28, color: 0xFF86_EFAC, size: 13, bold: true),
             actions,
+            routes,
             label("PHP logic. Native pixels.", height: 76, color: 0xFFF8_FAFC, size: 30, bold: true, lines: 0),
             label("Real Android views, persistent PHP and incremental C diffing.", height: 52,
                   color: 0xFFCB_D5E1, size: 15, lines: 0),
+            stats,
+            nameField(),
+            tags,
+            greeting,
+            plainButton("Test HTTPS"),
+            label("HTTP has not run yet.", height: 28, color: 0xFFCB_D5E1, size: 13),
+            plainButton("Persist counter"),
+            label("Storage has not run yet.", height: 28, color: 0xFFCB_D5E1, size: 13),
+            plainButton("Run Singularity local flow"),
+            label("Local-first and in-process HTTP are ready.", height: 36, color: 0xFF86_EFAC, size: 13),
         ])
     }
 
-    private func style(_ button: UIButton, title: String, background: UInt32, foreground: UInt32) {
+    private func stat(_ value: String, _ caption: String) -> UIView {
+        Tile(background: 0xFF1E_293B, radius: 12, padding: 12, border: 0xFF47_5569, content: stack([
+            label(value, height: 32, color: 0xFF86_EFAC, size: 22, bold: true),
+            label(caption, height: 24, color: 0xFFCB_D5E1, size: 13),
+        ], axis: .vertical, spacing: 2))
+    }
+
+    /// The showcase's name input: its text drives the greeting below it.
+    private func nameField() -> UITextField {
+        let field = UITextField()
+        field.text = "PHP"
+        field.placeholder = "Your name"
+        field.accessibilityLabel = "Your name"
+        field.textColor = color(0xFFF8_FAFC)
+        field.backgroundColor = color(0xFF1E_293B)
+        field.layer.cornerRadius = 10
+        field.layer.borderWidth = 1
+        field.layer.borderColor = color(0xFF47_5569).cgColor
+        field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 1))
+        field.leftViewMode = .always
+        field.rightView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 1))
+        field.rightViewMode = .always
+        field.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        field.addTarget(self, action: #selector(nameChanged(_:)), for: .editingChanged)
+        return field
+    }
+
+    private func plainButton(_ title: String) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setTitle(title, for: .normal)
+        button.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        return button
+    }
+
+    @objc private func nameChanged(_ field: UITextField) {
+        greeting.text = "Hello, \(field.text ?? "")."
+    }
+
+    private func style(_ button: UIButton, title: String, background: UInt32, foreground: UInt32, bold: Bool = true) {
         button.setTitle(title, for: .normal)
         button.setTitleColor(color(foreground), for: .normal)
-        button.titleLabel?.font = .boldSystemFont(ofSize: 15)
+        button.titleLabel?.font = bold ? .boldSystemFont(ofSize: 15) : .systemFont(ofSize: 15)
         button.backgroundColor = color(background)
         button.layer.cornerRadius = 10
     }
