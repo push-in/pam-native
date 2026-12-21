@@ -212,12 +212,26 @@ final class FrameProbeMetric: NSObject, XCTMetric {
         let marker = URL(fileURLWithPath: output.path + ".started")
         try? FileManager.default.removeItem(at: marker)
         try? FileManager.default.removeItem(at: output)
-        notify_post(Self.startName)
+        Self.post(Self.startName)
         started = Self.wait(for: marker)
     }
 
     func didStopMeasuring() {
-        notify_post(Self.stopName)
+        Self.post(Self.stopName)
+    }
+
+    /// A Darwin notification, which Probe/FrameProbe.m receives with
+    /// notify_register_dispatch in the app. The Darwin notify center of
+    /// CoreFoundation posts through notify(3); `notify_post` itself is not
+    /// visible to Swift through `import Darwin` in the iOS SDK.
+    private static func post(_ name: String) {
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(name as CFString),
+            nil,
+            nil,
+            true
+        )
     }
 
     func reportMeasurements(
