@@ -33,6 +33,40 @@ defaults:
     shell: bash --noprofile --norc -euo pipefail {0}
 
 jobs:
+  # Pull requests skip the macOS work when they change nothing it builds or
+  # tests (board #321; scripts/ci-changed-areas.py has the rules). Pushes to
+  # main, releases (workflow_call) and manual runs run everything.
+  changes:
+    name: Changed platform areas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ios: ${{ steps.areas.outputs.ios }}
+      ios-app: ${{ steps.areas.outputs.ios-app }}
+      android: ${{ steps.areas.outputs.android }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
+          # Commits and trees only: git diff --name-only reads no blob.
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: scripts
+          persist-credentials: false
+      - id: areas
+        env:
+          # A caller's event name reaches a reusable workflow: only ci.yml's
+          # own pull_request trigger may skip an area.
+          OWN_PULL_REQUEST: ${{ github.event_name == 'pull_request' && startsWith(github.workflow_ref, format('{0}/.github/workflows/ci.yml@', github.repository)) }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "${OWN_PULL_REQUEST}" = true ]; then
+            python3 scripts/ci-changed-areas.py --range "${BASE_SHA}" "${HEAD_SHA}"
+          else
+            python3 scripts/ci-changed-areas.py --all
+          fi
+
   contracts:
     name: C engine, PHP ${{ matrix.php }}, and protocol contracts
     runs-on: ubuntu-24.04
@@ -74,6 +108,7 @@ jobs:
           php scripts/test-composer-dist.php
           php scripts/test-hot-reload-evidence.php
           python3 -m unittest scripts/test_accessibility_evidence.py
+          python3 -m unittest scripts/test_ci_changed_areas.py
           python3 -m unittest scripts/test_protocol_parity.py
           python3 -m unittest benchmarks/mobile/test_compare.py
           python3 -m unittest benchmarks/ios-native-baseline/test_xcresult_metrics.py
@@ -365,6 +400,10 @@ jobs:
 
   ios:
     name: Swift and UIKit contracts
+    needs: changes
+    # Each half runs when its area changed. != 'false': if the changes job
+    # fails, everything runs.
+    if: ${{ !cancelled() && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.ios-app != 'false') }}
     runs-on: macos-26
     # 20 for the Swift contracts, plus the engine and app builds of the
     # App Store audit.
@@ -374,6 +413,7 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
       - name: Test PamNative on an iOS Simulator
+        if: needs.changes.outputs.ios != 'false'
         working-directory: ios
         run: |
           udid=$(
@@ -391,6 +431,7 @@ jobs:
       # prove their case by order, explicit frames and scheduled work: 20 runs
       # in a row.
       - name: Timing-sensitive tests, 20 runs in a row
+        if: needs.changes.outputs.ios != 'false'
         working-directory: ios
         run: |
           udid=$(
@@ -409,13 +450,14 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             test
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && needs.changes.outputs.ios != 'false'
         with:
           name: pam-native-ios-tests
           path: ${{ runner.temp }}/PamNative.xcresult
           if-no-files-found: warn
           retention-days: 7
       - name: Build PamNative for the iOS Simulator
+        if: needs.changes.outputs.ios != 'false'
         working-directory: ios
         run: >-
           xcodebuild
@@ -427,6 +469,7 @@ jobs:
           DEAD_CODE_STRIPPING=YES
           build
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        if: needs.changes.outputs.ios-app != 'false'
         with:
           php-version: '8.5'
           tools: composer:v2
@@ -434,6 +477,7 @@ jobs:
       # Board #734: what an empty app ships, as an IPA (App Store guideline
       # 2.5.19: no messaging or calling capability the app does not offer).
       - name: App Store hidden features in an empty app (IPA)
+        if: needs.changes.outputs.ios-app != 'false'
         env:
           PAM_HOME: ${{ github.workspace }}
           PAM_NATIVE_HOME: ${{ github.workspace }}
@@ -443,7 +487,7 @@ jobs:
           # links none of the device APIs.
           scripts/app-store-audit.sh ios certification/app-store/empty "${RUNNER_TEMP}/app-store"
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && needs.changes.outputs.ios-app != 'false'
         with:
           name: pam-native-app-store-audit-ios
           path: |
@@ -457,11 +501,20 @@ jobs:
         run: scripts/cleanup-build-artifacts.sh
 
   accessibility-evidence:
+    # With the Swift contracts, the evidence of both platforms on macOS. When a
+    # pull request skipped them, the Android half is checked on Linux and no
+    # evidence is written; with neither area, the job skips.
     name: Cross-platform accessibility evidence
     needs:
+      - changes
       - android-instrumented
       - ios
-    runs-on: macos-26
+    if: >-
+      ${{ !cancelled()
+      && needs.android-instrumented.result == 'success'
+      && ((needs.changes.outputs.ios != 'false' && needs.ios.result == 'success')
+      || (needs.changes.outputs.ios == 'false' && needs.changes.outputs.android == 'true')) }}
+    runs-on: ${{ needs.changes.outputs.ios != 'false' && 'macos-26' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -477,11 +530,19 @@ jobs:
         with:
           name: pam-native-android-api-36-tests
           path: evidence/android-api-36
+      - name: Check the Android accessibility results
+        if: needs.changes.outputs.ios == 'false'
+        run: |
+          python3 scripts/accessibility-evidence.py --android-only \
+            --android 1=evidence/android-api-26 \
+            --android 2=evidence/android-api-36
       - uses: actions/download-artifact@v8
+        if: needs.changes.outputs.ios != 'false'
         with:
           name: pam-native-ios-tests
           path: evidence/ios
       - name: Export and aggregate accessibility results
+        if: needs.changes.outputs.ios != 'false'
         run: |
           test -f evidence/ios/Info.plist
           xcrun xcresulttool get test-results tests \
@@ -500,6 +561,7 @@ jobs:
             --revision "$GITHUB_SHA" \
             --verify-report evidence/pam-native-accessibility-evidence.json
       - id: upload
+        if: needs.changes.outputs.ios != 'false'
         uses: actions/upload-artifact@v7
         with:
           name: pam-native-accessibility-evidence

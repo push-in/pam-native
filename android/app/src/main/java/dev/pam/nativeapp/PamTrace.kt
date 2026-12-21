@@ -38,7 +38,9 @@ internal object PamTrace {
      * pack `index`, then each compressed chunk (`read`, after `backpressure`
      * when the workers are 16 MiB behind), waits for the workers (`drain`)
      * and renames staging to the release (`activate`); PHP can start from
-     * there. `pam-release-seal` then lists the tree (`inventory`), fsyncs
+     * there. `pam-release-seal` then lists the tree (`inventory`, only for a
+     * bundle without a pack index: a pack's seal takes the extracted files from
+     * the index, board #898), fsyncs
      * files and directories (`syncFiles`, `syncDirectories`) and writes the
      * completion marker (`seal`). Each `pam-asset-install-worker` chunk is `inflate`,
      * `verify` (SHA-256 of its files) and `write`; `pam-asset-install-plain`

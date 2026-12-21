@@ -225,6 +225,10 @@ internal class PamEditText @JvmOverloads constructor(
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         val target = super.onCreateInputConnection(outAttrs) ?: return null
+        // A configuration hold tells the restarting IME's hides from a close
+        // by how long the keyboard stayed up: it restarts again for this
+        // editor now (push-in/pam-team#909).
+        generateSequence(parent) { it.parent }.firstNotNullOfOrNull { it as? PamRootHost }?.imeStartedServingInput()
         onInputConnectionCreated?.let { post(it) }
         return object : InputConnectionWrapper(target, false) {
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {

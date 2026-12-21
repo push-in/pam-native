@@ -171,9 +171,7 @@ def ios_checks(document: object) -> list[dict[str, int]]:
     return results
 
 
-def produce(android: list[tuple[EnvironmentCode, Path]], ios: Path, revision: str) -> dict[str, object]:
-    if not revision or len(revision) != 40 or any(char not in "0123456789abcdef" for char in revision):
-        raise ValueError("revision must be a lowercase 40-character Git SHA")
+def android_environments(android: list[tuple[EnvironmentCode, Path]]) -> list[dict[str, object]]:
     if len(android) != 2 or {code for code, _ in android} != {EnvironmentCode.ANDROID_API_26, EnvironmentCode.ANDROID_API_36}:
         raise ValueError("Android evidence must contain API 26 and API 36 exactly once")
     environments: list[dict[str, object]] = []
@@ -187,6 +185,13 @@ def produce(android: list[tuple[EnvironmentCode, Path]], ios: Path, revision: st
             "sourceSha256": sha256,
             "checks": android_checks(payloads),
         })
+    return environments
+
+
+def produce(android: list[tuple[EnvironmentCode, Path]], ios: Path, revision: str) -> dict[str, object]:
+    if not revision or len(revision) != 40 or any(char not in "0123456789abcdef" for char in revision):
+        raise ValueError("revision must be a lowercase 40-character Git SHA")
+    environments = android_environments(android)
     ios_data = regular(ios, MAX_SOURCE_BYTES, "UIKit test JSON")
     try:
         ios_document = json.loads(ios_data)
@@ -228,11 +233,25 @@ def write(path: Path, document: dict[str, object]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Produce PAM Native accessibility test evidence")
     parser.add_argument("--android", action="append", type=parse_android, default=[])
-    parser.add_argument("--ios", type=Path, required=True)
-    parser.add_argument("--revision", required=True)
+    parser.add_argument("--ios", type=Path)
+    parser.add_argument("--revision")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--verify-report", type=Path)
+    parser.add_argument(
+        "--android-only",
+        action="store_true",
+        help="check the Android half without writing evidence (pull requests that skip the iOS job)",
+    )
     options = parser.parse_args()
+    if options.android_only:
+        # Evidence always covers both platforms; this mode only proves that the
+        # Android checks still exist exactly once and passed.
+        if options.ios is not None or options.output is not None or options.verify_report is not None:
+            raise ValueError("--android-only takes only --android inputs")
+        print(json.dumps(android_environments(options.android), indent=2))
+        return 0
+    if options.ios is None or options.revision is None:
+        raise ValueError("evidence needs --ios and --revision")
     if (options.output is None) == (options.verify_report is None):
         raise ValueError("choose exactly one output or verification mode")
     document = produce(options.android, options.ios, options.revision)

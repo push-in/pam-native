@@ -24,6 +24,12 @@ import java.util.UUID
  * runs before its marker is sealed (board #798), so its id is also staged
  * in `.pam-installation` beside the files, where [installationId] finds it
  * until the marker exists.
+ *
+ * The files listed are the ones the extraction wrote: a packed bundle's
+ * come from its index, each verified by SHA-256 as it was written (board
+ * #898), so a file that appears in the release before the seal (the first
+ * launch runs meanwhile) is neither listed nor required. Bundles without
+ * a pack index are listed with [inventory].
  */
 internal object ReleaseIntegrity {
     const val MARKER = ".pam-release"
