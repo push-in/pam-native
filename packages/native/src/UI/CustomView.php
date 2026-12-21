@@ -45,8 +45,26 @@ final class CustomView extends Element
         );
     }
 
+    /**
+     * The raw payload the native view emitted. Prefer {@see onViewEvent()}, which
+     * decodes it.
+     */
     public function onNativeEvent(Closure $handler): self
     {
         return $this->withEvent(EventKind::Native, $handler);
+    }
+
+    /**
+     * @param Closure(ViewEvent): void $handler receives the decoded payload; a
+     *        payload that is not a wire map throws before the handler runs
+     */
+    public function onViewEvent(Closure $handler): self
+    {
+        return $this->withEvent(
+            EventKind::Native,
+            static function (string $payload) use ($handler): void {
+                $handler(ViewEvent::fromPayload($payload));
+            },
+        );
     }
 }

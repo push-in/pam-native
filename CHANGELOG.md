@@ -82,6 +82,16 @@
   system UI runs on a light launch, which made the cold start ratio 1.62×
   instead of 1.23× (`benchmarks/mobile/REFERENCE.md`, "Same appearance in
   both apps").
+- PHP: `Pam\Native\UI\ViewEvent` decodes the payload a native view sends with
+  `emit` (`ViewEvent::fromValues()` builds one for tests). It has
+  `values()`, `has()`, and typed `string()`, `int()`,
+  `float()` and `bool()` readers that return a default instead of casting.
+  `CustomView::onViewEvent()` hands the handler the decoded event, and a
+  malformed payload throws before the handler runs. `onNativeEvent()` is
+  unchanged. `NativeModuleResult::values()` now returns an empty array for
+  an answer without values instead of throwing. Plugins should move to these
+  APIs from `Pam\Native\Internal\Wire`, which is now marked `@internal`
+  and `@deprecated` for them.
 - Performance (board #890, epic #702): a release or benchmark launch
   registers the bundle's prebuilt components without loading the component
   compiler. Reading the pack moved to `Internal\PrebuiltComponents`; the
@@ -164,10 +174,12 @@
   everything, and a failed classification runs everything too.
 - Plugins: `options.fields` in `pam-native.plugin.json` declares values an
   application sets in `plugins.<configKey>.<field>` of `pam-native.json`
-  (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare
-  fails on a missing required field or a value of the wrong type, then writes
-  each value as an Android resource or manifest placeholder of the plugin's
-  library and as an `App/Info.plist` key. The plugin lock and
+  (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare fails
+  on a missing required field, a value of the wrong type, or text its target
+  would not keep as is (`${` or a leading `@`/`?`, even after spaces, in a
+  manifest placeholder, `$(` or `${` in an Info.plist string; board #922),
+  then writes each value as an Android resource or manifest placeholder of the
+  plugin's library and as an `App/Info.plist` key. The plugin lock and
   `plugin:doctor` name the fields that have a value, never the values. A
   plugin may now declare fields without flags. Plugins that use fields need
   `pamNative.minimum` 1.59.2 (`docs/plugins.md`, "Values an application
@@ -247,6 +259,26 @@
   the fallback of a later launch, and every fallback (digest mismatch,
   quarantine, a slot over another embedded release, no update) waits for it
   as before (board #886).
+
+- **Security:** on Android, secure mode (`Route::secure()`, `Screen::secure()`)
+  no longer stops at screenshots (push-in/pam-team#305). The screen also drops
+  touches that pass through another app's window drawn over it
+  (`filterTouchesWhenObscured`, tapjacking) and, on Android 14+, is hidden
+  from accessibility services that are not accessibility tools
+  (`accessibilityDataSensitive`); TalkBack and other tools keep working.
+  `Modal` and `Alert` windows opened over a secure screen now get
+  `FLAG_SECURE` too; before, a screenshot taken with one open captured it.
+  New `->sensitive()` on any element (template attribute `sensitive`,
+  extension property 1042) applies the two view layers to that element only;
+  single-line password inputs get them by default. iOS ignores `sensitive`.
+  See "Screen privacy and accessibility" in `docs/native-capabilities.md`.
+- Performance (epic #702): on Android, the renderer checks the UTF-8 of
+  text, list rows, section rows and native module payloads in place instead
+  of opening a decoder per value. `Charsets.UTF_8.newDecoder()` is an ICU
+  decoder on Android, with a native converter that only the GC frees:
+  mounting the showcase's 10,000-row `NativeList` held ~3.3 MB of native heap
+  in ICU converters (heapprofd) and left ~2.9 MB of garbage on the Java heap.
+  Text that is not strict UTF-8 is still refused with the same errors.
 
 ## 1.59.1 - 2026-12-17
 
