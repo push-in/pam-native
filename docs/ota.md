@@ -33,7 +33,7 @@ Version 2 manifests close this. They carry, inside the signed canonical JSON:
 
 | Field | Meaning |
 | --- | --- |
-| `sequence` | An integer ≥ 1 that grows with every manifest you publish for the app, across channels. A CI counter or the build number is enough; it never goes back. |
+| `sequence` | An integer from 1 to 2⁵³ − 1 (`SignedUpdateManifest::MAX_SEQUENCE`) that grows with every manifest you publish for the app, across channels. A CI counter or the build number is enough; it never goes back. Do not use a nanosecond timestamp: it is above the limit and the manifest is refused when you build it. |
 | `expiresAt` | Optional Unix time after which the manifest is refused, so a feed cannot keep serving a stale one forever. |
 | `version` | `2`. |
 

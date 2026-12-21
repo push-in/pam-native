@@ -60,11 +60,15 @@ final class UpdateSlotManager
         $contents = is_file($this->sequencePath) && !is_link($this->sequencePath)
             ? file_get_contents($this->sequencePath, length: 32)
             : false;
-        if (!is_string($contents) || preg_match('/^[1-9][0-9]{0,17}\n?$/D', $contents) !== 1) {
+        // Accept exactly what writeSequence() can store: 1 .. SignedUpdateManifest::MAX_SEQUENCE.
+        $sequence = is_string($contents) && preg_match('/^[1-9][0-9]{0,15}\n?$/D', $contents) === 1
+            ? (int) $contents
+            : 0;
+        if ($sequence < 1 || $sequence > SignedUpdateManifest::MAX_SEQUENCE) {
             // Never read a damaged record as "no update yet": that would accept any replay.
             throw new RuntimeException('The activated update sequence record is invalid.');
         }
-        return (int) $contents;
+        return $sequence;
     }
 
     public function stage(string $bundle, SignedUpdateManifest $manifest): UpdateActivationStatus

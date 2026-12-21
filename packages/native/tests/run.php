@@ -7375,6 +7375,8 @@ $otaInvalid = [
     'version 1 with a sequence' => ['version' => 1] + $otaPayload,
     'an unknown version' => ['version' => 3] + $otaPayload,
     'a string expiry' => ['expiresAt' => '1900000000'] + $otaPayload,
+    'a sequence above 2^53 - 1' => ['sequence' => \Pam\Native\Update\SignedUpdateManifest::MAX_SEQUENCE + 1] + $otaPayload,
+    'a nanosecond timestamp sequence' => ['sequence' => 1_766_300_000_000_000_000] + $otaPayload,
 ];
 $otaRejected = [];
 foreach ($otaInvalid as $label => $payload) {
@@ -7431,6 +7433,32 @@ try {
 $assert(
     $otaActivateRefused && $otaFresh->activeBundle() === null && $otaCorruptRefused,
     'activate() must check the staged sequence again, and a damaged sequence record must fail closed.',
+);
+// The record must read back every sequence a manifest may sign, up to 2^53 - 1.
+$otaCeilingRefused = false;
+try {
+    $otaManifest('too-big', 'bundle with a nanosecond sequence', \Pam\Native\Update\SignedUpdateManifest::MAX_SEQUENCE + 1);
+} catch (\InvalidArgumentException) {
+    $otaCeilingRefused = true;
+}
+$otaCeiling = new \Pam\Native\Update\UpdateSlotManager($otaRoot.'/ceiling/updates');
+$otaLargest = $otaManifest('largest', 'bundle with the largest sequence', \Pam\Native\Update\SignedUpdateManifest::MAX_SEQUENCE);
+$otaCeiling->stage($otaBundles['largest'], $otaLargest);
+$otaCeiling->activate();
+$otaCeilingMinimum = $otaCeiling->minimumSequence();
+file_put_contents($otaRoot.'/ceiling/updates.sequence', (\Pam\Native\Update\SignedUpdateManifest::MAX_SEQUENCE + 1)."\n");
+$otaAboveCeilingRefused = false;
+try {
+    $otaCeiling->minimumSequence();
+} catch (\RuntimeException) {
+    $otaAboveCeilingRefused = true;
+}
+$assert(
+    $otaCeilingRefused
+        && $otaCeilingMinimum === 9_007_199_254_740_991
+        && $otaEvaluate($otaLargest, $otaCeilingMinimum) === \Pam\Native\Update\UpdateDecisionStatus::Rollback
+        && $otaAboveCeilingRefused,
+    'A manifest cannot sign a sequence above 2^53 - 1, and the record reads back the largest one it can sign.',
 );
 sodium_memzero($otaSecretKey);
 $otaRemove($otaRoot);

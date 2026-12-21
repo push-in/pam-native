@@ -25,6 +25,13 @@ use function is_string;
  */
 final readonly class SignedUpdateManifest
 {
+    /**
+     * The largest sequence a manifest may sign: 2^53 - 1, the largest integer
+     * JSON tooling in JavaScript keeps exact. A build number or a CI counter
+     * fits; a nanosecond timestamp does not.
+     */
+    public const MAX_SEQUENCE = 9_007_199_254_740_991;
+
     /** @param list<string> $capabilities */
     public function __construct(
         public string $buildIdentifier,
@@ -45,6 +52,9 @@ final readonly class SignedUpdateManifest
         }
         if ($sequence < 0 || ($expiresAt !== null && ($expiresAt < 1 || $sequence === 0))) {
             throw new InvalidArgumentException('Update sequence must be positive, and only a sequenced manifest may expire.');
+        }
+        if ($sequence > self::MAX_SEQUENCE) {
+            throw new InvalidArgumentException('Update sequence must not exceed 2^53 - 1 (use a build number or a counter, not a nanosecond timestamp).');
         }
         if (count($capabilities) > 256 || $capabilities !== array_values(array_unique($capabilities))) {
             throw new InvalidArgumentException('Update capabilities must be a bounded unique list.');
