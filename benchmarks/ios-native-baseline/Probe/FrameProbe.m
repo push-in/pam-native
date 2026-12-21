@@ -7,11 +7,14 @@
 // DYLD_INSERT_LIBRARIES, the same binary into the PAM showcase and into the
 // UIKit app, and nothing ships in the runtime or the SDK.
 //
-// PAM_BENCH_FRAME_PROBE names the output file. The UI test posts the Darwin
-// notification dev.pam.bench.frames.start: the probe adds a CADisplayLink to
-// the main run loop and writes "<file>.started". On
-// dev.pam.bench.frames.stop it removes the link and writes <file> (JSON,
-// atomically):
+// PAM_BENCH_FRAME_PROBE names the output file. Each measured iteration has a
+// number: the UI test writes it to "<file>.next" and posts the Darwin
+// notification dev.pam.bench.frames.start; the probe adds a CADisplayLink to
+// the main run loop and writes "<file>.<n>.started". On
+// dev.pam.bench.frames.stop it removes the link and writes "<file>.<n>"
+// (JSON, atomically), which the UI test waits for before the next iteration
+// starts, so no window spans two iterations and no iteration reads
+// another's numbers:
 //   frames          display link callbacks in the window
 //   hitches         callbacks that came later than half a frame after the
 //                   previous callback's targetTimestamp
@@ -29,6 +32,15 @@
 //                   missed the list never reads as a smooth scroll. Both
 //                   lists are scroll views: UITableView in the UIKit app,
 //                   PamVirtualListView in the showcase.
+//   scrollView      with the scroll label set, why a list did or did not
+//                   move: how many visible scroll views carry the label, the
+//                   first one's class, frame in its window, accessibility
+//                   frame, bounds, contentSize, adjusted insets and whether
+//                   scrolling and touches are on (its own and its
+//                   ancestors'), the class of the view a touch at its center
+//                   hits and whether that view is inside it (all read at
+//                   start), and the frames of the window in which it was
+//                   tracking a touch, dragging or decelerating.
 //
 // A display link callback runs on the main thread, so a late callback is a
 // main thread that missed a frame: what XCTest counts as a commit hitch. A
@@ -57,6 +69,9 @@ static NSString *const PAMStopName = @"dev.pam.bench.frames.stop";
 @property(nonatomic, weak) UIScrollView *scrollView;
 @property(nonatomic) CGPoint lastOffset;
 @property(nonatomic) double scrolled;
+@property(nonatomic) NSUInteger moving;
+@property(nonatomic, copy) NSString *iteration;
+@property(nonatomic, copy) NSDictionary *scrollViewState;
 @end
 
 @implementation PAMFrameProbe
@@ -72,12 +87,69 @@ static NSString *const PAMStopName = @"dev.pam.bench.frames.stop";
     self.previousTarget = 0;
     self.interval = 0;
     self.scrolled = 0;
-    self.scrollView = self.scrollLabel.length > 0 ? [self findScrollView] : nil;
+    self.moving = 0;
+    NSString *next = [NSString stringWithContentsOfFile:[self.output stringByAppendingString:@".next"]
+                                               encoding:NSUTF8StringEncoding
+                                                  error:nil];
+    self.iteration = [next stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"0";
+    NSMutableArray<UIScrollView *> *found = [NSMutableArray array];
+    if (self.scrollLabel.length > 0) {
+        [self collectScrollViews:found];
+    }
+    self.scrollView = found.firstObject;
+    self.scrollViewState = self.scrollLabel.length > 0 ? [self describe:self.scrollView matches:found.count] : nil;
     self.lastOffset = self.scrollView.contentOffset;
-    [[NSFileManager defaultManager] removeItemAtPath:self.output error:nil];
+    [[NSFileManager defaultManager] removeItemAtPath:[self iterationOutput] error:nil];
     self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
     [self.link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
-    [self write:@{@"started": @YES} to:[self.output stringByAppendingString:@".started"]];
+    [self write:@{@"started": @YES} to:[[self iterationOutput] stringByAppendingString:@".started"]];
+}
+
+- (NSString *)iterationOutput {
+    return [NSString stringWithFormat:@"%@.%@", self.output, self.iteration];
+}
+
+// JSON has no infinity (CGRectNull's origin): NSJSONSerialization would
+// raise in the measured app.
+static NSNumber *finite(CGFloat value) {
+    return isfinite(value) ? @(value) : @(-1);
+}
+
+static NSArray<NSNumber *> *rect(CGRect r) {
+    return @[finite(r.origin.x), finite(r.origin.y), finite(r.size.width), finite(r.size.height)];
+}
+
+- (NSDictionary *)describe:(UIScrollView *)scrollView matches:(NSUInteger)matches {
+    if (scrollView == nil) {
+        return @{@"matches": @0};
+    }
+    UIWindow *window = scrollView.window;
+    CGRect frame = [scrollView convertRect:scrollView.bounds toView:nil];
+    CGPoint center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+    UIView *hit = [window hitTest:center withEvent:nil];
+    NSString *blockedBy = @"";
+    for (UIView *view = scrollView; view != nil; view = view.superview) {
+        if (!view.userInteractionEnabled) {
+            blockedBy = NSStringFromClass([view class]);
+            break;
+        }
+    }
+    UIEdgeInsets insets = scrollView.adjustedContentInset;
+    return @{
+        @"matches": @(matches),
+        @"class": NSStringFromClass([scrollView class]),
+        @"frameInWindow": rect(frame),
+        @"windowBounds": rect(window.bounds),
+        @"accessibilityFrame": rect(scrollView.accessibilityFrame),
+        @"bounds": rect(scrollView.bounds),
+        @"contentSize": @[@(scrollView.contentSize.width), @(scrollView.contentSize.height)],
+        @"adjustedInsets": @[@(insets.top), @(insets.left), @(insets.bottom), @(insets.right)],
+        @"scrollEnabled": @(scrollView.scrollEnabled),
+        @"panEnabled": @(scrollView.panGestureRecognizer.enabled),
+        @"interactionBlockedBy": blockedBy,
+        @"hitClass": hit != nil ? NSStringFromClass([hit class]) : @"",
+        @"hitInside": @(hit != nil && [hit isDescendantOfView:scrollView]),
+    };
 }
 
 - (void)frame:(CADisplayLink *)link {
@@ -103,6 +175,9 @@ static NSString *const PAMStopName = @"dev.pam.bench.frames.stop";
         CGPoint offset = scrollView.contentOffset;
         self.scrolled += fabs(offset.x - self.lastOffset.x) + fabs(offset.y - self.lastOffset.y);
         self.lastOffset = offset;
+        if (scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating) {
+            self.moving += 1;
+        }
     }
     self.frames += 1;
     self.last = now;
@@ -117,7 +192,7 @@ static NSString *const PAMStopName = @"dev.pam.bench.frames.stop";
     self.link = nil;
     double scrolled = self.scrollLabel.length == 0 ? 0 : (self.scrollView != nil ? self.scrolled : -1);
     double window = self.frames > 1 ? self.last - self.first : 0;
-    [self write:@{
+    NSMutableDictionary *result = [@{
         @"frames": @(self.frames),
         @"hitches": @(self.hitches),
         @"hitchTimeMs": @(self.hitchTime * 1000),
@@ -126,36 +201,34 @@ static NSString *const PAMStopName = @"dev.pam.bench.frames.stop";
         @"frameIntervalMs": @(self.interval * 1000),
         @"hitchTimeRatioMsPerS": @(window > 0 ? self.hitchTime * 1000 / window : 0),
         @"scrolledPt": @(scrolled),
-    } to:self.output];
+    } mutableCopy];
+    if (self.scrollViewState != nil) {
+        NSMutableDictionary *state = [self.scrollViewState mutableCopy];
+        state[@"movingFrames"] = @(self.moving);
+        result[@"scrollView"] = state;
+    }
+    [self write:result to:[self iterationOutput]];
 }
 
-- (UIScrollView *)findScrollView {
+- (void)collectScrollViews:(NSMutableArray<UIScrollView *> *)found {
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:[UIWindowScene class]]) {
             continue;
         }
         for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-            UIScrollView *found = [self scrollViewIn:window];
-            if (found != nil) {
-                return found;
-            }
+            [self collectScrollViewsIn:window into:found];
         }
     }
-    return nil;
 }
 
-- (UIScrollView *)scrollViewIn:(UIView *)view {
+- (void)collectScrollViewsIn:(UIView *)view into:(NSMutableArray<UIScrollView *> *)found {
     if ([view isKindOfClass:[UIScrollView class]] && !view.hidden && view.window != nil
         && [view.accessibilityLabel isEqualToString:self.scrollLabel]) {
-        return (UIScrollView *)view;
+        [found addObject:(UIScrollView *)view];
     }
     for (UIView *child in view.subviews) {
-        UIScrollView *found = [self scrollViewIn:child];
-        if (found != nil) {
-            return found;
-        }
+        [self collectScrollViewsIn:child into:found];
     }
-    return nil;
 }
 
 - (void)write:(NSDictionary *)values to:(NSString *)path {

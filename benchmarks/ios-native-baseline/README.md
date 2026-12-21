@@ -44,14 +44,22 @@ than half a frame after the previous callback's `targetTimestamp` as a
 hitch, of that delay; the ratio is the hitches' total over the window, in ms
 per s, as XCTest defines it. A late callback is a main thread that missed a
 frame (a commit hitch); a frame committed on time and drawn late by the
-render server is not seen. The probe writes its numbers as JSON to
-`results/probe`, and the metric reports them to XCTest (`(frame probe)`
-display names, `dev.pam.bench.frameProbe.*` identifiers). An iteration the
-probe does not answer fails the test. The probe also follows the scroll view
+render server is not seen. Each measured iteration is its own numbered
+window: the UI test waits for the probe to acknowledge both its start and its
+stop, so no window spans two iterations. The probe writes one JSON per
+iteration to `results/probe` (the script prints them in the log), and the
+metric reports them to XCTest (`(frame probe)` display names,
+`dev.pam.bench.frameProbe.*` identifiers). An iteration the probe does not
+answer fails the test. The probe also follows the scroll view
 labeled `benchmark-large-list` (a `UITableView` in the UIKit app, the
 showcase's `PamVirtualListView`) and reports how far it moved
 (`frameProbeScrollDistancePt`); an iteration whose swipes did not move it
 fails, so a swipe that missed the list never reads as a smooth, cheap scroll.
+The JSON also carries the list's state at the start of the window (`scrollView`:
+how many visible scroll views carry the label, class, frame, accessibility
+frame, content size, insets, whether scrolling and touches are on, what a touch
+at its center hits) and how many frames it spent tracking, dragging or
+decelerating, so a failed iteration says why the list did not move.
 Neither app's sources nor the PAM
 runtime contain the probe. `optionalMetrics` in `contract.json` are compared
 when both reports carry them, and never required.

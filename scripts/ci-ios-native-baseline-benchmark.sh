@@ -121,7 +121,8 @@ measure_once() {
   xcrun simctl uninstall "$udid" "$bundle" > /dev/null 2>&1 || true
   xcrun simctl install "$udid" "$app"
   result="$results/xcresult/$which-r$round-$test.xcresult"
-  rm -rf "$result"
+  rm -rf "$result" "$results/probe"
+  mkdir -p "$results/probe"
   if ! TEST_RUNNER_PAM_BENCH_BUNDLE=$bundle \
     TEST_RUNNER_PAM_BENCH_FRAME_PROBE_DYLIB="$results/build/FrameProbe.dylib" \
     TEST_RUNNER_PAM_BENCH_FRAME_PROBE_DIR="$results/probe" \
@@ -132,6 +133,7 @@ measure_once() {
     -parallel-testing-enabled NO -disable-concurrent-destination-testing \
     -resultBundlePath "$result" > "$results/logs/$which-r$round-$test.log" 2>&1; then
     tail -30 "$results/logs/$which-r$round-$test.log" >&2
+    probe_windows "$which" "$round" "$test" >&2
     echo "ios-native-baseline: $which $test (round $round) failed" >&2
     return 1
   fi
@@ -139,7 +141,19 @@ measure_once() {
   # Every metric XCTest recorded, with its unit and run count, in the log:
   # the artifact is not always at hand when a column comes out empty.
   echo "$which r$round $test:"
+  probe_windows "$which" "$round" "$test"
   python3 "$baseline/xcresult_metrics.py" --describe "$results/metrics/$which-r$round-$test.json" | sed 's/^/  /'
+}
+
+# The frame probe's JSON of every measured iteration (frames, window, hitches,
+# scroll distance and the list's state), in the log: when a column looks off
+# or a swipe did not scroll, this says which window and why.
+probe_windows() {
+  local which=$1 round=$2 test=$3 file
+  for file in "$results/probe"/*.json.[0-9]*; do
+    [[ -f $file && $file != *.started ]] || continue
+    echo "  probe $which r$round $test #${file##*.}: $(cat "$file")"
+  done
 }
 
 run() {

@@ -352,6 +352,13 @@ class ContractTests(unittest.TestCase):
         for name in ("dev.pam.bench.frames.start", "dev.pam.bench.frames.stop"):
             self.assertIn(f'"{name}"', self.swift)
             self.assertIn(f'@"{name}"', probe)
+        # Each iteration is a numbered window: the test names it in
+        # "<output>.next", the probe answers in "<output>.<n>", and the test
+        # waits for that answer when it stops, so no window spans two.
+        self.assertIn('output.path + ".next"', self.swift)
+        self.assertIn('[self.output stringByAppendingString:@".next"]', probe)
+        self.assertIn("_ = Self.wait(for: result(number))", self.swift)
+        self.assertIn('@"%@.%@", self.output, self.iteration', probe)
 
     def test_the_script_injects_the_probe_only_through_the_ui_tests(self):
         script = (ROOT / "scripts" / "ci-ios-native-baseline-benchmark.sh").read_text(encoding="utf-8")

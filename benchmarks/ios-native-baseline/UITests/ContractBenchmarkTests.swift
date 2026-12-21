@@ -162,9 +162,12 @@ final class ContractBenchmarkTests: XCTestCase {
 /// measured app. The script builds the probe for the simulator and names it
 /// in `TEST_RUNNER_PAM_BENCH_FRAME_PROBE_DYLIB`, with a directory for its
 /// output in `TEST_RUNNER_PAM_BENCH_FRAME_PROBE_DIR`. Each measured iteration
-/// starts and stops the probe with a Darwin notification and reads its JSON;
-/// an iteration the probe did not answer fails the test, so a probe that was
-/// not loaded never reads as zero hitches. With `scrolling`, the probe also
+/// gets a number, starts and stops the probe with a Darwin notification and
+/// waits for the probe's answer to both, so the windows of two iterations
+/// never overlap; its measurements come from the JSON of its own number
+/// (XCTest copies the metric and may ask for every iteration's measurements
+/// only after the last one ran). An iteration the probe did not answer fails
+/// the test, so a probe that was not loaded never reads as zero hitches. With `scrolling`, the probe also
 /// follows the scroll view with that accessibility label, and an iteration
 /// whose swipes did not move it fails: a swipe that missed the list must not
 /// read as a smooth scroll.
@@ -175,7 +178,17 @@ final class FrameProbeMetric: NSObject, XCTMetric {
 
     private let output: URL
     private let scrolling: String?
-    private var started = false
+    private let iterations: Iterations
+    private var current: Int?
+
+    /// Shared by the metric and its copies: the next iteration's number, the
+    /// iterations the probe started, and the stopped ones whose measurements
+    /// XCTest has not asked for yet, oldest first.
+    private final class Iterations {
+        var next = 0
+        var started: Set<Int> = []
+        var unreported: [Int] = []
+    }
 
     @MainActor
     init(app: XCUIApplication, scrolling: String? = nil) throws {
@@ -190,6 +203,7 @@ final class FrameProbeMetric: NSObject, XCTMetric {
         let file = URL(fileURLWithPath: directory).appendingPathComponent("frames-\(UUID().uuidString).json")
         output = file
         self.scrolling = scrolling
+        iterations = Iterations()
         super.init()
         app.launchEnvironment["DYLD_INSERT_LIBRARIES"] = dylib
         app.launchEnvironment["PAM_BENCH_FRAME_PROBE"] = file.path
@@ -198,26 +212,43 @@ final class FrameProbeMetric: NSObject, XCTMetric {
         }
     }
 
-    private init(output: URL, scrolling: String?) {
+    private init(output: URL, scrolling: String?, iterations: Iterations) {
         self.output = output
         self.scrolling = scrolling
+        self.iterations = iterations
         super.init()
     }
 
     func copy(with zone: NSZone? = nil) -> Any {
-        FrameProbeMetric(output: output, scrolling: scrolling)
+        FrameProbeMetric(output: output, scrolling: scrolling, iterations: iterations)
+    }
+
+    /// The probe's JSON for iteration `number` (`<output>.<number>`).
+    private func result(_ number: Int) -> URL {
+        URL(fileURLWithPath: "\(output.path).\(number)")
     }
 
     func willBeginMeasuring() {
-        let marker = URL(fileURLWithPath: output.path + ".started")
+        let number = iterations.next
+        iterations.next += 1
+        current = number
+        let marker = URL(fileURLWithPath: result(number).path + ".started")
         try? FileManager.default.removeItem(at: marker)
-        try? FileManager.default.removeItem(at: output)
+        try? FileManager.default.removeItem(at: result(number))
+        try? "\(number)".write(toFile: output.path + ".next", atomically: true, encoding: .utf8)
         Self.post(Self.startName)
-        started = Self.wait(for: marker)
+        if Self.wait(for: marker) {
+            iterations.started.insert(number)
+        }
     }
 
     func didStopMeasuring() {
+        guard let number = current else { return }
+        current = nil
         Self.post(Self.stopName)
+        // The next iteration starts only after the probe closed this window.
+        _ = Self.wait(for: result(number))
+        iterations.unreported.append(number)
     }
 
     /// A Darwin notification, which Probe/FrameProbe.m receives with
@@ -238,15 +269,21 @@ final class FrameProbeMetric: NSObject, XCTMetric {
         from startTime: XCTPerformanceMeasurementTimestamp,
         to endTime: XCTPerformanceMeasurementTimestamp
     ) throws -> [XCTPerformanceMeasurement] {
-        guard started else {
+        guard !iterations.unreported.isEmpty else {
+            throw BenchmarkError("XCTest asked for frame probe measurements of an iteration that did not stop")
+        }
+        let number = iterations.unreported.removeFirst()
+        guard iterations.started.contains(number) else {
             throw BenchmarkError("the frame probe did not start in the app (DYLD_INSERT_LIBRARIES not honored?)")
         }
-        guard Self.wait(for: output) else {
-            throw BenchmarkError("the frame probe wrote no result to \(output.path)")
+        let file = result(number)
+        guard Self.wait(for: file) else {
+            throw BenchmarkError("the frame probe wrote no result to \(file.path)")
         }
-        let data = try Data(contentsOf: output)
-        guard let values = try JSONSerialization.jsonObject(with: data) as? [String: Double],
-              let frames = values["frames"], frames > 1 else {
+        let data = try Data(contentsOf: file)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        let values = object.compactMapValues { $0 as? Double }
+        guard let frames = values["frames"], frames > 1 else {
             throw BenchmarkError("the frame probe saw no frames: \(String(decoding: data, as: UTF8.self))")
         }
         if let scrolling {
