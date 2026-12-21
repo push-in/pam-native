@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Performance (epic #702): the native tree encoder keeps the encoded bytes of
+  large property values (4 KB and up, such as the packed rows of a
+  `NativeList`) between frames while the component passes the same PHP
+  string again. A render that only changes a status text next to a list of
+  10,000 rows no longer copies the ~320 KB of rows into a new buffer, checks
+  them again, or compares them byte by byte against the last frame. Host
+  build: 37.5 µs to 11.6 µs per frame for that screen. The frames are
+  byte-for-byte the same; `native_encoder_equivalence.php` covers the shared
+  values (same string, same bytes in a new string, changed string, one string
+  as text and as binary, invalid UTF-8, template-encoded values).
 - README: the install section starts with the PAM CLI install line
   (`curl -fsSL https://pamphp.com/install | sh`), so `pam init` works on a
   machine without PAM (board #981).

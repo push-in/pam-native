@@ -10,7 +10,9 @@
 //
 // It keeps no per-element cache: walking a tree natively costs less than
 // the PHP subtree cache lookups it would replace, and identity, collision
-// and patch semantics are unchanged.
+// and patch semantics are unchanged. The one thing it keeps between frames
+// is the encoded bytes of large values (a packed NativeList), by the PHP
+// string they came from: see kSharedValueBytes.
 
 #include "pam_tree_encoder.h"
 
@@ -42,13 +44,38 @@ namespace pam_tree_encoder_detail {
 constexpr std::size_t kMaxNodes = 100'000;
 constexpr std::size_t kMaxValueBytes = 1'048'576;
 
+// Values from this size up are encoded once and shared between frames while
+// they come from the same PHP string. A packed NativeList of 10,000 rows is
+// ~320 KB that a component passes again on every render (PackedLists): it
+// is neither copied per render nor compared byte by byte in the patch.
+constexpr std::size_t kSharedValueBytes = 4096;
+
+// One encoded property value (tag and payload). A large value is shared
+// with the frames that encoded the same PHP string (kSharedValueBytes).
+struct WireValue {
+    std::string bytes;
+    std::shared_ptr<const std::string> shared;
+
+    WireValue() = default;
+    explicit WireValue(std::string value) : bytes(std::move(value)) {}
+
+    std::string_view view() const { return shared ? std::string_view(*shared) : std::string_view(bytes); }
+    std::size_t size() const { return shared ? shared->size() : bytes.size(); }
+    bool operator==(const WireValue& other) const {
+        if (shared && shared == other.shared) return true;
+        return view() == other.view();
+    }
+};
+
+using WireProperty = std::pair<std::uint16_t, WireValue>;
+
 struct NodeRecord {
     std::uint64_t id = 0;
     std::uint64_t parent = 0;
     std::uint32_t index = 0;
     std::uint8_t kind = 0;
     // Encoded property values in wire order (key, tagged value bytes).
-    std::vector<std::pair<std::uint16_t, std::string>> values;
+    std::vector<WireProperty> values;
 };
 
 struct ElementLayout {
@@ -141,6 +168,20 @@ struct Encoder {
     std::unordered_map<std::uint64_t, WindowList> window_lists;
     std::uint64_t window_generation = 0;
     std::uint64_t encoded_generation = 0;
+
+    // Large encoded values by the PHP string they were encoded from. The
+    // entry holds a reference to that string, so its address cannot be
+    // reused by another string while the entry lives, and a string with
+    // more than one reference is never changed in place. Entries the
+    // committed frame did not use are dropped after each commit.
+    struct SharedValue {
+        zend_string* source = nullptr;
+        char tag = 0;  // wire tag, or 0 when the source is the encoded value
+        std::uint64_t used = 0;
+        std::shared_ptr<const std::string> bytes;
+    };
+    std::unordered_map<const zend_string*, SharedValue> shared_values;
+    std::uint64_t shared_generation = 0;
 
     // Per frame.
     std::unordered_set<std::uint64_t> ids;
@@ -317,6 +358,7 @@ bool encode_value(Encoder& encoder, zval* value, std::string& out) {
                     throw_invalid("Wire values cannot exceed one megabyte.");
                     return false;
                 }
+                out.reserve(5 + Z_STRLEN_P(bytes));
                 out.push_back('\x05');
                 put_u32(out, static_cast<std::uint32_t>(Z_STRLEN_P(bytes)));
                 out.append(Z_STRVAL_P(bytes), Z_STRLEN_P(bytes));
@@ -335,6 +377,60 @@ bool encode_value(Encoder& encoder, zval* value, std::string& out) {
     }
     if (Z_TYPE(result) == IS_STRING) out.assign(Z_STRVAL(result), Z_STRLEN(result));
     zval_ptr_dtor(&result);
+    return true;
+}
+
+// The bytes this encoder already encoded from `source` with `tag`, for this
+// frame too.
+bool reuse_shared(Encoder& encoder, zend_string* source, char tag, WireValue& out) {
+    auto at = encoder.shared_values.find(source);
+    if (at == encoder.shared_values.end() || at->second.tag != tag) return false;
+    at->second.used = encoder.shared_generation;
+    out.shared = at->second.bytes;
+    return true;
+}
+
+void share(Encoder& encoder, zend_string* source, char tag, std::string encoded, WireValue& out) {
+    out.shared = std::make_shared<const std::string>(std::move(encoded));
+    auto [at, inserted] = encoder.shared_values.try_emplace(source);
+    if (inserted) at->second.source = zend_string_copy(source);
+    at->second.tag = tag;
+    at->second.used = encoder.shared_generation;
+    at->second.bytes = out.shared;
+}
+
+// Keeps the entries this frame used (the committed tree holds their bytes).
+void prune_shared(Encoder& encoder, bool all = false) {
+    for (auto it = encoder.shared_values.begin(); it != encoder.shared_values.end();) {
+        if (!all && it->second.used == encoder.shared_generation) {
+            ++it;
+            continue;
+        }
+        zend_string_release(it->second.source);
+        it = encoder.shared_values.erase(it);
+    }
+}
+
+// encode_value() into a WireValue: strings and BinaryValue bytes from
+// kSharedValueBytes up are validated and encoded once per PHP string.
+bool encode_wire_value(Encoder& encoder, zval* value, WireValue& out) {
+    zend_string* source = nullptr;
+    char tag = 0;
+    if (Z_TYPE_P(value) == IS_STRING) {
+        source = Z_STR_P(value);
+        tag = '\x01';
+    } else if (Z_TYPE_P(value) == IS_OBJECT && Z_OBJCE_P(value) == layout.binary) {
+        zval* bytes = prop(Z_OBJ_P(value), layout.binary_bytes);
+        if (Z_TYPE_P(bytes) == IS_STRING) {
+            source = Z_STR_P(bytes);
+            tag = '\x05';
+        }
+    }
+    if (source == nullptr || ZSTR_LEN(source) < kSharedValueBytes) return encode_value(encoder, value, out.bytes);
+    if (reuse_shared(encoder, source, tag, out)) return true;
+    std::string encoded;
+    if (!encode_value(encoder, value, encoded)) return false;
+    share(encoder, source, tag, std::move(encoded), out);
     return true;
 }
 
@@ -685,7 +781,14 @@ bool encode_properties_unchecked(Encoder& encoder, zend_object* element, std::ui
             zval* value;
             ZEND_HASH_FOREACH_KEY_VAL(Z_ARRVAL_P(encoded), key, string_key, value) {
                 if (string_key != nullptr || Z_TYPE_P(value) != IS_STRING) continue;
-                record.values.emplace_back(static_cast<std::uint16_t>(key), std::string(Z_STRVAL_P(value), Z_STRLEN_P(value)));
+                if (Z_STRLEN_P(value) < kSharedValueBytes) {
+                    record.values.emplace_back(static_cast<std::uint16_t>(key), std::string(Z_STRVAL_P(value), Z_STRLEN_P(value)));
+                    continue;
+                }
+                WireValue& slot = record.values.emplace_back(static_cast<std::uint16_t>(key), WireValue()).second;
+                if (!reuse_shared(encoder, Z_STR_P(value), 0, slot)) {
+                    share(encoder, Z_STR_P(value), 0, std::string(Z_STRVAL_P(value), Z_STRLEN_P(value)), slot);
+                }
             } ZEND_HASH_FOREACH_END();
             return true;
         }
@@ -695,8 +798,8 @@ bool encode_properties_unchecked(Encoder& encoder, zend_object* element, std::ui
                      [](const auto& a, const auto& b) { return a.first < b.first; });
     record.values.reserve(values.size());
     for (auto& [key, value] : values) {
-        record.values.emplace_back(static_cast<std::uint16_t>(key), std::string());
-        if (!encode_value(encoder, value, record.values.back().second)) return false;
+        record.values.emplace_back(static_cast<std::uint16_t>(key), WireValue());
+        if (!encode_wire_value(encoder, value, record.values.back().second)) return false;
     }
     return true;
 }
@@ -952,7 +1055,7 @@ void append_node_bytes(std::string& out, const NodeRecord& node) {
     put_u16(out, static_cast<std::uint32_t>(node.values.size()));
     for (const auto& [key, value] : node.values) {
         put_u16(out, key);
-        out.append(value);
+        out.append(value.view());
     }
 }
 
@@ -968,6 +1071,13 @@ void build_full_frame(Encoder& encoder, std::uint64_t root_id, std::string& fram
     put_u64(frame, root_id);
     put_u32(frame, static_cast<std::uint32_t>(encoder.node_count));
     for (const auto& node : encoder.nodes) append_node_bytes(frame, node);
+}
+
+void sorted_by_key(const std::vector<WireProperty>& values, std::vector<const WireProperty*>& out) {
+    out.clear();
+    out.reserve(values.size());
+    for (const auto& value : values) out.push_back(&value);
+    std::stable_sort(out.begin(), out.end(), [](const auto* a, const auto* b) { return a->first < b->first; });
 }
 
 // PatchBuilder + TreeEncoder::patchFrame(): removals (last frame's order),
@@ -999,34 +1109,35 @@ bool build_patch(Encoder& encoder, std::uint64_t root_id, std::string& frame) {
         }
         if (previous.values == node.values) continue;
         std::size_t i = 0, j = 0;
-        std::vector<std::pair<std::uint16_t, std::string>> before(previous.values), after(node.values);
-        std::stable_sort(before.begin(), before.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        std::stable_sort(after.begin(), after.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        // Sorted views of both sides: the values themselves are not copied.
+        static thread_local std::vector<const WireProperty*> before, after;
+        sorted_by_key(previous.values, before);
+        sorted_by_key(node.values, after);
         while (i < before.size() || j < after.size()) {
-            const bool take_before = j >= after.size() || (i < before.size() && before[i].first < after[j].first);
-            const bool take_after = i >= before.size() || (j < after.size() && after[j].first < before[i].first);
+            const bool take_before = j >= after.size() || (i < before.size() && before[i]->first < after[j]->first);
+            const bool take_after = i >= before.size() || (j < after.size() && after[j]->first < before[i]->first);
             if (take_before) {
                 updates.push_back('\x03');
                 put_u64(updates, node.id);
-                put_u16(updates, before[i].first);
+                put_u16(updates, before[i]->first);
                 updates.push_back('\x02');
                 ++count;
                 ++i;
             } else if (take_after) {
                 updates.push_back('\x03');
                 put_u64(updates, node.id);
-                put_u16(updates, after[j].first);
+                put_u16(updates, after[j]->first);
                 updates.push_back('\x01');
-                updates.append(after[j].second);
+                updates.append(after[j]->second.view());
                 ++count;
                 ++j;
             } else {
-                if (before[i].second != after[j].second) {
+                if (!(before[i]->second == after[j]->second)) {
                     updates.push_back('\x03');
                     put_u64(updates, node.id);
-                    put_u16(updates, after[j].first);
+                    put_u16(updates, after[j]->first);
                     updates.push_back('\x01');
-                    updates.append(after[j].second);
+                    updates.append(after[j]->second.view());
                     ++count;
                 }
                 ++i;
@@ -1071,6 +1182,7 @@ void release(Encoder& encoder) {
     zval_ptr_dtor(&encoder.last_root);
     zval_ptr_dtor(&encoder.last_callbacks);
     zval_ptr_dtor(&encoder.callbacks);
+    prune_shared(encoder, true);
 }
 
 PHP_FUNCTION(pam_native_encoder_create) {
@@ -1235,6 +1347,7 @@ PHP_FUNCTION(pam_native_encoder_encode) {
         return;
     }
 
+    ++encoder->shared_generation;
     encoder->ids.clear();
     encoder->nodes.clear();
     encoder->node_count = 0;
@@ -1276,6 +1389,7 @@ PHP_FUNCTION(pam_native_encoder_encode) {
     }
     encoder->committed.swap(encoder->nodes);
     encoder->nodes.clear();
+    prune_shared(*encoder);
     encoder->committed_index.clear();
     encoder->committed_index.reserve(encoder->committed.size());
     for (std::size_t i = 0; i < encoder->committed.size(); ++i) encoder->committed_index.emplace(encoder->committed[i].id, i);
@@ -1405,7 +1519,10 @@ PHP_FUNCTION(pam_native_encoder_nodes) {
         add_next_index_long(&entry, static_cast<zend_long>(node.index));
         add_next_index_long(&entry, node.kind);
         array_init_size(&values, static_cast<uint32_t>(node.values.size()));
-        for (const auto& [key, value] : node.values) add_index_stringl(&values, key, value.data(), value.size());
+        for (const auto& [key, value] : node.values) {
+            const std::string_view bytes = value.view();
+            add_index_stringl(&values, key, bytes.data(), bytes.size());
+        }
         add_next_index_zval(&entry, &values);
         add_next_index_zval(return_value, &entry);
     }
