@@ -65,3 +65,31 @@ artifacts.
 
 `empty/` is the screen `pam init --template native` writes, with only
 `pushinbr/pam-native`: what every app ships before it adds a plugin.
+
+## Firebase Messaging only with a push plugin
+
+`firebase/` is an app with `pushinbr/pam-native-firebase`; the check script
+gives its copies a placeholder `GoogleService-Info.plist` (no such Firebase
+project exists; the values only have the formats Firebase checks). Since PAM Native 1.59.2, Firebase Cloud
+Messaging comes only from a plugin that asks for it (board
+push-in/pam-team#739), so this app must link no Firebase Messaging, and the
+firebase plugin, which reaches `FIRMessaging` through the Objective-C runtime,
+must fail `messagingToken()` with its fixed message instead of crashing.
+
+```bash
+xcrun simctl boot "iPhone 17"   # any iPhone simulator
+scripts/app-store-firebase-check.sh dist/app-store-firebase   # macOS with Xcode
+```
+
+The script runs two cases on copies of the fixture: `firebase` as it is, and
+`firebase-notifications` with `pushinbr/pam-native-notifications` added. For
+each it runs the App Store audit on the IPA, checks the app executable for
+`FIRMessaging` (absent without notifications, present with it), then builds the
+app for the simulator, launches it and reads the outcome `src/MessagingCheck.php`
+writes: the fixed "Firebase Messaging is not in this app" error without
+notifications, and a token or Firebase's own error (a simulator has no APNs
+token) with notifications, with the app still running in both cases.
+
+`pushinbr/pam-native-firebase` is required as `dev-main as 0.3.1` until 0.3.1,
+the first release that leaves Messaging to the host on iOS, is tagged; that
+release waits for this check.
