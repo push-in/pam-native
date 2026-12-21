@@ -112,6 +112,8 @@ jobs:
           python3 -m unittest scripts/test_protocol_parity.py
           python3 -m unittest benchmarks/mobile/test_compare.py
           python3 -m unittest benchmarks/package/test_gate.py
+          python3 -m unittest benchmarks/package/test_app_size.py
+          python3 -m unittest benchmarks/package/test_composition.py
           python3 -m unittest benchmarks/package/test_reproducibility.py
           python3 -m unittest scripts/test_deterministic_zip.py
           python3 -m unittest scripts/test_sbom.py
@@ -123,6 +125,7 @@ jobs:
           python3 -m json.tool benchmarks/mobile/budgets.json >/dev/null
           python3 -m json.tool benchmarks/ios/budgets.json >/dev/null
           python3 -m json.tool benchmarks/package/budgets.json >/dev/null
+          python3 -m json.tool benchmarks/package/app-size.json >/dev/null
           python3 -m json.tool benchmarks/package/report.schema.json >/dev/null
           python3 -m json.tool benchmarks/package/reproducibility.schema.json >/dev/null
           python3 -m json.tool scripts/accessibility-evidence.schema.json >/dev/null
@@ -181,6 +184,12 @@ jobs:
         run: |
           composer install --working-dir=certification/app-store/empty --no-interaction --no-progress
           scripts/app-store-audit.sh android certification/app-store/empty dist/app-store
+      # Board #702: the APK of the empty app against benchmarks/package/app-size.json.
+      - name: Empty app size
+        env:
+          PAM_HOME: ${{ github.workspace }}
+          PAM_NATIVE_HOME: ${{ github.workspace }}
+        run: scripts/android-empty-app-size.sh dist/app-size --summary "$GITHUB_STEP_SUMMARY"
       - name: Package instrumented-test prerequisites
         run: |
           mkdir -p dist
@@ -196,6 +205,7 @@ jobs:
             android/app/build/reports/lint-results-debug.html
             android/app/build/test-results/testDebugUnitTest/
             dist/app-store/
+            dist/app-size/empty-android.app-size.json
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v7
