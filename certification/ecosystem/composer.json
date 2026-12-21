@@ -21,7 +21,7 @@
         "pushinbr/pam-native-credentials": "^0.1.1",
         "pushinbr/pam-native-drawer": "^0.1.1",
         "pushinbr/pam-native-feature-flags": "^0.4.0",
-        "pushinbr/pam-native-firebase": "^0.3.0",
+        "pushinbr/pam-native-firebase": "dev-pam-team/739-ios-messaging-from-host as 0.3.1",
         "pushinbr/pam-native-gpu": "^0.1.2",
         "pushinbr/pam-native-health": "^0.3.1",
         "pushinbr/pam-native-image": "^0.1.5",
@@ -47,6 +47,12 @@
         "pushinbr/pam-native-webview": "^0.3.0",
         "pushinbr/pam-native-widgets": "^0.2.2"
     },
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/push-in/pam-native-firebase"
+        }
+    ],
     "config": {
         "platform-check": true,
         "sort-packages": true

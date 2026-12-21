@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "5b1d8ba656529801df62dc890dda6d0a",
+    "content-hash": "c046b640d236f5fb9d3f070c7787b7f5",
     "packages": [
         {
             "name": "pushinbr/pam-native",
@@ -1181,16 +1181,16 @@
         },
         {
             "name": "pushinbr/pam-native-firebase",
-            "version": "v0.3.0",
+            "version": "dev-pam-team/739-ios-messaging-from-host",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-firebase.git",
-                "reference": "fb19d7ae818e57e2c64a00753c9a7ba274aac28f"
+                "reference": "c277debe4aeb6bd3919eba6e3c011520fe4001be"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-firebase/zipball/fb19d7ae818e57e2c64a00753c9a7ba274aac28f",
-                "reference": "fb19d7ae818e57e2c64a00753c9a7ba274aac28f",
+                "url": "https://api.github.com/repos/push-in/pam-native-firebase/zipball/c277debe4aeb6bd3919eba6e3c011520fe4001be",
+                "reference": "c277debe4aeb6bd3919eba6e3c011520fe4001be",
                 "shasum": ""
             },
             "require": {
@@ -1211,7 +1211,11 @@
                     "Pam\\Native\\Firebase\\": "src/"
                 }
             },
-            "notification-url": "https://packagist.org/downloads/",
+            "scripts": {
+                "test": [
+                    "php tests/run.php"
+                ]
+            },
             "license": [
                 "Apache-2.0"
             ],
@@ -1219,10 +1223,10 @@
             "homepage": "https://pamphp.com/packages/native-firebase/",
             "support": {
                 "docs": "https://pamphp.com/packages/native-firebase/",
-                "issues": "https://github.com/push-in/pam-native-firebase/issues",
-                "source": "https://github.com/push-in/pam-native-firebase/tree/v0.3.0"
+                "source": "https://github.com/push-in/pam-native-firebase/tree/pam-team/739-ios-messaging-from-host",
+                "issues": "https://github.com/push-in/pam-native-firebase/issues"
             },
-            "time": "2026-12-15T01:58:01+00:00"
+            "time": "2026-12-21T02:01:29+00:00"
         },
         {
             "name": "pushinbr/pam-native-gpu",
@@ -2316,9 +2320,18 @@
         }
     ],
     "packages-dev": [],
-    "aliases": [],
+    "aliases": [
+        {
+            "package": "pushinbr/pam-native-firebase",
+            "version": "dev-pam-team/739-ios-messaging-from-host",
+            "alias": "0.3.1",
+            "alias_normalized": "0.3.1.0"
+        }
+    ],
     "minimum-stability": "stable",
-    "stability-flags": {},
+    "stability-flags": {
+        "pushinbr/pam-native-firebase": 20
+    },
     "prefer-stable": false,
     "prefer-lowest": false,
     "platform": {
