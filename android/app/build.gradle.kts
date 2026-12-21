@@ -80,16 +80,22 @@ val pamGoogleServicesSource = listOf(
     file("$pamProjectRoot/.pam/google-services.json"),
     file("$pamProjectRoot/google-services.json"),
 ).firstOrNull(File::isFile) ?: file("$pamProjectRoot/.pam/google-services.json")
-val pamFirebaseMessagingEnabled = pamProjectRoot.isNotBlank()
+// google-services.json configures Firebase for the app's Firebase SDKs.
+val pamFirebaseConfigured = pamProjectRoot.isNotBlank()
     && pamGoogleServicesSource.isFile
+// Firebase Cloud Messaging (the dependency, its service and token bridge)
+// only when an installed plugin asks for it (`android.firebaseMessaging`,
+// ADR 0034): google-services.json alone brings no push.
+val pamFirebaseMessagingEnabled = pamFirebaseConfigured
+    && pamProperties.getProperty("firebaseMessaging", "false") == "true"
 // android.debugFirebase=false keeps Firebase out of debug builds, e.g. when a
 // debugApplicationIdSuffix has no matching client in google-services.json.
-val pamDebugFirebaseEnabled = pamFirebaseMessagingEnabled
+val pamDebugFirebaseEnabled = pamFirebaseConfigured
     && pamProperties.getProperty("debugFirebase", "true") != "false"
-val pamBenchmarkFirebaseEnabled = pamFirebaseMessagingEnabled
+val pamBenchmarkFirebaseEnabled = pamFirebaseConfigured
     && pamBenchmarkApplicationIdSuffix == null
 
-if (pamFirebaseMessagingEnabled) {
+if (pamFirebaseConfigured) {
     apply(plugin = "com.google.gms.google-services")
     val pamGoogleServicesTarget = file("google-services.json")
     val syncPamGoogleServices = tasks.register<SyncGoogleServicesTask>("syncPamGoogleServices") {
@@ -173,9 +179,10 @@ android {
             } else if (!pamDebugFirebaseEnabled) {
                 applicationIdSuffix = ".debug"
             }
-            manifestPlaceholders["pamFirebaseMessagingEnabled"] = pamDebugFirebaseEnabled.toString()
+            val messaging = pamDebugFirebaseEnabled && pamFirebaseMessagingEnabled
+            manifestPlaceholders["pamFirebaseMessagingEnabled"] = messaging.toString()
             manifestPlaceholders["pamFirebaseMessagingService"] =
-                if (pamDebugFirebaseEnabled) {
+                if (messaging) {
                     "dev.pam.nativeapp.modules.PamFirebaseMessagingService"
                 } else {
                     "dev.pam.nativeapp.modules.PamDisabledFirebaseMessagingService"
@@ -200,9 +207,10 @@ android {
             if (pamBenchmarkApplicationIdSuffix != null) {
                 applicationIdSuffix = pamBenchmarkApplicationIdSuffix
             }
-            manifestPlaceholders["pamFirebaseMessagingEnabled"] = pamBenchmarkFirebaseEnabled.toString()
+            val messaging = pamBenchmarkFirebaseEnabled && pamFirebaseMessagingEnabled
+            manifestPlaceholders["pamFirebaseMessagingEnabled"] = messaging.toString()
             manifestPlaceholders["pamFirebaseMessagingService"] =
-                if (pamBenchmarkFirebaseEnabled) {
+                if (messaging) {
                     "dev.pam.nativeapp.modules.PamFirebaseMessagingService"
                 } else {
                     "dev.pam.nativeapp.modules.PamDisabledFirebaseMessagingService"

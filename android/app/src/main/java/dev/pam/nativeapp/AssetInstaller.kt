@@ -64,12 +64,7 @@ internal class AssetInstaller(
      * extraction killed halfway.
      */
     fun launch(): Installation {
-        val version = PamTrace.section(PamTrace.BUNDLE_MANIFEST) {
-            openAsset("$ASSET_ROOT/manifest.sha256").bufferedReader().use {
-                it.readLine()?.trim().orEmpty()
-            }
-        }
-        require(version.matches(Regex("[a-f0-9]{64}"))) { "Invalid Pam Native asset manifest" }
+        val version = PamTrace.section(PamTrace.BUNDLE_MANIFEST) { embeddedReleaseName(openAsset) }
         val release = File(filesDirectory, "pam/releases/$version")
         val entry = File(release, "index.php")
         // Reuse only a release whose completion marker lists every file at its
@@ -90,11 +85,14 @@ internal class AssetInstaller(
         staging.deleteRecursively()
         check(staging.mkdirs()) { "Cannot create Pam Native staging directory" }
         var deferred = emptyList<PackedBundleFile>()
+        // The files a pack extraction wrote, each verified against the index:
+        // what the seal fsyncs and the marker lists (null: list the tree).
+        var written: List<Pair<String, Long>>? = null
         val pack = runCatching { openAsset(BUNDLE_PACK) }.getOrNull()
         if (pack != null) {
             // One packed asset: a single sequential stream (no per-file
             // AssetManager open/lock), files written and verified in parallel.
-            pack.use { input ->
+            written = pack.use { input ->
                 installPackedBundle(input, staging, installThreads(), deferAssets = { deferred = it }) { path ->
                     openAsset("$ASSET_ROOT/$path")
                 }
@@ -117,6 +115,7 @@ internal class AssetInstaller(
         // The id the completion marker will carry, readable before it is
         // written: the OPcache stamp of this first launch keys on it.
         val installation = ReleaseIntegrity.stageInstallationId(staging)
+        val sealed = written?.plus(ReleaseIntegrity.STAGED_ID to installation.length.toLong())
         val releases = checkNotNull(release.parentFile)
         PamTrace.section(PamTrace.BUNDLE_ACTIVATE) {
             releases.mkdirs()
@@ -131,7 +130,13 @@ internal class AssetInstaller(
         val seal = java.util.concurrent.FutureTask {
             try {
                 // Writers do not fsync: one wide batch lets the filesystem merge the flushes.
-                val files = PamTrace.section(PamTrace.BUNDLE_INVENTORY) { ReleaseIntegrity.inventory(release) }
+                // A pack's extraction already knows its files (board #898):
+                // listing the tree again cost 160-240 ms of I/O and CPU right
+                // after the first frame, and would also list a file that
+                // appeared in the release since (the marker covers only what
+                // was verified against the index).
+                val files = sealed
+                    ?: PamTrace.section(PamTrace.BUNDLE_INVENTORY) { ReleaseIntegrity.inventory(release) }
                 PamTrace.section(PamTrace.BUNDLE_SYNC_FILES) { ReleaseIntegrity.syncFiles(release, files) }
                 PamTrace.section(PamTrace.BUNDLE_SYNC_DIRECTORIES) {
                     ReleaseIntegrity.syncDirectories(release, files)
@@ -383,6 +388,18 @@ internal fun staleReleaseDirectories(
         .toList()
 }
 
+/**
+ * The embedded release name (`releases/<name>`): the first line of the bundle
+ * manifest (`pam/manifest.sha256`), a SHA-256. Reading it extracts nothing.
+ */
+internal fun embeddedReleaseName(openAsset: (String) -> InputStream): String {
+    val version = openAsset("pam/manifest.sha256").bufferedReader().use {
+        it.readLine()?.trim().orEmpty()
+    }
+    require(version.matches(Regex("[a-f0-9]{64}"))) { "Invalid Pam Native asset manifest" }
+    return version
+}
+
 internal fun installationStagingDirectory(filesDirectory: File, version: String): File {
     require(version.matches(Regex("[a-f0-9]{64}")))
     return File(filesDirectory, "pam/staging/pam-install-$version")
@@ -525,6 +542,10 @@ internal fun isSafeBundlePath(path: String): Boolean {
  * their own thread meanwhile, unsynced like the chunks: the caller fsyncs
  * the whole tree before marking it complete. At most [MAX_PACK_BYTES_IN_FLIGHT] chunk bytes
  * are buffered ahead of the workers.
+ *
+ * Returns the files written, as `(relative path, size)` in index order:
+ * the plain assets that were not deferred, then every chunk's files. The
+ * caller fsyncs and seals exactly these, without listing [destination].
  */
 internal fun installPackedBundle(
     pack: InputStream,
@@ -532,10 +553,11 @@ internal fun installPackedBundle(
     threads: Int,
     deferAssets: ((List<PackedBundleFile>) -> Unit)? = null,
     openAsset: (String) -> InputStream,
-) {
+): List<Pair<String, Long>> {
     val input = java.io.DataInputStream(java.io.BufferedInputStream(pack, 64 * 1024))
     val index = PamTrace.section(PamTrace.BUNDLE_INDEX) { readPackedBundleIndex(input) }
     val deferred = if (deferAssets != null) index.plain.filter { isDeferredBundleAsset(it.path) } else emptyList()
+    val plainNow = if (deferred.isEmpty()) index.plain else index.plain.filterNot { isDeferredBundleAsset(it.path) }
     val pool = Executors.newFixedThreadPool(threads.coerceAtLeast(1)) { runnable ->
         Thread({
             // On the first launch's critical path: ahead of default-priority work.
@@ -547,7 +569,7 @@ internal fun installPackedBundle(
     val tasks = ArrayList<Future<*>>(index.chunks.size + 1)
     val plainTask = java.util.concurrent.FutureTask {
         PamTrace.section(PamTrace.BUNDLE_PLAIN) {
-            index.plain.filterNot { deferAssets != null && isDeferredBundleAsset(it.path) }.forEach { file ->
+            plainNow.forEach { file ->
                 check(!Thread.currentThread().isInterrupted) { "Pam Native bundle install was cancelled" }
                 installPlainBundleFile(destination, file, sync = false, open = openAsset)
             }
@@ -594,6 +616,10 @@ internal fun installPackedBundle(
         plainTask.cancel(true)
         pool.shutdownNow()
     }
+    val written = ArrayList<Pair<String, Long>>(plainNow.size + index.chunks.sumOf { it.files.size })
+    plainNow.forEach { written += it.path to it.size.toLong() }
+    index.chunks.forEach { chunk -> chunk.files.forEach { written += it.path to it.size.toLong() } }
+    return written
 }
 
 internal fun readPackedBundleIndex(input: java.io.DataInputStream): PackedBundleIndex {

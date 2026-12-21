@@ -19,7 +19,7 @@
         "php": "^8.5"
     },
     "conflict": {
-        "pushinbr/pam-native-notifications": "<0.2.2"
+        "pushinbr/pam-native-notifications": "<0.4.0"
     },
     "autoload": {
         "files": [
