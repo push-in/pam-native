@@ -27,20 +27,22 @@
 //   scrolledPt      with PAM_BENCH_FRAME_PROBE_SCROLL_LABEL set, how far the
 //                   UIScrollView with that accessibility label moved in the
 //                   window (sum of the contentOffset change of every frame);
-//                   -1 when no such scroll view is on screen. The UI test
+//                   -1 when no such scroll view is shown (in a window, with
+//                   no hidden or transparent ancestor). The UI test
 //                   fails an iteration that did not scroll, so a swipe that
 //                   missed the list never reads as a smooth scroll. Both
 //                   lists are scroll views: UITableView in the UIKit app,
 //                   PamVirtualListView in the showcase.
 //   scrollView      with the scroll label set, why a list did or did not
-//                   move: how many visible scroll views carry the label, the
-//                   first one's class, frame in its window, accessibility
-//                   frame, bounds, contentSize, adjusted insets and whether
-//                   scrolling and touches are on (its own and its
-//                   ancestors'), the class of the view a touch at its center
-//                   hits and whether that view is inside it (all read at
-//                   start), and the frames of the window in which it was
-//                   tracking a touch, dragging or decelerating.
+//                   move: how many shown scroll views carry the label and
+//                   how many are hidden by themselves or an ancestor; for
+//                   the first shown one, its class, frame in its window,
+//                   accessibility frame, bounds, contentSize, adjusted
+//                   insets, whether scrolling and touches are on (its own
+//                   and its ancestors'), the class of the view a touch at
+//                   its center hits and whether that view is inside it (all
+//                   read at start), and the frames of the window in which it
+//                   was tracking a touch, dragging or decelerating.
 //
 // A display link callback runs on the main thread, so a late callback is a
 // main thread that missed a frame: what XCTest counts as a commit hitch. A
@@ -70,6 +72,7 @@ static NSString *const PAMStopName = @"dev.pam.bench.frames.stop";
 @property(nonatomic) CGPoint lastOffset;
 @property(nonatomic) double scrolled;
 @property(nonatomic) NSUInteger moving;
+@property(nonatomic) NSUInteger notShown;
 @property(nonatomic, copy) NSString *iteration;
 @property(nonatomic, copy) NSDictionary *scrollViewState;
 @end
@@ -121,7 +124,7 @@ static NSArray<NSNumber *> *rect(CGRect r) {
 
 - (NSDictionary *)describe:(UIScrollView *)scrollView matches:(NSUInteger)matches {
     if (scrollView == nil) {
-        return @{@"matches": @0};
+        return @{@"matches": @0, @"notShown": @(self.notShown)};
     }
     UIWindow *window = scrollView.window;
     CGRect frame = [scrollView convertRect:scrollView.bounds toView:nil];
@@ -137,6 +140,7 @@ static NSArray<NSNumber *> *rect(CGRect r) {
     UIEdgeInsets insets = scrollView.adjustedContentInset;
     return @{
         @"matches": @(matches),
+        @"notShown": @(self.notShown),
         @"class": NSStringFromClass([scrollView class]),
         @"frameInWindow": rect(frame),
         @"windowBounds": rect(window.bounds),
@@ -210,7 +214,23 @@ static NSArray<NSNumber *> *rect(CGRect r) {
     [self write:result to:[self iterationOutput]];
 }
 
+// In a window, and neither it nor an ancestor hidden or transparent: a
+// route mounted ahead of time or kept below the top one can hold a copy of
+// the list that no touch reaches.
+static BOOL shown(UIView *view) {
+    if (view.window == nil) {
+        return NO;
+    }
+    for (UIView *current = view; current != nil; current = current.superview) {
+        if (current.hidden || current.alpha < 0.01) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
 - (void)collectScrollViews:(NSMutableArray<UIScrollView *> *)found {
+    self.notShown = 0;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:[UIWindowScene class]]) {
             continue;
@@ -222,9 +242,12 @@ static NSArray<NSNumber *> *rect(CGRect r) {
 }
 
 - (void)collectScrollViewsIn:(UIView *)view into:(NSMutableArray<UIScrollView *> *)found {
-    if ([view isKindOfClass:[UIScrollView class]] && !view.hidden && view.window != nil
-        && [view.accessibilityLabel isEqualToString:self.scrollLabel]) {
-        [found addObject:(UIScrollView *)view];
+    if ([view isKindOfClass:[UIScrollView class]] && [view.accessibilityLabel isEqualToString:self.scrollLabel]) {
+        if (shown(view)) {
+            [found addObject:(UIScrollView *)view];
+        } else {
+            self.notShown += 1;
+        }
     }
     for (UIView *child in view.subviews) {
         [self collectScrollViewsIn:child into:found];

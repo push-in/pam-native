@@ -56,7 +56,8 @@ showcase's `PamVirtualListView`) and reports how far it moved
 (`frameProbeScrollDistancePt`); an iteration whose swipes did not move it
 fails, so a swipe that missed the list never reads as a smooth, cheap scroll.
 The JSON also carries the list's state at the start of the window (`scrollView`:
-how many visible scroll views carry the label, class, frame, accessibility
+how many shown scroll views carry the label and how many a hidden or
+transparent ancestor keeps out of sight, class, frame, accessibility
 frame, content size, insets, whether scrolling and touches are on, what a touch
 at its center hits) and how many frames it spent tracking, dragging or
 decelerating, so a failed iteration says why the list did not move.
