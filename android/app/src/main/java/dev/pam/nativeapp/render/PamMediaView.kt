@@ -1080,7 +1080,7 @@ internal class PamMediaView(
         onLoadStart?.invoke()
         // A buffered player being released may still hold the surface on its
         // own thread; releasePlayer() drops a creation still waiting here.
-        surfaceHandoff.whenFree(buffered = false) { preparePlatform(uri) }
+        preparePlatform(uri) // MUTANT #999: no wait
     }
 
     private fun preparePlatform(uri: Uri) {
@@ -1134,7 +1134,7 @@ internal class PamMediaView(
         exo = player
         // It loads and buffers at once; it connects to the surface once the
         // previous player (of either kind) let go of it.
-        surfaceHandoff.whenFree(buffered = true) { player.setSurface(videoSurface) }
+        player.setSurface(videoSurface) // MUTANT #999: no wait
         if (audioTrack.isNotEmpty() || textTrack.isNotEmpty()) player.selectTracks(audioTrack, textTrack)
     }
 
