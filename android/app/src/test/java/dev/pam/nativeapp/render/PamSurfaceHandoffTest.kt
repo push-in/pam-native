@@ -1,0 +1,95 @@
+package dev.pam.nativeapp.render
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PamSurfaceHandoffTest {
+    private val scheduled = mutableListOf<Pair<Runnable, Long>>()
+    private val handoff = PamSurfaceHandoff(
+        schedule = { task, delayMs -> scheduled += task to delayMs },
+        unschedule = { task -> scheduled.removeAll { it.first === task } },
+    )
+    private val created = mutableListOf<String>()
+
+    @Test fun nothingReleasingCreatesAtOnce() {
+        handoff.whenFree(buffered = true) { created += "buffered" }
+        handoff.whenFree(buffered = false) { created += "platform" }
+        assertEquals(listOf("buffered", "platform"), created)
+        assertFalse(handoff.pending)
+    }
+
+    @Test fun aBufferedPlayerWaitsForTheMediaPlayerDiscard() {
+        val released = handoff.platformReleasing()
+        handoff.whenFree(buffered = true) { created += "buffered" }
+        assertEquals(emptyList<String>(), created)
+        assertTrue(handoff.pending)
+        released()
+        assertEquals(listOf("buffered"), created)
+        assertFalse(handoff.pending)
+    }
+
+    @Test fun aMediaPlayerWaitsForTheBufferedRelease() {
+        val released = handoff.bufferedReleasing()
+        handoff.whenFree(buffered = false) { created += "platform" }
+        assertEquals(emptyList<String>(), created)
+        released()
+        assertEquals(listOf("platform"), created)
+        assertTrue("the fallback goes with the release", scheduled.isEmpty())
+    }
+
+    /** MediaPlayers of one view are serialized on one executor: no wait between them. */
+    @Test fun aMediaPlayerDoesNotWaitForAnotherMediaPlayer() {
+        handoff.platformReleasing()
+        handoff.whenFree(buffered = false) { created += "platform" }
+        assertEquals(listOf("platform"), created)
+    }
+
+    @Test fun aBufferedPlayerWaitsForEveryPendingRelease() {
+        val platform = handoff.platformReleasing()
+        val buffered = handoff.bufferedReleasing()
+        handoff.whenFree(buffered = true) { created += "buffered" }
+        buffered()
+        assertEquals(emptyList<String>(), created)
+        platform()
+        assertEquals(listOf("buffered"), created)
+    }
+
+    /** A quick A → B → A swap: only the last request connects, once. */
+    @Test fun onlyTheLastWaitingCreationRuns() {
+        val released = handoff.bufferedReleasing()
+        handoff.whenFree(buffered = false) { created += "first" }
+        handoff.cancel()
+        val second = handoff.platformReleasing()
+        handoff.whenFree(buffered = true) { created += "last" }
+        released()
+        assertEquals(emptyList<String>(), created)
+        second()
+        assertEquals(listOf("last"), created)
+        second()
+        released()
+        assertEquals("a release reported twice counts once", listOf("last"), created)
+    }
+
+    @Test fun cancelDropsTheWaitingCreation() {
+        val released = handoff.bufferedReleasing()
+        handoff.whenFree(buffered = false) { created += "platform" }
+        handoff.cancel()
+        released()
+        assertEquals(emptyList<String>(), created)
+        assertFalse(handoff.pending)
+    }
+
+    @Test fun aBufferedPlayerThatNeverReportsItsReleaseFreesTheSurfaceAfterTheTimeout() {
+        val released = handoff.bufferedReleasing()
+        handoff.whenFree(buffered = false) { created += "platform" }
+        assertEquals(1, scheduled.size)
+        assertEquals(PamSurfaceHandoff.BUFFERED_RELEASE_TIMEOUT_MS, scheduled.single().second)
+        scheduled.single().first.run()
+        assertEquals(listOf("platform"), created)
+        released()
+        handoff.whenFree(buffered = true) { created += "buffered" }
+        assertEquals("the late report does not go below zero", listOf("platform", "buffered"), created)
+    }
+}

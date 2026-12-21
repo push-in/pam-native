@@ -261,6 +261,13 @@
   extension property 1042) applies the two view layers to that element only;
   single-line password inputs get them by default. iOS ignores `sensitive`.
   See "Screen privacy and accessibility" in `docs/native-capabilities.md`.
+- Android: switching a loaded video between the platform player and the
+  buffered one (changing `preloadSeconds` or `startBufferMs`, or a source
+  change that crosses them) no longer leaves the poster and an `onError` in
+  place of the video. The new player connected to the video surface while
+  the previous one was still letting go of it on its own thread, and the
+  surface refused it; it now connects once the previous player is released.
+  A quick back-and-forth creates only the last player (board #999).
 
 ## 1.59.1 - 2026-12-17
 
