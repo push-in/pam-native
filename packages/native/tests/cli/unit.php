@@ -741,6 +741,32 @@ $assert($backgroundModes('{}') === null, 'option off: no background mode');
 $onModes = $backgroundModes('{"audio":{"backgroundPlayback":true}}');
 $assert($onModes === ['audio'], 'option on: the fragment adds UIBackgroundModes');
 $assert($backgroundModes('{"audio":{"backgroundPlayback":true,"lockScreenOnly":true}}') === $onModes, 'two options with the same key merge once');
+// Board #931: fewer than four orientations keep UIRequiresFullScreen for
+// App Store validation and iPadOS before 26, and tell iPadOS 26 and later to
+// ignore it (the host locks the scene's orientation there instead).
+$orientedInfo = static function (string $ios) use ($optionsRoot, $write, $remove): array {
+    $write($optionsRoot . '/pam-native.json', '{"version":1,"applicationId":"app.pam.options","name":"Options","entry":"index.php","ios":' . $ios . ',"plugins":{}}');
+    $iosWorkspace = $optionsRoot . '/ios-workspace';
+    $remove($iosWorkspace);
+    @mkdir($iosWorkspace . '/App', 0755, true);
+    copy(dirname(__DIR__, 4) . '/ios-host/App/Info.plist', $iosWorkspace . '/App/Info.plist');
+    (new ReflectionMethod(AppleHost::class, 'mergeAppMetadata'))->invoke(null, Project::load($optionsRoot), $iosWorkspace);
+    $bytes = (string) file_get_contents($iosWorkspace . '/App/Info.plist');
+    $info = ApplePlist::read($iosWorkspace . '/App/Info.plist');
+    $remove($iosWorkspace);
+
+    return [$info instanceof JsonObject ? $info->get('UIRequiresFullScreen') : null, $info instanceof JsonObject ? $info->get('UIRequiresFullScreenIgnoredStartingWithVersion') : null, $bytes];
+};
+[$fullScreen, $ignoredFrom, $portraitBytes] = $orientedInfo('{"orientations":["portrait"]}');
+$assert($fullScreen === true && $ignoredFrom === '26', 'portrait only: UIRequiresFullScreen, ignored from iOS 26');
+$assert($orientedInfo('{"orientations":["portrait","landscapeLeft","landscapeRight"]}')[1] === '26', 'three orientations: ignored from iOS 26 too');
+foreach (['15.0', '18.0', '26.0'] as $minimum) {
+    $assert($orientedInfo('{"orientations":["portrait"],"minimumVersion":"' . $minimum . '"}')[2] === $portraitBytes, "portrait only: the same Info.plist with deployment target {$minimum}");
+}
+[$allFullScreen, $allIgnored] = $orientedInfo('{"orientations":["portrait","portraitUpsideDown","landscapeLeft","landscapeRight"]}');
+$assert($allFullScreen === null && $allIgnored === null, 'all four orientations: neither key');
+[$hostFullScreen, $hostIgnored] = $orientedInfo('{}');
+$assert($hostFullScreen === null && $hostIgnored === null, 'no ios.orientations: the host keeps its orientations and neither key');
 // Board #424: an option field with ios.plistKey reaches App/Info.plist.
 $plistFields = static function (string $fields, string $config, string $infoPlist = '') use ($optionsPlugin, $remove): mixed {
     $root = $optionsPlugin('{"configKey":"health","fields":' . $fields . '}', $config);

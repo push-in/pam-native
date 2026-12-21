@@ -359,6 +359,22 @@ final class PamHostViewController: UIViewController {
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation {
         PamStatusBarCoordinator.shared.config.updateAnimation
     }
+
+    /// An app with fewer than four `ios.orientations` opts out of iPad
+    /// multitasking with `UIRequiresFullScreen`, which iPadOS 26 deprecates:
+    /// `pam-native ios:prepare` also writes
+    /// `UIRequiresFullScreenIgnoredStartingWithVersion`, so the scene resizes
+    /// like any other, and the orientation lock moves here. UIKit honors it
+    /// while the scene fills the screen.
+    static let locksInterfaceOrientation =
+        Bundle.main.object(forInfoDictionaryKey: "UIRequiresFullScreen") as? Bool == true
+
+#if compiler(>=6.2)
+    @available(iOS 26.0, *)
+    override var prefersInterfaceOrientationLocked: Bool {
+        Self.locksInterfaceOrientation
+    }
+#endif
 #else
     // The Siri Remote: autoFocus, focus groups, captureKeys and onKeyDown.
     override var preferredFocusEnvironments: [UIFocusEnvironment] {

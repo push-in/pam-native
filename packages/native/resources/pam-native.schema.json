@@ -337,7 +337,7 @@
                             "landscapeRight"
                         ]
                     },
-                    "description": "Supported interface orientations (iPhone and iPad). Omit to keep the host default (portrait and both landscapes). Fewer than all four also sets UIRequiresFullScreen, which App Store validation requires for an iPad app that does not support every orientation."
+                    "description": "Supported interface orientations (iPhone and iPad). Omit to keep the host default (portrait and both landscapes). Fewer than all four also sets UIRequiresFullScreen, which App Store validation requires for an iPad app that does not support every orientation, and UIRequiresFullScreenIgnoredStartingWithVersion 26: on iPadOS 26 and later the app resizes like any other and keeps its orientation while it fills the screen."
                 },
                 "developmentRegion": {
                     "type": "string",

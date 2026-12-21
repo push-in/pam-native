@@ -27,6 +27,8 @@ final class AppleHost
 {
     public const string TVOS_MINIMUM = '15.0';
     private const string APS_ENVIRONMENT = '$(PAM_APS_ENVIRONMENT)';
+    /** `UIRequiresFullScreenIgnoredStartingWithVersion`: iOS and iPadOS from 26 ignore `UIRequiresFullScreen` (read from 26.2 on). */
+    private const string FULL_SCREEN_IGNORED_FROM = '26';
     private const int MAX_IOS_RUNTIME_ARCHIVE_BYTES = 512 * 1024 * 1024;
     private const int MAX_APPLE_ENGINE_ARCHIVE_BYTES = 256 * 1024 * 1024;
     private const int MAX_CHECKSUM_BYTES = 4 * 1024;
@@ -476,7 +478,7 @@ final class AppleHost
         $info = ApplePlist::read($infoPath);
         if ($info instanceof JsonObject) {
             $removed = ['LSRequiresIPhoneOS', 'UIRequiredDeviceCapabilities', 'UISupportedInterfaceOrientations', 'UISupportedInterfaceOrientations~ipad',
-                'UIRequiresFullScreen', 'UIViewControllerBasedStatusBarAppearance', 'UILaunchScreen'];
+                'UIRequiresFullScreen', 'UIRequiresFullScreenIgnoredStartingWithVersion', 'UIViewControllerBasedStatusBarAppearance', 'UILaunchScreen'];
             $info->pairs = array_values(array_filter($info->pairs, static fn (array $pair): bool => !in_array($pair[0], $removed, true)));
         }
         ApplePlist::write($infoPath, $info);
@@ -714,8 +716,14 @@ final class AppleHost
             $info->set('UISupportedInterfaceOrientations~ipad', $values);
             // App Store validation rejects an iPad app that supports fewer
             // than all four orientations unless it opts out of multitasking.
+            // iPadOS 26 deprecates that opt-out: in a resizable window it only
+            // scales the app. From the version below the system ignores the
+            // key (TN3192) and the host locks the scene's orientation instead
+            // (PamHostViewController.prefersInterfaceOrientationLocked);
+            // earlier versions keep the full-screen behavior.
             if (count($ios['orientations']) < 4) {
                 $info->set('UIRequiresFullScreen', true);
+                $info->set('UIRequiresFullScreenIgnoredStartingWithVersion', self::FULL_SCREEN_IGNORED_FROM);
             }
         }
         if ($ios['development_region'] !== null) {
