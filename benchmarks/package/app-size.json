@@ -2,7 +2,7 @@
     "schemaVersion": 1,
     "android": {
         "measures": "certification/app-store/empty, installable benchmark APK, arm64-v8a, runtime of scripts/prepare-android-runtime.sh",
-        "maximumBytes": 11444539,
+        "maximumBytes": 9353627,
         "targetBytes": 8409466,
         "ratchetSlackBytes": 131072
     }
