@@ -42,6 +42,33 @@ iOS benchmark contracts.
 (PHP runtime, engine, DEX libraries, PHP code) next to plain Views and Compose
 builds of the same screen, with `composition.py` to repeat the measurement.
 
+## Empty app size gate
+
+Every pull request that builds Android also builds the APK of
+`certification/app-store/empty` (the `pam init --template native` screen,
+installable and minified, `arm64-v8a`) and checks it against
+`app-size.json`:
+
+```bash
+scripts/prepare-android-runtime.sh
+composer install --working-dir=certification/app-store/empty
+scripts/android-empty-app-size.sh dist/app-size --summary "$GITHUB_STEP_SUMMARY"
+```
+
+- `maximumBytes` is the ceiling. An APK above it fails the job, so a size
+  regression fails the pull request that brings it. The ceiling only goes
+  down: when an APK is more than `ratchetSlackBytes` under it, the job leaves
+  a notice with the new value, and the pull request that made the app smaller
+  lowers it. The APK carries the PHP runtime that
+  `scripts/prepare-android-runtime.sh` pins (`PAM_RUNTIME_RELEASE_TAG`), so
+  the pull request that moves that pin also moves the ceiling.
+- `targetBytes` is the size goal of board #702: the plain Views build of the
+  same screen (20,858 bytes, `android-composition.md`) plus 8 MiB. The report
+  shows the distance to it; it becomes the ceiling once the APK reaches it.
+
+The report (`app_size.py`) repeats the `composition.py apk` table, so the job
+summary shows which component grew.
+
 ## Reproducibility evidence
 
 The paired reproducibility gate compares two independently created artifacts
