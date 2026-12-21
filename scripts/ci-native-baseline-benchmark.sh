@@ -87,28 +87,76 @@ collect() {
 }
 
 measure() {
-  # contract.json deviceRequirements: airplane mode, no animation shortcuts.
+  # Probe (board #702, not for main): only the heapprofd pass below.
   adb shell cmd connectivity airplane-mode enable || true
   adb shell settings put global hide_error_dialogs 1
-  local started
-  started=$(date +%s)
-  # A failed test still leaves the other scenarios' reports and traces: keep
-  # them in the artifact, measure the other app, and fail at the end.
-  local failed=0
-  "$pam_android/gradlew" -p "$pam_android" "${gradle_args[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
-    || failed=1
-  collect "$pam_android" "$results/pam"
-  echo "pam=$(( $(date +%s) - started ))" > "$results/durations.txt"
-  started=$(date +%s)
-  "$root/android/gradlew" -p "$baseline" "${gradle_args[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
-    || failed=1
-  collect "$baseline" "$results/native"
-  echo "native=$(( $(date +%s) - started ))" >> "$results/durations.txt"
-  idle_memory_detail || failed=1
-  ota_active || failed=1
-  adb shell getprop ro.build.fingerprint > "$results/device.txt"
-  adb shell getprop ro.product.cpu.abi >> "$results/device.txt"
-  echo "cpus=$(adb shell nproc | tr -d '\r')" >> "$results/device.txt"
+  heap_profile
+}
+
+# heapprofd (libc.malloc, 4 KiB sampling, a dump of the live allocations
+# every second) on both apps while phpStateStream and phpStateStreamBare run
+# with the memory detail, rooted like idle_memory_detail. The trace and the
+# unstripped native libraries (for traceconv symbolize) go to results/heap.
+heap_profile() {
+  local test=dev.pam.nativeapp.benchmark.PamNativeBenchmark
+  local stream=("${gradle_args[@]/%$test/$test#phpStateStream,$test#phpStateStreamBare}")
+  stream+=(-Pandroid.testInstrumentationRunnerArguments.pamStreamMemoryDetail=true)
+  local failed=0 app pid
+  mkdir -p "$results/heap/symbols"
+  adb root
+  adb wait-for-device
+  for app in pam native; do
+    local package=dev.pam.showcase project=$pam_android gradlew=$pam_android/gradlew
+    if [[ $app == native ]]; then
+      package=dev.pam.bench.contract project=$baseline gradlew=$root/android/gradlew
+    fi
+    adb shell "cat > /data/misc/perfetto-configs/heap-$app.pbtxt" <<CONFIG
+buffers { size_kb: 262144 fill_policy: DISCARD }
+data_sources {
+  config {
+    name: "android.heapprofd"
+    heapprofd_config {
+      sampling_interval_bytes: 4096
+      process_cmdline: "$package"
+      shmem_size_bytes: 16777216
+      block_client: true
+      heaps: "libc.malloc"
+      continuous_dump_config { dump_phase_ms: 1000 dump_interval_ms: 1000 }
+    }
+  }
+}
+data_sources {
+  config {
+    name: "linux.process_stats"
+    process_stats_config { scan_all_processes_on_start: true proc_stats_poll_ms: 250 }
+  }
+}
+data_sources {
+  config {
+    name: "linux.ftrace"
+    ftrace_config { ftrace_events: "kmem/rss_stat" }
+  }
+}
+duration_ms: 900000
+CONFIG
+    pid=$(adb shell perfetto --txt -c "/data/misc/perfetto-configs/heap-$app.pbtxt" \
+      -o "/data/misc/perfetto-traces/heap-$app.pftrace" --background | tr -d '\r' | tail -1)
+    echo "heapprofd session for $package: pid $pid"
+    sleep 2
+    "$gradlew" -p "$project" "${stream[@]}" :macrobenchmark:connectedBenchmarkAndroidTest || failed=1
+    collect "$project" "$results/heap/$app-run"
+    adb shell kill -TERM "$pid" || true
+    for _ in $(seq 1 60); do
+      adb shell "kill -0 $pid 2>/dev/null" || break
+      sleep 1
+    done
+    adb pull "/data/misc/perfetto-traces/heap-$app.pftrace" "$results/heap/" || failed=1
+    find "$project" -path '*merged_native_libs*' -name '*.so' -path '*x86_64*' \
+      -exec cp -n {} "$results/heap/symbols/" \; || true
+  done
+  ls -la "$results/heap" "$results/heap/symbols" || true
+  adb unroot || true
+  adb wait-for-device
   return "$failed"
 }
 
@@ -230,40 +278,7 @@ ota_active() {
 }
 
 report() {
-  python3 "$root/benchmarks/mobile/compare.py" \
-    --pam "$results/pam" --native "$results/native" --output "$results/comparison.md"
-  {
-    echo
-    echo "## Run"
-    echo
-    echo "- Emulator: \`$(head -1 "$results/device.txt")\` ($(sed -n 2p "$results/device.txt"), $(sed -n 3p "$results/device.txt"))"
-    echo "- Benchmark time in seconds: $(tr '\n' ' ' < "$results/durations.txt")"
-    echo "- Native app dependencies: \`native-dependencies.txt\` in the artifact (no PAM package)."
-  } >> "$results/comparison.md"
-  python3 "$root/benchmarks/mobile/idle_memory.py" \
-    --pam "$results/pam-idle-memory" --native "$results/native-idle-memory" \
-    --output "$results/idle-memory.md" --json "$results/idle-memory.json"
-  : > "$results/stream-memory.md"
-  local scenario
-  for scenario in phpStateStreamBareStart phpStateStreamBareEnd phpStateStreamStart phpStateStreamEnd; do
-    python3 "$root/benchmarks/mobile/idle_memory.py" --scenario "$scenario" \
-      --pam "$results/pam-stream-memory" --native "$results/native-stream-memory" \
-      --output "$results/stream-memory-$scenario.md" --json "$results/stream-memory-$scenario.json" >/dev/null
-    cat "$results/stream-memory-$scenario.md" >> "$results/stream-memory.md"
-  done
-  python3 "$root/benchmarks/mobile/stages.py" --pam "$results/pam" --output "$results/stages.md"
-  python3 "$root/benchmarks/mobile/startup.py" \
-    --pam "$results/pam" --native "$results/native" --output "$results/startup.md"
-  python3 "$root/benchmarks/mobile/startup.py" --scenario coldStartupInstalled \
-    --pam "$results/pam" --native "$results/native" --output "$results/startup-installed.md"
-  python3 "$root/benchmarks/mobile/startup.py" --scenario coldStartupOtaActive \
-    --native-scenario coldStartupInstalled \
-    --pam "$results/pam-ota" --native "$results/native" --output "$results/startup-ota.md"
-  local reports=(comparison idle-memory stream-memory stages startup startup-installed startup-ota)
-  if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
-    for report in "${reports[@]}"; do cat "$results/$report.md"; done >> "$GITHUB_STEP_SUMMARY"
-  fi
-  for report in "${reports[@]}"; do cat "$results/$report.md"; done
+  ls -la "$results/heap" || true
 }
 
 case ${1:-} in
