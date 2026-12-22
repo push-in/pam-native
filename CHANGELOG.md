@@ -256,6 +256,14 @@
   the fallback of a later launch, and every fallback (digest mismatch,
   quarantine, a slot over another embedded release, no update) waits for it
   as before (board #886).
+- Android: `onMomentumScrollEnd` of a paging or `snapToInterval` ScrollView
+  reports the page the scroll snaps to. A release without a fling starts its
+  snap on the next message, and when the main thread was busy as the finger
+  lifted, frames could run before the snap moved: the event came at the
+  dragged offset, between pages, with the page the user was leaving, and no
+  event followed the snap. The momentum end now waits for a page or snap
+  point (or 30 stable frames, when a layout or a `contentOffset` leaves the
+  scroll off one).
 
 - **Security:** signed OTA manifests can no longer be replayed. Version 2
   manifests sign a `sequence` (and an optional `expiresAt`); `UpdateSlotManager`
