@@ -93,30 +93,57 @@ private const val IME_HOLD_LOG = "PamAutoFocus"
  * [settledMs] in a row, counted from when it showed or from the start of the
  * hold if it was already up (a resize or a rotation may never hide it, and a
  * new change may restart it again). Times are uptime milliseconds.
+ *
+ * A docked keyboard (one that reserves an area of the window) is up only with
+ * its height: the IME may read visible with no inset while it restarts, its
+ * window not laid out yet, and the user cannot close a keyboard they do not
+ * see. After a tablet display change on an API 36 emulator, the Gboard took
+ * its own density change 0.4 to 0.6 s after the app and hid then, 514 ms
+ * after it read visible with no height: counted from that, the hide read as
+ * the user's close and blurred the input (push-in/pam-team#993). A floating or
+ * fullscreen IME (visible with no inset outside a hold) is up while visible.
  */
 internal class ImeHoldSettle(private val settledMs: Long = IME_SETTLED_UNDER_HOLD_MS) {
     private var upSince = -1L
+    private var visible = false
+    private var inset = 0
+
+    /** The keyboard last showed docked: with a height, outside a hold or within one. */
+    private var docked = false
+
+    private val up: Boolean
+        get() = visible && (inset > 0 || !docked)
 
     /**
      * A hold started or was renewed (another change, another remount), or the
      * IME started serving the held input again (a new input connection, as
      * for the editor a remount rebuilt): the restart begins now.
      */
-    fun holdStarted(now: Long, imeVisible: Boolean) {
-        upSince = if (imeVisible) now else -1L
+    fun holdStarted(now: Long) {
+        upSince = if (up) now else -1L
     }
 
-    fun shown(now: Long) {
-        upSince = now
+    /**
+     * The IME's dispatched state at [now]: [visible], with an [inset] of the
+     * window bottom, while a configuration hold is [holding] or not. Returns
+     * whether a hide came after the keyboard had settled (a close).
+     */
+    fun changed(now: Long, visible: Boolean, inset: Int, holding: Boolean): Boolean {
+        val closedAfterSettling = this.visible && !visible && settled(now)
+        val wasUp = up
+        // A visible keyboard with no inset is floating only outside a hold:
+        // within one, it may be the docked keyboard restarting.
+        if (inset > 0) docked = true else if (visible && !holding) docked = false
+        this.visible = visible
+        this.inset = inset
+        if (!up) upSince = -1L else if (!wasUp) upSince = now
+        return closedAfterSettling
     }
-
-    /** The IME hid at [now]: whether it had settled before (a close). */
-    fun hidden(now: Long): Boolean = settled(now).also { upSince = -1L }
 
     /** Whether the keyboard, still up, has settled by [now]. */
     fun settled(now: Long): Boolean = upSince >= 0L && now - upSince >= settledMs
 
-    /** Milliseconds until the keyboard settles: 0 once it has, -1 while it is down. */
+    /** Milliseconds until the keyboard settles: 0 once it has, -1 while it is not up. */
     fun msUntilSettled(now: Long): Long = if (upSince < 0L) -1L else (settledMs - (now - upSince)).coerceAtLeast(0L)
 }
 
@@ -389,8 +416,8 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         if ((ime > 0 || (visible && !imeVisible)) && !windowFocused()) return
         val hidden = imeClosed(imeVisible, visible)
         val now = android.os.SystemClock.uptimeMillis()
-        if (visible && !imeVisible) imeSettle.shown(now)
-        if (hidden) imeHidAfterSettling = imeSettle.hidden(now)
+        val closedAfterSettling = imeSettle.changed(now, visible, ime, holdInputFocus)
+        if (hidden) imeHidAfterSettling = closedAfterSettling
         imeBottomInset = ime
         publishedImeInset = published
         imeVisible = visible
@@ -422,7 +449,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
             // A new hold (another change, or the app remounting the focused
             // input) may restart the IME again: a keyboard already up settles
             // from now.
-            if (value) imeSettle.holdStarted(android.os.SystemClock.uptimeMillis(), imeVisible)
+            if (value) imeSettle.holdStarted(android.os.SystemClock.uptimeMillis())
             if (!value) imeHiddenUnderHold = false
         }
 
@@ -455,7 +482,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
      */
     internal fun imeStartedServingInput() {
         if (!holdInputFocus) return
-        imeSettle.holdStarted(android.os.SystemClock.uptimeMillis(), imeVisible)
+        imeSettle.holdStarted(android.os.SystemClock.uptimeMillis())
         android.util.Log.i(IME_HOLD_LOG, "hold: IME serves a new connection (visible=$imeVisible)")
     }
 

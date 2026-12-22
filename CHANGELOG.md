@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Android: an input keeps its focus when the display becomes a tablet, or its
+  density changes, with the keyboard open on a slow device. The keyboard
+  takes its own configuration change after the app, reads visible with no
+  height meanwhile, and then hides; the focus hold counted that time as the
+  keyboard being up and took the hide for the user closing it, so PHP got a
+  blur and the keyboard came back with no input focused. A docked keyboard
+  now counts as up only once it is back with its height (board #993).
+
 - README: the install section starts with the PAM CLI install line
   (`curl -fsSL https://pamphp.com/install | sh`), so `pam init` works on a
   machine without PAM (board #981).
@@ -248,7 +256,30 @@
   the fallback of a later launch, and every fallback (digest mismatch,
   quarantine, a slot over another embedded release, no update) waits for it
   as before (board #886).
+- Android: `onMomentumScrollEnd` of a paging or `snapToInterval` ScrollView
+  reports the page the scroll snaps to. A release without a fling starts its
+  snap on the next message, and when the main thread was busy as the finger
+  lifted, frames could run before the snap moved: the event came at the
+  dragged offset, between pages, with the page the user was leaving, and no
+  event followed the snap. The momentum end now waits for a page or snap
+  point (or 30 stable frames, when a layout or a `contentOffset` leaves the
+  scroll off one).
 
+- **Security:** signed OTA manifests can no longer be replayed. Version 2
+  manifests sign a `sequence` (and an optional `expiresAt`); `UpdateSlotManager`
+  records the newest activated sequence in `pam/updates.sequence`, which store
+  updates do not erase, and `UpdateVerifier::evaluate()` takes it
+  (`minimumSequence`) with the installation's `channel` and refuses an older or
+  equal sequence (`Rollback`), another channel (`WrongChannel`) or an expired
+  manifest (`Expired`); `stage()` and `activate()` check the sequence again
+  under the slot lock. Before, any older signed manifest served by a
+  compromised feed or CDN was `Approved` and put back a bundle with a fixed
+  bug, and a Nightly manifest installed on Stable. Version 1 manifests are
+  accepted only until the installation activates a version 2 one: switch the
+  signing step to version 2 (`docs/ota.md`). The sequence goes up to 2^53 - 1
+  (`SignedUpdateManifest::MAX_SEQUENCE`); a larger one is refused when the
+  manifest is built, so it can never be recorded on a device. The Android and
+  iOS hosts accept version 2 slot metadata.
 - **Security:** on Android, secure mode (`Route::secure()`, `Screen::secure()`)
   no longer stops at screenshots (push-in/pam-team#305). The screen also drops
   touches that pass through another app's window drawn over it
@@ -261,6 +292,13 @@
   extension property 1042) applies the two view layers to that element only;
   single-line password inputs get them by default. iOS ignores `sensitive`.
   See "Screen privacy and accessibility" in `docs/native-capabilities.md`.
+- Performance (epic #702): on Android, the renderer checks the UTF-8 of
+  text, list rows, section rows and native module payloads in place instead
+  of opening a decoder per value. `Charsets.UTF_8.newDecoder()` is an ICU
+  decoder on Android, with a native converter that only the GC frees:
+  mounting the showcase's 10,000-row `NativeList` held ~3.3 MB of native heap
+  in ICU converters (heapprofd) and left ~2.9 MB of garbage on the Java heap.
+  Text that is not strict UTF-8 is still refused with the same errors.
 - Android: switching a loaded video between the platform player and the
   buffered one (changing `preloadSeconds` or `startBufferMs`, or a source
   change that crosses them) no longer leaves the poster and an `onError` in
