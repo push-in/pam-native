@@ -86,7 +86,7 @@ class PamKeyboardDismissInstrumentedTest {
                 }
             } catch (timeout: AssertionError) {
                 throw AssertionError(
-                    "${timeout.message} ($connection) input_method: ${PamImeRequester.inputMethodDump()}",
+                    "${timeout.message} ($connection) ${PamImeRequester.timeoutDiagnostics()}",
                     timeout,
                 )
             }

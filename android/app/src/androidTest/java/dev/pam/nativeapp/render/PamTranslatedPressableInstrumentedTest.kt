@@ -119,7 +119,7 @@ class PamTranslatedPressableInstrumentedTest {
                     composer.translationY < 0f && activity.host.isTranslatedTouchTarget(button)
                 }
             } catch (timeout: AssertionError) {
-                throw AssertionError("${timeout.message} input_method: ${PamImeRequester.inputMethodDump()}", timeout)
+                throw AssertionError("${timeout.message} ${PamImeRequester.timeoutDiagnostics()}", timeout)
             }
             // Let the IME animation and the posted keyboard reconciles settle.
             SystemClock.sleep(800)

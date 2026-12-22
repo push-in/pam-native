@@ -647,17 +647,16 @@ class PamSheetKeyboardInstrumentedTest {
         }
     }
 
-    /** IME top in screen coordinates as seen by the view's (dialog) window, or null when hidden. */
     /**
      * The IME side of a keyboard wait that timed out: whether the system
      * still shows the IME (`mInputShown`) while the window's insets say
-     * otherwise, or never got the request.
+     * otherwise, or never got the request, with the IME logcat.
      */
     private fun withImeDump(wait: () -> Unit) {
         try {
             wait()
         } catch (timeout: AssertionError) {
-            throw AssertionError("${timeout.message} input_method: ${PamImeRequester.inputMethodDump()}", timeout)
+            throw AssertionError("${timeout.message} ${PamImeRequester.timeoutDiagnostics()}", timeout)
         }
     }
 
@@ -667,6 +666,7 @@ class PamSheetKeyboardInstrumentedTest {
         return "servedInput=${imm.isActive(field)} acceptingText=${imm.isAcceptingText}"
     }
 
+    /** IME top in screen coordinates as seen by the view's (dialog) window, or null when hidden. */
     private fun dialogImeTop(view: View): Int? {
         val root = view.rootView
         val insets = root.rootWindowInsets ?: return null
