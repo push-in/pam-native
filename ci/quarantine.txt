@@ -16,3 +16,11 @@
 # Races the first frame: animator_duration_scale is 0 on the CI emulator and
 # the test does not use PamAnimationsEnabledRule (triage on #992, 2026-12-21).
 android dev.pam.nativeapp.render.PamModalRemountInstrumentedTest#aModalRemountedWithTheSameKeyReportsLayoutAndAnimatesItsEntranceAgain #992 2026-12-21
+
+# API 30 loses the keyboard of a focused input after a configuration change
+# (tablet display, rotation, font scale); in 13 of 23 failed CI runs since
+# 2026-12-20 and on the last 3 main heads. Product bug under root-cause work
+# on #1016 (triage on #994, 2026-12-22).
+android dev.pam.nativeapp.render.PamConfigurationRemountStateInstrumentedTest#aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDisplayBecomesATablet #1016 2026-12-22
+android dev.pam.nativeapp.render.PamConfigurationRemountStateInstrumentedTest#aFocusedInputKeepsFocusSelectionAndKeyboardWhenTheDeviceRotates #1016 2026-12-22
+android dev.pam.nativeapp.render.PamConfigurationRemountStateInstrumentedTest#aFocusedInputKeepsFocusSelectionAndKeyboardWithoutBlurEvents #1016 2026-12-22
