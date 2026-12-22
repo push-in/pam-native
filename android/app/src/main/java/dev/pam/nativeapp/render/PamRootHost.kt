@@ -102,17 +102,26 @@ private const val IME_HOLD_LOG = "PamAutoFocus"
  * after it read visible with no height: counted from that, the hide read as
  * the user's close and blurred the input (push-in/pam-team#993). A floating or
  * fullscreen IME (visible with no inset outside a hold) is up while visible.
+ *
+ * Its height is what the keyboard covers above the system bars: an IME window
+ * not laid out yet can still read visible with an inset of just the navigation
+ * bar. After a tablet display change on an API 30 emulator, the restarting
+ * Gboard read visible with 96 px (the bar) at +973, +1665 and +1870 ms, came
+ * back with 770 px at +2231 and hid once more at +2389: counted from the
+ * 96 px, that hide read as the user's close, blurred the input and left it
+ * without a keyboard (push-in/pam-team#1016, pam-native#404).
  */
 internal class ImeHoldSettle(private val settledMs: Long = IME_SETTLED_UNDER_HOLD_MS) {
     private var upSince = -1L
     private var visible = false
-    private var inset = 0
+    /** The keyboard's height above the system bars ([imeHeightAboveBars]). */
+    private var height = 0
 
     /** The keyboard last showed docked: with a height, outside a hold or within one. */
     private var docked = false
 
     private val up: Boolean
-        get() = visible && (inset > 0 || !docked)
+        get() = visible && (height > 0 || !docked)
 
     /**
      * A hold started or was renewed (another change, another remount), or the
@@ -125,17 +134,18 @@ internal class ImeHoldSettle(private val settledMs: Long = IME_SETTLED_UNDER_HOL
 
     /**
      * The IME's dispatched state at [now]: [visible], with an [inset] of the
-     * window bottom, while a configuration hold is [holding] or not. Returns
-     * whether a hide came after the keyboard had settled (a close).
+     * window bottom that includes the system [bars] at the bottom, while a
+     * configuration hold is [holding] or not. Returns whether a hide came
+     * after the keyboard had settled (a close).
      */
-    fun changed(now: Long, visible: Boolean, inset: Int, holding: Boolean): Boolean {
+    fun changed(now: Long, visible: Boolean, inset: Int, holding: Boolean, bars: Int = 0): Boolean {
         val closedAfterSettling = this.visible && !visible && settled(now)
         val wasUp = up
         // A visible keyboard with no inset is floating only outside a hold:
         // within one, it may be the docked keyboard restarting.
         if (inset > 0) docked = true else if (visible && !holding) docked = false
         this.visible = visible
-        this.inset = inset
+        this.height = imeHeightAboveBars(inset, bars)
         if (!up) upSince = -1L else if (!wasUp) upSince = now
         return closedAfterSettling
     }
@@ -146,6 +156,9 @@ internal class ImeHoldSettle(private val settledMs: Long = IME_SETTLED_UNDER_HOL
     /** Milliseconds until the keyboard settles: 0 once it has, -1 while it is not up. */
     fun msUntilSettled(now: Long): Long = if (upSince < 0L) -1L else (settledMs - (now - upSince)).coerceAtLeast(0L)
 }
+
+/** The part of an IME [inset] above the system [bars] at the window bottom: the keyboard's own height. */
+internal fun imeHeightAboveBars(inset: Int, bars: Int): Int = (inset - bars.coerceAtLeast(0)).coerceAtLeast(0)
 
 /**
  * How much longer a configuration hold that reached its end must last, in
@@ -416,7 +429,18 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         if ((ime > 0 || (visible && !imeVisible)) && !windowFocused()) return
         val hidden = imeClosed(imeVisible, visible)
         val now = android.os.SystemClock.uptimeMillis()
-        val closedAfterSettling = imeSettle.changed(now, visible, ime, holdInputFocus)
+        // The settle follows dispatched IME states only: an animation's frames
+        // keep the old visibility with a partial inset, and a closing
+        // keyboard's last frames, under the navigation bar, would read as a
+        // keyboard no longer up, so the close that ends the animation would
+        // read as the restart's hide (push-in/pam-team#1016).
+        val bars = stableSafeAreaInsets.bottom
+        val closedAfterSettling = if (imeAnimating) {
+            false
+        } else {
+            if (holdInputFocus) android.util.Log.i(IME_HOLD_LOG, "hold: IME visible=$visible inset=$ime bars=$bars")
+            imeSettle.changed(now, visible, ime, holdInputFocus, bars)
+        }
         if (hidden) imeHidAfterSettling = closedAfterSettling
         imeBottomInset = ime
         publishedImeInset = published
