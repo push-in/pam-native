@@ -284,6 +284,13 @@
   extension property 1042) applies the two view layers to that element only;
   single-line password inputs get them by default. iOS ignores `sensitive`.
   See "Screen privacy and accessibility" in `docs/native-capabilities.md`.
+- Performance (epic #702): on Android, the renderer checks the UTF-8 of
+  text, list rows, section rows and native module payloads in place instead
+  of opening a decoder per value. `Charsets.UTF_8.newDecoder()` is an ICU
+  decoder on Android, with a native converter that only the GC frees:
+  mounting the showcase's 10,000-row `NativeList` held ~3.3 MB of native heap
+  in ICU converters (heapprofd) and left ~2.9 MB of garbage on the Java heap.
+  Text that is not strict UTF-8 is still refused with the same errors.
 
 ## 1.59.1 - 2026-12-17
 
