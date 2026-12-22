@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.60.0 - 2026-12-22
 
 - Android: a multi-touch release on a ScrollView no longer crashes the app.
   On `ACTION_POINTER_UP`, `HorizontalScrollView.onInterceptTouchEvent` and
