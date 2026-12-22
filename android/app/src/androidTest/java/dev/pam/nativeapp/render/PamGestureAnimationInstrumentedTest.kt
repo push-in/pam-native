@@ -779,25 +779,42 @@ class PamGestureAnimationInstrumentedTest {
                     Mutation.SetRoot(1),
                 )))
                 sheet = views(renderer)[3]
-                renderer.commit(listOf(listOf(Mutation.Update(2, PropKey.VISIBLE, PropValue.Flag(true)))))
             }
-            var sawIndependentMotion = false
-            // Sampled on every frame of the modal window until it settles.
-            waitUntil(5_000) {
-                val content = sheet.parent as View
-                val backdropAlpha = (content.background as? android.graphics.drawable.ColorDrawable)?.alpha ?: 255
-                // Mid-flight: the scrim is partially visible while the sheet is still below its frame,
-                // and the scrim container itself never translates.
-                if (backdropAlpha in 1 until DEFAULT_BACKDROP_ALPHA && sheet.translationY > 0f && content.translationY == 0f) {
-                    sawIndependentMotion = true
+            // Each mid-flight frame: the scrim's share of its final alpha against the
+            // share of the travel the sheet has covered. The scrim fades in over the
+            // first 70% of the motion, linearly; the sheet eases out over all of it,
+            // so the two shares part by up to ~0.2. One curve for both keeps them equal.
+            val samples = mutableListOf<String>()
+            var largestGap = 0f
+            animations.withAnimatorScale(SLOW_MOTION_SCALE) {
+                onMain(instrumentation) {
+                    renderer.commit(listOf(listOf(Mutation.Update(2, PropKey.VISIBLE, PropValue.Flag(true)))))
                 }
-                // Before the dialog presents, the sheet also rests at 0 with the
-                // default scrim: only a settle after the motion ends the wait.
-                sawIndependentMotion && sheet.translationY == 0f && backdropAlpha == DEFAULT_BACKDROP_ALPHA
+                // Sampled on every frame of the modal window until it settles.
+                waitUntil(20_000) {
+                    val content = sheet.parent as View
+                    val backdropAlpha = (content.background as? android.graphics.drawable.ColorDrawable)?.alpha ?: 255
+                    // Mid-flight: the scrim is partially visible while the sheet is still below its frame,
+                    // and the scrim container itself never translates.
+                    if (backdropAlpha in 1 until DEFAULT_BACKDROP_ALPHA && sheet.translationY > 0f && content.translationY == 0f) {
+                        // PamModalHost.animateSlideFade's travel for a child of the modal content.
+                        val travel = (content.height - sheet.top)
+                            .coerceAtLeast(sheet.resources.displayMetrics.heightPixels / 2).toFloat()
+                        val backdropShown = backdropAlpha / DEFAULT_BACKDROP_ALPHA.toFloat()
+                        val sheetShown = 1f - sheet.translationY / travel
+                        largestGap = maxOf(largestGap, kotlin.math.abs(backdropShown - sheetShown))
+                        samples += "%.2f/%.2f".format(backdropShown, sheetShown)
+                    }
+                    // Before the dialog presents, the sheet also rests at 0 with the
+                    // default scrim: only a settle after the motion ends the wait.
+                    samples.isNotEmpty() && sheet.translationY == 0f && backdropAlpha == DEFAULT_BACKDROP_ALPHA
+                }
             }
             onMain(instrumentation) {
                 val content = sheet.parent as View
-                assertTrue("backdrop and sheet must animate independently", sawIndependentMotion)
+                val trace = "scrim/sheet shown per frame: ${samples.joinToString()}"
+                assertTrue("no frame caught the motion mid-flight", samples.isNotEmpty())
+                assertTrue("backdrop and sheet must animate independently ($trace)", largestGap > INDEPENDENT_MOTION_GAP)
                 assertEquals(0f, sheet.translationY, 0.5f)
                 assertEquals(DEFAULT_BACKDROP_ALPHA, (content.background as android.graphics.drawable.ColorDrawable).alpha)
                 assertTrue("presentation does not call PHP", events.isEmpty())
@@ -873,6 +890,12 @@ class PamGestureAnimationInstrumentedTest {
     private companion object {
         /** PamModalHost's default scrim is argb(82, 0, 0, 0). */
         const val DEFAULT_BACKDROP_ALPHA = 82
+
+        /** The slide-fade entrance (320 ms) at 5x, so a late first frame of the window cannot skip it. */
+        const val SLOW_MOTION_SCALE = 5f
+
+        /** Above the 1/82 rounding of the scrim alpha, well below the ~0.2 the two curves reach. */
+        const val INDEPENDENT_MOTION_GAP = 0.05f
 
         /** A still finger before UP; VelocityTracker assumes a stop after 40 ms. */
         const val HOLD_STILL_MS = 100L
