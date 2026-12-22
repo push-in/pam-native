@@ -72,6 +72,29 @@ class PamSurfaceHandoffTest {
         assertEquals("a release reported twice counts once", listOf("last"), created)
     }
 
+    /** A newer request replaces a waiting one even when it can run at once. */
+    @Test fun aNewerRequestThatRunsAtOnceDropsTheWaitingOne() {
+        val platform = handoff.platformReleasing()
+        handoff.whenFree(buffered = true) { created += "buffered" }
+        handoff.whenFree(buffered = false) { created += "platform" }
+        assertEquals(listOf("platform"), created)
+        platform()
+        assertEquals("the replaced request never runs", listOf("platform"), created)
+        assertFalse(handoff.pending)
+    }
+
+    /** A MediaPlayer discard reported twice must not cancel out another one still pending. */
+    @Test fun aDoubleReportedDiscardDoesNotHideAnotherPendingOne() {
+        val first = handoff.platformReleasing()
+        first()
+        first()
+        val other = handoff.platformReleasing()
+        handoff.whenFree(buffered = true) { created += "buffered" }
+        assertEquals(emptyList<String>(), created)
+        other()
+        assertEquals(listOf("buffered"), created)
+    }
+
     @Test fun cancelDropsTheWaitingCreation() {
         val released = handoff.bufferedReleasing()
         handoff.whenFree(buffered = false) { created += "platform" }
