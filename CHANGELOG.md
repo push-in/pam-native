@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- Android: a multi-touch release on a ScrollView no longer crashes the app.
+  On `ACTION_POINTER_UP`, `HorizontalScrollView.onInterceptTouchEvent` and
+  `ScrollView.onTouchEvent` read their active pointer's position without
+  checking that it is in the event, so a release whose pointers the view had
+  not all seen threw `IllegalArgumentException` (`invalid pointerIndex -1`)
+  and killed the app, on every API level. The
+  vertical and horizontal scroll views now swallow that exception, like
+  React Native, and drop the gesture as on `ACTION_CANCEL`: the rest of it
+  neither scrolls from the stale pointer nor clicks, a drag that had moved
+  the content still rests on a page or snap point, and the next gesture
+  scrolls normally. Lists (RecyclerView) already check the pointer index.
+
+- CI: one rule for flaky tests (ADR 0042 of the PAM team, board #994).
+  A push to `main` now runs only the platform areas it changed, like a pull
+  request, and a change of docs only (or of `ci/quarantine.txt`) runs no
+  emulator and no macOS job; a daily schedule runs everything. A failed
+  instrumented test gets one more attempt in the same job, for the methods
+  that failed only (`scripts/ci-flaky-retry.py`; `-retry-tests-on-failure`
+  on iOS). A test that passes only on that attempt leaves the job green and
+  is reported as `flaky-retried` (warning, job summary and
+  `flaky-retried.txt` in the job's artifact); one that fails both attempts
+  fails the job. Tests listed in `ci/quarantine.txt` leave the gate and run
+  five times in non-blocking `quarantine-*` jobs on `main` and on the
+  schedule (`ci/README.md`).
+
 - Android: apps carry their third-party notices (board #534, ADR 0043). The
   build writes a `NOTICES` asset with the license texts of the PHP runtime
   (from the runtime's `THIRD-PARTY-NOTICES`; a runtime from an older PAM
@@ -268,6 +293,14 @@
   the fallback of a later launch, and every fallback (digest mismatch,
   quarantine, a slot over another embedded release, no update) waits for it
   as before (board #886).
+- Android: `onMomentumScrollEnd` of a paging or `snapToInterval` ScrollView
+  reports the page the scroll snaps to. A release without a fling starts its
+  snap on the next message, and when the main thread was busy as the finger
+  lifted, frames could run before the snap moved: the event came at the
+  dragged offset, between pages, with the page the user was leaving, and no
+  event followed the snap. The momentum end now waits for a page or snap
+  point (or 30 stable frames, when a layout or a `contentOffset` leaves the
+  scroll off one).
 
 - **Security:** signed OTA manifests can no longer be replayed. Version 2
   manifests sign a `sequence` (and an optional `expiresAt`); `UpdateSlotManager`
@@ -296,6 +329,47 @@
   extension property 1042) applies the two view layers to that element only;
   single-line password inputs get them by default. iOS ignores `sensitive`.
   See "Screen privacy and accessibility" in `docs/native-capabilities.md`.
+- Performance (epic #702): on Android, the renderer checks the UTF-8 of
+  text, list rows, section rows and native module payloads in place instead
+  of opening a decoder per value. `Charsets.UTF_8.newDecoder()` is an ICU
+  decoder on Android, with a native converter that only the GC frees:
+  mounting the showcase's 10,000-row `NativeList` held ~3.3 MB of native heap
+  in ICU converters (heapprofd) and left ~2.9 MB of garbage on the Java heap.
+  Text that is not strict UTF-8 is still refused with the same errors.
+  For plugins, `StrictUtf8` (plugin API) throws `IllegalArgumentException`
+  for a range outside the buffer, a reversed one included, instead of
+  reporting it as valid.
+- Android 11+: an input keeps its focus and keyboard when the display
+  becomes a tablet's on a slow device. While the keyboard restarts for the
+  new configuration, the IME can read visible with an inset that covers only
+  the navigation bar. The focus hold counted that
+  as the keyboard being up, took the restart's next hide for the user
+  closing it, sent PHP a blur and left the input without a keyboard. Under
+  the hold, a docked keyboard now counts as up only with a height above the
+  system bars (board #1016).
+- Android: switching a loaded video between the platform player and the
+  buffered one (changing `preloadSeconds` or `startBufferMs`, or a source
+  change that crosses them) no longer leaves the poster and an `onError` in
+  place of the video. The new player connected to the video surface while
+  the previous one was still letting go of it on its own thread, and the
+  surface refused it; it now connects once the previous player is released.
+  The same holds for a platform player that replaces one still being
+  created (a quick source change). A quick back-and-forth creates only the
+  last player. A platform player that fails to be created now reports
+  `onError` instead of ending the app (board #999).
+
+- Security (board #111): release builds no longer write the full report of
+  an uncaught PHP error to logcat or the iOS unified log. The host and the
+  Android bridge log only the error class, the phase and the fingerprint
+  (`docs/error-overlay.md`); debug builds still log the whole report.
+  `error_log()`/`log_errors` output still goes to the system log, as the app
+  asked. **Change for users:** the message of an `HttpError` for a
+  status of 400 or more no longer includes the query string or the userinfo
+  of the URL
+  (`HTTP 401 from GET https://api.example.com/me.`; tokens in
+  `?access_token=` or pre-signed URLs used to reach logs and crash reports).
+  The full URL is in the new `HttpError::$url`; `HttpError::redactUrl()`
+  gives the same redaction to apps that log URLs themselves.
 
 ## 1.59.1 - 2026-12-17
 

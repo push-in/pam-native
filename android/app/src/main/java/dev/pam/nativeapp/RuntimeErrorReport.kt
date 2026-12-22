@@ -44,7 +44,20 @@ internal data class RuntimeErrorReport(
         else -> "Uncaught error"
     }
 
-    /** Plain-text report for the clipboard and logcat. */
+    /**
+     * The logcat line. Debug builds get the whole report. Release builds get
+     * only the error class, the phase and the fingerprint: messages and
+     * snippets may carry tokens, URLs or user data, and logcat ends up in
+     * bug reports, OEM collectors and crash SDKs.
+     */
+    fun logText(debugBuild: Boolean): String =
+        if (debugBuild) {
+            copyText().take(MAX_LOG_TEXT)
+        } else {
+            "$type ($phaseLabel${if (fatal) ", fatal" else ""}) fingerprint=$fingerprint"
+        }
+
+    /** Plain-text report for the clipboard and the debug logcat. */
     fun copyText(): String = buildString {
         append(type).append(": ").append(message).append('\n')
         append("at ").append(location).append(" (").append(phaseLabel)
@@ -73,6 +86,7 @@ internal data class RuntimeErrorReport(
         const val KIND_INTERNAL = "internal"
         private const val PREFIX = "PAMERR1\n"
         private const val MAX_TEXT = 12_000
+        private const val MAX_LOG_TEXT = 4_000
         private const val MAX_FRAMES = 128
         private val BUNDLE_PREFIX = Regex("^.*?/files/pam/(?:ota-)?releases/[^/]+/")
         private val TRACE_LINE = Regex("^#\\d+\\s+(?:(.+)\\((\\d+)\\)|\\[internal function\\]|\\{main\\})(?::\\s*(.*))?$")

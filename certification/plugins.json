@@ -41,7 +41,7 @@
             "commit": "960903e0925fc9c4b29a76d1cc60a5e62761ca0e",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-auth",
