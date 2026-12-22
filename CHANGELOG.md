@@ -120,7 +120,9 @@
   its keychain and session. Now the host reads slots only from the new directories and deletes
   what is left in `Documents` on the first launch, without reading it: the update is downloaded
   again. The host passes the path to PHP as `PAM_NATIVE_UPDATES_DIR`, and
-  `UpdateSlotManager::forRuntime()` prefers it. Android is unchanged (`allowBackup=false`).
+  `UpdateSlotManager::forRuntime()` prefers it. The record of the newest activated OTA
+  sequence (`updates.sequence`) moves along with the slots, so the anti-replay check keeps
+  refusing older manifests after the move. Android is unchanged (`allowBackup=false`).
 - Performance (board #890, epic #702): a release or benchmark launch
   registers the bundle's prebuilt components without loading the component
   compiler. Reading the pack moved to `Internal\PrebuiltComponents`; the

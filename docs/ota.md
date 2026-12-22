@@ -127,6 +127,9 @@ therefore never brings PHP code the host would run: after a restore the app
 starts from its store bundle and downloads the update again. Releases before
 this one kept the iOS slots in `Documents/pam`. That copy is deleted on the
 first launch and never read, so the update is downloaded once more.
+The one thing carried over is the sequence record (`Documents/pam/updates.sequence`):
+PHP moves it beside the new slot directory the first time it opens the slots, so
+an app updated to this release still refuses the manifests it refused before.
 
 Extraction is crash-safe for both the store bundle (Android
 `files/pam/releases/<digest>`) and OTA slots (`pam/ota-releases/<digest>`):

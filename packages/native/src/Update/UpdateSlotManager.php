@@ -25,12 +25,18 @@ final class UpdateSlotManager
      */
     public static function forRuntime(): self
     {
+        $state = getenv('PAM_NATIVE_STATE_DIR');
+        $state = is_string($state) && $state !== '' && !str_contains($state, "\0") ? $state : null;
         $updates = getenv('PAM_NATIVE_UPDATES_DIR');
         if (is_string($updates) && $updates !== '' && !str_contains($updates, "\0")) {
-            return new self($updates);
+            $manager = new self($updates);
+            if ($state !== null) {
+                $manager->adoptSequence(dirname($state).'/updates.sequence');
+            }
+
+            return $manager;
         }
-        $state = getenv('PAM_NATIVE_STATE_DIR');
-        if (!is_string($state) || $state === '' || str_contains($state, "\0")) {
+        if ($state === null) {
             throw new RuntimeException('PAM Native state directory is unavailable.');
         }
 
@@ -210,6 +216,37 @@ final class UpdateSlotManager
             return SignedUpdateManifest::fromPayload($payload);
         } catch (\Throwable $error) {
             throw new RuntimeException('Staged update metadata is invalid.', 0, $error);
+        }
+    }
+
+    /**
+     * Moves the sequence record an earlier release kept at $legacy (iOS: beside
+     * `Documents/pam/updates`, before the slots left Documents) next to this
+     * root, unless this root already has one. The record moves as it is, so a
+     * damaged one is still refused by minimumSequence(): starting over from 0
+     * would accept every replay the record was refusing.
+     */
+    private function adoptSequence(string $legacy): void
+    {
+        if ($legacy === $this->sequencePath || !is_file($legacy) || is_link($legacy)) {
+            return;
+        }
+        $this->locked(function () use ($legacy): void {
+            if (file_exists($this->sequencePath) || is_link($this->sequencePath)) {
+                return;
+            }
+            $contents = file_get_contents($legacy, length: 32);
+            $temporary = $this->sequencePath.'.'.bin2hex(random_bytes(8)).'.tmp';
+            if (!is_string($contents) || file_put_contents($temporary, $contents, LOCK_EX) === false
+                || !chmod($temporary, 0o600) || !rename($temporary, $this->sequencePath)) {
+                if (is_file($temporary)) {
+                    unlink($temporary);
+                }
+                throw new RuntimeException('Cannot move the activated update sequence record.');
+            }
+        });
+        if (is_file($legacy)) {
+            unlink($legacy);
         }
     }
 

@@ -7229,6 +7229,47 @@ $assert(
     is_dir($hostUpdatesPath),
     'Runtime OTA slots must use the directory the host passes in PAM_NATIVE_UPDATES_DIR.',
 );
+// The anti-replay record an earlier release kept beside Documents/pam/updates
+// moves with the slots: starting over from 0 would accept older manifests again.
+$legacySequencePath = dirname($runtimeStatePath).'/updates.sequence';
+$hostSequence = static function (string $contents, ?string $current) use ($legacySequencePath, $hostUpdatesPath): array {
+    $root = $hostUpdatesPath.'-'.bin2hex(random_bytes(4));
+    file_put_contents($legacySequencePath, $contents);
+    if ($current !== null) {
+        mkdir(dirname($root), 0o700, true);
+        file_put_contents($root.'.sequence', $current);
+    }
+    putenv('PAM_NATIVE_UPDATES_DIR='.$root);
+    try {
+        $sequence = \Pam\Native\Update\UpdateSlotManager::forRuntime()->minimumSequence();
+    } catch (RuntimeException) {
+        $sequence = null;
+    }
+    $mode = is_file($root.'.sequence') ? fileperms($root.'.sequence') & 0o777 : null;
+    $legacyLeft = file_exists($legacySequencePath);
+    foreach ([$root.'/slots.lock', $root.'.sequence', $legacySequencePath] as $file) {
+        if (is_file($file)) {
+            unlink($file);
+        }
+    }
+    if (is_dir($root)) {
+        rmdir($root);
+    }
+
+    return [$sequence, $mode, $legacyLeft];
+};
+$assert(
+    $hostSequence("42\n", null) === [42, 0o600, false],
+    'Moving the OTA slots out of Documents must carry the activated sequence over and drop the old record.',
+);
+$assert(
+    array_diff_key($hostSequence("42\n", "50\n"), [1 => true]) === [0 => 50, 2 => false],
+    'A sequence record already beside the new slot directory must win over the one left in Documents.',
+);
+$assert(
+    $hostSequence("0\n", null)[0] === null,
+    'A damaged sequence record must move as it is and still fail closed, not read as no update yet.',
+);
 putenv($previousUpdatesDir === false ? 'PAM_NATIVE_UPDATES_DIR' : 'PAM_NATIVE_UPDATES_DIR='.$previousUpdatesDir);
 putenv($previousRuntimeState === false ? 'PAM_NATIVE_STATE_DIR' : 'PAM_NATIVE_STATE_DIR='.$previousRuntimeState);
 $assert(
@@ -7273,6 +7314,14 @@ foreach (glob(dirname($runtimeStatePath).'/updates/*') ?: [] as $runtimeUpdateFi
     }
 }
 rmdir(dirname($runtimeStatePath).'/updates');
+foreach (glob($hostUpdatesPath.'/*') ?: [] as $runtimeUpdateFile) {
+    if (is_file($runtimeUpdateFile)) {
+        unlink($runtimeUpdateFile);
+    }
+}
+for ($runtimeHostPath = $hostUpdatesPath; $runtimeHostPath !== dirname($runtimeStatePath, 2); $runtimeHostPath = dirname($runtimeHostPath)) {
+    rmdir($runtimeHostPath);
+}
 rmdir($runtimeStatePath);
 rmdir(dirname($runtimeStatePath));
 rmdir(dirname(dirname($runtimeStatePath)));
