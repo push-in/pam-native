@@ -32,7 +32,7 @@
         "pushinbr/pam-native-maps": "^0.3.0",
         "pushinbr/pam-native-media": "^0.8.0",
         "pushinbr/pam-native-nfc": "^0.2.3",
-        "pushinbr/pam-native-notifications": "^0.3.2",
+        "pushinbr/pam-native-notifications": "dev-pam-team/37-presentation-parity as 0.3.2",
         "pushinbr/pam-native-observability": "^0.5.5",
         "pushinbr/pam-native-payments": "^0.2.2",
         "pushinbr/pam-native-realtime": "^0.4.3",
@@ -50,5 +50,12 @@
     "config": {
         "platform-check": true,
         "sort-packages": true
-    }
+    },
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/push-in/pam-native-notifications",
+            "no-api": true
+        }
+    ]
 }
