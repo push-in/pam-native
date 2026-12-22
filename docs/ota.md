@@ -11,12 +11,71 @@ channel and decision status. `UpdateVerifier` requires:
 - the exact lowercase SHA-256 of the bundle;
 - ABI and protocol compatibility with the installed native host;
 - only capabilities already present in that host;
-- a deterministic rollout bucket from `0` through `9,999`.
+- a deterministic rollout bucket from `0` through `9,999`;
+- for a version 2 manifest, a `sequence` above the newest one this installation
+  activated, the installation's channel when the app passes it, and an
+  unexpired `expiresAt` when the manifest has one.
 
 The signature is checked by `Pam\Native\Crypto::ed25519Verify()`: ext-sodium
 where it is loaded, the Android/iOS host on a device (the mobile PHP runtimes
 have no ext-sodium), with libsodium's exact rules on both. A device host older
 than 1.19.0 cannot verify, so every update is refused (`InvalidSignature`).
+
+## Replay, channel and expiry
+
+The signature proves that you published a manifest once, not that it is the
+newest one. Without more, whoever controls what the update endpoint serves (a
+CDN, a bucket, a deploy account), even without the signing key, could serve an
+older signed manifest again and put a bundle with a fixed bug back on every
+device, or send a Nightly build to Stable installations.
+
+Version 2 manifests close this. They carry, inside the signed canonical JSON:
+
+| Field | Meaning |
+| --- | --- |
+| `sequence` | An integer from 1 to 2⁵³ − 1 (`SignedUpdateManifest::MAX_SEQUENCE`) that grows with every manifest you publish for the app, across channels. A CI counter or the build number is enough; it never goes back. Do not use a nanosecond timestamp: it is above the limit and the manifest is refused when you build it. |
+| `expiresAt` | Optional Unix time after which the manifest is refused, so a feed cannot keep serving a stale one forever. |
+| `version` | `2`. |
+
+```php
+$manifest = new SignedUpdateManifest(
+    buildIdentifier: $buildId,
+    bundleSha256: $bundleSha256,
+    abiVersion: Protocol::ABI_VERSION,
+    protocolVersion: Protocol::VERSION,
+    channel: UpdateChannel::Stable,
+    rolloutBasisPoints: 10_000,
+    capabilities: ['wire.binary.v1'],
+    sequence: $buildNumber, // from CI; must grow with every manifest
+    expiresAt: time() + 30 * 86_400,
+);
+$json = $manifest->canonicalJson(); // sign these exact bytes
+```
+
+`UpdateSlotManager` records the sequence of every manifest it activates in a
+`0600` file next to the slot directory (`pam/updates.sequence`), outside what
+the Android and iOS hosts empty when a store update replaces the app bundle.
+Pass it, and the installation's channel, to `UpdateVerifier::evaluate()`:
+
+| Status | When |
+| --- | --- |
+| `Rollback` (7) | `sequence` is not above `minimumSequence`, or the manifest is version 1 and the installation already activated a version 2 one. |
+| `WrongChannel` (8) | `channel` was passed and the manifest names another one. |
+| `Expired` (9) | `expiresAt` is at or before `now` (default `time()`). |
+
+`stage()` and `activate()` check the sequence again under the slot lock, so a
+manifest evaluated before another update activated cannot slip in afterwards.
+A local `rollback()` is the app's decision and keeps the record: the feed
+cannot offer the rolled-back update again, so publish the fix with a new
+sequence. A damaged record fails closed: `minimumSequence()` throws instead of
+reading it as 0.
+
+Version 1 manifests (no `sequence`) are still accepted while the installation
+has never activated a version 2 one, so apps that already publish them keep
+updating. They have no replay protection: switch the signing step to version 2;
+from the first version 2 activation on, version 1 manifests are refused.
+
+## Building and installing an update
 
 Manifests are capped at 64 KiB and bundles at 256 MiB. Unknown fields,
 non-canonical JSON, invalid keys, mismatched bytes, or incompatible capabilities
@@ -34,16 +93,18 @@ unsafe paths, more than 10,000 files, individual files over 8 MiB, and aggregate
 payloads over 256 MiB. Android and iOS use the same bounded decoder.
 
 ```php
+$slots = UpdateSlotManager::forRuntime();
 $decision = UpdateVerifier::evaluate(
     manifestJson: $manifest,
     signatureBase64: $signature,
     publicKeyBase64: $_ENV['PAM_OTA_PUBLIC_KEY'],
     currentBuildIdentifier: $activeBuild,
     rolloutBucket: $installationBucket,
+    minimumSequence: $slots->minimumSequence(),
+    channel: UpdateChannel::Stable,
 );
 
 if ($decision->approved() && UpdateVerifier::verifyBundle($download, $decision->manifest)) {
-    $slots = UpdateSlotManager::forRuntime();
     $slots->stage($download, $decision->manifest);
     $slots->activate();
 }

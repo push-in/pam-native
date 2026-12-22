@@ -41,11 +41,27 @@ class PamKeyboardFollowTest {
         assertFalse(imeHideAbsorbedByHold(hold = false, settled = true))
     }
 
+    /** The docked keyboard's height in the API 36 runs (px). */
+    private val docked = 883
+
+    /** A settle tracker whose keyboard was last up docked, [docked] px, before the hold. */
+    private fun dockedBeforeTheHold(): ImeHoldSettle = ImeHoldSettle(settledMs = 500).apply {
+        changed(now = -5_000, visible = true, inset = docked, holding = false)
+    }
+
+    /** Shows the keyboard docked at [now] under a hold. */
+    private fun ImeHoldSettle.shown(now: Long) {
+        changed(now, visible = true, inset = docked, holding = true)
+    }
+
+    /** Hides the keyboard at [now] under a hold: whether it was a close. */
+    private fun ImeHoldSettle.hidden(now: Long): Boolean = changed(now, visible = false, inset = 0, holding = true)
+
     @Test fun aRestartThatShowsAndHidesTwiceIsNotTakenForAClose() {
         // ime-timings-font-scale-api30 of #373: up at +173, hidden at +454,
         // up at +635, hidden at +680, up for good at +992.
         val settle = ImeHoldSettle(settledMs = 500)
-        settle.holdStarted(now = 0, imeVisible = false)
+        settle.holdStarted(now = 0)
         settle.shown(173)
         assertFalse("281 ms up is still the restart", settle.hidden(454))
         settle.shown(635)
@@ -58,12 +74,11 @@ class PamKeyboardFollowTest {
 
     @Test fun aKeyboardThatNeverHidSettlesFromTheStartOfTheHold() {
         // A resize (ime-timings-resize): the IME stays up across the change.
-        val settle = ImeHoldSettle(settledMs = 500)
-        settle.shown(-5_000)
-        settle.holdStarted(now = 0, imeVisible = true)
+        val settle = dockedBeforeTheHold()
+        settle.holdStarted(now = 0)
         assertFalse("a hide right after the change is the restart's", settle.hidden(8))
         settle.shown(300)
-        settle.holdStarted(now = 1_000, imeVisible = true)
+        settle.holdStarted(now = 1_000)
         // Up for 700 ms, but a second change (a fold's density after its
         // size) may restart the IME again: it settles from that change.
         assertFalse(settle.settled(1_400))
@@ -75,18 +90,100 @@ class PamKeyboardFollowTest {
         // across the remount; the rebuilt editor took the focus 1.2 s into
         // the hold and the restarting Gboard hid 233 ms later. Counted from
         // the start of the hold, that hide read as the user's close.
-        val settle = ImeHoldSettle(settledMs = 500)
-        settle.holdStarted(now = 0, imeVisible = true)
+        val settle = dockedBeforeTheHold()
+        settle.holdStarted(now = 0)
         assertTrue("from the hold alone, it reads as settled", settle.settled(1_200))
-        settle.holdStarted(now = 1_200, imeVisible = true) // the IME serves the rebuilt editor
+        settle.holdStarted(now = 1_200) // the IME serves the rebuilt editor
         assertFalse("the restart's hide is absorbed", settle.hidden(1_433))
         settle.shown(1_600)
         assertTrue("a close once it is back for good", settle.hidden(2_100))
     }
 
+    @Test fun aDockedKeyboardVisibleWithoutItsHeightHasNotComeBack() {
+        // Run 50860892182 (main b1da51d4, API 36, tablet): the app had both
+        // changes by +140 and the rebuilt editor's connection at +332; the
+        // Gboard read visible at +403 with no inset (its window not laid out
+        // for the new display) and hid at +917 when it took its own density
+        // change, 514 ms later; it came back docked at +1221.
+        val settle = dockedBeforeTheHold()
+        settle.holdStarted(now = 0)
+        assertFalse(settle.hidden(8))
+        settle.holdStarted(now = 140)
+        settle.holdStarted(now = 332)
+        settle.changed(403, visible = true, inset = 0, holding = true)
+        assertFalse("not up while it has no height", settle.settled(917))
+        assertEquals("checked again until it is", -1L, settle.msUntilSettled(917))
+        assertFalse("the restart's hide, not a close", settle.hidden(917))
+        settle.changed(1_221, visible = true, inset = 670, holding = true)
+        assertEquals(500L, settle.msUntilSettled(1_221))
+        assertTrue("a close once it is back with its height", settle.hidden(1_800))
+    }
+
+    @Test fun aDockedKeyboardThatLostItsHeightUnderTheHoldSettlesWhenItIsBack() {
+        // Run 50850672892 (pn#392, attempt 3, API 36, tablet): up with
+        // 1034 px at +6, hidden at +94, the second change at +191, the
+        // connection at +315, visible without a height at +345, hidden at
+        // +859 (514 ms later), back with 640 px at +1568.
+        val settle = dockedBeforeTheHold()
+        settle.holdStarted(now = 0)
+        settle.changed(6, visible = true, inset = 1_034, holding = true)
+        assertFalse(settle.hidden(94))
+        settle.holdStarted(now = 191)
+        settle.holdStarted(now = 315)
+        settle.changed(345, visible = true, inset = 0, holding = true)
+        assertFalse(settle.hidden(859))
+        settle.changed(1_568, visible = true, inset = 640, holding = true)
+        assertFalse(settle.settled(2_067))
+        assertTrue(settle.hidden(2_068))
+    }
+
+    @Test fun aDockedKeyboardDroppingItsHeightWhileVisibleSettlesAgainFromItsReturn() {
+        val settle = dockedBeforeTheHold()
+        settle.holdStarted(now = 0)
+        settle.changed(400, visible = true, inset = 0, holding = true)
+        settle.changed(450, visible = true, inset = docked, holding = true)
+        assertFalse(settle.settled(900))
+        assertFalse("up 450 ms since its height came back", settle.hidden(900))
+    }
+
+    @Test fun aDockedKeyboardChangingItsHeightKeepsSettlingFromWhenItCameBack() {
+        // A suggestion strip or a new layout resizes the keyboard while it is
+        // up: still the same keyboard, so the settle keeps its start.
+        val settle = dockedBeforeTheHold()
+        settle.holdStarted(now = 0)
+        settle.changed(100, visible = true, inset = docked, holding = true)
+        settle.changed(400, visible = true, inset = 700, holding = true)
+        assertTrue("up since +100", settle.settled(600))
+        assertTrue("a close", settle.hidden(650))
+    }
+
+    @Test fun aNewConnectionWhileTheDockedKeyboardHasNoHeightDoesNotStartTheSettle() {
+        // The rebuilt editor's connection may come after the IME reads visible
+        // with no inset: the keyboard is still not up.
+        val settle = dockedBeforeTheHold()
+        settle.holdStarted(now = 0)
+        settle.changed(300, visible = true, inset = 0, holding = true)
+        settle.holdStarted(now = 332)
+        assertEquals(-1L, settle.msUntilSettled(900))
+        assertFalse("the restart's hide, not a close", settle.hidden(900))
+    }
+
+    @Test fun aFloatingKeyboardIsUpWhileVisible() {
+        // Gboard "Floating" reserves no area of the window, also outside a
+        // hold: the hold counts it up from when it is visible, as before #993.
+        val settle = ImeHoldSettle(settledMs = 500)
+        settle.changed(-5_000, visible = true, inset = docked, holding = false)
+        settle.changed(-4_000, visible = true, inset = 0, holding = false) // docked to floating
+        settle.holdStarted(now = 0)
+        assertFalse("the restart's hide", settle.changed(100, visible = false, inset = 0, holding = true))
+        settle.changed(300, visible = true, inset = 0, holding = true)
+        assertTrue(settle.settled(800))
+        assertTrue("a close", settle.changed(900, visible = false, inset = 0, holding = true))
+    }
+
     @Test fun aHiddenKeyboardHasNotSettled() {
         val settle = ImeHoldSettle(settledMs = 500)
-        settle.holdStarted(now = 0, imeVisible = false)
+        settle.holdStarted(now = 0)
         assertFalse(settle.settled(10_000))
         assertFalse(settle.hidden(10_000))
     }
@@ -96,7 +193,7 @@ class PamKeyboardFollowTest {
         // +2000 with the Gboard up for good only since +1857; it settles at
         // +2357. Deadline: 2 s + 1.5 s from the remount.
         val settle = ImeHoldSettle(settledMs = 500)
-        settle.holdStarted(now = 0, imeVisible = false)
+        settle.holdStarted(now = 0)
         settle.shown(1_857)
         assertEquals(357L, settle.msUntilSettled(2_000))
         assertEquals(357L, configurationHoldExtensionMs(true, settle.msUntilSettled(2_000), now = 2_000, deadline = 3_500))
@@ -105,7 +202,7 @@ class PamKeyboardFollowTest {
 
     @Test fun aKeyboardStillDownIsCheckedAgainUntilTheDeadline() {
         val settle = ImeHoldSettle(settledMs = 500)
-        settle.holdStarted(now = 0, imeVisible = false)
+        settle.holdStarted(now = 0)
         assertEquals(-1L, settle.msUntilSettled(2_000))
         assertEquals(500L, configurationHoldExtensionMs(true, -1, now = 2_000, deadline = 3_500))
         assertEquals("never past the deadline", 300L, configurationHoldExtensionMs(true, -1, now = 3_200, deadline = 3_500))
@@ -116,9 +213,8 @@ class PamKeyboardFollowTest {
     @Test fun aHoldWithoutAKeyboardOrWithASettledOneEndsOnTime() {
         assertEquals("no keyboard was open (or the user closed it)", 0L, configurationHoldExtensionMs(false, -1, now = 2_000, deadline = 3_500))
         assertEquals(0L, configurationHoldExtensionMs(false, 300, now = 2_000, deadline = 3_500))
-        val settle = ImeHoldSettle(settledMs = 500)
-        settle.shown(-5_000)
-        settle.holdStarted(now = 0, imeVisible = true)
+        val settle = dockedBeforeTheHold()
+        settle.holdStarted(now = 0)
         assertEquals("up since the change, never hid", 0L, configurationHoldExtensionMs(true, settle.msUntilSettled(2_000), now = 2_000, deadline = 3_500))
     }
 

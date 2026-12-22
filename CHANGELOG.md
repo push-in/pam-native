@@ -14,6 +14,14 @@
   fails the job. Tests listed in `ci/quarantine.txt` leave the gate and run
   five times in non-blocking `quarantine-*` jobs on `main` and on the
   schedule (`ci/README.md`).
+- Android: an input keeps its focus when the display becomes a tablet, or its
+  density changes, with the keyboard open on a slow device. The keyboard
+  takes its own configuration change after the app, reads visible with no
+  height meanwhile, and then hides; the focus hold counted that time as the
+  keyboard being up and took the hide for the user closing it, so PHP got a
+  blur and the keyboard came back with no input focused. A docked keyboard
+  now counts as up only once it is back with its height (board #993).
+
 - README: the install section starts with the PAM CLI install line
   (`curl -fsSL https://pamphp.com/install | sh`), so `pam init` works on a
   machine without PAM (board #981).
@@ -261,6 +269,21 @@
   quarantine, a slot over another embedded release, no update) waits for it
   as before (board #886).
 
+- **Security:** signed OTA manifests can no longer be replayed. Version 2
+  manifests sign a `sequence` (and an optional `expiresAt`); `UpdateSlotManager`
+  records the newest activated sequence in `pam/updates.sequence`, which store
+  updates do not erase, and `UpdateVerifier::evaluate()` takes it
+  (`minimumSequence`) with the installation's `channel` and refuses an older or
+  equal sequence (`Rollback`), another channel (`WrongChannel`) or an expired
+  manifest (`Expired`); `stage()` and `activate()` check the sequence again
+  under the slot lock. Before, any older signed manifest served by a
+  compromised feed or CDN was `Approved` and put back a bundle with a fixed
+  bug, and a Nightly manifest installed on Stable. Version 1 manifests are
+  accepted only until the installation activates a version 2 one: switch the
+  signing step to version 2 (`docs/ota.md`). The sequence goes up to 2^53 - 1
+  (`SignedUpdateManifest::MAX_SEQUENCE`); a larger one is refused when the
+  manifest is built, so it can never be recorded on a device. The Android and
+  iOS hosts accept version 2 slot metadata.
 - **Security:** on Android, secure mode (`Route::secure()`, `Screen::secure()`)
   no longer stops at screenshots (push-in/pam-team#305). The screen also drops
   touches that pass through another app's window drawn over it

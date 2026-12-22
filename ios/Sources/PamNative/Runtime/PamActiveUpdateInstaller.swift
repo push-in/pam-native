@@ -38,7 +38,7 @@ public enum PamActiveUpdateInstaller {
             let manifestData = try Data(contentsOf: metadata, options: [.mappedIfSafe])
             guard manifestData.count <= 64 * 1024,
                   let manifest = try JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
-                  manifest["version"] as? Int == 1,
+                  let version = manifest["version"] as? Int, (1...2).contains(version),
                   let expected = manifest["bundleSha256"] as? String,
                   isDigest(expected) else {
                 throw UpdateError.invalidManifest
