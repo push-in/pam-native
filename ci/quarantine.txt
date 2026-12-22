@@ -1,0 +1,18 @@
+# Tests kept out of ci.yml's gate (ADR 0042, board push-in/pam-team#992).
+#
+# One line per test: platform  Class#method  card  since
+#   platform      android or ios
+#   Class#method  Android: the fully qualified class; iOS: the XCTestCase
+#                 class of the PamNativeTests target
+#   card          the board card that tracks it, #<number>
+#   since         the day it entered, YYYY-MM-DD
+#
+# The gate skips these tests; the non-blocking quarantine job runs them five
+# times on every push to main and on the daily schedule. A test enters only
+# after the 15-minute triage on #992 found no product bug, and leaves with its
+# fix merged and 20 green runs. At most 8 entries; one older than 14 days goes
+# back to the techlead. scripts/ci-quarantine.py check validates this file.
+
+# Races the first frame: animator_duration_scale is 0 on the CI emulator and
+# the test does not use PamAnimationsEnabledRule (triage on #992, 2026-12-21).
+android dev.pam.nativeapp.render.PamModalRemountInstrumentedTest#aModalRemountedWithTheSameKeyReportsLayoutAndAnimatesItsEntranceAgain #992 2026-12-21

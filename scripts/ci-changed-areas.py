@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Decide which platform areas a pull request can break (board #321).
+"""Decide which platform areas a pull request or a push to main can break.
 
 macOS runners are shared by the whole organisation. A pull request that only
 changes Kotlin, docs or benchmarks cannot break the Swift package or what an
-iOS app ships, so ci.yml skips its macOS work on such pull requests. Everything else, and every run
-that is not ci.yml's own pull_request trigger (push to main, release through
-workflow_call, workflow_dispatch), runs every area.
+iOS app ships, so ci.yml skips its macOS work on such pull requests (board
+#321). A change of docs only runs no emulator and no macOS job at all, on a
+pull request or on a push to main (ADR 0042, board #994). Releases through
+workflow_call, workflow_dispatch and the daily schedule run every area.
 
-The decision fails open: when the changed files cannot be listed, every area
-runs.
+The decision fails open: when the changed files cannot be listed, the push
+was forced or main's previous commit is unknown, every area runs.
 """
 from __future__ import annotations
 
@@ -23,11 +24,14 @@ AREAS = ("ios", "ios-app", "android")
 # Files that cannot change what a CI job builds or tests, wherever they are.
 # No test of the iOS package or of the Android renderer reads a Markdown file.
 NEUTRAL_PREFIXES = ("docs/", "benchmarks/")
-NEUTRAL_FILES = frozenset({"scripts/ci-native-baseline-benchmark.sh"})
+# ci/quarantine.txt only removes tests from the gate: a pull request that
+# quarantines a test runs no platform job (ADR 0042).
+NEUTRAL_FILES = frozenset({"ci/quarantine.txt", "scripts/ci-native-baseline-benchmark.sh"})
 NEUTRAL_SUFFIXES = (".md",)
 
-# What each area's jobs read. ci.yml, this script and the accessibility
-# aggregation change every area; so do the C engine and its header.
+# What each area's jobs read. ci.yml, this script, the retry and quarantine
+# scripts and the accessibility aggregation change every area; so do the C
+# engine and its header.
 #  - ios: the Swift package contracts. They build ios/ and open two fixture
 #    trees, engine/tests/fixtures (fonts) and packages/native/tests/Fixtures
 #    (crypto vectors). They never run the PHP SDK or the CLI.
@@ -44,6 +48,8 @@ SHARED_FILES = frozenset({
     ".github/workflows/ci.yml",
     "scripts/accessibility-evidence.py",
     "scripts/ci-changed-areas.py",
+    "scripts/ci-flaky-retry.py",
+    "scripts/ci-quarantine.py",
     "scripts/cleanup-build-artifacts.sh",
 })
 AREA_PREFIXES = {
@@ -107,6 +113,28 @@ def changed_files(base: str, head: str) -> list[str]:
     return [path for path in output.split("\0") if path]
 
 
+def pushed_files(before: str, head: str) -> list[str] | None:
+    """Files a push to main changed, or None when every area must run.
+
+    A new branch has no previous commit (all zeros). After a forced push the
+    previous commit is not an ancestor of the new one, so before..head would
+    not be what main gained.
+    """
+    if not before.strip("0"):
+        print("push without a previous commit: running every area", file=sys.stderr)
+        return None
+    ancestor = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", before, head], capture_output=True, text=True
+    )
+    if ancestor.returncode == 1:
+        print(f"::warning::{before} is not an ancestor of {head} (forced push), running every area")
+        return None
+    if ancestor.returncode != 0:
+        raise subprocess.CalledProcessError(ancestor.returncode, ancestor.args, stderr=ancestor.stderr)
+    output = git("diff", "--name-only", "--no-renames", "-z", before, head)
+    return [path for path in output.split("\0") if path]
+
+
 def write_outputs(areas: dict[str, bool], destination: str | None) -> None:
     lines = "".join(f"{area}={'true' if value else 'false'}\n" for area, value in areas.items())
     if destination:
@@ -120,6 +148,7 @@ def main() -> int:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--all", action="store_true", help="run every area (not a pull request)")
     source.add_argument("--range", nargs=2, metavar=("BASE", "HEAD"), help="pull request base and head commits")
+    source.add_argument("--push", nargs=2, metavar=("BEFORE", "AFTER"), help="main's commit before and after a push")
     source.add_argument("--files-from", type=Path, help="newline-separated changed paths")
     parser.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     options = parser.parse_args()
@@ -130,6 +159,12 @@ def main() -> int:
     try:
         if options.range:
             paths = changed_files(*options.range)
+        elif options.push:
+            pushed = pushed_files(*options.push)
+            if pushed is None:
+                write_outputs({area: True for area in AREAS}, options.github_output)
+                return 0
+            paths = pushed
         else:
             paths = [line for line in options.files_from.read_text(encoding="utf-8").splitlines() if line]
     except (OSError, subprocess.CalledProcessError) as error:

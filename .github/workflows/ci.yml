@@ -15,6 +15,10 @@ on:
     branches:
       - main
   pull_request:
+  # A push to main runs only the areas it changed (ADR 0042): once a day,
+  # outside the team's hours, main runs everything and the quarantine.
+  schedule:
+    - cron: '47 6 * * *'
 
 permissions:
   contents: read
@@ -33,9 +37,12 @@ defaults:
     shell: bash --noprofile --norc -euo pipefail {0}
 
 jobs:
-  # Pull requests skip the macOS work when they change nothing it builds or
-  # tests (board #321; scripts/ci-changed-areas.py has the rules). Pushes to
-  # main, releases (workflow_call) and manual runs run everything.
+  # Pull requests and pushes to main skip the platform work they cannot
+  # break (board #321, ADR 0042; scripts/ci-changed-areas.py has the rules):
+  # a change of docs only runs no emulator and no macOS job. Releases
+  # (workflow_call), manual runs and the schedule run everything. The job
+  # also reads ci/quarantine.txt: the tests the gate leaves out and the
+  # non-blocking quarantine jobs run.
   changes:
     name: Changed platform areas
     runs-on: ubuntu-24.04
@@ -44,6 +51,13 @@ jobs:
       ios: ${{ steps.areas.outputs.ios }}
       ios-app: ${{ steps.areas.outputs.ios-app }}
       android: ${{ steps.areas.outputs.android }}
+      quarantine: ${{ steps.quarantine.outputs.run }}
+      quarantine-android-exclude: ${{ steps.quarantine.outputs.android-exclude }}
+      quarantine-android-only: ${{ steps.quarantine.outputs.android-only }}
+      quarantine-android-count: ${{ steps.quarantine.outputs.android-count }}
+      quarantine-ios-skip: ${{ steps.quarantine.outputs.ios-skip }}
+      quarantine-ios-only: ${{ steps.quarantine.outputs.ios-only }}
+      quarantine-ios-count: ${{ steps.quarantine.outputs.ios-count }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -51,21 +65,41 @@ jobs:
           # Commits and trees only: git diff --name-only reads no blob.
           fetch-depth: 0
           filter: blob:none
-          sparse-checkout: scripts
+          sparse-checkout: |
+            ci
+            scripts
           persist-credentials: false
       - id: areas
         env:
           # A caller's event name reaches a reusable workflow: only ci.yml's
-          # own pull_request trigger may skip an area.
+          # own pull_request and push triggers may skip an area.
           OWN_PULL_REQUEST: ${{ github.event_name == 'pull_request' && startsWith(github.workflow_ref, format('{0}/.github/workflows/ci.yml@', github.repository)) }}
+          OWN_PUSH: ${{ github.event_name == 'push' && startsWith(github.workflow_ref, format('{0}/.github/workflows/ci.yml@', github.repository)) }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          FORCED: ${{ github.event.forced }}
         run: |
           if [ "${OWN_PULL_REQUEST}" = true ]; then
             python3 scripts/ci-changed-areas.py --range "${BASE_SHA}" "${HEAD_SHA}"
+          elif [ "${OWN_PUSH}" = true ] && [ "${FORCED}" != true ]; then
+            python3 scripts/ci-changed-areas.py --push "${BEFORE_SHA}" "${GITHUB_SHA}"
           else
             python3 scripts/ci-changed-areas.py --all
           fi
+      # A malformed list fails the contracts job; here it fails open: the
+      # gate runs every test and the quarantine jobs skip.
+      - id: quarantine
+        continue-on-error: true
+        env:
+          OWN_PUSH: ${{ github.event_name == 'push' && startsWith(github.workflow_ref, format('{0}/.github/workflows/ci.yml@', github.repository)) }}
+        run: |
+          if [ "${OWN_PUSH}" = true ] || [ "${GITHUB_EVENT_NAME}" = schedule ]; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          else
+            echo run=false >> "$GITHUB_OUTPUT"
+          fi
+          python3 scripts/ci-quarantine.py outputs
 
   contracts:
     name: C engine, PHP ${{ matrix.php }}, and protocol contracts
@@ -109,6 +143,9 @@ jobs:
           php scripts/test-hot-reload-evidence.php
           python3 -m unittest scripts/test_accessibility_evidence.py
           python3 -m unittest scripts/test_ci_changed_areas.py
+          python3 -m unittest scripts/test_ci_flaky_retry.py
+          python3 -m unittest scripts/test_ci_quarantine.py
+          python3 scripts/ci-quarantine.py check
           python3 -m unittest scripts/test_protocol_parity.py
           python3 -m unittest benchmarks/mobile/test_compare.py
           python3 -m unittest benchmarks/package/test_gate.py
@@ -140,6 +177,11 @@ jobs:
 
   android:
     name: Android renderer build and unit contracts
+    needs: changes
+    # Every change that reaches a platform runs the emulators: the
+    # accessibility evidence of an iOS change needs the Android half too.
+    # != 'false': if the changes job fails, everything runs.
+    if: ${{ !cancelled() && (needs.changes.outputs.android != 'false' || needs.changes.outputs.ios != 'false' || needs.changes.outputs.ios-app != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -210,7 +252,10 @@ jobs:
 
   android-instrumented:
     name: Android API ${{ matrix.api-level }}${{ matrix.page-size == 16 && ' (16 KB pages)' || '' }} renderer contracts
-    needs: android
+    needs:
+      - changes
+      - android
+    if: ${{ !cancelled() && needs.android.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -291,7 +336,7 @@ jobs:
             if [ "${{ matrix.page-size }}" = "16" ]; then php packages/native/bin/pam-native android:page-size android/app/build/outputs/apk/debug/app-debug.apk; fi
             if [ "${{ matrix.page-size }}" = "16" ]; then scripts/ci-android-launch-check.sh android/app/build/outputs/apk/debug/app-debug.apk dev.pam.nativeapp.debug; fi
             if [ "${{ matrix.page-size }}" = "4" ]; then scripts/ci-ime-ready.sh; fi
-            if [ "${{ matrix.page-size }}" = "4" ]; then scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest ${{ matrix.only && format('-Pandroid.testInstrumentationRunnerArguments.class={0}', matrix.only) || '' }}; fi
+            if [ "${{ matrix.page-size }}" = "4" ]; then python3 scripts/ci-flaky-retry.py --report-dir android/app/build/outputs/flaky-retried --label "API ${{ matrix.api-level }}" android --results android/app/build/outputs/androidTest-results/connected -- scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest ${{ matrix.only && format('-Pandroid.testInstrumentationRunnerArguments.class={0}', matrix.only) || '' }} ${{ needs.changes.outputs.quarantine-android-exclude }}; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then composer install --working-dir=examples/showcase --no-interaction --prefer-dist --no-progress; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then PAM_HOME="$GITHUB_WORKSPACE" PAM_NATIVE_HOME="$GITHUB_WORKSPACE" php packages/native/bin/pam-native prepare examples/showcase; fi
             if [ "${{ matrix.api-level }}" = "36" ]; then ./examples/showcase/.pam-native/android/gradlew -p examples/showcase/.pam-native/android -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR :macrobenchmark:connectedBenchmarkAndroidTest; fi
@@ -301,6 +346,7 @@ jobs:
           name: pam-native-android-api-${{ matrix.api-level }}${{ matrix.page-size == 16 && '-16k' || '' }}-tests
           path: |
             android/app/build/outputs/launch-check/
+            android/app/build/outputs/flaky-retried/
             android/app/build/reports/androidTests/connected/
             android/app/build/outputs/androidTest-results/connected/
             android/app/build/outputs/connected_android_test_additional_output/
@@ -323,7 +369,10 @@ jobs:
     # screen, kept state) on a foldable and on a tablet. The artifact name
     # stays out of pam-native-*, which the release's publish job downloads.
     name: Android API 36 ${{ matrix.profile }} configuration contracts
-    needs: android
+    needs:
+      - changes
+      - android
+    if: ${{ !cancelled() && needs.android.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -383,12 +432,13 @@ jobs:
           disable-animations: true
           script: |
             scripts/ci-ime-ready.sh
-            scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.pam.nativeapp.PamActivityConfigurationChangeInstrumentedTest,dev.pam.nativeapp.render.PamConfigurationRemountStateInstrumentedTest
+            python3 scripts/ci-flaky-retry.py --report-dir android/app/build/outputs/flaky-retried --label "API 36 ${{ matrix.profile }}" android --results android/app/build/outputs/androidTest-results/connected -- scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.pam.nativeapp.PamActivityConfigurationChangeInstrumentedTest,dev.pam.nativeapp.render.PamConfigurationRemountStateInstrumentedTest ${{ needs.changes.outputs.quarantine-android-exclude }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ci-android-api-36-${{ matrix.profile }}-tests
           path: |
+            android/app/build/outputs/flaky-retried/
             android/app/build/reports/androidTests/connected/
             android/app/build/outputs/androidTest-results/connected/
           if-no-files-found: warn
@@ -414,16 +464,24 @@ jobs:
       - name: Test PamNative on an iOS Simulator
         if: needs.changes.outputs.ios != 'false'
         working-directory: ios
+        env:
+          QUARANTINE_SKIP: ${{ needs.changes.outputs.quarantine-ios-skip }}
         run: |
           udid=$(
             xcrun simctl list devices available |
               awk -F '[()]' '/iPhone/ { print $2; exit }'
           )
           test -n "${udid}"
+          # ADR 0042: one more attempt for a failed test, reported below,
+          # and the tests of ci/quarantine.txt left out.
+          # shellcheck disable=SC2086 # one -skip-testing argument per test
           xcodebuild \
             -scheme PamNative \
             -destination "platform=iOS Simulator,id=${udid}" \
             -resultBundlePath "${RUNNER_TEMP}/PamNative.xcresult" \
+            -retry-tests-on-failure \
+            -test-iterations 2 \
+            ${QUARANTINE_SKIP} \
             CODE_SIGNING_ALLOWED=NO \
             test
       # The three tests that used to fail on the runner's timing (board #178)
@@ -448,6 +506,24 @@ jobs:
             -run-tests-until-failure \
             CODE_SIGNING_ALLOWED=NO \
             test
+      - name: Report the Swift tests that passed only on the retry
+        if: always() && needs.changes.outputs.ios != 'false'
+        run: |
+          test -d "${RUNNER_TEMP}/PamNative.xcresult" || exit 0
+          if ! xcrun xcresulttool get test-results tests --path "${RUNNER_TEMP}/PamNative.xcresult" --format json > "${RUNNER_TEMP}/PamNative-tests.json"; then
+            echo "::warning title=flaky-retried::xcresulttool could not read PamNative.xcresult: the retried tests are not listed"
+            exit 0
+          fi
+          python3 scripts/ci-flaky-retry.py --report-dir "${RUNNER_TEMP}/flaky-retried" --label Swift ios-report "${RUNNER_TEMP}/PamNative-tests.json"
+      # Its own artifact: pam-native-ios-tests must stay the bare result
+      # bundle the accessibility evidence opens.
+      - uses: actions/upload-artifact@v7
+        if: always() && needs.changes.outputs.ios != 'false'
+        with:
+          name: ci-ios-flaky-retried
+          path: ${{ runner.temp }}/flaky-retried/flaky-retried.txt
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: always() && needs.changes.outputs.ios != 'false'
         with:
@@ -493,6 +569,111 @@ jobs:
             ${{ runner.temp }}/app-store/*.ipa
             ${{ runner.temp }}/app-store/*.json
             ${{ runner.temp }}/app-store/xcodebuild.log
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove regenerable build artifacts
+        if: always()
+        run: scripts/cleanup-build-artifacts.sh
+
+  # ADR 0042: the tests of ci/quarantine.txt, five times, outside the gate,
+  # on a push to main and on the daily schedule, never on a pull request.
+  # They never block (continue-on-error); a test leaves the list with its fix
+  # and 20 green runs. The artifact names stay out of pam-native-*, which the
+  # release's publish job downloads.
+  quarantine-android:
+    name: Quarantined Android tests, 5 runs
+    needs:
+      - changes
+      - android
+    if: ${{ !cancelled() && needs.android.result == 'success' && needs.changes.outputs.quarantine == 'true' && fromJSON(needs.changes.outputs.quarantine-android-count || '0') > 0 }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@v4
+      - name: Install Android build dependencies
+        run: scripts/ci-sdkmanager.sh "platforms;android-36" "ndk;27.1.12297006" "cmake;3.22.1"
+      - uses: actions/download-artifact@v8
+        with:
+          name: pam-native-android-prerequisites
+          path: dist
+      - name: Restore native prerequisites
+        run: tar -xzf dist/pam-native-android-prerequisites.tar.gz
+      - name: Route Maven Central through Google's mirror
+        run: scripts/ci-gradle-mirror.sh
+      - name: Resolve instrumentation dependencies before the emulator boots
+        run: scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest --dry-run
+      - name: Enable KVM
+        run: |
+          sudo usermod -aG kvm "$USER"
+          sudo chmod 666 /dev/kvm
+      - name: Run the quarantined tests five times
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            scripts/ci-ime-ready.sh
+            scripts/ci-android-quarantine.sh 5 ${{ needs.changes.outputs.quarantine-android-only }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ci-quarantine-android
+          path: android/app/build/outputs/quarantine/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove regenerable build artifacts
+        if: always()
+        run: scripts/cleanup-build-artifacts.sh
+
+  quarantine-ios:
+    name: Quarantined Swift tests, 5 runs
+    needs: changes
+    # The schedule always; a push to main only when it changed the Swift
+    # package, to spare the shared macOS runners.
+    if: ${{ !cancelled() && needs.changes.outputs.quarantine == 'true' && fromJSON(needs.changes.outputs.quarantine-ios-count || '0') > 0 && (github.event_name == 'schedule' || needs.changes.outputs.ios != 'false') }}
+    continue-on-error: true
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
+      - name: Run the quarantined Swift tests five times
+        working-directory: ios
+        env:
+          QUARANTINE_ONLY: ${{ needs.changes.outputs.quarantine-ios-only }}
+        run: |
+          udid=$(
+            xcrun simctl list devices available |
+              awk -F '[()]' '/iPhone/ { print $2; exit }'
+          )
+          test -n "${udid}"
+          # shellcheck disable=SC2086 # one -only-testing argument per test
+          xcodebuild \
+            -scheme PamNative \
+            -destination "platform=iOS Simulator,id=${udid}" \
+            -resultBundlePath "${RUNNER_TEMP}/Quarantine.xcresult" \
+            ${QUARANTINE_ONLY} \
+            -test-iterations 5 \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ci-quarantine-ios
+          path: ${{ runner.temp }}/Quarantine.xcresult
           if-no-files-found: warn
           retention-days: 7
       - name: Remove regenerable build artifacts
