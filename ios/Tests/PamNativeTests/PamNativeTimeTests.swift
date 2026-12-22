@@ -115,6 +115,47 @@ final class PamNativeTimeTests: XCTestCase {
         XCTAssertNil(label.pamTimeBinding)
     }
 
+    func testFillAddedToAShownScreenTakesItsWidthOnLayout() throws {
+        PamMotionPolicy.reduceMotionOverride = false
+        let window = pamTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        defer { window.isHidden = true }
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        try XCTSkipIf(window.windowScene?.activationState == .background, "host scene is in the background")
+        let renderer = PamRenderer(hostView: controller.view) { _, _, _ in }
+        renderer.commit([[
+            .create(NodeSpec(id: 1, parent: 0, index: 0, kind: .screen, properties: [:])),
+            .create(NodeSpec(id: 2, parent: 1, index: 0, kind: .view,
+                properties: [PamConstants.backgroundColor: .integer(0xFF202020)])),
+            .layout(id: 1, frame: Frame(x: 0, y: 0, width: 390, height: 844)),
+            .layout(id: 2, frame: Frame(x: 0, y: 100, width: 390, height: 200)),
+            .setRoot(1),
+        ]])
+        // Added to the shown screen, the fill is bound before its layout
+        // (width 0). Board #1008: its first tick came after half its
+        // duration (5 s here), and its shift, worked out for width 0, left
+        // it scaled about its centre.
+        renderer.commit([[
+            .create(NodeSpec(id: 3, parent: 2, index: 0, kind: .view, properties: [
+                PamConstants.backgroundColor: .integer(0xFFFF0000),
+                PamConstants.progressStartedAt: .integer(PamNativeTime.nowMs - 5_000),
+                PamConstants.progressDurationMs: .integer(10_000),
+            ])),
+            .layout(id: 3, frame: Frame(x: 0, y: 0, width: 300, height: 8)),
+        ]])
+        let fill = try XCTUnwrap(controller.view.viewWithTag(3))
+        let binding = try XCTUnwrap(fill.pamTimeBinding)
+        let fraction = fill.transform.a
+        XCTAssertGreaterThan(fraction, 0.45)
+        XCTAssertLessThan(fraction, 0.95)
+        XCTAssertEqual(fill.transform.tx, -(1 - fraction) * 300 / 2, accuracy: 0.5, "the fill grows from its leading edge")
+        XCTAssertTrue(binding.ticksEveryFrame, "a 300 pt fill of 10 s moves every frame from the start")
+        renderer.commit([[.update(id: 3, key: PamConstants.progressRunning, value: .flag(false))]])
+        XCTAssertFalse(binding.isTicking)
+        PamTimeBinding.clear(fill)
+    }
+
     func testRevealClipsUntilComplete() {
         PamMotionPolicy.reduceMotionOverride = false
         let window = pamTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
