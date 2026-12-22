@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Android: a multi-touch release on a ScrollView no longer crashes the app.
+  On `ACTION_POINTER_UP`, `HorizontalScrollView.onInterceptTouchEvent` and
+  `ScrollView.onTouchEvent` read their active pointer's position without
+  checking that it is in the event, so a release whose pointers the view had
+  not all seen threw `IllegalArgumentException` (`invalid pointerIndex -1`)
+  and killed the app, on every API level. The
+  vertical and horizontal scroll views now swallow that exception, like
+  React Native, and drop the gesture as on `ACTION_CANCEL`: the rest of it
+  neither scrolls from the stale pointer nor clicks, a drag that had moved
+  the content still rests on a page or snap point, and the next gesture
+  scrolls normally. Lists (RecyclerView) already check the pointer index.
+
 - CI: one rule for flaky tests (ADR 0042 of the PAM team, board #994).
   A push to `main` now runs only the platform areas it changed, like a pull
   request, and a change of docs only (or of `ci/quarantine.txt`) runs no
