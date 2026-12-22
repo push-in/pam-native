@@ -547,7 +547,7 @@ class PamConfigurationRemountStateInstrumentedTest {
             val input = surface.renderer.viewForNode(INPUT_ID)
             "at +${SystemClock.uptimeMillis() - changeStartedAt} ms: holdInputFocus=${host.holdInputFocus} " +
                 "imeSettledUnderHold=${host.imeSettledUnderHold} host.imeVisible=${host.imeVisible} " +
-                "imeBottomInset=${host.imeBottomInset} windowFocus=${host.hasWindowFocus()} " +
+                "imeBottomInset=${host.imeBottomInset} bars=${host.stableSafeAreaInsets.bottom} windowFocus=${host.hasWindowFocus()} " +
                 "input=${input?.javaClass?.simpleName} focused=${input?.isFocused} " +
                 "imeVisible(input)=${input?.let(::imeVisible)}"
         }

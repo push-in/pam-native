@@ -299,6 +299,14 @@
   mounting the showcase's 10,000-row `NativeList` held ~3.3 MB of native heap
   in ICU converters (heapprofd) and left ~2.9 MB of garbage on the Java heap.
   Text that is not strict UTF-8 is still refused with the same errors.
+- Android 11+: an input keeps its focus and keyboard when the display
+  becomes a tablet's on a slow device. While the keyboard restarts for the
+  new configuration, the IME can read visible with an inset that covers only
+  the navigation bar. The focus hold counted that
+  as the keyboard being up, took the restart's next hide for the user
+  closing it, sent PHP a blur and left the input without a keyboard. Under
+  the hold, a docked keyboard now counts as up only with a height above the
+  system bars (board #1016).
 
 ## 1.59.1 - 2026-12-17
 
