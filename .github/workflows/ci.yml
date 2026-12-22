@@ -142,6 +142,7 @@ jobs:
           php scripts/test-composer-dist.php
           php scripts/test-hot-reload-evidence.php
           python3 -m unittest scripts/test_accessibility_evidence.py
+          python3 -m unittest scripts/test_ci_android_launch_check.py
           python3 -m unittest scripts/test_ci_changed_areas.py
           python3 -m unittest scripts/test_ci_flaky_retry.py
           python3 -m unittest scripts/test_ci_quarantine.py
@@ -312,6 +313,14 @@ jobs:
         run: scripts/ci-gradle-mirror.sh
       - name: Resolve instrumentation dependencies before the emulator boots
         run: scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:connectedDebugAndroidTest --dry-run
+      # The launch check opens the app and waits for its first PAM frame:
+      # the APK needs a bundle, which only `pam-native prepare` stages, and
+      # assets/pam is not in git (board #1035).
+      - name: Stage the empty app's bundle into the 16 KB check APK
+        if: matrix.page-size == 16
+        run: |
+          composer install --working-dir=certification/app-store/empty --no-interaction --no-progress
+          php scripts/ci-stage-android-bundle.php certification/app-store/empty
       - name: Build the debug APK for the 16 KB checks
         if: matrix.page-size == 16
         run: scripts/ci-gradle-retry.sh ./android/gradlew -p android -PpamNativeRoot="$GITHUB_WORKSPACE" :app:assembleDebug
