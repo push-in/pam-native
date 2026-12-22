@@ -2,6 +2,9 @@
 #include <dlfcn.h>
 #include <malloc.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
+#include <ftw.h>
+#include <cstdio>
 #include <unistd.h>
 #include <android/log.h>
 #include <android/trace.h>
@@ -1336,6 +1339,67 @@ bool await_reload(RuntimeState* state) {
     }
 }
 
+// Probe (#702, not for main): what the first entry reads from storage.
+struct EntryIo {
+    std::int64_t rchar = 0;
+    std::int64_t read_bytes = 0;
+    std::int64_t major_faults = 0;
+    std::int64_t minor_faults = 0;
+};
+
+EntryIo entry_io_now() {
+    EntryIo io;
+    if (FILE* file = std::fopen("/proc/thread-self/io", "r")) {
+        char key[32];
+        long long value = 0;
+        while (std::fscanf(file, "%31[^:]: %lld\n", key, &value) == 2) {
+            if (std::strcmp(key, "rchar") == 0) io.rchar = value;
+            if (std::strcmp(key, "read_bytes") == 0) io.read_bytes = value;
+        }
+        std::fclose(file);
+    }
+    rusage usage{};
+    if (getrusage(RUSAGE_THREAD, &usage) == 0) {
+        io.major_faults = usage.ru_majflt;
+        io.minor_faults = usage.ru_minflt;
+    }
+    return io;
+}
+
+std::int64_t opcache_bin_bytes = 0;
+std::int64_t opcache_bin_files = 0;
+
+int count_opcache_bin(const char* path, const struct stat* info, int type, FTW*) {
+    const std::size_t length = std::strlen(path);
+    if (type == FTW_F && length > 4 && std::strcmp(path + length - 4, ".bin") == 0) {
+        opcache_bin_bytes += info->st_size;
+        opcache_bin_files += 1;
+    }
+    return 0;
+}
+
+void trace_entry_io(RuntimeState* state, const EntryIo& before) {
+    const EntryIo after = entry_io_now();
+    trace_counter("PamNative.probe.entryRchar", after.rchar - before.rchar);
+    trace_counter("PamNative.probe.entryReadBytes", after.read_bytes - before.read_bytes);
+    trace_counter("PamNative.probe.entryMajorFaults", after.major_faults - before.major_faults);
+    trace_counter("PamNative.probe.entryMinorFaults", after.minor_faults - before.minor_faults);
+    opcache_bin_bytes = 0;
+    opcache_bin_files = 0;
+    if (!state->state_dir.empty()) {
+        nftw((state->state_dir + "/opcache").c_str(), count_opcache_bin, 16, FTW_PHYS);
+    }
+    trace_counter("PamNative.probe.opcacheBinBytes", opcache_bin_bytes);
+    trace_counter("PamNative.probe.opcacheBinFiles", opcache_bin_files);
+    __android_log_print(ANDROID_LOG_INFO, "PamNativeProbe",
+        "entry rchar=%lld read_bytes=%lld majflt=%lld minflt=%lld opcache_bin=%lld files=%lld",
+        static_cast<long long>(after.rchar - before.rchar),
+        static_cast<long long>(after.read_bytes - before.read_bytes),
+        static_cast<long long>(after.major_faults - before.major_faults),
+        static_cast<long long>(after.minor_faults - before.minor_faults),
+        static_cast<long long>(opcache_bin_bytes), static_cast<long long>(opcache_bin_files));
+}
+
 // `first`: the request the runtime starts with (a cold start), not one a
 // hot reload restarts; only that one is traced as a start stage.
 RequestOutcome run_php_request(RuntimeState* state, bool first) {
@@ -1350,8 +1414,14 @@ RequestOutcome run_php_request(RuntimeState* state, bool first) {
     CG(unclean_shutdown) = 0;
     bool executed = false;
     {
-        TraceSection trace(first ? "PamNative.start.entry" : nullptr);
-        executed = php_execute_script(&file_handle);
+        const EntryIo before = entry_io_now();
+        {
+            TraceSection trace(first ? "PamNative.start.entry" : nullptr);
+            executed = php_execute_script(&file_handle);
+        }
+        if (first) {
+            trace_entry_io(state, before);
+        }
     }
     log_debug("PHP entry execution returned.");
     if (CG(unclean_shutdown) || (!executed && !EG(exception))) {
