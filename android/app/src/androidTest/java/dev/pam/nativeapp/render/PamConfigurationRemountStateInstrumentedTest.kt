@@ -452,10 +452,12 @@ class PamConfigurationRemountStateInstrumentedTest {
             events.clear()
             imeInsets.clear()
             configurationChanges.clear()
+            shell("logcat -c")
             val changeStartedAt = SystemClock.uptimeMillis()
+            val trace = { imeTrace(surface, changeStartedAt, imeInsets, events) }
             change(surface)
             lateinit var after: EditText
-            awaitTrue("the input has the focus after the change") {
+            awaitTrue("the input has the focus after the change", trace) {
                 after = surface.renderer.viewForNode(INPUT_ID) as EditText
                 after.isFocused
             }
@@ -483,8 +485,8 @@ class PamConfigurationRemountStateInstrumentedTest {
             // keyboard still up once the hold ended is as good: the close
             // that follows is then an ordinary one.
             if (imeShown) {
-                awaitTrue("the keyboard is open again") { imeVisible(current()) }
-                awaitTrue("the keyboard settles, within the configuration hold or as it ends") {
+                awaitTrue("the keyboard is open again", trace) { imeVisible(current()) }
+                awaitTrue("the keyboard settles, within the configuration hold or as it ends", trace) {
                     val host = surface.activity.host
                     host.imeSettledUnderHold || (!host.holdInputFocus && imeVisible(current()))
                 }
@@ -505,25 +507,62 @@ class PamConfigurationRemountStateInstrumentedTest {
             // the change reached the activity does PHP see that blur, and
             // then the refocus: it always ends knowing the input is focused.
             val kinds = focusEvents.map { it.second }
-            assertTrue(
-                "no blur/focus across the remount, or a blur answered by a focus: $kinds",
-                kinds.isEmpty() || kinds == listOf(EventKind.BLUR.value, EventKind.FOCUS.value),
-            )
+            if (!(kinds.isEmpty() || kinds == listOf(EventKind.BLUR.value, EventKind.FOCUS.value))) {
+                throw AssertionError("no blur/focus across the remount, or a blur answered by a focus: $kinds\n${trace()}")
+            }
             if (imeShown) {
-                awaitTrue("the keyboard is down again") { !imeVisible(current()) }
+                awaitTrue("the keyboard is down again", trace) { !imeVisible(current()) }
                 // A close blurs the input, as it does without a hold.
-                awaitTrue("the closed keyboard blurs the input") { !current().isFocused }
+                awaitTrue("the closed keyboard blurs the input", trace) { !current().isFocused }
                 // The hold used to take that close for the restart's hide and
                 // ask the keyboard back (within 3 s): it must stay down past
                 // the hold and the renderer's last request.
-                awaitTrue("the configuration focus hold ended") { !surface.activity.host.holdInputFocus }
+                awaitTrue("the configuration focus hold ended", trace) { !surface.activity.host.holdInputFocus }
                 SystemClock.sleep(500)
-                assertFalse(
-                    "the keyboard closed by the user stays down (closed within the hold: $closedWithinHold)",
-                    main { imeVisible(current()) },
-                )
+                if (main { imeVisible(current()) }) {
+                    throw AssertionError(
+                        "the keyboard closed by the user stays down (closed within the hold: $closedWithinHold)\n${trace()}",
+                    )
+                }
             }
         }
+    }
+
+    /**
+     * What a failed focus test saw after the change started at
+     * [changeStartedAt] (uptime ms): the host's keyboard and hold state now,
+     * each IME inset and configuration change, the input's blur and focus
+     * events, and the renderer's PamAutoFocus log (logcat was cleared right
+     * before the change). CI keeps no logcat, so this goes in the failure
+     * message (push-in/pam-team#1016).
+     */
+    private fun imeTrace(
+        surface: Surface,
+        changeStartedAt: Long,
+        insets: List<Pair<Long, Int>>,
+        events: List<Pair<Long, Int>>,
+    ): String {
+        val now = main {
+            val host = surface.activity.host
+            val input = surface.renderer.viewForNode(INPUT_ID)
+            "at +${SystemClock.uptimeMillis() - changeStartedAt} ms: holdInputFocus=${host.holdInputFocus} " +
+                "imeSettledUnderHold=${host.imeSettledUnderHold} host.imeVisible=${host.imeVisible} " +
+                "imeBottomInset=${host.imeBottomInset} windowFocus=${host.hasWindowFocus()} " +
+                "input=${input?.javaClass?.simpleName} focused=${input?.isFocused} " +
+                "imeVisible(input)=${input?.let(::imeVisible)}"
+        }
+        val relative = { at: Long -> "+${at - changeStartedAt}" }
+        val insetLines = synchronized(insets) { insets.joinToString(" ") { (at, inset) -> "${relative(at)}:$inset" } }
+        val changes = synchronized(configurationChanges) { configurationChanges.joinToString(" ") { relative(it) } }
+        val kinds = synchronized(events) {
+            events.filter { it.first == INPUT_ID && (it.second == EventKind.BLUR.value || it.second == EventKind.FOCUS.value) }
+                .joinToString(" ") { if (it.second == EventKind.BLUR.value) "blur" else "focus" }
+        }
+        val log = shell("logcat -d -v uptime -s PamAutoFocus:I").lineSequence()
+            .filter { "PamAutoFocus" in it }.toList().takeLast(60)
+        return "IME trace (change started at uptime ${changeStartedAt / 1000.0} s) $now\n" +
+            "configuration changes: $changes\nIME insets (ms:px): $insetLines\nPHP events: $kinds\n" +
+            "PamAutoFocus:\n" + log.joinToString("\n")
     }
 
     /**
@@ -1079,6 +1118,11 @@ class PamConfigurationRemountStateInstrumentedTest {
 
     private fun awaitTrue(description: String, condition: () -> Boolean) {
         assertTrue("timed out: $description", waitFor(condition = condition))
+    }
+
+    /** Like [awaitTrue], with [trace] (read once it timed out) in the failure. */
+    private fun awaitTrue(description: String, trace: () -> String, condition: () -> Boolean) {
+        if (!waitFor(condition = condition)) throw AssertionError("timed out: $description\n${trace()}")
     }
 
     private fun waitFrames(count: Int) {
