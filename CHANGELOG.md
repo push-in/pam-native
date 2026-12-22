@@ -334,6 +334,16 @@
   closing it, sent PHP a blur and left the input without a keyboard. Under
   the hold, a docked keyboard now counts as up only with a height above the
   system bars (board #1016).
+- Android: switching a loaded video between the platform player and the
+  buffered one (changing `preloadSeconds` or `startBufferMs`, or a source
+  change that crosses them) no longer leaves the poster and an `onError` in
+  place of the video. The new player connected to the video surface while
+  the previous one was still letting go of it on its own thread, and the
+  surface refused it; it now connects once the previous player is released.
+  The same holds for a platform player that replaces one still being
+  created (a quick source change). A quick back-and-forth creates only the
+  last player. A platform player that fails to be created now reports
+  `onError` instead of ending the app (board #999).
 
 ## 1.59.1 - 2026-12-17
 
