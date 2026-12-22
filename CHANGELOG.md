@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Android: an input keeps its focus when the display becomes a tablet, or its
+  density changes, with the keyboard open on a slow device. The keyboard
+  takes its own configuration change after the app, reads visible with no
+  height meanwhile, and then hides; the focus hold counted that time as the
+  keyboard being up and took the hide for the user closing it, so PHP got a
+  blur and the keyboard came back with no input focused. A docked keyboard
+  now counts as up only once it is back with its height (board #993).
+
 - README: the install section starts with the PAM CLI install line
   (`curl -fsSL https://pamphp.com/install | sh`), so `pam init` works on a
   machine without PAM (board #981).
