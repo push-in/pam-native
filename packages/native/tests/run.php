@@ -7197,7 +7197,7 @@ $assert(
         && array_map(
             static fn (\Pam\Native\Update\UpdateDecisionStatus $status): int => $status->value,
             \Pam\Native\Update\UpdateDecisionStatus::cases(),
-        ) === [1, 2, 3, 4, 5, 6],
+        ) === [1, 2, 3, 4, 5, 6, 7, 8, 9],
     'Signed OTA manifests must verify Ed25519, ABI, capabilities, rollout, and exact bundle bytes.',
 );
 $updateSlotsPath = sys_get_temp_dir().'/pam-native-update-slots-'.getmypid();
@@ -7265,6 +7265,203 @@ rmdir(dirname($runtimeStatePath).'/updates');
 rmdir($runtimeStatePath);
 rmdir(dirname($runtimeStatePath));
 rmdir(dirname(dirname($runtimeStatePath)));
+
+// OTA anti-rollback (manifest version 2): the security review's replay PoC
+// (1.0.1 offered again to a device on 1.0.2; a nightly manifest on a stable
+// install) must be refused, a version 1 manifest too once a version 2 ran, and
+// the record of the newest sequence must outlive the slot directory.
+$otaRoot = sys_get_temp_dir().'/pam-native-ota-sequence-'.getmypid();
+$otaSlotsPath = $otaRoot.'/pam/updates';
+$otaRemove = static function (string $path) use (&$otaRemove): void {
+    if (is_dir($path) && !is_link($path)) {
+        foreach (scandir($path) ?: [] as $entry) {
+            if ($entry !== '.' && $entry !== '..') {
+                $otaRemove($path.'/'.$entry);
+            }
+        }
+        rmdir($path);
+    } elseif (file_exists($path) || is_link($path)) {
+        unlink($path);
+    }
+};
+$otaRemove($otaRoot);
+$otaKeyPair = sodium_crypto_sign_keypair();
+$otaSecretKey = sodium_crypto_sign_secretkey($otaKeyPair);
+$otaPublicKey = base64_encode(sodium_crypto_sign_publickey($otaKeyPair));
+$otaBundles = [];
+$otaManifest = static function (string $build, string $contents, int $sequence, \Pam\Native\Update\UpdateChannel $channel = \Pam\Native\Update\UpdateChannel::Stable, ?int $expiresAt = null) use ($otaRoot, &$otaBundles): \Pam\Native\Update\SignedUpdateManifest {
+    @mkdir($otaRoot, 0o700, true);
+    $path = $otaRoot.'/'.$build.'.pna';
+    file_put_contents($path, $contents);
+    $otaBundles[$build] = $path;
+    return new \Pam\Native\Update\SignedUpdateManifest(
+        buildIdentifier: hash('sha256', $build),
+        bundleSha256: (string) hash_file('sha256', $path),
+        abiVersion: \Pam\Native\Protocol::ABI_VERSION,
+        protocolVersion: \Pam\Native\Protocol::VERSION,
+        channel: $channel,
+        rolloutBasisPoints: 10_000,
+        capabilities: ['wire.binary.v1'],
+        sequence: $sequence,
+        expiresAt: $expiresAt,
+    );
+};
+$otaEvaluate = static function (\Pam\Native\Update\SignedUpdateManifest $manifest, int $minimumSequence, ?\Pam\Native\Update\UpdateChannel $channel = null, ?int $now = null, ?string $json = null) use ($otaSecretKey, $otaPublicKey): \Pam\Native\Update\UpdateDecisionStatus {
+    $json ??= $manifest->canonicalJson();
+    return \Pam\Native\Update\UpdateVerifier::evaluate(
+        $json,
+        base64_encode(sodium_crypto_sign_detached($json, $otaSecretKey)),
+        $otaPublicKey,
+        hash('sha256', 'installed-build'),
+        0,
+        $minimumSequence,
+        $channel,
+        $now,
+    )->status;
+};
+$otaStageRefused = static function (\Pam\Native\Update\UpdateSlotManager $slots, string $bundle, \Pam\Native\Update\SignedUpdateManifest $manifest): bool {
+    try {
+        $slots->stage($bundle, $manifest);
+    } catch (\RuntimeException $error) {
+        return str_contains($error->getMessage(), 'not newer');
+    }
+    return false;
+};
+$ota101 = $otaManifest('1.0.1', 'bundle 1.0.1 with the bug', 1);
+$ota102 = $otaManifest('1.0.2', 'bundle 1.0.2 with the fix', 2);
+$otaLegacy = $otaManifest('legacy', 'unsequenced bundle', 0);
+$otaNightly = $otaManifest('nightly', 'nightly bundle', 3, \Pam\Native\Update\UpdateChannel::Nightly);
+$otaSlots = new \Pam\Native\Update\UpdateSlotManager($otaSlotsPath);
+$assert(
+    $ota102->canonicalJson() === '{"abiVersion":'.\Pam\Native\Protocol::ABI_VERSION.',"buildId":"'.hash('sha256', '1.0.2').'","bundleSha256":"'.$ota102->bundleSha256.'","capabilities":["wire.binary.v1"],"channel":1,"protocolVersion":'.\Pam\Native\Protocol::VERSION.',"rolloutBasisPoints":10000,"sequence":2,"version":2}'
+        && $otaLegacy->payload()['version'] === 1 && !array_key_exists('sequence', $otaLegacy->payload())
+        && $otaSlots->minimumSequence() === 0
+        && $otaEvaluate($ota101, 0) === \Pam\Native\Update\UpdateDecisionStatus::Approved
+        && $otaEvaluate($otaLegacy, 0) === \Pam\Native\Update\UpdateDecisionStatus::Approved,
+    'A version 2 manifest signs its sequence in canonical JSON, and a fresh installation accepts version 1 and 2 manifests.',
+);
+$otaSlots->stage($otaBundles['1.0.2'], $ota102);
+$otaSlots->activate();
+$assert(
+    $otaSlots->minimumSequence() === 2
+        && $otaEvaluate($ota101, $otaSlots->minimumSequence()) === \Pam\Native\Update\UpdateDecisionStatus::Rollback
+        && $otaStageRefused($otaSlots, $otaBundles['1.0.1'], $ota101)
+        && file_get_contents((string) $otaSlots->activeBundle()) === 'bundle 1.0.2 with the fix',
+    'Replaying an older signed manifest (1.0.1 on a device that activated 1.0.2) must be refused by evaluate() and by stage().',
+);
+$assert(
+    $otaEvaluate($otaLegacy, 2) === \Pam\Native\Update\UpdateDecisionStatus::Rollback
+        && $otaStageRefused($otaSlots, $otaBundles['legacy'], $otaLegacy),
+    'A version 1 manifest must be refused once the installation activated a version 2 one.',
+);
+$assert(
+    $otaEvaluate($otaNightly, 2, \Pam\Native\Update\UpdateChannel::Stable) === \Pam\Native\Update\UpdateDecisionStatus::WrongChannel
+        && $otaEvaluate($otaNightly, 2, \Pam\Native\Update\UpdateChannel::Nightly) === \Pam\Native\Update\UpdateDecisionStatus::Approved
+        && $otaEvaluate($otaNightly, 2) === \Pam\Native\Update\UpdateDecisionStatus::Approved,
+    'A nightly manifest must be refused on a stable installation when the app passes its channel.',
+);
+$otaExpiring = $otaManifest('1.0.3', 'bundle 1.0.3', 4, expiresAt: 1_900_000_000);
+$assert(
+    $otaEvaluate($otaExpiring, 2, null, 1_900_000_000) === \Pam\Native\Update\UpdateDecisionStatus::Expired
+        && $otaEvaluate($otaExpiring, 2, null, 1_899_999_999) === \Pam\Native\Update\UpdateDecisionStatus::Approved
+        && $otaExpiring->payload()['expiresAt'] === 1_900_000_000,
+    'A manifest must be refused from its expiresAt on, and the expiry must be signed.',
+);
+$otaPayload = $ota102->payload();
+$otaInvalid = [
+    'version 2 without a sequence' => array_diff_key($otaPayload, ['sequence' => true]),
+    'version 2 with sequence 0' => ['sequence' => 0] + $otaPayload,
+    'a string sequence' => ['sequence' => '3'] + $otaPayload,
+    'version 1 with a sequence' => ['version' => 1] + $otaPayload,
+    'an unknown version' => ['version' => 3] + $otaPayload,
+    'a string expiry' => ['expiresAt' => '1900000000'] + $otaPayload,
+    'a sequence above 2^53 - 1' => ['sequence' => \Pam\Native\Update\SignedUpdateManifest::MAX_SEQUENCE + 1] + $otaPayload,
+    'a nanosecond timestamp sequence' => ['sequence' => 1_766_300_000_000_000_000] + $otaPayload,
+];
+$otaRejected = [];
+foreach ($otaInvalid as $label => $payload) {
+    ksort($payload, SORT_STRING);
+    if ($otaEvaluate($ota102, 0, json: json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)) !== \Pam\Native\Update\UpdateDecisionStatus::InvalidManifest) {
+        $otaRejected[] = $label;
+    }
+}
+$assert($otaRejected === [], 'Malformed version 2 manifests must be refused as InvalidManifest: '.implode(', ', $otaRejected));
+// A store update makes the hosts empty the slot directory; the record stays.
+foreach (scandir($otaSlotsPath) ?: [] as $otaEntry) {
+    if ($otaEntry !== '.' && $otaEntry !== '..') {
+        $otaRemove($otaSlotsPath.'/'.$otaEntry);
+    }
+}
+$otaSlotsAfterStoreUpdate = new \Pam\Native\Update\UpdateSlotManager($otaSlotsPath);
+$assert(
+    $otaSlotsAfterStoreUpdate->minimumSequence() === 2
+        && is_file($otaSlotsPath.'.sequence')
+        && (fileperms($otaSlotsPath.'.sequence') & 0o777) === 0o600
+        && $otaStageRefused($otaSlotsAfterStoreUpdate, $otaBundles['1.0.1'], $ota101),
+    'The newest activated sequence must survive the hosts emptying the slot directory (store update).',
+);
+// A local rollback is the app's decision and keeps the record.
+$otaSlotsAfterStoreUpdate->stage($otaBundles['1.0.3'], $otaExpiring);
+$otaSlotsAfterStoreUpdate->activate();
+$otaNext = $otaManifest('1.0.4', 'bundle 1.0.4', 5);
+$otaSlotsAfterStoreUpdate->stage($otaBundles['1.0.4'], $otaNext);
+$otaSlotsAfterStoreUpdate->activate();
+$otaSlotsAfterStoreUpdate->rollback();
+$assert(
+    file_get_contents((string) $otaSlotsAfterStoreUpdate->activeBundle()) === 'bundle 1.0.3'
+        && $otaSlotsAfterStoreUpdate->minimumSequence() === 5
+        && $otaEvaluate($otaNext, 5) === \Pam\Native\Update\UpdateDecisionStatus::Rollback,
+    'A local rollback must keep the newest sequence: the feed cannot offer the rolled-back update again.',
+);
+// A version 1 candidate staged before the device saw version 2 cannot activate after it.
+$otaFresh = new \Pam\Native\Update\UpdateSlotManager($otaRoot.'/fresh/updates');
+$otaFresh->stage($otaBundles['legacy'], $otaLegacy);
+file_put_contents($otaRoot.'/fresh/updates.sequence', "7\n");
+$otaActivateRefused = false;
+try {
+    $otaFresh->activate();
+} catch (\RuntimeException $error) {
+    $otaActivateRefused = str_contains($error->getMessage(), 'not newer');
+}
+file_put_contents($otaRoot.'/fresh/updates.sequence', "garbage\n");
+$otaCorruptRefused = false;
+try {
+    $otaFresh->minimumSequence();
+} catch (\RuntimeException) {
+    $otaCorruptRefused = true;
+}
+$assert(
+    $otaActivateRefused && $otaFresh->activeBundle() === null && $otaCorruptRefused,
+    'activate() must check the staged sequence again, and a damaged sequence record must fail closed.',
+);
+// The record must read back every sequence a manifest may sign, up to 2^53 - 1.
+$otaCeilingRefused = false;
+try {
+    $otaManifest('too-big', 'bundle with a nanosecond sequence', \Pam\Native\Update\SignedUpdateManifest::MAX_SEQUENCE + 1);
+} catch (\InvalidArgumentException) {
+    $otaCeilingRefused = true;
+}
+$otaCeiling = new \Pam\Native\Update\UpdateSlotManager($otaRoot.'/ceiling/updates');
+$otaLargest = $otaManifest('largest', 'bundle with the largest sequence', \Pam\Native\Update\SignedUpdateManifest::MAX_SEQUENCE);
+$otaCeiling->stage($otaBundles['largest'], $otaLargest);
+$otaCeiling->activate();
+$otaCeilingMinimum = $otaCeiling->minimumSequence();
+file_put_contents($otaRoot.'/ceiling/updates.sequence', (\Pam\Native\Update\SignedUpdateManifest::MAX_SEQUENCE + 1)."\n");
+$otaAboveCeilingRefused = false;
+try {
+    $otaCeiling->minimumSequence();
+} catch (\RuntimeException) {
+    $otaAboveCeilingRefused = true;
+}
+$assert(
+    $otaCeilingRefused
+        && $otaCeilingMinimum === 9_007_199_254_740_991
+        && $otaEvaluate($otaLargest, $otaCeilingMinimum) === \Pam\Native\Update\UpdateDecisionStatus::Rollback
+        && $otaAboveCeilingRefused,
+    'A manifest cannot sign a sequence above 2^53 - 1, and the record reads back the largest one it can sign.',
+);
+sodium_memzero($otaSecretKey);
+$otaRemove($otaRoot);
 
 $bottomSheet = BottomSheet::make(
     Text::make('Sheet content'),
