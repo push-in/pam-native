@@ -1078,8 +1078,9 @@ internal class PamMediaView(
         }
         creatingPlayer = true
         onLoadStart?.invoke()
-        // A buffered player being released may still hold the surface on its
-        // own thread; releasePlayer() drops a creation still waiting here.
+        // A buffered player being released, or a MediaPlayer given up while
+        // it was being created, may still hold the surface; releasePlayer()
+        // drops a creation still waiting here.
         surfaceHandoff.whenFree(buffered = false) { preparePlatform(uri) }
     }
 
@@ -1309,8 +1310,9 @@ internal class PamMediaView(
         creatingPlayer = false
         surfaceHandoff.cancel()
         // A MediaPlayer still being created connects to the surface before it
-        // is discarded: the next player waits for that discard too.
-        platformCreation?.released = surfaceHandoff.platformReleasing()
+        // is discarded, and its discard is queued only once the creation is
+        // back here: every next player, a MediaPlayer too, waits for it.
+        platformCreation?.released = surfaceHandoff.creationReleasing()
         platformCreation = null
         frameBeforeReady = false
         frameRendered = false

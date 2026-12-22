@@ -39,11 +39,38 @@ class PamSurfaceHandoffTest {
         assertTrue("the fallback goes with the release", scheduled.isEmpty())
     }
 
-    /** MediaPlayers of one view are serialized on one executor: no wait between them. */
+    /** MediaPlayers of one view are serialized on one executor: no wait after a prepared one. */
     @Test fun aMediaPlayerDoesNotWaitForAnotherMediaPlayer() {
         handoff.platformReleasing()
         handoff.whenFree(buffered = false) { created += "platform" }
         assertEquals(listOf("platform"), created)
+    }
+
+    /**
+     * A MediaPlayer given up while still being created is discarded only
+     * after its creation returns to the main thread: the next MediaPlayer's
+     * surface task would reach the executor first, so it waits too.
+     */
+    @Test fun aMediaPlayerWaitsForAGivenUpCreation() {
+        val creation = handoff.creationReleasing()
+        handoff.whenFree(buffered = false) { created += "platform" }
+        assertEquals(emptyList<String>(), created)
+        assertTrue(handoff.pending)
+        creation()
+        assertEquals(listOf("platform"), created)
+        creation()
+        handoff.whenFree(buffered = false) { created += "again" }
+        assertEquals("reported twice, it counts once", listOf("platform", "again"), created)
+    }
+
+    @Test fun aBufferedPlayerWaitsForAGivenUpCreation() {
+        val creation = handoff.creationReleasing()
+        val prepared = handoff.platformReleasing()
+        handoff.whenFree(buffered = true) { created += "buffered" }
+        prepared()
+        assertEquals(emptyList<String>(), created)
+        creation()
+        assertEquals(listOf("buffered"), created)
     }
 
     @Test fun aBufferedPlayerWaitsForEveryPendingRelease() {

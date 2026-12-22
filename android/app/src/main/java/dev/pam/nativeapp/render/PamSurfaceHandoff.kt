@@ -9,8 +9,12 @@ package dev.pam.nativeapp.render
  * (board #999).
  *
  * The platform `MediaPlayer`s of a view are created and discarded in order
- * on one executor, so one following another needs no wait; a buffered
- * player (a plugin's, on its own thread) and a `MediaPlayer` do. [whenFree]
+ * on one executor, so one following a prepared one needs no wait; a
+ * buffered player (a plugin's, on its own thread) and a `MediaPlayer` do.
+ * So does a `MediaPlayer` following one still being created
+ * ([creationReleasing]): that one's discard reaches the executor only once
+ * its creation is back on the main thread, after the next player's surface
+ * task could already be queued. [whenFree]
  * runs the next player's creation once the releases it must follow are done.
  * Only the last request runs ([cancel] or a newer [whenFree] drops the
  * previous one), so a quick A → B → A swap creates one player.
@@ -26,22 +30,36 @@ internal class PamSurfaceHandoff(
 ) {
     private var platformReleases = 0
     private var bufferedReleases = 0
+    private var creationReleases = 0
     private var waiting: (() -> Unit)? = null
     private var waitingBuffered = false
 
     /** True while a creation waits for a release (tests, diagnostics). */
     val pending: Boolean get() = waiting != null
 
-    /** A `MediaPlayer` that may hold the surface is being released: call the result once it is. */
+    /**
+     * A prepared `MediaPlayer` that may hold the surface is being released
+     * (its discard is already queued on the executor): call the result once
+     * it is.
+     */
     fun platformReleasing(): () -> Unit {
         platformReleases++
-        var done = false
-        return {
-            if (!done) {
-                done = true
-                platformReleases--
-                runIfFree()
-            }
+        return once {
+            platformReleases--
+            runIfFree()
+        }
+    }
+
+    /**
+     * A `MediaPlayer` still being created was given up: it connects to the
+     * surface on the executor and is discarded only after that, so every
+     * next player, a `MediaPlayer` too, waits for the result to be called.
+     */
+    fun creationReleasing(): () -> Unit {
+        creationReleases++
+        return once {
+            creationReleases--
+            runIfFree()
         }
     }
 
@@ -53,15 +71,11 @@ internal class PamSurfaceHandoff(
      */
     fun bufferedReleasing(): () -> Unit {
         bufferedReleases++
-        var done = false
         lateinit var timeout: Runnable
-        val finish = {
-            if (!done) {
-                done = true
-                unschedule(timeout)
-                bufferedReleases--
-                runIfFree()
-            }
+        val finish = once {
+            unschedule(timeout)
+            bufferedReleases--
+            runIfFree()
         }
         timeout = Runnable { finish() }
         schedule(timeout, bufferedReleaseTimeoutMs)
@@ -90,7 +104,17 @@ internal class PamSurfaceHandoff(
     }
 
     private fun free(buffered: Boolean): Boolean =
-        bufferedReleases == 0 && (!buffered || platformReleases == 0)
+        bufferedReleases == 0 && creationReleases == 0 && (!buffered || platformReleases == 0)
+
+    private fun once(release: () -> Unit): () -> Unit {
+        var done = false
+        return {
+            if (!done) {
+                done = true
+                release()
+            }
+        }
+    }
 
     private fun runIfFree() {
         val create = waiting ?: return
