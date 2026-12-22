@@ -307,7 +307,8 @@
   surface refused it; it now connects once the previous player is released.
   The same holds for a platform player that replaces one still being
   created (a quick source change). A quick back-and-forth creates only the
-  last player (board #999).
+  last player. A platform player that fails to be created now reports
+  `onError` instead of ending the app (board #999).
 
 ## 1.59.1 - 2026-12-17
 

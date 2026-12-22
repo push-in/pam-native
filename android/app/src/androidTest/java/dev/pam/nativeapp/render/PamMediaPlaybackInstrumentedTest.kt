@@ -375,6 +375,73 @@ class PamMediaPlaybackInstrumentedTest {
         assertEquals("no late second ready", 2, swap.ready.get())
     }
 
+    /**
+     * A MediaPlayer that fails to be created reports the error on the main
+     * thread (an exception escaping the media thread ended the app), and the
+     * view plays again with the next source.
+     */
+    @Test fun aMediaPlayerThatFailsToBeCreatedReportsAnErrorAndTheNextOnePlays() = withMedia { media, _, source ->
+        val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val failed = CountDownLatch(1)
+        val ready = CountDownLatch(1)
+        main {
+            media.onError = { errors += it; failed.countDown() }
+            media.onReady = { ready.countDown() }
+            media.newPlatformPlayer = { throw IllegalStateException("no media player") }
+            media.setSource(source)
+        }
+        assertTrue("the failed creation is reported", failed.await(10, TimeUnit.SECONDS))
+        main {
+            assertEquals(listOf("no media player"), errors.toList())
+            assertFalse(media.holdsPlayer)
+            assertFalse(media.surfaceHandoffPending)
+            media.newPlatformPlayer = ::MediaPlayer
+            media.setSource("")
+            media.setSource(source)
+        }
+        assertTrue("the next player prepares (errors: $errors)", ready.await(10, TimeUnit.SECONDS))
+    }
+
+    /**
+     * A MediaPlayer given up while being created makes the next one wait for
+     * its discard; when that creation throws instead, the next one still runs
+     * (it waited forever, or the app ended) and the stale failure is not reported.
+     */
+    @Test fun aGivenUpCreationThatThrowsStillLetsTheNextMediaPlayerPrepare() = withMedia { media, _, source ->
+        val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val creating = CountDownLatch(1)
+        val fail = CountDownLatch(1)
+        val ready = CountDownLatch(1)
+        main {
+            media.onError = { errors += it }
+            media.onReady = { ready.countDown() }
+            media.newPlatformPlayer = {
+                creating.countDown()
+                fail.await(10, TimeUnit.SECONDS)
+                throw IllegalStateException("no media player")
+            }
+            media.setSource(source)
+        }
+        assertTrue("the first creation starts", creating.await(10, TimeUnit.SECONDS))
+        main {
+            media.newPlatformPlayer = ::MediaPlayer
+            media.setSource("")
+            media.setSource(source)
+        }
+        // The source resolves through the media cache before the creation queues.
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        var waiting = false
+        while (!waiting && SystemClock.uptimeMillis() < deadline) {
+            main { waiting = media.surfaceHandoffPending }
+            if (!waiting) SystemClock.sleep(20)
+        }
+        assertTrue("the next player waits for the given-up one", waiting)
+        fail.countDown()
+        assertTrue("the next player prepares (errors: $errors)", ready.await(10, TimeUnit.SECONDS))
+        main { assertFalse(media.surfaceHandoffPending) }
+        assertEquals("the given-up creation's failure is not reported", emptyList<String>(), errors.toList())
+    }
+
     private class Swap(val ready: java.util.concurrent.atomic.AtomicInteger, val errors: MutableList<String>) {
         fun assertClean() = assertEquals("no player error across the swap", emptyList<String>(), errors.toList())
     }
