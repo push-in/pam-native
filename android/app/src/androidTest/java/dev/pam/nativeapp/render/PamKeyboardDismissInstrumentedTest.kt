@@ -7,7 +7,6 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -75,23 +74,21 @@ class PamKeyboardDismissInstrumentedTest {
             // arrives while it is still binding to the newly focused editor
             // (a cold keyboard on a loaded CI emulator): ask again until it
             // shows, as a user taps the field again.
-            fun requestIme() {
-                input.requestFocus()
-                activity.getSystemService(InputMethodManager::class.java)
-                    .showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    input.windowInsetsController?.show(WindowInsets.Type.ime())
+            val ime = PamImeRequester(input, askEveryMs = 2_000)
+            onMain(ime::ask)
+            var connection = ""
+            try {
+                await("IME initially visible", timeoutMs = 20_000) {
+                    val shown = visible()
+                    ime.askAgainUnless(shown)
+                    connection = ime.diagnostics()
+                    shown
                 }
-            }
-            onMain { requestIme() }
-            var asked = SystemClock.uptimeMillis()
-            await("IME initially visible", timeoutMs = 20_000) {
-                val shown = visible()
-                if (!shown && SystemClock.uptimeMillis() - asked > 2_000) {
-                    asked = SystemClock.uptimeMillis()
-                    requestIme()
-                }
-                shown
+            } catch (timeout: AssertionError) {
+                throw AssertionError(
+                    "${timeout.message} ($connection) input_method: ${PamImeRequester.inputMethodDump()}",
+                    timeout,
+                )
             }
             SystemClock.sleep(500)
             // Inject through the system input path so Android 16's predictive
