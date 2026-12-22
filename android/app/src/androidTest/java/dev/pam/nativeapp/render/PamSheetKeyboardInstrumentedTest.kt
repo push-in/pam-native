@@ -72,12 +72,13 @@ class PamSheetKeyboardInstrumentedTest {
             ), index = 1)),
             Mutation.Layout(id, Frame(16f, 64f, width - 32f, 48f)),
         )
-        fun awaitKeyboard(name: String) {
+        fun awaitKeyboard(name: String) = withImeDump {
             waitUntil(instrumentation, "keyboard open for $name", timeoutMs = 10_000) {
                 val content = presentedModalContent(renderer) ?: return@waitUntil false
                 val field = content.findByTransitionName(name) as? EditText ?: return@waitUntil false
                 lastGeometry = "focus=${field.hasFocus()} windowFocus=${field.hasWindowFocus()} " +
-                    "focused=${field.rootView.findFocus()} ime=${dialogImeTop(field)}"
+                    "focused=${field.rootView.findFocus()} ime=${dialogImeTop(field)} " +
+                    "fieldBottom=${screenBottom(field)} ${imeConnection(field)}"
                 field.hasFocus() && dialogImeTop(field) != null &&
                     screenBottom(field) <= requireNotNull(dialogImeTop(field)) + 1
             }
@@ -288,12 +289,12 @@ class PamSheetKeyboardInstrumentedTest {
             ), index = 1)),
             Mutation.Layout(id, Frame(16f, 64f, width - 32f, 110f)),
         )
-        fun awaitKeyboard(name: String) {
+        fun awaitKeyboard(name: String) = withImeDump {
             waitUntil(instrumentation, "keyboard open for $name", timeoutMs = 10_000) {
                 val content = presentedModalContent(renderer, sheetId = 6) ?: return@waitUntil false
                 val field = content.findByTransitionName(name) as? EditText ?: return@waitUntil false
                 lastGeometry = "focus=${field.hasFocus()} windowFocus=${field.hasWindowFocus()} " +
-                    "ime=${dialogImeTop(field)}"
+                    "ime=${dialogImeTop(field)} ${imeConnection(field)}"
                 field.hasFocus() && dialogImeTop(field) != null
             }
         }
@@ -647,6 +648,25 @@ class PamSheetKeyboardInstrumentedTest {
     }
 
     /** IME top in screen coordinates as seen by the view's (dialog) window, or null when hidden. */
+    /**
+     * The IME side of a keyboard wait that timed out: whether the system
+     * still shows the IME (`mInputShown`) while the window's insets say
+     * otherwise, or never got the request.
+     */
+    private fun withImeDump(wait: () -> Unit) {
+        try {
+            wait()
+        } catch (timeout: AssertionError) {
+            throw AssertionError("${timeout.message} input_method: ${PamImeRequester.inputMethodDump()}", timeout)
+        }
+    }
+
+    /** Main thread: the input side of the IME connection, for a failure message. */
+    private fun imeConnection(field: EditText): String {
+        val imm = field.context.getSystemService(InputMethodManager::class.java)
+        return "servedInput=${imm.isActive(field)} acceptingText=${imm.isAcceptingText}"
+    }
+
     private fun dialogImeTop(view: View): Int? {
         val root = view.rootView
         val insets = root.rootWindowInsets ?: return null
