@@ -120,6 +120,11 @@
                 },
                 "consumerRules": {
                     "$ref": "#/$defs/path"
+                },
+                "firebaseMessaging": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "The plugin needs Firebase Cloud Messaging: with google-services.json, the host adds firebase-messaging and its service. Without any plugin asking, the file only configures Firebase."
                 }
             }
         },
@@ -168,6 +173,11 @@
                 },
                 "infoPlist": {
                     "$ref": "#/$defs/path"
+                },
+                "firebaseMessaging": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "The plugin needs Firebase Cloud Messaging: with GoogleService-Info.plist, the host links FirebaseMessaging, bridges FCM tokens and adds aps-environment, unless the app sets ios.firebaseMessaging to false."
                 },
                 "extensions": {
                     "type": "array",
@@ -275,6 +285,10 @@
                                     "infoPlist": {
                                         "$ref": "#/$defs/path",
                                         "description": "Info.plist fragment merged into the app only when the flag is on; arrays are unioned."
+                                    },
+                                    "entitlements": {
+                                        "$ref": "#/$defs/path",
+                                        "description": "Entitlements fragment merged into the app only when the flag is on, so only apps whose provisioning profile has the capability carry it."
                                     }
                                 }
                             }

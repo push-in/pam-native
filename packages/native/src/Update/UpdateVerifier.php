@@ -22,14 +22,25 @@ final class UpdateVerifier
     {
     }
 
+    /**
+     * @param int $minimumSequence the newest sequence this installation activated
+     *        (UpdateSlotManager::minimumSequence()): a manifest at or below it is a
+     *        replay (Rollback), and so is a version 1 manifest once it is above 0
+     * @param UpdateChannel|null $channel the installation's channel; another one is WrongChannel
+     * @param int|null $now Unix time for expiresAt (default: time())
+     */
     public static function evaluate(
         string $manifestJson,
         string $signatureBase64,
         string $publicKeyBase64,
         string $currentBuildIdentifier,
         int $rolloutBucket,
+        int $minimumSequence = 0,
+        ?UpdateChannel $channel = null,
+        ?int $now = null,
     ): UpdateDecision {
-        if (strlen($manifestJson) > self::MAX_MANIFEST_BYTES || $rolloutBucket < 0 || $rolloutBucket >= 10_000) {
+        if (strlen($manifestJson) > self::MAX_MANIFEST_BYTES || $rolloutBucket < 0 || $rolloutBucket >= 10_000
+            || $minimumSequence < 0) {
             return new UpdateDecision(UpdateDecisionStatus::InvalidManifest, 'Update input is outside safety bounds.');
         }
         try {
@@ -62,8 +73,21 @@ final class UpdateVerifier
             || array_diff($manifest->capabilities, Protocol::CAPABILITIES) !== []) {
             return new UpdateDecision(UpdateDecisionStatus::Incompatible, 'Update requires an incompatible runtime contract.', $manifest);
         }
+        if ($channel !== null && $manifest->channel !== $channel) {
+            return new UpdateDecision(UpdateDecisionStatus::WrongChannel, 'The update belongs to another channel.', $manifest);
+        }
+        if ($manifest->expiresAt !== null && $manifest->expiresAt <= ($now ?? time())) {
+            return new UpdateDecision(UpdateDecisionStatus::Expired, 'The update manifest has expired.', $manifest);
+        }
         if (hash_equals($currentBuildIdentifier, $manifest->buildIdentifier)) {
             return new UpdateDecision(UpdateDecisionStatus::AlreadyCurrent, 'The update is already active.', $manifest);
+        }
+        if ($minimumSequence > 0 && $manifest->sequence <= $minimumSequence) {
+            return new UpdateDecision(
+                UpdateDecisionStatus::Rollback,
+                'The update is not newer than the one this installation activated.',
+                $manifest,
+            );
         }
         if ($rolloutBucket >= $manifest->rolloutBasisPoints) {
             return new UpdateDecision(UpdateDecisionStatus::OutsideRollout, 'The installation is outside this rollout.', $manifest);

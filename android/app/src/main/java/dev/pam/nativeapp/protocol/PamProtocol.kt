@@ -2,8 +2,6 @@ package dev.pam.nativeapp.protocol
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
 
 internal const val PAM_PROTOCOL_VERSION = 1
 /** Closed core tables; later IDs live in the extension table from [PAM_EXTENSION_BASE]. */
@@ -25,19 +23,18 @@ private inline fun <reified T> lookupTable(values: List<T>, value: (T) -> Int): 
     return table
 }
 
-private fun strictUtf8(value: ByteBuffer, label: String): String =
-    try {
-        Charsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(value)
-            .toString()
-    } catch (error: CharacterCodingException) {
+private fun strictUtf8(value: ByteArray, label: String): String =
+    StrictUtf8.decode(value) ?: throw ProtocolException("$label is not valid UTF-8")
+
+/** Bytes [from, from + length) of [buffer] (absolute positions) as text. */
+private fun strictUtf8(buffer: ByteBuffer, from: Int, length: Int, label: String): String =
+    StrictUtf8.decode(buffer, from, from + length) ?: throw ProtocolException("$label is not valid UTF-8")
+
+private fun requireUtf8(buffer: ByteBuffer, from: Int, length: Int, label: String) {
+    if (!StrictUtf8.isValid(buffer, from, from + length)) {
         throw ProtocolException("$label is not valid UTF-8")
     }
-
-private fun strictUtf8(value: ByteArray, label: String): String =
-    strictUtf8(ByteBuffer.wrap(value), label)
+}
 
 enum class NodeKind(val value: Int) {
     SCREEN(1),
@@ -754,7 +751,8 @@ enum class PropKey(val value: Int) {
     NAVIGATION_WARM_DURATION_MS(1038),
     MEDIA_AUDIO_TRACK(1039),
     MEDIA_TEXT_TRACK(1040),
-    ON_MEDIA_TRACKS(1041);
+    ON_MEDIA_TRACKS(1041),
+    SENSITIVE(1042);
 
     companion object {
         private val byValue: Array<PropKey?> = lookupTable(entries) { it.value }
@@ -786,11 +784,7 @@ class PackedStringList private constructor(
 
     operator fun get(index: Int): String {
         require(index in offsets.indices) { "List index is out of range" }
-        val item = bytes.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-        item.position(offsets[index])
-        val value = ByteArray(lengths[index])
-        item.get(value)
-        return strictUtf8(value, "List item")
+        return strictUtf8(bytes, offsets[index], lengths[index], "List item")
     }
 
     companion object {
@@ -809,7 +803,7 @@ class PackedStringList private constructor(
                 }
                 offsets[index] = bytes.position()
                 lengths[index] = length.toInt()
-                strictUtf8(bytes.slice().apply { limit(length.toInt()) }, "List item")
+                requireUtf8(bytes, bytes.position(), length.toInt(), "List item")
                 bytes.position(bytes.position() + length.toInt())
             }
             require(!bytes.hasRemaining()) { "List payload contains trailing bytes" }
@@ -835,11 +829,7 @@ class PackedSectionList private constructor(
 
     operator fun get(index: Int): String {
         val entry = entries[index]
-        val item = bytes.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-        item.position(entry.offset)
-        val value = ByteArray(entry.length)
-        item.get(value)
-        return strictUtf8(value, "Section value")
+        return strictUtf8(bytes, entry.offset, entry.length, "Section value")
     }
 
     companion object {
@@ -877,7 +867,7 @@ class PackedSectionList private constructor(
                 "Section value is too large or truncated"
             }
             val entry = Entry(kind, position(), length.toInt())
-            strictUtf8(slice().apply { limit(length.toInt()) }, "Section value")
+            requireUtf8(this, position(), length.toInt(), "Section value")
             position(position() + length.toInt())
             return entry
         }

@@ -699,11 +699,11 @@ foreach ([
     '{"configKey":"Audio","flags":{"a":{"ios":{"infoPlist":"ios/background.plist"}}}}' => 'plugin vendor/audio options configKey "Audio" must be a lowerCamelCase identifier',
     '{"configKey":"audio","flags":{}}' => 'plugin vendor/audio options must declare 1 to 32 flags',
     '{"configKey":"audio","flags":{"Background":{"ios":{"infoPlist":"ios/background.plist"}}}}' => 'plugin vendor/audio option "Background" must be a lowerCamelCase identifier',
-    '{"configKey":"audio","flags":{"background":{}}}' => 'plugin vendor/audio option "background" must declare android.manifest or ios.infoPlist',
+    '{"configKey":"audio","flags":{"background":{}}}' => 'plugin vendor/audio option "background" must declare android.manifest, ios.infoPlist or ios.entitlements',
     '{"configKey":"audio","flags":{"background":{"android":{"manifest":"android"}}}}' => 'plugin vendor/audio option "background" path android must be a file',
     '{"configKey":"audio","flags":{"background":{"android":{"manifest":"../x.xml"}}}}' => null,
     '{"configKey":"audio","flags":{"background":{"description":"two\nlines","ios":{"infoPlist":"ios/background.plist"}}}}' => 'plugin vendor/audio option "background" description must be one line of at most 512 bytes',
-    '{"configKey":"audio","flags":{"background":{"ios":{"infoPlist":"ios/background.plist","entitlements":"x"}}}}' => null,
+    '{"configKey":"audio","flags":{"background":{"ios":{"infoPlist":"ios/background.plist","entitlements":"x"}}}}' => 'plugin vendor/audio path x cannot be resolved: No such file or directory (os error 2)',
 ] as $options => $message) {
     $error = $optionsOf($options, '{}');
     $assert(is_string($error) && ($message === null || $error === $message), 'invalid options ' . $options . ': ' . (is_string($error) ? $error : 'accepted'));
@@ -805,6 +805,35 @@ foreach ([
     $error = $fieldsOf($options, '{}');
     $assert(is_string($error) && ($message === null || $error === $message), 'invalid option fields ' . $options . ': ' . (is_string($error) ? $error : 'accepted'));
 }
+
+// Board #922: text a target would not keep as is fails prepare (the QA table of #424).
+$targets = '{"configKey":"qa","fields":{'
+    . '"label":{"type":"string","default":"plain","android":{"manifestPlaceholder":"qaLabel"}},'
+    . '"site":{"type":"url","default":"https://e.com/","android":{"manifestPlaceholder":"qaSite"},"ios":{"plistKey":"QaSite"}},'
+    . '"title":{"type":"string","ios":{"plistKey":"QaTitle"}},'
+    . '"note":{"type":"string","default":"n","android":{"resource":"qa_note"}}}}';
+$placeholderText = 'cannot contain "${": the Android manifest merger reads it as a placeholder of android.manifestPlaceholder; text like this needs a field with android.resource';
+$referenceText = 'cannot start with "@" or "?", spaces before them included: Android reads it as a resource reference in android.manifestPlaceholder; text like this needs a field with android.resource';
+$buildSettingText = 'cannot contain "$(" or "${": Xcode expands them as build settings in ios.plistKey';
+foreach ([
+    '"label":"a ${x} b"' => 'label ' . $placeholderText,
+    '"label":"${x}"' => 'label ' . $placeholderText,
+    '"label":"@string/app_name and more"' => 'label ' . $referenceText,
+    '"label":"?attr/colorPrimary"' => 'label ' . $referenceText,
+    '"label":" @string/app_name"' => 'label ' . $referenceText,
+    '"label":"   ?attr/x"' => 'label ' . $referenceText,
+    '"site":"https://e.com/${x}"' => 'site ' . $placeholderText,
+    '"title":"$(PRODUCT_NAME)"' => 'title ' . $buildSettingText,
+    '"title":"Hi ${USER}"' => 'title ' . $buildSettingText,
+] as $values => $message) {
+    $error = $fieldsOf($targets, '{"qa":{' . $values . '}}');
+    $assert($error === 'pam-native.json plugins.qa.' . $message, 'field value its target would change ' . $values . ': ' . (is_string($error) ? $error : 'accepted'));
+}
+$kept = $fieldsOf($targets, '{"qa":{"label":"0123","title":"costs $5 (now) @home","note":"@string/x ${y} $(Z) ?a"}}');
+$assert($kept === [['label', '0123'], ['note', '@string/x ${y} $(Z) ?a'], ['site', 'https://e.com/'], ['title', 'costs $5 (now) @home']], 'a numeric placeholder (aapt2 types it), "$" or "@" inside plist text and any resource text pass: ' . json_encode($kept));
+$assert($fieldsOf($targets, '{"qa":{"label":"true","site":"https://e.com/a@b"}}') === [['label', 'true'], ['note', 'n'], ['site', 'https://e.com/a@b']], 'a boolean-looking placeholder and "@" past the start pass');
+$assert($fieldsOf('{"configKey":"qa","fields":{"label":{"type":"string","default":"@null","android":{"manifestPlaceholder":"qaLabel"}}}}', '{}')
+    === 'plugin vendor/audio option field "label" default ' . $referenceText, 'a plugin default is checked against its targets too');
 
 // Android: fields become resources and manifest placeholders of the plugin's own module.
 $assert(PluginPlans::androidStringResource('It\'s "a" <b> & c\\d') === '"It\\\'s \\"a\\" &lt;b&gt; &amp; c\\\\d"'
@@ -1267,22 +1296,37 @@ $assert(str_contains($coreBridge, 'FirebaseApp.configure(options: options)') && 
 $remove($firebaseRoot);
 // merge_ios_app_metadata: iOS refuses APNs registration without `aps-environment`.
 // A plugin that declares it gives it to an app without GoogleService-Info.plist
-// (pam-native-notifications 0.2.0+), and the plist keeps it with or without
-// Firebase Messaging. Linux has no plutil: the parity harness stand-in replaces it.
+// (pam-native-notifications 0.2.0+). The plist adds it only with Firebase
+// Messaging, which a plugin asks for (`ios.firebaseMessaging`, ADR 0034) and the
+// app can still turn off. An option's entitlements reach only the apps that
+// enable it. Linux has no plutil: the parity harness stand-in replaces it.
 $pushRoot = $temporary('ios-push');
 $write($pushRoot . '/bin/plutil', "#!/bin/sh\nexec " . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/parity_plutil.php') . " \"\$@\"\n");
 chmod($pushRoot . '/bin/plutil', 0755);
 $pushPath = (string) getenv('PATH');
 putenv('PATH=' . $pushRoot . '/bin:' . $pushPath);
 $plistXml = static fn (string $key, string $value): string => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>{$key}</key>\n\t<string>{$value}</string>\n</dict>\n</plist>\n";
-$pushEntitlements = static function (bool $plugin, bool $plist, ?bool $messaging) use ($pushRoot, $project, $write, $remove, $plistXml): ?array {
-    $manifest = ['version' => 1, 'applicationId' => 'app.pam.push', 'name' => 'Push', 'entry' => 'index.php'] + ($messaging === null ? [] : ['ios' => ['firebaseMessaging' => $messaging]]);
+$pushEntitlements = static function (bool $plugin, bool $plist, ?bool $messaging, bool $fcmPlugin = false, ?bool $signIn = null) use ($pushRoot, $project, $write, $remove, $plistXml): ?array {
+    $manifest = ['version' => 1, 'applicationId' => 'app.pam.push', 'name' => 'Push', 'entry' => 'index.php'] + ($messaging === null ? [] : ['ios' => ['firebaseMessaging' => $messaging]])
+        + ($signIn === null ? [] : ['plugins' => ['account' => ['signIn' => $signIn]]]);
     $root = $project('ios-push-app', (string) json_encode($manifest));
     $packages = [['name' => 'pushinbr/pam-native', 'version' => 'v' . Protocol::SDK_VERSION]];
+    $descriptor = static fn (array $extra): string => (string) json_encode(['version' => 1, 'protocol' => 1, 'pamNative' => ['minimum' => '1.0.0', 'maximumExclusive' => '9.0.0']] + $extra, JSON_UNESCAPED_SLASHES);
+    $plugins = [];
     if ($plugin) {
-        $packages[] = ['name' => 'acme/push', 'version' => '1.0.0', 'install-path' => '../acme/push', 'extra' => ['pam-native' => ['plugin' => 'pam-native.plugin.json']]];
-        $write($root . '/vendor/acme/push/pam-native.plugin.json', '{"version":1,"protocol":1,"pamNative":{"minimum":"1.0.0","maximumExclusive":"9.0.0"},"ios":{"entitlements":"ios/Push.entitlements"}}');
+        $plugins['acme/push'] = $descriptor(['ios' => ['entitlements' => 'ios/Push.entitlements']]);
         $write($root . '/vendor/acme/push/ios/Push.entitlements', $plistXml('aps-environment', 'development'));
+    }
+    if ($fcmPlugin) {
+        $plugins['acme/fcm'] = $descriptor(['android' => ['firebaseMessaging' => true], 'ios' => ['firebaseMessaging' => true]]);
+    }
+    if ($signIn !== null) {
+        $plugins['acme/account'] = $descriptor(['options' => ['configKey' => 'account', 'flags' => ['signIn' => ['ios' => ['entitlements' => 'ios/signIn/App.entitlements']]]]]);
+        $write($root . '/vendor/acme/account/ios/signIn/App.entitlements', $plistXml('com.apple.developer.applesignin', 'Default'));
+    }
+    foreach ($plugins as $name => $json) {
+        $packages[] = ['name' => $name, 'version' => '1.0.0', 'install-path' => '../' . $name, 'extra' => ['pam-native' => ['plugin' => 'pam-native.plugin.json']]];
+        $write($root . '/vendor/' . $name . '/pam-native.plugin.json', $json);
     }
     $write($root . '/vendor/composer/installed.json', (string) json_encode(['packages' => $packages], JSON_UNESCAPED_SLASHES));
     if ($plist) {
@@ -1309,10 +1353,45 @@ $pushEntitlements = static function (bool $plugin, bool $plist, ?bool $messaging
 $aps = ['aps-environment' => '$(PAM_APS_ENVIRONMENT)'];
 $assert($pushEntitlements(true, false, null) === $aps, 'a plugin aps-environment reaches an app without GoogleService-Info.plist');
 $assert($pushEntitlements(false, false, null) === null, 'no plist and no plugin: no entitlements file');
-$assert($pushEntitlements(false, true, null) === $aps, 'GoogleService-Info.plist adds aps-environment');
-$assert($pushEntitlements(false, true, false) === $aps, 'firebaseMessaging false keeps aps-environment for raw APNs tokens');
+$assert($pushEntitlements(false, true, null) === null, 'GoogleService-Info.plist alone (Analytics, Remote Config) adds no push entitlement');
+$assert($pushEntitlements(false, true, null, true) === $aps, 'a plugin asking for Firebase Messaging adds aps-environment with GoogleService-Info.plist');
+$assert($pushEntitlements(false, false, null, true) === null, 'Firebase Messaging needs GoogleService-Info.plist');
+$assert($pushEntitlements(false, true, false, true) === null, 'the app turns Firebase Messaging off over the plugin');
+$assert($pushEntitlements(true, true, false, true) === $aps, 'firebaseMessaging false keeps a plugin aps-environment for raw APNs tokens');
+$signInEntitlement = ['com.apple.developer.applesignin' => 'Default'];
+$assert($pushEntitlements(false, false, null, false, false) === null, 'an option off adds none of its entitlements');
+$assert($pushEntitlements(false, false, null, false, true) === $signInEntitlement, 'an option on merges its entitlements into the app');
+$assert($pushEntitlements(true, false, null, false, true) === $aps + $signInEntitlement, 'option and plugin entitlements merge');
 putenv('PATH=' . $pushPath);
 $remove($pushRoot);
+// Project::firebaseMessaging: each platform follows the plugins that ask for
+// FCM there; only iOS has the app-level off switch. Android is read from the
+// firebaseMessaging= line of pam-native.properties, the only thing Gradle sees.
+$fcmProject = static function (array $android, array $ios, ?bool $appIos) use ($project, $write, $remove): array {
+    $manifest = ['version' => 1, 'applicationId' => 'app.pam.fcm', 'name' => 'Fcm', 'entry' => 'index.php'] + ($appIos === null ? [] : ['ios' => ['firebaseMessaging' => $appIos]]);
+    $root = $project('fcm-app', (string) json_encode($manifest));
+    $descriptor = ['version' => 1, 'protocol' => 1, 'pamNative' => ['minimum' => '1.0.0', 'maximumExclusive' => '9.0.0']]
+        + ($android === [] ? [] : ['android' => $android]) + ($ios === [] ? [] : ['ios' => $ios]);
+    $write($root . '/vendor/acme/fcm/pam-native.plugin.json', (string) json_encode($descriptor, JSON_UNESCAPED_SLASHES));
+    $write($root . '/vendor/composer/installed.json', (string) json_encode(['packages' => [
+        ['name' => 'pushinbr/pam-native', 'version' => 'v' . Protocol::SDK_VERSION],
+        ['name' => 'acme/fcm', 'version' => '1.0.0', 'install-path' => '../acme/fcm', 'extra' => ['pam-native' => ['plugin' => 'pam-native.plugin.json']]],
+    ]], JSON_UNESCAPED_SLASHES));
+    try {
+        $loaded = Project::load($root);
+        // The Gradle build sees only the properties line, not Project.
+        $properties = AndroidHost::nativeProperties($loaded, '/native', '/runtime', 'arm64-v8a', '');
+        $androidFcm = preg_match('/^firebaseMessaging=(true|false)$/m', $properties, $match) === 1 ? $match[1] === 'true' : null;
+
+        return [$androidFcm, $loaded->firebaseMessaging('ios')];
+    } finally {
+        $remove($root);
+    }
+};
+$assert($fcmProject(['minSdk' => 24], [], null) === [false, false], 'a plugin that does not ask for FCM leaves it off');
+$assert($fcmProject(['firebaseMessaging' => true], [], null) === [true, false], 'android.firebaseMessaging asks only for Android FCM');
+$assert($fcmProject(['firebaseMessaging' => true], ['firebaseMessaging' => true], null) === [true, true], 'a plugin asks for FCM on both platforms');
+$assert($fcmProject(['firebaseMessaging' => true], ['firebaseMessaging' => true], false) === [true, false], 'ios.firebaseMessaging false in the app wins on iOS');
 $rule = AppleHost::activationRule([['mime' => 'text/plain', 'multiple' => false], ['mime' => 'image/*', 'multiple' => true]]);
 $assert($rule instanceof JsonObject && $rule->keys() === ['NSExtensionActivationSupportsImageWithMaxCount', 'NSExtensionActivationSupportsText', 'NSExtensionActivationSupportsWebURLWithMaxCount']
     && $rule->get('NSExtensionActivationSupportsImageWithMaxCount') === 32 && $rule->get('NSExtensionActivationSupportsWebURLWithMaxCount') === 1, 'share activation dictionary');

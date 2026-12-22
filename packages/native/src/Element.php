@@ -265,6 +265,23 @@ abstract class Element implements Renderable
     }
 
     /**
+     * Protects this element and what it contains on Android: touches that
+     * pass through another app's window drawn over it are dropped
+     * (tapjacking), and from Android 14 accessibility services that are not
+     * accessibility tools cannot read it. TalkBack and other tools still can.
+     * A password field (`Input::secure()`, single line) is sensitive without
+     * it. iOS has no equivalent and ignores it. It does not block screenshots:
+     * use Route::secure() or Screen::secure() for that.
+     */
+    final public function sensitive(bool $sensitive = true): static
+    {
+        // Absent unless used, so elements keep rendering on older hosts.
+        return $sensitive
+            ? $this->withProperty(PropKey::Sensitive, true)
+            : $this->withoutProperty(PropKey::Sensitive);
+    }
+
+    /**
      * Keys pressed while this element or a descendant has the focus (remote
      * control, game pad, hardware keyboard), nearest listener first. Keys
      * also keep their native meaning (arrows move the focus, Enter presses)

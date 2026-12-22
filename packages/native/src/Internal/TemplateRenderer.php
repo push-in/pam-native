@@ -487,6 +487,7 @@ final class TemplateRenderer
         'pressedOpacity' => PropKey::PressOpacity,
         'pressedScale' => PropKey::PressScale,
         'collapsable' => PropKey::Collapsable,
+        'sensitive' => PropKey::Sensitive,
         'needsOffscreenAlphaCompositing' => PropKey::NeedsOffscreenAlphaCompositing,
         'accessibilityRole' => PropKey::AccessibilityRole,
         'accessibilityHint' => PropKey::AccessibilityHint,

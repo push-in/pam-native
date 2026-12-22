@@ -19,4 +19,6 @@
     <item name="pam_blocks_navigation_gesture" type="id" />
     <item name="pam_plain_fill" type="id" />
     <item name="pam_system_bar_bands" type="id" />
+    <item name="pam_secure_window" type="id" />
+    <item name="pam_sensitive" type="id" />
 </resources>
