@@ -564,7 +564,7 @@ class PamConfigurationRemountStateInstrumentedTest {
                 .joinToString(" ") { if (it.second == EventKind.BLUR.value) "blur" else "focus" }
         }
         val log = shell("logcat -d -v uptime -s PamAutoFocus:I").lineSequence()
-            .filter { "PamAutoFocus" in it }.toList().takeLast(60)
+            .filter { "PamAutoFocus" in it }.toList().takeLast(200)
         return "IME trace (change started at uptime ${changeStartedAt / 1000.0} s) $now\n" +
             "configuration changes: $changes\nIME insets (ms:px): $insetLines\nPHP events: $kinds\n" +
             "after the close: ${synchronized(closeTimeline) { closeTimeline.joinToString(" ") }}\n" +

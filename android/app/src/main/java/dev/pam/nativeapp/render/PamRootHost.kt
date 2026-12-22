@@ -429,10 +429,17 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         if ((ime > 0 || (visible && !imeVisible)) && !windowFocused()) return
         val hidden = imeClosed(imeVisible, visible)
         val now = android.os.SystemClock.uptimeMillis()
+        // The settle follows dispatched IME states only: an animation's frames
+        // keep the old visibility with a partial inset, and a closing
+        // keyboard's last frames, under the navigation bar, would read as a
+        // keyboard no longer up, so the close that ends the animation would
+        // read as the restart's hide (push-in/pam-team#1016).
         val bars = stableSafeAreaInsets.bottom
-        val closedAfterSettling = imeSettle.changed(now, visible, ime, holdInputFocus, bars)
-        if (holdInputFocus && !imeAnimating) {
-            android.util.Log.i(IME_HOLD_LOG, "hold: IME visible=$visible inset=$ime bars=$bars")
+        val closedAfterSettling = if (imeAnimating) {
+            false
+        } else {
+            if (holdInputFocus) android.util.Log.i(IME_HOLD_LOG, "hold: IME visible=$visible inset=$ime bars=$bars")
+            imeSettle.changed(now, visible, ime, holdInputFocus, bars)
         }
         if (hidden) imeHidAfterSettling = closedAfterSettling
         imeBottomInset = ime
