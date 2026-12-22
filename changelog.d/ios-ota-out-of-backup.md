@@ -7,5 +7,7 @@
   the new directories and deletes what is left in `Documents` on the first
   launch, without reading it: the update is downloaded again. The host passes
   the path to PHP as `PAM_NATIVE_UPDATES_DIR`, and
-  `UpdateSlotManager::forRuntime()` prefers it. Android is unchanged
-  (`allowBackup=false`) (board #881).
+  `UpdateSlotManager::forRuntime()` prefers it. The record of the newest
+  activated OTA sequence (`updates.sequence`) moves along with the slots, so
+  the anti-replay check keeps refusing older manifests after the move.
+  Android is unchanged (`allowBackup=false`) (board #881).
