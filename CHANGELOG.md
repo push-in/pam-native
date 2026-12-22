@@ -14,6 +14,18 @@
   the content still rests on a page or snap point, and the next gesture
   scrolls normally. Lists (RecyclerView) already check the pointer index.
 
+- CI: one rule for flaky tests (ADR 0042 of the PAM team, board #994).
+  A push to `main` now runs only the platform areas it changed, like a pull
+  request, and a change of docs only (or of `ci/quarantine.txt`) runs no
+  emulator and no macOS job; a daily schedule runs everything. A failed
+  instrumented test gets one more attempt in the same job, for the methods
+  that failed only (`scripts/ci-flaky-retry.py`; `-retry-tests-on-failure`
+  on iOS). A test that passes only on that attempt leaves the job green and
+  is reported as `flaky-retried` (warning, job summary and
+  `flaky-retried.txt` in the job's artifact); one that fails both attempts
+  fails the job. Tests listed in `ci/quarantine.txt` leave the gate and run
+  five times in non-blocking `quarantine-*` jobs on `main` and on the
+  schedule (`ci/README.md`).
 - Android: an input keeps its focus when the display becomes a tablet, or its
   density changes, with the keyboard open on a slow device. The keyboard
   takes its own configuration change after the app, reads visible with no

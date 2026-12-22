@@ -99,6 +99,16 @@ class ClassifyTests(unittest.TestCase):
             ),
         )
 
+    def test_the_quarantine_list_runs_no_platform(self):
+        # ADR 0042: a pull request that quarantines a test runs no emulator
+        # and no macOS job; the reader of the list changes every area.
+        self.assertEqual(expected(), self.areas("ci/quarantine.txt"))
+        for path in ("scripts/ci-quarantine.py", "scripts/ci-flaky-retry.py"):
+            with self.subTest(path=path):
+                self.assertEqual(expected(*subject.AREAS), self.areas(path))
+        # Their unit tests run on Linux (contracts job).
+        self.assertEqual(expected(), self.areas("scripts/test_ci_quarantine.py", "scripts/test_ci_flaky_retry.py"))
+
     def test_paths_other_workflows_own_run_no_platform_job(self):
         # composer-package.yml, ecosystem-*.yml and ios-bench.yml cover these
         # trees; the Linux contract jobs of ci.yml always run.
@@ -192,6 +202,52 @@ class GitRangeTests(unittest.TestCase):
         self.assertIn("::warning::cannot list the changed files", result.stdout)
         outputs, _ = self.run_script("--range", head, head)
         self.assertEqual({"ios": "true", "ios-app": "true", "android": "true"}, outputs)
+
+    def test_a_push_of_docs_only_runs_no_platform(self):
+        # main went red on b1da51d4 (board #992), a commit of README.md and
+        # CHANGELOG.md only, because a push ran every area.
+        before = self.git("rev-parse", "HEAD")
+        after = self.commit({"README.md": "install", "CHANGELOG.md": "docs"}, "docs")
+        outputs, result = self.run_script("--push", before, after)
+        self.assertEqual({"ios": "false", "ios-app": "false", "android": "false"}, outputs)
+        self.assertIn("android: skipped", result.stderr)
+
+    def test_a_push_counts_every_commit_since_the_previous_tip(self):
+        before = self.git("rev-parse", "HEAD")
+        self.commit({"android/A.kt": "b"}, "kotlin")
+        after = self.commit({"docs/b.md": "b"}, "docs")
+        outputs, _ = self.run_script("--push", before, after)
+        self.assertEqual({"ios": "false", "ios-app": "false", "android": "true"}, outputs)
+
+    def test_a_merge_pushed_to_main_counts_the_merged_branch(self):
+        before = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "-b", "feature")
+        self.commit({"ios/Sources/PamNative/A.swift": "b"}, "swift")
+        self.git("checkout", "-q", "main")
+        self.commit({"docs/b.md": "b"}, "docs on main")
+        self.git("merge", "-q", "--no-edit", "feature")
+        after = self.git("rev-parse", "HEAD")
+        outputs, _ = self.run_script("--push", before, after)
+        self.assertEqual({"ios": "true", "ios-app": "true", "android": "false"}, outputs)
+
+    def test_a_new_branch_a_forced_push_or_an_unknown_tip_runs_every_area(self):
+        everything = {"ios": "true", "ios-app": "true", "android": "true"}
+        base = self.git("rev-parse", "HEAD")
+        after = self.commit({"README.md": "a"}, "docs")
+        outputs, result = self.run_script("--push", "0" * 40, after)
+        self.assertEqual(everything, outputs)
+        self.assertIn("without a previous commit", result.stderr)
+        # A forced push: the old tip is not an ancestor of the new one.
+        self.git("checkout", "-q", "-b", "rewritten", base)
+        rewritten = self.commit({"docs/c.md": "c"}, "rewritten")
+        outputs, result = self.run_script("--push", after, rewritten)
+        self.assertEqual(everything, outputs)
+        self.assertIn("::warning::", result.stdout)
+        self.assertIn("forced push", result.stdout)
+        # The checkout does not have the old tip at all.
+        outputs, result = self.run_script("--push", "1" * 40, after)
+        self.assertEqual(everything, outputs)
+        self.assertIn("::warning::cannot list the changed files", result.stdout)
 
     def test_all_runs_every_area(self):
         outputs, _ = self.run_script("--all")
