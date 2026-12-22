@@ -15,6 +15,16 @@ use function is_string;
 use function ord;
 use function strlen;
 
+/**
+ * The core's binary wire format.
+ *
+ * @internal
+ * @deprecated Plugins and apps: decode a view's payload with
+ *             {@see \Pam\Native\UI\ViewEvent::fromPayload()} (or
+ *             {@see \Pam\Native\UI\CustomView::onViewEvent()}) and a module's
+ *             answer with {@see \Pam\Native\Modules\NativeModuleResult::values()}.
+ *             This class keeps working for them until the next minor release.
+ */
 final class Wire
 {
     public const MAX_VALUE_BYTES = 1_048_576;
