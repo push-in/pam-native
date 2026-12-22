@@ -141,14 +141,17 @@ requireFragments($ci, 'ci.yml', [
     "        value: \${{ jobs.accessibility-evidence.outputs.artifact-id }}\n",
     "      artifact-id: \${{ steps.upload.outputs.artifact-id }}\n",
 ]);
-// Pull requests skip the macOS work by changed area (board #321). Only
-// ci.yml's own pull_request trigger may classify: a release (workflow_call),
-// a push to main and a manual run take --all. A failed classification runs
-// everything (!= 'false'), and only the iOS job and the accessibility
-// evidence read the areas: every Linux contract job always runs.
+// Pull requests and pushes to main skip the platform work by changed area
+// (board #321, ADR 0042). Only ci.yml's own pull_request and push triggers
+// may classify: a release (workflow_call), a forced push, a manual run and
+// the schedule take --all. A failed classification runs everything
+// (!= 'false'). The Linux contract jobs always run.
 requireFragments($ci, 'ci.yml', [
+    "  schedule:\n    - cron: '47 6 * * *'\n",
     "          OWN_PULL_REQUEST: \${{ github.event_name == 'pull_request' && startsWith(github.workflow_ref, format('{0}/.github/workflows/ci.yml@', github.repository)) }}\n",
-    "          if [ \"\${OWN_PULL_REQUEST}\" = true ]; then\n            python3 scripts/ci-changed-areas.py --range \"\${BASE_SHA}\" \"\${HEAD_SHA}\"\n          else\n            python3 scripts/ci-changed-areas.py --all\n          fi\n",
+    "          OWN_PUSH: \${{ github.event_name == 'push' && startsWith(github.workflow_ref, format('{0}/.github/workflows/ci.yml@', github.repository)) }}\n",
+    "          if [ \"\${OWN_PULL_REQUEST}\" = true ]; then\n            python3 scripts/ci-changed-areas.py --range \"\${BASE_SHA}\" \"\${HEAD_SHA}\"\n          elif [ \"\${OWN_PUSH}\" = true ] && [ \"\${FORCED}\" != true ]; then\n            python3 scripts/ci-changed-areas.py --push \"\${BEFORE_SHA}\" \"\${GITHUB_SHA}\"\n          else\n            python3 scripts/ci-changed-areas.py --all\n          fi\n",
+    "    if: \${{ !cancelled() && (needs.changes.outputs.android != 'false' || needs.changes.outputs.ios != 'false' || needs.changes.outputs.ios-app != 'false') }}\n",
     "    name: Swift and UIKit contracts\n    needs: changes\n",
     "    if: \${{ !cancelled() && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.ios-app != 'false') }}\n",
     "    runs-on: \${{ needs.changes.outputs.ios != 'false' && 'macos-26' || 'ubuntu-24.04' }}\n",
@@ -157,8 +160,63 @@ requireFragments($ci, 'ci.yml', [
 ]);
 preg_match_all('/^  ([a-z][a-z0-9-]*):\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\z)/ms', substr($ci, (int) strpos($ci, "\njobs:\n")), $ciJobs, PREG_SET_ORDER);
 foreach ($ciJobs as [, $job, $body]) {
-    if (str_contains($body, 'needs.changes.') && !in_array($job, ['ios', 'accessibility-evidence'], true)) {
+    // The quarantine outputs (ci/quarantine.txt) are not areas.
+    $areas = preg_replace('/needs\.changes\.outputs\.quarantine[a-z-]*/', '', $body);
+    if (str_contains($areas, 'needs.changes.') && !in_array($job, ['android', 'ios', 'quarantine-ios', 'accessibility-evidence'], true)) {
         fail("ci.yml job {$job} must not depend on the changed areas");
+    }
+}
+// The emulator jobs follow the Android build, which skips a change of docs
+// only, and still run when the changes job failed (it is in needs for the
+// quarantine arguments).
+foreach (['android-instrumented', 'android-large-screen'] as $emulatorJob) {
+    foreach ($ciJobs as [, $job, $body]) {
+        if ($job === $emulatorJob && !str_contains($body, "    if: \${{ !cancelled() && needs.android.result == 'success' }}\n")) {
+            fail("ci.yml job {$job} must run when the Android build succeeded, whatever the changes job did");
+        }
+    }
+}
+// ADR 0042: the instrumented tests get one more attempt for the methods that
+// failed, reported, and leave out the tests of ci/quarantine.txt. Every
+// connectedDebugAndroidTest of the gate goes through the retry script.
+requireFragments($ci, 'ci.yml', [
+    "          python3 scripts/ci-quarantine.py check\n",
+    "          python3 -m unittest scripts/test_ci_flaky_retry.py\n",
+    "          python3 -m unittest scripts/test_ci_quarantine.py\n",
+    "            -retry-tests-on-failure \\\n            -test-iterations 2 \\\n            \${QUARANTINE_SKIP} \\\n",
+    "          python3 scripts/ci-flaky-retry.py --report-dir \"\${RUNNER_TEMP}/flaky-retried\" --label Swift ios-report \"\${RUNNER_TEMP}/PamNative-tests.json\"\n",
+]);
+foreach ($ciJobs as [, $job, $body]) {
+    if (!in_array($job, ['android-instrumented', 'android-large-screen'], true)) {
+        continue;
+    }
+    preg_match_all('/^.*:app:connectedDebugAndroidTest(?! --dry-run).*$/m', $body, $runs);
+    if ($runs[0] === []) {
+        fail("ci.yml job {$job} must run the instrumented tests");
+    }
+    foreach ($runs[0] as $line) {
+        if (!str_contains($line, 'python3 scripts/ci-flaky-retry.py ') || !str_contains($line, ' android --results android/app/build/outputs/androidTest-results/connected -- ') || !str_ends_with(rtrim($line, '; fi'), '${{ needs.changes.outputs.quarantine-android-exclude }}')) {
+            fail("ci.yml job {$job} must run connectedDebugAndroidTest through scripts/ci-flaky-retry.py, without the quarantined tests");
+        }
+    }
+    if (!str_contains($body, "            android/app/build/outputs/flaky-retried/\n")) {
+        fail("ci.yml job {$job} must upload flaky-retried.txt");
+    }
+}
+// The quarantine jobs never block and never run on a pull request.
+foreach (['quarantine-android', 'quarantine-ios'] as $quarantineJob) {
+    $found = false;
+    foreach ($ciJobs as [, $job, $body]) {
+        if ($job !== $quarantineJob) {
+            continue;
+        }
+        $found = true;
+        if (!str_contains($body, "    continue-on-error: true\n") || !str_contains($body, "needs.changes.outputs.quarantine == 'true'")) {
+            fail("ci.yml job {$job} must not block and must run only on a push to main or the schedule");
+        }
+    }
+    if (!$found) {
+        fail("ci.yml must have the {$quarantineJob} job");
     }
 }
 // Each half of the iOS job runs on its own area: the Swift contracts on ios,
@@ -177,10 +235,10 @@ $halves = ['ios' => 0, 'ios-app' => 0];
 foreach (array_slice(explode("\n      - ", substr($iosJob, (int) strpos($iosJob, "\n    steps:\n"))), 1) as $step) {
     $area = match (true) {
         str_contains($step, 'app-store-audit') || str_contains($step, 'shivammathur/setup-php@') => 'ios-app',
-        str_contains($step, 'xcodebuild') || str_contains($step, 'pam-native-ios-tests') => 'ios',
+        str_contains($step, 'xcodebuild') || str_contains($step, 'pam-native-ios-tests') || str_contains($step, 'flaky-retried') => 'ios',
         default => null,
     };
-    preg_match_all('/needs\.changes\.outputs\.([a-z-]+)/', $step, $read);
+    preg_match_all('/needs\.changes\.outputs\.(?!quarantine)([a-z-]+)/', $step, $read);
     $label = strtok($step, "\n");
     if ($area === null) {
         if ($read[1] !== []) {

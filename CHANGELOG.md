@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- Android: a multi-touch release on a ScrollView no longer crashes the app.
+  On `ACTION_POINTER_UP`, `HorizontalScrollView.onInterceptTouchEvent` and
+  `ScrollView.onTouchEvent` read their active pointer's position without
+  checking that it is in the event, so a release whose pointers the view had
+  not all seen threw `IllegalArgumentException` (`invalid pointerIndex -1`)
+  and killed the app, on every API level. The
+  vertical and horizontal scroll views now swallow that exception, like
+  React Native, and drop the gesture as on `ACTION_CANCEL`: the rest of it
+  neither scrolls from the stale pointer nor clicks, a drag that had moved
+  the content still rests on a page or snap point, and the next gesture
+  scrolls normally. Lists (RecyclerView) already check the pointer index.
+
+- CI: one rule for flaky tests (ADR 0042 of the PAM team, board #994).
+  A push to `main` now runs only the platform areas it changed, like a pull
+  request, and a change of docs only (or of `ci/quarantine.txt`) runs no
+  emulator and no macOS job; a daily schedule runs everything. A failed
+  instrumented test gets one more attempt in the same job, for the methods
+  that failed only (`scripts/ci-flaky-retry.py`; `-retry-tests-on-failure`
+  on iOS). A test that passes only on that attempt leaves the job green and
+  is reported as `flaky-retried` (warning, job summary and
+  `flaky-retried.txt` in the job's artifact); one that fails both attempts
+  fails the job. Tests listed in `ci/quarantine.txt` leave the gate and run
+  five times in non-blocking `quarantine-*` jobs on `main` and on the
+  schedule (`ci/README.md`).
 - Android: an input keeps its focus when the display becomes a tablet, or its
   density changes, with the keyboard open on a slow device. The keyboard
   takes its own configuration change after the app, reads visible with no
@@ -299,6 +323,17 @@
   mounting the showcase's 10,000-row `NativeList` held ~3.3 MB of native heap
   in ICU converters (heapprofd) and left ~2.9 MB of garbage on the Java heap.
   Text that is not strict UTF-8 is still refused with the same errors.
+  For plugins, `StrictUtf8` (plugin API) throws `IllegalArgumentException`
+  for a range outside the buffer, a reversed one included, instead of
+  reporting it as valid.
+- Android 11+: an input keeps its focus and keyboard when the display
+  becomes a tablet's on a slow device. While the keyboard restarts for the
+  new configuration, the IME can read visible with an inset that covers only
+  the navigation bar. The focus hold counted that
+  as the keyboard being up, took the restart's next hide for the user
+  closing it, sent PHP a blur and left the input without a keyboard. Under
+  the hold, a docked keyboard now counts as up only with a height above the
+  system bars (board #1016).
 - Android: switching a loaded video between the platform player and the
   buffered one (changing `preloadSeconds` or `startBufferMs`, or a source
   change that crosses them) no longer leaves the poster and an `onError` in

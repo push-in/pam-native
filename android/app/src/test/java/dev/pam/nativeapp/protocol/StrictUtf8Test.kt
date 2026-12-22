@@ -111,6 +111,28 @@ class StrictUtf8Test {
     }
 
     @Test
+    fun aRangeOutsideTheBufferIsRejectedInsteadOfReadAsEmpty() {
+        val bytes = "abc".toByteArray()
+        val heap = ByteBuffer.wrap(bytes)
+        val direct = ByteBuffer.allocateDirect(bytes.size).put(bytes).also { it.flip() }
+        listOf(heap, direct).forEach { buffer ->
+            // Reversed: before, the loop never ran and the range passed as valid.
+            assertThrows(IllegalArgumentException::class.java) { StrictUtf8.isValid(buffer, 2, 1) }
+            assertThrows(IllegalArgumentException::class.java) { StrictUtf8.decode(buffer, 2, 1) }
+            assertThrows(IllegalArgumentException::class.java) { StrictUtf8.isValid(buffer, -1, 2) }
+            assertThrows(IllegalArgumentException::class.java) { StrictUtf8.isValid(buffer, 0, 4) }
+            // Empty ranges, at either end, are valid and decode to "".
+            assertTrue(StrictUtf8.isValid(buffer, 0, 0))
+            assertEquals("", StrictUtf8.decode(buffer, 3, 3))
+        }
+        // The limit, not the capacity, ends the buffer.
+        val limited = ByteBuffer.wrap(bytes).apply { limit(2) }
+        assertThrows(IllegalArgumentException::class.java) { StrictUtf8.isValid(limited, 0, 3) }
+        assertThrows(IllegalArgumentException::class.java) { StrictUtf8.isValid(bytes, 3, 2) }
+        assertThrows(IllegalArgumentException::class.java) { StrictUtf8.decode(bytes, 1, 0) }
+    }
+
+    @Test
     fun packedListsDecodeTheSameStringsAndStillRejectMalformedItems() {
         val items = (1..10_000).map { "Virtualized native row #$it" } + listOf("", "é😀", "\u0000")
         val encoded = items.map(String::toByteArray)
