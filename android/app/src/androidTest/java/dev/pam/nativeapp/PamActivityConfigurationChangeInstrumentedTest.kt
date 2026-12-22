@@ -262,11 +262,16 @@ class PamActivityConfigurationChangeInstrumentedTest {
         for ((name, state) in steps) {
             val before = onMain { Configuration(first.resources.configuration) }
             shell("cmd device_state state $state")
-            // "Continue using apps on fold" may still sleep or lock the screen.
+            // "Continue using apps on fold" may still sleep or lock the screen,
+            // and the lock screen can show after a first check found none:
+            // keep dismissing it while the Activity waits behind it, stopped.
             DeviceScreen.wakeAndUnlock(instrumentation)
-            val changed = waitFor {
-                val now = first.resources.configuration
-                now.screenWidthDp != before.screenWidthDp || now.screenHeightDp != before.screenHeightDp
+            val changed = waitUntil {
+                DeviceScreen.unlockIfNeeded(instrumentation)
+                onMain {
+                    val now = first.resources.configuration
+                    now.screenWidthDp != before.screenWidthDp || now.screenHeightDp != before.screenHeightDp
+                }
             }
             assertTrue(
                 "the $name screen never reached the Activity: ${onMain { describeWindow(first) }}; " +

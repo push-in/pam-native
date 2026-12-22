@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Android: an input keeps its focus when the display becomes a tablet, or its
+  density changes, with the keyboard open on a slow device. The keyboard
+  takes its own configuration change after the app, reads visible with no
+  height meanwhile, and then hides; the focus hold counted that time as the
+  keyboard being up and took the hide for the user closing it, so PHP got a
+  blur and the keyboard came back with no input focused. A docked keyboard
+  now counts as up only once it is back with its height (board #993).
+
+- README: the install section starts with the PAM CLI install line
+  (`curl -fsSL https://pamphp.com/install | sh`), so `pam init` works on a
+  machine without PAM (board #981).
 - Android and iOS: a Firebase client file (`google-services.json`,
   `GoogleService-Info.plist`) no longer turns on Firebase Cloud Messaging by
   itself. An app with `pushinbr/pam-native-firebase` for Analytics or Remote
@@ -68,6 +79,16 @@
   system UI runs on a light launch, which made the cold start ratio 1.62×
   instead of 1.23× (`benchmarks/mobile/REFERENCE.md`, "Same appearance in
   both apps").
+- PHP: `Pam\Native\UI\ViewEvent` decodes the payload a native view sends with
+  `emit` (`ViewEvent::fromValues()` builds one for tests). It has
+  `values()`, `has()`, and typed `string()`, `int()`,
+  `float()` and `bool()` readers that return a default instead of casting.
+  `CustomView::onViewEvent()` hands the handler the decoded event, and a
+  malformed payload throws before the handler runs. `onNativeEvent()` is
+  unchanged. `NativeModuleResult::values()` now returns an empty array for
+  an answer without values instead of throwing. Plugins should move to these
+  APIs from `Pam\Native\Internal\Wire`, which is now marked `@internal`
+  and `@deprecated` for them.
 - Performance (board #890, epic #702): a release or benchmark launch
   registers the bundle's prebuilt components without loading the component
   compiler. Reading the pack moved to `Internal\PrebuiltComponents`; the
@@ -150,10 +171,12 @@
   everything, and a failed classification runs everything too.
 - Plugins: `options.fields` in `pam-native.plugin.json` declares values an
   application sets in `plugins.<configKey>.<field>` of `pam-native.json`
-  (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare
-  fails on a missing required field or a value of the wrong type, then writes
-  each value as an Android resource or manifest placeholder of the plugin's
-  library and as an `App/Info.plist` key. The plugin lock and
+  (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare fails
+  on a missing required field, a value of the wrong type, or text its target
+  would not keep as is (`${` or a leading `@`/`?`, even after spaces, in a
+  manifest placeholder, `$(` or `${` in an Info.plist string; board #922),
+  then writes each value as an Android resource or manifest placeholder of the
+  plugin's library and as an `App/Info.plist` key. The plugin lock and
   `plugin:doctor` name the fields that have a value, never the values. A
   plugin may now declare fields without flags. Plugins that use fields need
   `pamNative.minimum` 1.59.2 (`docs/plugins.md`, "Values an application
@@ -233,6 +256,34 @@
   the fallback of a later launch, and every fallback (digest mismatch,
   quarantine, a slot over another embedded release, no update) waits for it
   as before (board #886).
+
+- **Security:** signed OTA manifests can no longer be replayed. Version 2
+  manifests sign a `sequence` (and an optional `expiresAt`); `UpdateSlotManager`
+  records the newest activated sequence in `pam/updates.sequence`, which store
+  updates do not erase, and `UpdateVerifier::evaluate()` takes it
+  (`minimumSequence`) with the installation's `channel` and refuses an older or
+  equal sequence (`Rollback`), another channel (`WrongChannel`) or an expired
+  manifest (`Expired`); `stage()` and `activate()` check the sequence again
+  under the slot lock. Before, any older signed manifest served by a
+  compromised feed or CDN was `Approved` and put back a bundle with a fixed
+  bug, and a Nightly manifest installed on Stable. Version 1 manifests are
+  accepted only until the installation activates a version 2 one: switch the
+  signing step to version 2 (`docs/ota.md`). The sequence goes up to 2^53 - 1
+  (`SignedUpdateManifest::MAX_SEQUENCE`); a larger one is refused when the
+  manifest is built, so it can never be recorded on a device. The Android and
+  iOS hosts accept version 2 slot metadata.
+- **Security:** on Android, secure mode (`Route::secure()`, `Screen::secure()`)
+  no longer stops at screenshots (push-in/pam-team#305). The screen also drops
+  touches that pass through another app's window drawn over it
+  (`filterTouchesWhenObscured`, tapjacking) and, on Android 14+, is hidden
+  from accessibility services that are not accessibility tools
+  (`accessibilityDataSensitive`); TalkBack and other tools keep working.
+  `Modal` and `Alert` windows opened over a secure screen now get
+  `FLAG_SECURE` too; before, a screenshot taken with one open captured it.
+  New `->sensitive()` on any element (template attribute `sensitive`,
+  extension property 1042) applies the two view layers to that element only;
+  single-line password inputs get them by default. iOS ignores `sensitive`.
+  See "Screen privacy and accessibility" in `docs/native-capabilities.md`.
 
 ## 1.59.1 - 2026-12-17
 
