@@ -1215,6 +1215,7 @@ internal class PamScrollContainer @JvmOverloads constructor(
         private var gestureActive = false
         private var nestedGestureList: PamRecyclerList? = null
         private var nestedGestureDownY = 0f
+        private var staleGesture = false
         private val touch = ScrollTouchTracker(context)
 
         override fun stopFling() {
@@ -1234,7 +1235,8 @@ internal class PamScrollContainer @JvmOverloads constructor(
         }
 
         override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-            if (!scrollingEnabled) return false
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) staleGesture = false
+            if (!scrollingEnabled || staleGesture) return false
             // A child that consumes ACTION_DOWN hides it from onTouchEvent:
             // the paging start offset is recorded here too.
             when (event.actionMasked) {
@@ -1256,7 +1258,12 @@ internal class PamScrollContainer @JvmOverloads constructor(
                     nestedGestureList = null
                 }
             }
-            val intercepted = super.onInterceptTouchEvent(event)
+            val intercepted = try {
+                super.onInterceptTouchEvent(event)
+            } catch (error: IllegalArgumentException) {
+                abandonStaleGesture(error, event, fromTouch = false)
+                return false
+            }
             if (nestedGestureList != null) {
                 if (
                     event.actionMasked == MotionEvent.ACTION_UP ||
@@ -1295,14 +1302,21 @@ internal class PamScrollContainer @JvmOverloads constructor(
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) staleGesture = false
             if (!scrollingEnabled) return false
+            if (staleGesture) return true
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 flingStarted = false
                 gestureStartScroll = scrollY
                 gestureActive = true
             }
             touch.observe(event)
-            val handled = super.onTouchEvent(event)
+            val handled = try {
+                super.onTouchEvent(event)
+            } catch (error: IllegalArgumentException) {
+                abandonStaleGesture(error, event, fromTouch = true)
+                return true
+            }
             if (handled && event.actionMasked == MotionEvent.ACTION_UP) {
                 if (!touch.moved) performClick()
                 if (!flingStarted) scheduleSnap(this, Runnable(::snapToNearest))
@@ -1315,6 +1329,38 @@ internal class PamScrollContainer @JvmOverloads constructor(
                 gestureActive = false
             }
             return handled
+        }
+
+        /**
+         * Platform bug (ScrollView and HorizontalScrollView, every API level):
+         * on ACTION_POINTER_UP both touch callbacks read the position of their
+         * active pointer without checking that it is still in the event. When
+         * it is not (a multi-touch gesture whose pointers the view did not all
+         * see), MotionEvent.getX(-1) throws IllegalArgumentException and the
+         * app dies. Like React Native, the exception is swallowed; the
+         * platform scroll and this view then drop the gesture as on
+         * ACTION_CANCEL and ignore its remaining events until the next
+         * ACTION_DOWN, so a later move or release neither scrolls from a
+         * stale pointer nor clicks. A drag that had moved the content still
+         * rests on a page or snap point.
+         */
+        private fun abandonStaleGesture(
+            error: IllegalArgumentException,
+            event: MotionEvent,
+            fromTouch: Boolean,
+        ) {
+            if (event.actionMasked != MotionEvent.ACTION_POINTER_UP) throw error
+            staleGesture = true
+            nestedGestureList = null
+            gestureActive = false
+            val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+            try {
+                if (fromTouch) super.onTouchEvent(cancel) else super.onInterceptTouchEvent(cancel)
+                touch.finish(cancel)
+            } finally {
+                cancel.recycle()
+            }
+            if (fromTouch && !flingStarted) scheduleSnap(this, Runnable(::snapToNearest))
         }
 
         override fun performClick(): Boolean = super.performClick()
@@ -1383,6 +1429,7 @@ internal class PamScrollContainer @JvmOverloads constructor(
         private var flingStarted = false
         private var gestureStartScroll = 0
         private var gestureActive = false
+        private var staleGesture = false
         private val touch = ScrollTouchTracker(context)
 
         override fun stopFling() {
@@ -1402,12 +1449,18 @@ internal class PamScrollContainer @JvmOverloads constructor(
         }
 
         override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-            if (!scrollingEnabled) return false
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) staleGesture = false
+            if (!scrollingEnabled || staleGesture) return false
             // Pressable pages consume ACTION_DOWN, so onTouchEvent first sees
             // the gesture at the intercepted MOVE: the page it started on is
             // only known here (else a fling pages from the dragged offset).
             trackInterceptedGesture(event)
-            val intercepted = super.onInterceptTouchEvent(event)
+            val intercepted = try {
+                super.onInterceptTouchEvent(event)
+            } catch (error: IllegalArgumentException) {
+                abandonStaleGesture(error, event, fromTouch = false)
+                return false
+            }
             if (
                 intercepted &&
                 event.actionMasked == MotionEvent.ACTION_MOVE &&
@@ -1430,14 +1483,21 @@ internal class PamScrollContainer @JvmOverloads constructor(
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) staleGesture = false
             if (!scrollingEnabled) return false
+            if (staleGesture) return true
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 flingStarted = false
                 gestureStartScroll = scrollX
                 gestureActive = true
             }
             touch.observe(event)
-            val handled = super.onTouchEvent(event)
+            val handled = try {
+                super.onTouchEvent(event)
+            } catch (error: IllegalArgumentException) {
+                abandonStaleGesture(error, event, fromTouch = true)
+                return true
+            }
             if (handled && event.actionMasked == MotionEvent.ACTION_UP) {
                 if (!touch.moved) performClick()
                 if (!flingStarted) scheduleSnap(this, Runnable(::snapToNearest))
@@ -1450,6 +1510,25 @@ internal class PamScrollContainer @JvmOverloads constructor(
                 gestureActive = false
             }
             return handled
+        }
+
+        /** See [PamVerticalScrollView.abandonStaleGesture]. */
+        private fun abandonStaleGesture(
+            error: IllegalArgumentException,
+            event: MotionEvent,
+            fromTouch: Boolean,
+        ) {
+            if (event.actionMasked != MotionEvent.ACTION_POINTER_UP) throw error
+            staleGesture = true
+            gestureActive = false
+            val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+            try {
+                if (fromTouch) super.onTouchEvent(cancel) else super.onInterceptTouchEvent(cancel)
+                touch.finish(cancel)
+            } finally {
+                cancel.recycle()
+            }
+            if (fromTouch && !flingStarted) scheduleSnap(this, Runnable(::snapToNearest))
         }
 
         override fun performClick(): Boolean = super.performClick()

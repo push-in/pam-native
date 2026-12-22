@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Android: a multi-touch release on a ScrollView no longer crashes the app.
+  The platform ScrollView and HorizontalScrollView read their active
+  pointer's position on `ACTION_POINTER_UP` without checking that it is in
+  the event, so a release whose pointers the view had not all seen threw
+  `IllegalArgumentException: invalid pointerIndex -1` out of
+  `onInterceptTouchEvent` or `onTouchEvent` (fatal on Android 15). The
+  vertical and horizontal scroll views now swallow that exception, like
+  React Native, and drop the gesture as on `ACTION_CANCEL`: the rest of it
+  neither scrolls from the stale pointer nor clicks, a drag that had moved
+  the content still rests on a page or snap point, and the next gesture
+  scrolls normally. Lists (RecyclerView) already check the pointer index.
+
 - Android: an input keeps its focus when the display becomes a tablet, or its
   density changes, with the keyboard open on a slow device. The keyboard
   takes its own configuration change after the app, reads visible with no
