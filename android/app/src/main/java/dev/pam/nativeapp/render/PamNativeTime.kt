@@ -280,14 +280,7 @@ internal class PamTimeBinding private constructor(private val view: View) :
         v: View, left: Int, top: Int, right: Int, bottom: Int,
         oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int,
     ) {
-        if (progress == null) return
-        view.pivotX = leadingPivot()
-        // The step to the next tick depends on the fill's width. A fill
-        // mounted under a shown parent is bound before its first layout
-        // (width 0), which gave a step of half its duration: a 20 s fill
-        // stood still for 10 s. Reschedule once the width is known (a
-        // waiting fill gets it on its next pre-draw).
-        if (pending && right - left != oldRight - oldLeft) refresh()
+        if (progress != null) view.pivotX = leadingPivot()
     }
 
     private fun close() {
