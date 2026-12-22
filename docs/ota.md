@@ -117,6 +117,17 @@ re-hash `active.bundle`, decode it into a content-addressed private release, and
 start that entry. A malformed, truncated or mismatched active slot is
 quarantined as `failed.*` and startup falls back to the store bundle.
 
+Slots live in app-private storage that never leaves the device. On Android that
+is `files/pam/updates` and `files/pam/ota-releases` (the app has
+`allowBackup=false`). On iOS it is `Library/Application Support/pam/updates` and
+`…/pam/ota-releases`, both excluded from iCloud and Finder backups. The host
+passes the first path to PHP as `PAM_NATIVE_UPDATES_DIR`, which
+`UpdateSlotManager::forRuntime()` uses. A restored backup, edited or not,
+therefore never brings PHP code the host would run: after a restore the app
+starts from its store bundle and downloads the update again. Releases before
+this one kept the iOS slots in `Documents/pam`. That copy is deleted on the
+first launch and never read, so the update is downloaded once more.
+
 Extraction is crash-safe for both the store bundle (Android
 `files/pam/releases/<digest>`) and OTA slots (`pam/ota-releases/<digest>`):
 files are written into a staging directory and fsynced, their directories are

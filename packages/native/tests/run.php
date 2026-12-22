@@ -7214,11 +7214,22 @@ $runtimeStatePath = sys_get_temp_dir().'/pam-native-runtime-state-'.getmypid().'
 mkdir($runtimeStatePath, 0o700, true);
 $previousRuntimeState = getenv('PAM_NATIVE_STATE_DIR');
 putenv('PAM_NATIVE_STATE_DIR='.$runtimeStatePath);
+$previousUpdatesDir = getenv('PAM_NATIVE_UPDATES_DIR');
+putenv('PAM_NATIVE_UPDATES_DIR');
 $runtimeUpdateSlots = \Pam\Native\Update\UpdateSlotManager::forRuntime();
 $assert(
     is_dir(dirname($runtimeStatePath).'/updates'),
-    'Runtime OTA slots must use the private directory shared with Android and iOS hosts.',
+    'Runtime OTA slots must default to the private directory beside the state directory (Android).',
 );
+// iOS keeps OTA slots out of Documents and out of backups (board #881)
+$hostUpdatesPath = dirname($runtimeStatePath, 2).'/Library/Application Support/pam/updates';
+putenv('PAM_NATIVE_UPDATES_DIR='.$hostUpdatesPath);
+\Pam\Native\Update\UpdateSlotManager::forRuntime();
+$assert(
+    is_dir($hostUpdatesPath),
+    'Runtime OTA slots must use the directory the host passes in PAM_NATIVE_UPDATES_DIR.',
+);
+putenv($previousUpdatesDir === false ? 'PAM_NATIVE_UPDATES_DIR' : 'PAM_NATIVE_UPDATES_DIR='.$previousUpdatesDir);
 putenv($previousRuntimeState === false ? 'PAM_NATIVE_STATE_DIR' : 'PAM_NATIVE_STATE_DIR='.$previousRuntimeState);
 $assert(
     $updateSlots->stage($updateBundle, $updateManifest) === \Pam\Native\Update\UpdateActivationStatus::Staged

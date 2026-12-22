@@ -18,9 +18,17 @@ final class UpdateSlotManager
 
     private readonly string $sequencePath;
 
-    /** Uses the same private application directory consumed by both native hosts. */
+    /**
+     * Uses the private directory the native host reads slots from: PAM_NATIVE_UPDATES_DIR when the
+     * host sets it (iOS: Application Support, excluded from backups), else `updates` beside the
+     * state directory (Android).
+     */
     public static function forRuntime(): self
     {
+        $updates = getenv('PAM_NATIVE_UPDATES_DIR');
+        if (is_string($updates) && $updates !== '' && !str_contains($updates, "\0")) {
+            return new self($updates);
+        }
         $state = getenv('PAM_NATIVE_STATE_DIR');
         if (!is_string($state) || $state === '' || str_contains($state, "\0")) {
             throw new RuntimeException('PAM Native state directory is unavailable.');
