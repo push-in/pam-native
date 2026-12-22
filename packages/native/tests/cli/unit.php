@@ -2309,20 +2309,23 @@ try {
         ['name' => 'acme/outside', 'version' => '1.0.0', 'license' => ['MIT'], 'install-path' => '../../../outside'],
     ], 'dev' => true, 'dev-package-names' => ['acme/devtool']]));
     mkdir($staged . '/vendor/acme/lib/src', 0755, true);
+    mkdir($app . '/vendor/acme/lib/src', 0755, true);
+    // Staging prunes what does not run; the license comes from the installed package.
+    file_put_contents($staged . '/vendor/acme/lib/src/Lib.php', "<?php\n");
     mkdir($staged . '/vendor/acme/bare', 0755, true);
-    file_put_contents($staged . '/vendor/acme/lib/LICENSE', "MIT License\r\n\r\nCopyright Acme\r\n");
-    file_put_contents($staged . '/vendor/acme/lib/NOTICE.md', "Acme notice\n");
-    file_put_contents($staged . '/vendor/acme/lib/README.md', "not a license\n");
-    file_put_contents($staged . '/vendor/acme/lib/src/LICENSE', "nested, not the package's\n");
+    file_put_contents($app . '/vendor/acme/lib/LICENSE', "MIT License\r\n\r\nCopyright Acme\r\n");
+    file_put_contents($app . '/vendor/acme/lib/NOTICE.md', "Acme notice\n");
+    file_put_contents($app . '/vendor/acme/lib/README.md', "not a license\n");
+    file_put_contents($app . '/vendor/acme/lib/src/LICENSE', "nested, not the package's\n");
     $packages = Notices::composerSections($app, $staged);
     $assert(array_column($packages, 'title') === ['acme/lib v1.2.0', 'acme/bare dev-main'],
         'only the packages the staged bundle holds get a section, with their pretty version (' . implode(', ', array_column($packages, 'title')) . ')');
     $assert($packages[0]['license'] === 'MIT OR Apache-2.0' && $packages[0]['text'] === "MIT License\n\nCopyright Acme\n\nAcme notice",
-        'a package section carries its declared licenses and the license files at its top (' . json_encode($packages[0]) . ')');
+        'a package section carries its declared licenses and the license files at the top of the installed package, even when staging left them out (' . json_encode($packages[0]) . ')');
     $assert($packages[1]['license'] === 'not declared by the package' && $packages[1]['text'] === 'The package ships no license file.',
         'a package without a license field or file says so');
     $assert(Notices::composerSections($root . '/no-vendor', $staged) === [], 'a project without installed.json has no package section');
-    file_put_contents($staged . '/vendor/acme/bare/COPYING', str_repeat('x', 1024 * 1024 + 1));
+    file_put_contents($app . '/vendor/acme/bare/COPYING', str_repeat('x', 1024 * 1024 + 1));
     $error = $fails(static fn () => Notices::composerSections($app, $staged));
     $assert($error !== null && str_contains($error, 'larger than 1 MiB'), 'an oversized license file fails instead of vanishing (' . $error . ')');
 
@@ -2332,6 +2335,41 @@ try {
         && str_ends_with($text, "{$rule}\nacme/lib v1.2.0\nLicense: MIT OR Apache-2.0\n{$rule}\n\nMIT License\n\nCopyright Acme\n\nAcme notice\n"),
         "the notices carry PHP's acknowledgment, then the runtime and package sections in PAM's layout");
     $assert(!str_contains(Notices::render([], $packages), 'php.net'), 'without a runtime section there is no PHP acknowledgment');
+
+    // The Android input the host's Gradle build turns into the pam/NOTICES asset (ADR 0043).
+    unlink($app . '/vendor/acme/bare/COPYING');
+    file_put_contents($app . '/pam-native.json', json_encode(['version' => 1, 'applicationId' => 'dev.pam.notices', 'name' => 'Notices', 'entry' => 'index.php', 'runtime' => ['php' => '8.5']]));
+    file_put_contents($app . '/index.php', "<?php\n");
+    file_put_contents($app . '/vendor/autoload.php', "<?php\n");
+    $project = Project::load($app);
+    $input = $root . '/workspace/' . Notices::ANDROID_INPUT;
+    $runtimeFiles = [$root . '/runtime/arm64-v8a/THIRD-PARTY-NOTICES', $root . '/runtime/x86_64/THIRD-PARTY-NOTICES'];
+    Notices::writeAndroidInput($project, $staged, $runtimeFiles, $input);
+    $assert((string) @file_get_contents($input) === Notices::render($runtime, $packages),
+        'the Android input holds the runtime sections of every ABI, then the staged packages');
+    $child = static function (array $files) use ($app, $staged, $input): array {
+        $script = 'require ' . var_export(dirname(__DIR__, 2) . '/cli/bootstrap.php', true) . ';'
+            . ' Pam\\Native\\Cli\\Project\\Notices::writeAndroidInput(Pam\\Native\\Cli\\Project\\Project::load(' . var_export($app, true) . '), '
+            . var_export($staged, true) . ', ' . var_export($files, true) . ', ' . var_export($input, true) . ');';
+        $process = proc_open([PHP_BINARY, '-r', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $stdout = (string) stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+
+        return [proc_close($process), $stdout, $stderr];
+    };
+    [$status, $stdout, $stderr] = $child([$root . '/runtime/old/THIRD-PARTY-NOTICES']);
+    $text = (string) @file_get_contents($input);
+    $assert($status === 0 && $stdout === '' && str_contains($stderr, 'PAM Native warning: the PHP runtime in ' . $root . '/runtime ships no THIRD-PARTY-NOTICES for old;'),
+        "a runtime without notices warns and still builds ({$status}: {$stderr})");
+    $assert(str_contains($text, "{$rule}\nPHP 8.5\nLicense: PHP-3.01, with the licenses of the libraries PHP bundles\n{$rule}\n\nThe PHP runtime this app was built with does not include its license texts.")
+        && str_contains($text, '<http://www.php.net/software/>') && str_contains($text, "\nacme/lib v1.2.0\n"),
+        'without runtime notices the PHP section says the texts are missing, and the packages are still listed');
+    [$status, , $stderr] = $child([$runtimeFiles[0], $root . '/runtime/x86/THIRD-PARTY-NOTICES']);
+    $assert($status === 0 && str_contains($stderr, ' for x86;') && !str_contains($stderr, 'arm64-v8a')
+        && str_contains((string) @file_get_contents($input), "\nuriparser (PHP ext/uri)\n"), 'an ABI without notices warns by name; the others still contribute');
+    file_put_contents($staged . '/NOTICES', "the app's own file\n");
+    $error = $fails(static fn () => Notices::writeAndroidInput($project, $staged, $runtimeFiles, $input));
+    $assert($error !== null && str_contains($error, 'ships a file named NOTICES at its root'), 'an app file named NOTICES at the bundle root fails instead of colliding with the asset (' . $error . ')');
     $remove($root);
 })();
 

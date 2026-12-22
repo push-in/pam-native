@@ -37,6 +37,8 @@ const REQUIRED = [
     'engine/include/',
     'native/pam_native_engine.h',
     'android/app/src/main/cpp/CMakeLists.txt',
+    // The license texts of the Android libraries in an app's NOTICES (ADR 0043).
+    'android/app/licenses/Apache-2.0.txt',
     'ios/Sources/',
     'ios-host/',
     'scripts/build-ios-engine.sh',
