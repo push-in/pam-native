@@ -113,24 +113,53 @@ class PamNativeTimeInstrumentedTest {
     }
 
     @Test fun progressFillsByTimeAndHoldsWhenPaused() {
-        val startedAt = System.currentTimeMillis()
+        // Half-way through a 20 s fill, so the test sees it move during
+        // seconds, not inside one fixed second of wall time. The fill reads
+        // the wall clock each frame, so a stalled emulator frame (or a late
+        // idle after the commit) only skips values; with a 2 s fill and a
+        // 0.3..0.8 window, a stall of about 1 s failed the test (board #1008).
+        val startedAt = System.currentTimeMillis() - 10_000
         commit(
             Mutation.Create(node(3, 2, NodeKind.VIEW, mapOf(
                 PropKey.BACKGROUND_COLOR to PropValue.Integer(0xFFFF0000),
                 PropKey.PROGRESS_STARTED_AT to PropValue.Integer(startedAt),
-                PropKey.PROGRESS_DURATION_MS to PropValue.Integer(2_000),
+                PropKey.PROGRESS_DURATION_MS to PropValue.Integer(20_000),
             ))),
             Mutation.Layout(3, Frame(0f, 0f, 300f, 8f)),
         )
-        await("the fill grows frame by frame") { view(3).scaleX in 0.3f..0.8f }
+        val first = read { view(3).scaleX }
+        assertTrue("the fill starts from the elapsed time: scaleX=$first", first in 0.45f..0.95f)
+        await("the fill grows with no render") { view(3).scaleX > first && view(3).scaleX < 1f && binding(3).isTicking }
         main { assertEquals(0f, view(3).pivotX, 0f) }
+        // PHP moves the start: 300 ms left, and the running fill ends on its own.
+        commit(Mutation.Update(3, PropKey.PROGRESS_STARTED_AT, PropValue.Integer(System.currentTimeMillis() - 19_700)))
         await("and is full at the end", 3_000) { view(3).scaleX == 1f && !binding(3).isTicking }
         commit(
-            Mutation.Update(3, PropKey.PROGRESS_OFFSET_MS, PropValue.Integer(500)),
+            Mutation.Update(3, PropKey.PROGRESS_OFFSET_MS, PropValue.Integer(5_000)),
             Mutation.Update(3, PropKey.PROGRESS_RUNNING, PropValue.Flag(false)),
         )
         await("paused, it shows the PHP offset") { view(3).scaleX == 0.25f }
         main { assertFalse(binding(3).isTicking) }
+    }
+
+    @Test fun aFillAddedToAShownScreenMovesBeforeItsFirstLayoutStep() {
+        commit()
+        await("the track is laid out on screen") { view(2).width > 0 && view(2).isShown }
+        // Bound before its first layout (width 0), a 20 s fill used to wait
+        // half its duration (10 s) for its first tick.
+        commit(
+            Mutation.Create(node(3, 2, NodeKind.VIEW, mapOf(
+                PropKey.BACKGROUND_COLOR to PropValue.Integer(0xFFFF0000),
+                PropKey.PROGRESS_STARTED_AT to PropValue.Integer(System.currentTimeMillis() - 10_000),
+                PropKey.PROGRESS_DURATION_MS to PropValue.Integer(20_000),
+            ))),
+            Mutation.Layout(3, Frame(0f, 0f, 300f, 8f)),
+        )
+        val first = read { view(3).scaleX }
+        await("the fill moves long before 10 s, with no render", 5_000) {
+            view(3).width > 0 && view(3).scaleX > first && view(3).scaleX < 1f
+        }
+        assertEquals(2, commits)
     }
 
     @Test fun revealTypesTheTextAndRestartsOnANewKey() {

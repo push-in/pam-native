@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Android: a native progress fill (`progress*`) added to a screen that is
+  already shown moves from its first frames. It was bound before its first
+  layout, with no width, and waited half its duration for the next tick (a
+  20 s fill stood still for 10 s, then jumped). It now reschedules once its
+  width is known (board #1008).
+
 - Android: an input keeps its focus when the display becomes a tablet, or its
   density changes, with the keyboard open on a slow device. The keyboard
   takes its own configuration change after the app, reads visible with no
