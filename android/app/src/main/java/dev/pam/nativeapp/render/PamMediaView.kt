@@ -1100,14 +1100,9 @@ internal class PamMediaView(
         creatingPlayer = true
         val createPlayer = newPlatformPlayer
         mediaExecutor.execute {
-            // Everything that can throw stays inside runCatching: an exception
-            // escaping this task would end the app, and the hand-off below
-            // would never run (the next players would wait for it forever).
-            var created: MediaPlayer? = null
+            val player = createPlayer()
+            installListeners(player, generation)
             val failure = runCatching {
-                val player = createPlayer()
-                created = player
-                installListeners(player, generation)
                 player.setSurface(surface)
                 if (mediaDataSourceUsesNetworkString(uri.scheme)) {
                     player.setDataSource(uri.toString())
@@ -1116,17 +1111,16 @@ internal class PamMediaView(
                 }
                 player.prepareAsync()
             }.exceptionOrNull()
-            val player = created
             main.post {
                 if (generation != playerGeneration) {
-                    if (player != null) discard(player, creation.released) else creation.released?.invoke()
+                    discard(player, creation.released)
                     return@post
                 }
                 creatingPlayer = false
                 platformCreation = null
-                if (failure != null || player == null) {
-                    if (player != null) discard(player, surfaceHandoff.platformReleasing())
-                    onError?.invoke(failure?.message ?: "Media source could not be prepared.")
+                if (failure != null) {
+                    discard(player, surfaceHandoff.platformReleasing())
+                    onError?.invoke(failure.message ?: "Media source could not be prepared.")
                     poster.visibility = VISIBLE
                     return@post
                 }
