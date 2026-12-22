@@ -299,6 +299,9 @@
   mounting the showcase's 10,000-row `NativeList` held ~3.3 MB of native heap
   in ICU converters (heapprofd) and left ~2.9 MB of garbage on the Java heap.
   Text that is not strict UTF-8 is still refused with the same errors.
+  For plugins, `StrictUtf8` (plugin API) throws `IllegalArgumentException`
+  for a range outside the buffer, a reversed one included, instead of
+  reporting it as valid.
 
 ## 1.59.1 - 2026-12-17
 
