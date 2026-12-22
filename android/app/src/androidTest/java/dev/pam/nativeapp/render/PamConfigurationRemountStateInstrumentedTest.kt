@@ -454,7 +454,8 @@ class PamConfigurationRemountStateInstrumentedTest {
             configurationChanges.clear()
             shell("logcat -c")
             val changeStartedAt = SystemClock.uptimeMillis()
-            val trace = { imeTrace(surface, changeStartedAt, imeInsets, events) }
+            val closeTimeline = Collections.synchronizedList(ArrayList<String>())
+            val trace = { imeTrace(surface, changeStartedAt, imeInsets, events, closeTimeline) }
             change(surface)
             lateinit var after: EditText
             awaitTrue("the input has the focus after the change", trace) {
@@ -498,7 +499,10 @@ class PamConfigurationRemountStateInstrumentedTest {
                 events.filter { it.first == INPUT_ID && (it.second == EventKind.BLUR.value || it.second == EventKind.FOCUS.value) }
             }
             val closedWithinHold = main {
-                (context.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(current().windowToken, 0)
+                val hidden = (context.getSystemService(InputMethodManager::class.java))
+                    .hideSoftInputFromWindow(current().windowToken, 0)
+                closeTimeline.add("+${SystemClock.uptimeMillis() - changeStartedAt} hideSoftInputFromWindow=$hidden")
+                sampleAfterClose(surface, changeStartedAt, closeTimeline)
                 surface.activity.host.holdInputFocus
             }
             if (timings != null) writeImeTimings(timings, restartInsets, closedWithinHold, changeStartedAt)
@@ -541,6 +545,7 @@ class PamConfigurationRemountStateInstrumentedTest {
         changeStartedAt: Long,
         insets: List<Pair<Long, Int>>,
         events: List<Pair<Long, Int>>,
+        closeTimeline: List<String>,
     ): String {
         val now = main {
             val host = surface.activity.host
@@ -562,7 +567,34 @@ class PamConfigurationRemountStateInstrumentedTest {
             .filter { "PamAutoFocus" in it }.toList().takeLast(60)
         return "IME trace (change started at uptime ${changeStartedAt / 1000.0} s) $now\n" +
             "configuration changes: $changes\nIME insets (ms:px): $insetLines\nPHP events: $kinds\n" +
+            "after the close: ${synchronized(closeTimeline) { closeTimeline.joinToString(" ") }}\n" +
             "PamAutoFocus:\n" + log.joinToString("\n")
+    }
+
+    /**
+     * Writes into [timeline], once per frame for 4 s from the test's close,
+     * each change of the keyboard as the input's window sees it, as the root
+     * host took it, and of the input's focus (main thread).
+     */
+    private fun sampleAfterClose(surface: Surface, changeStartedAt: Long, timeline: MutableList<String>) {
+        val until = SystemClock.uptimeMillis() + 4_000
+        var last = ""
+        val sample = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                // Ends with the test's activity.
+                if (surface.activity.isFinishing || surface.activity.isDestroyed) return
+                val host = surface.activity.host
+                val input = surface.renderer.viewForNode(INPUT_ID)
+                val now = "ime=${input?.let(::imeVisible)} host=${host.imeVisible}/${host.imeBottomInset} " +
+                    "focused=${input?.isFocused}"
+                if (now != last) {
+                    timeline.add("+${SystemClock.uptimeMillis() - changeStartedAt} $now")
+                    last = now
+                }
+                if (SystemClock.uptimeMillis() < until) Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+        Choreographer.getInstance().postFrameCallback(sample)
     }
 
     /**
