@@ -1332,12 +1332,14 @@ internal class PamScrollContainer @JvmOverloads constructor(
         }
 
         /**
-         * Platform bug (ScrollView and HorizontalScrollView, every API level):
-         * on ACTION_POINTER_UP both touch callbacks read the position of their
-         * active pointer without checking that it is still in the event. When
-         * it is not (a multi-touch gesture whose pointers the view did not all
-         * see), MotionEvent.getX(-1) throws IllegalArgumentException and the
-         * app dies. Like React Native, the exception is swallowed; the
+         * Platform bug (every API level): on ACTION_POINTER_UP,
+         * HorizontalScrollView.onInterceptTouchEvent and ScrollView.onTouchEvent
+         * read the position of their active pointer without checking that it
+         * is still in the event. When it is not (a multi-touch gesture whose
+         * pointers the view did not all see), MotionEvent.getX(-1) throws
+         * IllegalArgumentException and the app dies. The other two callbacks
+         * are guarded too, for vendor builds of the same code. Like React
+         * Native, the exception is swallowed; the
          * platform scroll and this view then drop the gesture as on
          * ACTION_CANCEL and ignore its remaining events until the next
          * ACTION_DOWN, so a later move or release neither scrolls from a

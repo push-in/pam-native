@@ -17,13 +17,16 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The platform ScrollView and HorizontalScrollView read their active pointer's
- * position on ACTION_POINTER_UP without checking that it is in the event, so a
- * multi-touch release whose pointers the view never saw threw
- * `IllegalArgumentException: invalid pointerIndex -1` out of
- * onInterceptTouchEvent / onTouchEvent and killed the app. The scroll now
- * drops that gesture (no crash, no scroll from the stale pointer, no click)
- * and the next gesture scrolls normally.
+ * On ACTION_POINTER_UP, HorizontalScrollView.onInterceptTouchEvent and
+ * ScrollView.onTouchEvent read their active pointer's position without
+ * checking that it is in the event, so a multi-touch release whose pointers
+ * the view never saw threw `IllegalArgumentException: invalid pointerIndex -1`
+ * and killed the app. The scroll now drops that gesture (no crash, no scroll
+ * from the stale pointer, no click) and the next gesture scrolls normally.
+ *
+ * [horizontalInterceptSurvivesPointerUpOfUnseenPointer] (the reported crash
+ * stack) and [verticalDragSurvivesPointerUpOfUnseenPointer] crash without the
+ * guard; the other two cover the callbacks that AOSP does not crash in.
  */
 @RunWith(AndroidJUnit4::class)
 class PamScrollStalePointerInstrumentedTest {
@@ -41,7 +44,7 @@ class PamScrollStalePointerInstrumentedTest {
 
     /**
      * [pressablePages]: the pages consume ACTION_DOWN, so the stale release
-     * reaches onInterceptTouchEvent (the Sentry stack). Otherwise the scroll
+     * reaches onInterceptTouchEvent (the reported crash stack). Otherwise the scroll
      * view owns the gesture, drags, and the release reaches onTouchEvent.
      */
     private fun run(horizontal: Boolean, pressablePages: Boolean) {
@@ -61,7 +64,7 @@ class PamScrollStalePointerInstrumentedTest {
                             addView(View(activity).apply {
                                 if (pressablePages) {
                                     isClickable = true
-                                    setOnClickListener {}
+                                    setOnClickListener { clicks++ }
                                 }
                             }, LinearLayout.LayoutParams(PAGE, PAGE))
                         }

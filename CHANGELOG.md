@@ -3,11 +3,11 @@
 ## Unreleased
 
 - Android: a multi-touch release on a ScrollView no longer crashes the app.
-  The platform ScrollView and HorizontalScrollView read their active
-  pointer's position on `ACTION_POINTER_UP` without checking that it is in
-  the event, so a release whose pointers the view had not all seen threw
-  `IllegalArgumentException: invalid pointerIndex -1` out of
-  `onInterceptTouchEvent` or `onTouchEvent` (fatal on Android 15). The
+  On `ACTION_POINTER_UP`, `HorizontalScrollView.onInterceptTouchEvent` and
+  `ScrollView.onTouchEvent` read their active pointer's position without
+  checking that it is in the event, so a release whose pointers the view had
+  not all seen threw `IllegalArgumentException` (`invalid pointerIndex -1`)
+  and killed the app, on every API level. The
   vertical and horizontal scroll views now swallow that exception, like
   React Native, and drop the gesture as on `ACTION_CANCEL`: the rest of it
   neither scrolls from the stale pointer nor clicks, a drag that had moved
