@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Android: a PHP state that is decoded while the UI thread is busy in a long
+  frame now shows in the next frame, not in the one after. When a long
+  frame ends, the next vsync is dispatched with its earlier timestamp, ahead
+  of the deliveries the runtime worker posted meanwhile, so that frame drew
+  without them; on the CI emulator, about 6% of the frames of a PHP state
+  stream missed a state that was already decoded (board #1057). A batch now
+  also registers a frame callback from the runtime worker, and the
+  deliveries keep their order. The state stream benchmark reports how many
+  of its frames showed a new state, the same way for PAM Native and for the
+  Compose baseline (`streamNewStatePerFrame`, `benchmarks/mobile/README.md`).
+
 - iOS: a native progress fill (`progress*`) added to a screen that is
   already shown grows from its leading edge and moves from its first frames.
   It was bound before its first layout, with no width: its first tick came

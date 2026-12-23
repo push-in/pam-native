@@ -477,7 +477,42 @@ class CompareReportsTest(unittest.TestCase):
         self.assertIn("| frames drawn (`frameCount`) | 194, 174, 175, 173, 181 | 177, 181, 182, 196, 186 |", section)
         self.assertIn("| screen patches applied (`PamNative.mountCount`) | 91, 95, 92, 94, 95 | — |", section)
         self.assertNotIn("applied per iteration", section)
-        self.assertEqual(missing.count("missing"), 5)
+        self.assertEqual(missing.count("missing"), 11)
+        self.assertNotIn("PAM ÷ native", missing)
+
+    def test_stream_section_compares_the_frames_that_showed_a_new_state(self) -> None:
+        import tempfile
+
+        # Board #1057: StreamStateFramesMetric in both apps (run 51049440407
+        # for PAM Native, from its traces; the native values are made up).
+        pam_entries = [{"name": "phpStateStream", "metrics": {
+            "streamFrames": {"runs": [183.0, 182.0, 192.0, 198.0, 196.0]},
+            "streamNewStateFrames": {"runs": [172.0, 173.0, 174.0, 187.0, 183.0]},
+            "streamNewStatePerFrame": {"runs": [0.93989, 0.95055, 0.90625, 0.94444, 0.93367]},
+        }}]
+        native_entries = [{"name": "phpStateStream", "metrics": {
+            "streamFrames": {"runs": [170.0, 180.0, 175.0, 190.0, 185.0]},
+            "streamNewStateFrames": {"runs": [170.0, 179.0, 175.0, 188.0, 185.0]},
+            "streamNewStatePerFrame": {"runs": [1.0, 0.99444, 1.0, 0.98947, 1.0]},
+        }}]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            section = compare.render_stream(root, root, pam_entries, native_entries)
+            pam_only = compare.render_stream(root, root, pam_entries, [])
+
+        self.assertIn("| frames of the stream (`streamFrames`) | 183, 182, 192, 198, 196 | 170, 180, 175, 190, 185 |", section)
+        self.assertIn(
+            "| frames with a new state (`streamNewStateFrames`) | 172, 173, 174, 187, 183 | 170, 179, 175, 188, 185 |",
+            section,
+        )
+        self.assertIn(
+            "| new state per frame (`streamNewStatePerFrame`) | 0.940, 0.951, 0.906, 0.944, 0.934 "
+            "| 1.000, 0.994, 1.000, 0.989, 1.000 |",
+            section,
+        )
+        self.assertIn("New state per frame, median: PAM Native 0.940, native 1.000, PAM ÷ native 0.94×", section)
+        self.assertIn("| new state per frame (`streamNewStatePerFrame`) | 0.940, 0.951, 0.906, 0.944, 0.934 | missing |", pam_only)
+        self.assertNotIn("PAM ÷ native", pam_only)
 
 
 
