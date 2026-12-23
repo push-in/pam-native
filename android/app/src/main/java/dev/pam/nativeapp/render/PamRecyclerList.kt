@@ -2370,11 +2370,6 @@ internal fun isAppend(previous: List<Long>, next: List<Long>): Boolean =
     previous.isNotEmpty() && next.size > previous.size && next.subList(0, previous.size) == previous
 
 /**
- * True when [next] adds new rows before the first row of [previous] it keeps
- * (older history prepended, even while a bounded window drops rows at its
- * other end).
- */
-/**
  * Whether an inverted list resting on its newest row ([restingAtNewest])
  * scrolls to the new first row of [next]: a different row became the newest
  * (sent, received, replaced or the newest one deleted). The same newest row
@@ -2383,6 +2378,11 @@ internal fun isAppend(previous: List<Long>, next: List<Long>): Boolean =
 internal fun keepsNewestRow(previous: List<Long>, next: List<Long>, restingAtNewest: Boolean): Boolean =
     restingAtNewest && previous.isNotEmpty() && next.isNotEmpty() && next.first() != previous.first()
 
+/**
+ * True when [next] adds new rows before the first row of [previous] it keeps
+ * (older history prepended, even while a bounded window drops rows at its
+ * other end).
+ */
 internal fun rowsAddedBefore(previous: List<Long>, next: List<Long>): Boolean {
     if (previous.isEmpty() || next.isEmpty()) return false
     val index = next.indexOf(previous.first())
