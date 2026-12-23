@@ -949,6 +949,32 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertIn("| `backpressure` | asset-install |", steps)
         self.assertNotIn("Inside `bundleInstall`", plain)
 
+    def test_report_breaks_the_install_down_by_thread_role_and_cpu_load(self) -> None:
+        import tempfile
+
+        def with_install(busy: float) -> dict[str, float]:
+            iteration = self.pam_iteration()
+            values = {"windowMs": 300, "cpus": 2, "cpuBusyMs": busy, "cpuAppMs": 200,
+                      "workersThreads": 2, "workersRunningMs": 70, "workersRunnableMs": 150,
+                      "workersDiskWaitMs": 1, "workersSleepingMs": 15, "plainThreads": 1, "plainRunnableMs": 60}
+            for name, value in values.items():
+                iteration[f"PamNative.install.{name}"] = value
+            return iteration
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            text = startup.report([self.report(root, "pam", [with_install(b) for b in (500, 540, 580)])], [])
+            old = startup.report([self.report(root, "old", [self.pam_iteration()])], [])
+
+        self.assertIn("Inside `bundleInstall` (300 ms in median), every install thread by scheduler state", text)
+        self.assertIn("| `workers` | workers | inflate, verify and write the chunks | 2 | 70.0 | 150 | 1.0 | 15.0 |", text)
+        self.assertIn("| `plain` | plain | copies the plain APK assets | 1 | 0.0 | 60.0 | 0.0 | 0.0 |", text)
+        # A role whose thread never ran in the window reports zeros, not a gap.
+        self.assertIn("| `main` | main | `PamActivity.onCreate`, then the platform | 0 | 0.0 | 0.0 | 0.0 | 0.0 |", text)
+        self.assertIn("CPU in the window: 540 of 600 ms busy on 2 CPUs (90%), 200 ms of it in the app (33%),"
+                      " 340 ms in other processes.", text)
+        self.assertNotIn("every install thread by scheduler state", old)
+
     def test_ota_scenario_lists_the_digest_and_compares_with_the_installed_native_launch(self) -> None:
         import tempfile
 

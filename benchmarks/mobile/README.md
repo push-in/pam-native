@@ -126,6 +126,17 @@ the bind is uninterruptible sleep in `OpenDexFilesFromOat` (page faults on the
 APK and its oat files) in both apps, so read the running time for the app's
 own cost.
 
+Inside `bundleInstall` (board #1107), PAM Native only, the metric reports
+every install thread's time by scheduler state, summed per role
+(`PamNative.install.<role><State>Ms` and `<role>Threads`; roles `installer`,
+`workers`, `plain`, `startup`, `launch`, `main`, told apart by the sections
+their threads run, since the kernel truncates the install threads' names
+alike), and the CPU load of the window: `cpus`, `cpuBusyMs` (every process)
+and `cpuAppMs` (the app), with `windowMs`. The startup reports print them
+under "every install thread by scheduler state". When the CPUs are near 100%
+busy and most of it is other processes, a slow install is contention on the
+emulator rather than the install's own work.
+
 With the first `php.flush`, `php.render`, `engine.commit`, `decode`,
 `queue.batch` and `mount` of the launch, `report` runs `startup.py --pam …
 --native …` into `startup.md`: the path to the first full frame as segments

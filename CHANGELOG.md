@@ -11,6 +11,12 @@
   the stuck case went from 6 of 90 opens to 0 of 80, with the reset firing
   11 times.
 
+- Benchmarks: the cold-start reports break the first launch's bundle install
+  down by thread role (installer, chunk workers, plain copy, engine library,
+  launch, main) and scheduler state, with how busy the CPUs were in the
+  window and how much of it was the app, so a slow install shows whether it
+  is its own work, waiting for a CPU or waiting for the disk (board #1107).
+
 - Benchmarks: the cold-start reports break `bindApplication` down for PAM
   Native and the platform-native app: the main thread's time by scheduler
   state (running, waiting for a CPU, disk wait, sleeping) and the platform's
