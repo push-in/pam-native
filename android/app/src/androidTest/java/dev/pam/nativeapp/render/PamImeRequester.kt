@@ -86,6 +86,30 @@ internal class PamImeRequester(
                 .joinToString(" | ")
         }.getOrElse { "dumpsys failed: $it" }
 
+        /**
+         * Instrumentation thread: what a timed-out keyboard wait reports, the
+         * [inputMethodDump] and the IME logcat of the last [logcatWindowMs].
+         * The logcat goes in the failure message because the CI flaky retry
+         * replaces the per-test logcat files of the failed attempt (#1027).
+         */
+        fun timeoutDiagnostics(logcatWindowMs: Long = 30_000): String =
+            "input_method: ${inputMethodDump()}\n${imeLogcat(System.currentTimeMillis() - logcatWindowMs)}"
+
+        /** The IME-related logcat lines since [sinceMs] (wall clock), the last [maxLines] only. */
+        fun imeLogcat(sinceMs: Long, maxLines: Int = 120): String = runCatching {
+            val since = "%d.%03d".format(sinceMs / 1000, sinceMs % 1000)
+            shell("logcat -d -v threadtime -T $since").lineSequence()
+                .filter { IME_LINES.containsMatchIn(it) }
+                .toList()
+                .takeLast(maxLines)
+                .joinToString("\n", prefix = "--- IME logcat since $since\n")
+        }.getOrElse { "logcat failed: $it" }
+
+        private val IME_LINES = Regex(
+            "PamAutoFocus|ImeTracker|InputMethodManager|InputMethodService|InsetsController|" +
+                "ImeInsetsSource|InsetsSourceConsumer|ImeFocusController|WindowManager.*(?i:ime)",
+        )
+
         private fun shell(command: String): String =
             InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command).use { descriptor ->
                 ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().readText()

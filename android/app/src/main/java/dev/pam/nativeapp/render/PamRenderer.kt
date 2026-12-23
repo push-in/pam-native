@@ -11283,6 +11283,11 @@ class PamRenderer(
         if (view is PamEditText && view.showSoftInputOnFocus) {
             modalAncestor(id)?.prepareAutoFocusKeyboard()
         }
+        Log.i(
+            AUTO_FOCUS_LOG,
+            "requested for ${view.transitionName}: attached=${view.isAttachedToWindow} " +
+                "shown=${view.isShown} focused=${view.hasFocus()} touchMode=${view.isInTouchMode}",
+        )
         attemptAutoFocus(view, attempt = 0)
     }
 
@@ -11325,7 +11330,20 @@ class PamRenderer(
         val shown = hiddenAutoFocusInputs.filter { it.isAttachedToWindow && it.isShown }
         shown.forEach { view ->
             hiddenAutoFocusInputs.remove(view)
+            Log.i(AUTO_FOCUS_LOG, "${view.transitionName} shown: focusing it")
             attemptAutoFocus(view, attempt = 0)
+        }
+    }
+
+    /** For the autoFocus log: the first ancestor that hides [view], or where its chain ends. */
+    private fun hiddenAncestor(view: View): String {
+        var current: View = view
+        while (true) {
+            if (current.visibility != View.VISIBLE) {
+                return "${current.javaClass.simpleName} visibility=${current.visibility}"
+            }
+            current = current.parent as? View
+                ?: return "root ${current.javaClass.simpleName} parent=${current.parent?.javaClass?.simpleName}"
         }
     }
 
@@ -11351,6 +11369,7 @@ class PamRenderer(
                 // (React Native focuses it on mount, the keyboard rising with
                 // the push), never while it stays hidden.
                 hiddenAutoFocusInputs.add(view)
+                Log.i(AUTO_FOCUS_LOG, "waits until shown: ${view.transitionName} (${hiddenAncestor(view)})")
                 return@postDelayed
             }
             hiddenAutoFocusInputs.remove(view)
@@ -11363,7 +11382,10 @@ class PamRenderer(
                 return@postDelayed
             }
             val input = view as? PamEditText ?: return@postDelayed
-            if (!input.showSoftInputOnFocus) return@postDelayed
+            if (!input.showSoftInputOnFocus) {
+                Log.i(AUTO_FOCUS_LOG, "focused ${view.transitionName} without the IME (showSoftInputOnFocus=false)")
+                return@postDelayed
+            }
             showAutoFocusKeyboard(input, SystemClock.uptimeMillis() + AUTO_FOCUS_DEADLINE_MS, retry = false)
         }, if (retry) AUTO_FOCUS_RETRY_MS else 0L)
     }

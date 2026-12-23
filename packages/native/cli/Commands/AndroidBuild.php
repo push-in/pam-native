@@ -214,7 +214,9 @@ final class AndroidBuild
         } elseif (is_file($unsigned)) {
             $apk = $unsigned;
         } else {
-            throw new Failure('Gradle did not produce an APK in ' . Fs::display($outputDirectory));
+            throw new Failure('Gradle did not produce an APK in ' . Fs::display($outputDirectory)
+                . '; if Gradle reported success, its configuration cache may belong to another copy of this project: delete '
+                . Fs::display(Fs::join($project->root, '.pam-native')) . ' and build again');
         }
         self::verifyPageAlignment($apk, $options['release']);
 
@@ -405,6 +407,7 @@ final class AndroidBuild
      */
     private static function gradle(string $gradlew, array $arguments, string $workspace, string $projectRoot): int|string
     {
+        $arguments = self::gradleArguments($arguments, $projectRoot);
         for ($attempt = 1; ; $attempt++) {
             $result = Process::relay($gradlew, $arguments, $workspace, ['GRADLE_USER_HOME' => self::gradleUserHome($projectRoot)], self::GRADLE_TAIL_BYTES);
             if (is_string($result)) {
@@ -417,6 +420,23 @@ final class AndroidBuild
             fwrite(STDERR, "Transient repository error (Maven 429 or timeout); retrying Gradle in {$wait} s ({$attempt} of 3).\n");
             sleep($wait);
         }
+    }
+
+    /**
+     * The Gradle arguments of a build with the configuration cache on. The
+     * project's absolute path goes in as `-Ppam.projectRoot`, which
+     * `android/app/build.gradle.kts` reads, so the cache entry fingerprints it
+     * (Gradle ignores a `-P` the build does not read). A project copied with
+     * `cp -a` carries the original's entry in `.pam-native/android/.gradle`;
+     * it still points at the original's files, and reusing it would build the
+     * original project instead of the copy (board #285).
+     *
+     * @param list<string> $arguments
+     * @return list<string>
+     */
+    public static function gradleArguments(array $arguments, string $projectRoot): array
+    {
+        return [...$arguments, '-Ppam.projectRoot=' . $projectRoot];
     }
 
     public static function transientRepositoryError(string $output): bool
