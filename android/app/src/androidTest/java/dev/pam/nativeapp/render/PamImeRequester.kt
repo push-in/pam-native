@@ -18,7 +18,7 @@ import androidx.test.platform.app.InstrumentationRegistry
  * shade that takes it (a starved runner) is closed before asking again.
  * When the IME still never shows, [diagnostics] and [inputMethodDump] say
  * whether the window lost focus, the input was not the served view or the
- * IME did not answer.
+ * IME did not answer, and [windowImeDump] which window holds the IME.
  */
 internal class PamImeRequester(
     private val input: EditText,
@@ -93,7 +93,47 @@ internal class PamImeRequester(
          * replaces the per-test logcat files of the failed attempt (#1027).
          */
         fun timeoutDiagnostics(logcatWindowMs: Long = 30_000): String =
-            "input_method: ${inputMethodDump()}\n${imeLogcat(System.currentTimeMillis() - logcatWindowMs)}"
+            "input_method: ${inputMethodDump()}\nwindow: ${windowImeDump()}\n" +
+                imeLogcat(System.currentTimeMillis() - logcatWindowMs)
+
+        /**
+         * Instrumentation thread: which windows the window manager gives the
+         * IME to (layering, input and control targets, focus) and the app's
+         * own windows with their visibility and exit state. `dumpsys
+         * input_method` can say the IME is shown for our client while the
+         * focused window gets no IME inset: a dialog of the previous case
+         * still being removed may hold the control target (#1027).
+         */
+        fun windowImeDump(maxLines: Int = 40): String = runCatching {
+            val app = InstrumentationRegistry.getInstrumentation().targetContext.packageName
+            val lines = mutableListOf<String>()
+            var inAppWindow = false
+            // -a (dumpAll): without it, WindowState.dump omits mViewVisibility on API 26 and 36.
+            for (raw in shell("dumpsys window -a").lineSequence()) {
+                val line = raw.trim()
+                when {
+                    WINDOW_HEADER.containsMatchIn(line) -> {
+                        inAppWindow = line.contains(app)
+                        if (inAppWindow) lines += line
+                    }
+                    raw.isNotBlank() && !raw.startsWith("    ") -> {
+                        inAppWindow = false
+                        if (WINDOW_TARGET_KEYS.containsMatchIn(line)) lines += line
+                    }
+                    inAppWindow && WINDOW_STATE_KEYS.containsMatchIn(line) -> lines += "  $line"
+                    WINDOW_TARGET_KEYS.containsMatchIn(line) -> lines += line
+                }
+            }
+            lines.distinct().take(maxLines).joinToString(" | ")
+        }.getOrElse { "dumpsys failed: $it" }
+
+        private val WINDOW_HEADER = Regex("^Window #\\d+ Window\\{")
+        private val WINDOW_TARGET_KEYS = Regex(
+            "imeLayeringTarget|imeInputTarget|imeControlTarget|mInputMethodTarget|" +
+                "mInputMethodInputTarget|mInputMethodWindow|mCurrentFocus|mFocusedApp",
+        )
+        private val WINDOW_STATE_KEYS =
+            Regex("mViewVisibility|mAnimatingExit|mRemoveOnExit|mDestroying|isOnScreen|mHasSurface")
 
         /** The IME-related logcat lines since [sinceMs] (wall clock), the last [maxLines] only. */
         fun imeLogcat(sinceMs: Long, maxLines: Int = 120): String = runCatching {
