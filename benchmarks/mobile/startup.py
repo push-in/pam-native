@@ -30,8 +30,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 SCENARIO = "coldStartup"
 SCENARIOS = {
@@ -47,6 +48,15 @@ LAUNCH = "launch"
 # The Google Play Apps Experience Program's criterion for an alternative UI
 # toolkit: time to initial display below 400 ms (board ADR 0046 tracks it).
 AEP_TTID_MS = 400.0
+
+# The cold-start goal of board #702: PAM Native's launch at most 1.2× the
+# platform-native app's.
+STARTUP_GOAL = 1.2
+# The ratio interval: a percentile bootstrap with a fixed seed, so the same
+# reports always give the same interval.
+CONFIDENCE = 0.95
+RESAMPLES = 2000
+MIN_ITERATIONS = 3
 
 # (segment, ends at boundary, thread, kind, what it is). A boundary is
 # "<stage>@start" or "<stage>@end" of the first section of that stage, or
@@ -214,6 +224,67 @@ def fmt(value: float) -> str:
     return f"{value:,.0f}" if abs(value) >= 100 else f"{value:.1f}"
 
 
+class RatioInterval(NamedTuple):
+    estimate: float
+    low: float
+    high: float
+    paired: bool
+
+
+def ratio_interval(
+    pam: list[list[float]],
+    native: list[list[float]],
+    confidence: float = CONFIDENCE,
+    resamples: int = RESAMPLES,
+    seed: int = 0,
+) -> RatioInterval | None:
+    """PAM ÷ native launch ratio with a percentile bootstrap interval.
+
+    With as many PAM runs as native runs, run ``i`` of each side came from the
+    same CI job: the ratio is the geometric mean of the per-run ratios of
+    medians, so a slow runner does not widen it. Otherwise it is the median of
+    every PAM iteration over the median of every native one. Every resample
+    draws, with replacement, as many iterations as each run has from that run
+    only. None with fewer than ``MIN_ITERATIONS`` iterations in a run.
+    """
+    if not pam or not native or min(map(len, pam + native)) < MIN_ITERATIONS:
+        return None
+    paired = len(pam) == len(native)
+
+    def ratio(pam_runs: list[list[float]], native_runs: list[list[float]]) -> float:
+        if paired:
+            logs = [math.log(median(p) / median(n)) for p, n in zip(pam_runs, native_runs)]
+            return math.exp(sum(logs) / len(logs))
+        return median([v for run in pam_runs for v in run]) / median([v for run in native_runs for v in run])
+
+    draw = random.Random(seed)
+
+    def resample(runs: list[list[float]]) -> list[list[float]]:
+        return [draw.choices(run, k=len(run)) for run in runs]
+
+    ratios = sorted(ratio(resample(pam), resample(native)) for _ in range(resamples))
+    tail = (1.0 - confidence) / 2.0
+    return RatioInterval(
+        ratio(pam, native),
+        ratios[int(tail * resamples)],
+        ratios[math.ceil((1.0 - tail) * resamples) - 1],
+        paired,
+    )
+
+
+def goal_verdict(interval: RatioInterval, goal: float = STARTUP_GOAL) -> str:
+    """Whether the interval of the ratio settles the cold-start goal."""
+    low, high = interval.low, interval.high
+    if high <= goal:
+        return f"meets the ≤ {goal:.2f}× cold-start goal of board #702"
+    if low > goal:
+        return f"misses the ≤ {goal:.2f}× cold-start goal of board #702"
+    return (
+        f"does not settle the ≤ {goal:.2f}× cold-start goal of board #702 (the interval contains it):"
+        " pool more runs of the same code, `--pam <run> <run> … --native <run> <run> …`"
+    )
+
+
 def time_to_initial_display(
     runs: list[list[dict[str, float]]],
     native_runs: list[list[dict[str, float]]],
@@ -306,6 +377,21 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native
             f"- Platform-native app: {fmt(median(native_launches))} ms in median ({len(native_launches)} iterations{against});"
             f" PAM Native takes {fmt(gap)} ms more ({launch / median(native_launches):.2f}×)."
         )
+        interval = ratio_interval(
+            [[it[f"{PREFIX}{LAUNCH}Ms"] for it in run] for run in runs],
+            [[it[f"{PREFIX}{LAUNCH}Ms"] for it in run if f"{PREFIX}{LAUNCH}Ms" in it] for run in native_runs],
+        )
+        if interval is not None:
+            how = (
+                "geometric mean of the per-run ratios, PAM run i against native run i"
+                if interval.paired and len(runs) > 1
+                else "medians of the pooled iterations" if len(runs) + len(native_runs) > 2 else "medians"
+            )
+            lines.append(
+                f"- Launch ratio {interval.estimate:.2f}× ({how}), {100 * CONFIDENCE:.0f}% interval"
+                f" {interval.low:.2f}–{interval.high:.2f}× (bootstrap of the iterations within each run,"
+                f" {RESAMPLES:,} resamples): it {goal_verdict(interval)}."
+            )
         lines += [
             "",
             "Platform stages in both apps (median):",
