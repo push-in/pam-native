@@ -248,6 +248,73 @@ class PamNativeBenchmark {
     }
 
     /**
+     * The keyboard opens over a 10,000-row list that resizes with it, 24
+     * characters are typed one key event at a time, and the keyboard closes;
+     * [KEYBOARD_ROUNDS] times per iteration.
+     */
+    @Test
+    fun keyboardOpen() {
+        assumeContractScenarios()
+        benchmarkRule.measureRepeated(
+            packageName = BuildConfig.TARGET_PACKAGE,
+            metrics = listOf(FrameTimingMetric()),
+            compilationMode = CompilationMode.Full(),
+            iterations = INTERACTION_ITERATIONS,
+            setupBlock = {
+                pressHome()
+                startActivityAndWait()
+                if (!device.hasObject(By.desc("benchmark-keyboard-input"))) {
+                    device.ensureHome()
+                    device.requireObject("benchmark-keyboard-route").click()
+                }
+                device.requireObject("benchmark-keyboard-list")
+            },
+            measureBlock = {
+                repeat(KEYBOARD_ROUNDS) {
+                    device.requireObject("benchmark-keyboard-input").click()
+                    device.wait(Until.hasObject(By.pkg(BuildConfig.TARGET_PACKAGE).focused(true)), UI_TIMEOUT_MS)
+                    SystemClock.sleep(UI_SETTLE_MS)
+                    device.executeShellCommand("input text $TYPED_TEXT")
+                    device.pressBack()
+                    SystemClock.sleep(UI_SETTLE_MS)
+                }
+                device.waitForIdle()
+            },
+        )
+    }
+
+    /**
+     * 12 cards scale, fade and lift forever on the UI thread; the measure is
+     * [ANIMATION_MS] of it, with nothing else on the screen moving.
+     */
+    @Test
+    fun animation() {
+        assumeContractScenarios()
+        benchmarkRule.measureRepeated(
+            packageName = BuildConfig.TARGET_PACKAGE,
+            metrics = listOf(FrameTimingMetric()),
+            compilationMode = CompilationMode.Full(),
+            iterations = INTERACTION_ITERATIONS,
+            setupBlock = {
+                pressHome()
+                startActivityAndWait()
+                // The cards never stop moving: a UiAutomator query on that
+                // screen would first wait for an idle that never comes.
+                withoutIdleWait {
+                    if (!device.hasObject(By.desc("benchmark-animation-running"))) {
+                        device.ensureHome()
+                        device.requireObject("benchmark-animation-route").click()
+                    }
+                    device.requireObject("benchmark-animation-running")
+                }
+            },
+            measureBlock = {
+                SystemClock.sleep(ANIMATION_MS)
+            },
+        )
+    }
+
+    /**
      * Memory of the launch screen 5 s after its first frame, untouched.
      *
      * With `pamIdleMemoryDetail=true` (and root for smaps: `adb root`, or
@@ -420,6 +487,9 @@ class PamNativeBenchmark {
         const val IDLE_AFTER_FIRST_FRAME_MS = 5_000L
         const val UI_SETTLE_MS = 1_000L
         const val MAX_BACK_PRESSES = 4
+        const val KEYBOARD_ROUNDS = 3
+        const val TYPED_TEXT = "pamnativekeyboardbench24"
+        const val ANIMATION_MS = 5_000L
         const val LAUNCH_SCREEN = "Open the technical lab"
         val DONE = Regex("""Done: (\d+) updates""")
     }

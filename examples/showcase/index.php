@@ -48,6 +48,8 @@ $navigator = Route::stack(
         Route::screen('details', Showcase::details(...));
         Route::screen('stream', BenchmarkStream::class);
         Route::screen('images', BenchmarkScenarios::images(...));
+        Route::screen('keyboard', BenchmarkScenarios::keyboard(...));
+        Route::screen('animation', BenchmarkScenarios::animation(...));
         Route::screen('tags', $template);
     },
     transition: NavigationTransition::PlatformDefault,
