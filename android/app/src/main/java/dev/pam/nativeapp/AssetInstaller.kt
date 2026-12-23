@@ -559,11 +559,7 @@ internal fun installPackedBundle(
     val deferred = if (deferAssets != null) index.plain.filter { isDeferredBundleAsset(it.path) } else emptyList()
     val plainNow = if (deferred.isEmpty()) index.plain else index.plain.filterNot { isDeferredBundleAsset(it.path) }
     val pool = Executors.newFixedThreadPool(threads.coerceAtLeast(1)) { runnable ->
-        Thread({
-            // On the first launch's critical path: ahead of default-priority work.
-            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
-            runnable.run()
-        }, "pam-asset-install-worker").apply { isDaemon = true }
+        installThread("pam-asset-install-worker", runnable)
     }
     val budget = java.util.concurrent.Semaphore(MAX_PACK_BYTES_IN_FLIGHT)
     val tasks = ArrayList<Future<*>>(index.chunks.size + 1)
@@ -576,10 +572,10 @@ internal fun installPackedBundle(
         }
     }
     try {
-        Thread(plainTask, "pam-asset-install-plain").apply {
-            isDaemon = true
-            start()
-        }
+        // Same priority as the workers: the drain waits for both, and at the
+        // default priority the copy of a few small files finished last on a
+        // busy 2-vCPU emulator (board #1107).
+        installThread("pam-asset-install-plain", plainTask).start()
         tasks += plainTask
         index.chunks.forEach { chunk ->
             val permits = (chunk.compressedSize + chunk.size).coerceAtMost(MAX_PACK_BYTES_IN_FLIGHT)
@@ -629,6 +625,12 @@ internal fun readPackedBundleIndex(input: java.io.DataInputStream): PackedBundle
     require(indexLength in 1..MAX_PACK_INDEX_BYTES) { "Invalid Pam Native bundle index" }
     return parsePackedBundleIndex(String(ByteArray(indexLength).also(input::readFully), Charsets.UTF_8))
 }
+
+/** A daemon thread of the first launch's critical path: ahead of default-priority work. */
+private fun installThread(name: String, runnable: Runnable): Thread = Thread({
+    runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
+    runnable.run()
+}, name).apply { isDaemon = true }
 
 // Native asset://, fonts and Files.copyAsset read these directly from the APK.
 // Runtime metadata outside assets/ stays synchronous, including Composer JSON.
