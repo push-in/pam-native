@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.60.0 - 2026-12-22
+## 1.60.0 - 2026-12-23
 
 - iOS: a native progress fill (`progress*`) added to a screen that is
   already shown grows from its leading edge and moves from its first frames.
@@ -209,7 +209,7 @@
   plugin's library and as an `App/Info.plist` key. The plugin lock and
   `plugin:doctor` name the fields that have a value, never the values. A
   plugin may now declare fields without flags. Plugins that use fields need
-  `pamNative.minimum` 1.59.2 (`docs/plugins.md`, "Values an application
+  `pamNative.minimum` 1.60.0 (`docs/plugins.md`, "Values an application
   sets").
 
 - Android and iOS: a cold start with an OTA update active no longer hashes the whole
@@ -350,6 +350,11 @@
   created (a quick source change). A quick back-and-forth creates only the
   last player. A platform player that fails to be created now reports
   `onError` instead of ending the app (board #999).
+
+- Android: the renderer's `PamAutoFocus` log names each `autoFocus` request,
+  the hidden ancestor that defers it and the moment the input is shown, and
+  the keyboard and slide-fade modal instrumented tests explain or avoid their
+  timing failures on API 36. No behavior change (boards #1027, #978).
 
 - Security (board #111): release builds no longer write the full report of
   an uncaught PHP error to logcat or the iOS unified log. The host and the

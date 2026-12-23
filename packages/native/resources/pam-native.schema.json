@@ -555,7 +555,7 @@
                         "string",
                         "integer"
                     ],
-                    "description": "An option flag (true or false; Pam Native 1.57.0 or later) or an option field of the type the plugin declares (Pam Native 1.59.2 or later); unknown keys are errors."
+                    "description": "An option flag (true or false; Pam Native 1.57.0 or later) or an option field of the type the plugin declares (Pam Native 1.60.0 or later); unknown keys are errors."
                 },
                 "properties": {
                     "accept": {
