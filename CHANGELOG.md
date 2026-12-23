@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- iOS: a native progress fill (`progress*`) added to a screen that is
+  already shown grows from its leading edge and moves from its first frames.
+  It was bound before its first layout, with no width: its first tick came
+  after half its duration and its shift left it scaled about its centre
+  (board #1008).
+
 - Android: a multi-touch release on a ScrollView no longer crashes the app.
   On `ACTION_POINTER_UP`, `HorizontalScrollView.onInterceptTouchEvent` and
   `ScrollView.onTouchEvent` read their active pointer's position without
