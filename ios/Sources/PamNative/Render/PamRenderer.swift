@@ -1791,6 +1791,7 @@ public final class PamRenderer: @unchecked Sendable {
             )
         }
         #endif
+        let previousWidth = view.bounds.width
         let layoutChanged: Bool
         if CATransform3DIsIdentity(view.layer.transform) {
             layoutChanged = view.frame != nextFrame
@@ -1801,6 +1802,7 @@ public final class PamRenderer: @unchecked Sendable {
             view.bounds.size = nextFrame.size
             view.center = center
         }
+        if view.bounds.width != previousWidth { view.pamTimeBinding?.widthDidChange() }
         if layoutChanged,
            let source = state.properties[PamConstants.source]?.textOrNil(),
            PamPhotoAssetURI.identifier(source) != nil,

@@ -137,6 +137,43 @@ class PamKeyboardFollowTest {
         assertTrue(settle.hidden(2_068))
     }
 
+    @Test fun aKeyboardCoveringOnlyTheNavigationBarHasNotComeBack() {
+        // pam-native#404 (API 30, tablet; #1016): the changes at +316 and
+        // +658, the rebuilt editor's connection at +897; the restarting
+        // Gboard read visible with 96 px, the navigation bar's height, at
+        // +973, +1665 and +1870, hid at +1329 and +1700, came back with
+        // 770 px at +2231 and hid once more at +2389. Counted from the
+        // 96 px, that last hide read as the user's close.
+        val bars = 96
+        val settle = ImeHoldSettle(settledMs = 500).apply {
+            changed(now = -41, visible = true, inset = 867, holding = false, bars = bars)
+        }
+        settle.holdStarted(now = 316)
+        settle.holdStarted(now = 658)
+        settle.holdStarted(now = 897)
+        settle.changed(973, visible = true, inset = bars, holding = true, bars = bars)
+        assertEquals("not up with only the bar", -1L, settle.msUntilSettled(1_329))
+        assertFalse(settle.changed(1_329, visible = false, inset = 0, holding = true, bars = bars))
+        settle.changed(1_665, visible = true, inset = bars, holding = true, bars = bars)
+        assertFalse(settle.changed(1_700, visible = false, inset = 0, holding = true, bars = bars))
+        settle.changed(1_870, visible = true, inset = bars, holding = true, bars = bars)
+        settle.changed(2_231, visible = true, inset = 770, holding = true, bars = bars)
+        assertFalse("up only since +2231", settle.settled(2_389))
+        assertFalse("the restart's hide, not a close", settle.changed(2_389, visible = false, inset = 0, holding = true, bars = bars))
+        settle.changed(2_700, visible = true, inset = 770, holding = true, bars = bars)
+        assertFalse(settle.settled(3_199))
+        assertTrue(settle.settled(3_200))
+        assertTrue("a close once it is back above the bar", settle.changed(3_300, visible = false, inset = 0, holding = true, bars = bars))
+    }
+
+    @Test fun theKeyboardHeightIsTheInsetAboveTheBars() {
+        assertEquals(674, imeHeightAboveBars(inset = 770, bars = 96))
+        assertEquals(0, imeHeightAboveBars(inset = 96, bars = 96))
+        assertEquals("an animation frame below the bar", 0, imeHeightAboveBars(inset = 40, bars = 96))
+        assertEquals("gesture navigation or no bar", 770, imeHeightAboveBars(inset = 770, bars = 0))
+        assertEquals(770, imeHeightAboveBars(inset = 770, bars = -1))
+    }
+
     @Test fun aDockedKeyboardDroppingItsHeightWhileVisibleSettlesAgainFromItsReturn() {
         val settle = dockedBeforeTheHold()
         settle.holdStarted(now = 0)

@@ -2,6 +2,12 @@
 
 ## 1.60.0 - 2026-12-22
 
+- iOS: a native progress fill (`progress*`) added to a screen that is
+  already shown grows from its leading edge and moves from its first frames.
+  It was bound before its first layout, with no width: its first tick came
+  after half its duration and its shift left it scaled about its centre
+  (board #1008).
+
 - Android: a multi-touch release on a ScrollView no longer crashes the app.
   On `ACTION_POINTER_UP`, `HorizontalScrollView.onInterceptTouchEvent` and
   `ScrollView.onTouchEvent` read their active pointer's position without
@@ -323,6 +329,50 @@
   mounting the showcase's 10,000-row `NativeList` held ~3.3 MB of native heap
   in ICU converters (heapprofd) and left ~2.9 MB of garbage on the Java heap.
   Text that is not strict UTF-8 is still refused with the same errors.
+  For plugins, `StrictUtf8` (plugin API) throws `IllegalArgumentException`
+  for a range outside the buffer, a reversed one included, instead of
+  reporting it as valid.
+- Android 11+: an input keeps its focus and keyboard when the display
+  becomes a tablet's on a slow device. While the keyboard restarts for the
+  new configuration, the IME can read visible with an inset that covers only
+  the navigation bar. The focus hold counted that
+  as the keyboard being up, took the restart's next hide for the user
+  closing it, sent PHP a blur and left the input without a keyboard. Under
+  the hold, a docked keyboard now counts as up only with a height above the
+  system bars (board #1016).
+- Android: switching a loaded video between the platform player and the
+  buffered one (changing `preloadSeconds` or `startBufferMs`, or a source
+  change that crosses them) no longer leaves the poster and an `onError` in
+  place of the video. The new player connected to the video surface while
+  the previous one was still letting go of it on its own thread, and the
+  surface refused it; it now connects once the previous player is released.
+  The same holds for a platform player that replaces one still being
+  created (a quick source change). A quick back-and-forth creates only the
+  last player. A platform player that fails to be created now reports
+  `onError` instead of ending the app (board #999).
+
+- Security (board #111): release builds no longer write the full report of
+  an uncaught PHP error to logcat or the iOS unified log. The host and the
+  Android bridge log only the error class, the phase and the fingerprint
+  (`docs/error-overlay.md`); debug builds still log the whole report.
+  `error_log()`/`log_errors` output still goes to the system log, as the app
+  asked. **Change for users:** the message of an `HttpError` for a
+  status of 400 or more no longer includes the query string or the userinfo
+  of the URL
+  (`HTTP 401 from GET https://api.example.com/me.`; tokens in
+  `?access_token=` or pre-signed URLs used to reach logs and crash reports).
+  The full URL is in the new `HttpError::$url`; `HttpError::redactUrl()`
+  gives the same redaction to apps that log URLs themselves.
+
+- Android: `pam mobile build` in a copy of an already built project
+  (`cp -a app app-v2`) builds the copy. Gradle reused the configuration cache
+  entry copied in `.pam-native/android/.gradle`, which points at the
+  original's files: it rebuilt the original project and the copy failed with
+  "Gradle did not produce an APK". The CLI now passes the project's path as
+  `-Ppam.projectRoot`, which the app build reads, so the cache entry of
+  another path is not reused; a second build of the same project still
+  reuses it. The "did not produce an APK" error now says to delete the
+  project's `.pam-native/` (board #285).
 
 ## 1.59.1 - 2026-12-17
 

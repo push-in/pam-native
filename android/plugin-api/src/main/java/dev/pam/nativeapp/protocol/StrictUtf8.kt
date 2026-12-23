@@ -13,8 +13,17 @@ import java.nio.ByteBuffer
  * ~3 MB on the Java heap plus a native converter per row (board #702).
  */
 object StrictUtf8 {
-    /** True when bytes [from, to) of [buffer] (absolute positions) are strict UTF-8. */
+    /**
+     * True when bytes [from, to) of [buffer] (absolute positions) are strict UTF-8.
+     *
+     * @throws IllegalArgumentException when the range is not inside the
+     *   buffer (`0 <= from <= to <= limit`); a reversed range is an error,
+     *   not an empty one.
+     */
     fun isValid(buffer: ByteBuffer, from: Int, to: Int): Boolean {
+        require(from in 0..to && to <= buffer.limit()) {
+            "Range [$from, $to) is outside the buffer (limit ${buffer.limit()})"
+        }
         var index = from
         while (index < to) {
             val lead = buffer.get(index).toInt() and 0xff
@@ -36,11 +45,19 @@ object StrictUtf8 {
     fun isValid(bytes: ByteArray, from: Int = 0, to: Int = bytes.size): Boolean =
         isValid(ByteBuffer.wrap(bytes), from, to)
 
-    /** Bytes [from, to) of [bytes] as a String, or null when they are not strict UTF-8. */
+    /**
+     * Bytes [from, to) of [bytes] as a String, or null when they are not strict UTF-8.
+     *
+     * @throws IllegalArgumentException when the range is not inside [bytes].
+     */
     fun decode(bytes: ByteArray, from: Int = 0, to: Int = bytes.size): String? =
         if (isValid(bytes, from, to)) String(bytes, from, to - from, Charsets.UTF_8) else null
 
-    /** Bytes [from, to) of [buffer] (absolute positions) as a String, or null when invalid. */
+    /**
+     * Bytes [from, to) of [buffer] (absolute positions) as a String, or null when invalid.
+     *
+     * @throws IllegalArgumentException when the range is not inside the buffer.
+     */
     fun decode(buffer: ByteBuffer, from: Int, to: Int): String? {
         if (!isValid(buffer, from, to)) return null
         if (buffer.hasArray()) {

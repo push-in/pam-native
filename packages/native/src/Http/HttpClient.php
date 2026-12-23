@@ -296,7 +296,7 @@ final class HttpClient
         }
         $error = $response === null
             ? new HttpError($raw->error !== '' ? $raw->error : 'Network request failed.', $prepared)
-            : new HttpError("HTTP {$response->status} from {$prepared->method} {$prepared->url}.", $prepared, $response);
+            : HttpError::forStatus($prepared, $response);
         if ($this->retryable($prepared, $response) && $prepared->attempt <= $this->retries) {
             $delay = $this->retryDelay($prepared->attempt, $response);
             $retry = function () use ($original, $prepared, $promise, $resends): void {

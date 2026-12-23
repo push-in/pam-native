@@ -872,6 +872,15 @@ $assert(str_contains($hostInfo, '<key>UILaunchScreen</key>') && !str_contains($h
 // Android build helpers (stage 4.4).
 $assert(AndroidBuild::humanBytes(0) === '0 B' && AndroidBuild::humanBytes(1023) === '1023 B' && AndroidBuild::humanBytes(1024) === '1.0 KiB'
     && AndroidBuild::humanBytes(1536) === '1.5 KiB' && AndroidBuild::humanBytes(5 * 1024 * 1024) === '5.0 MiB', 'human byte sizes');
+// Board #285: the project's path reaches Gradle as a property that the app
+// build reads at configuration time, so a `cp -a` copy does not reuse the
+// original's configuration cache entry (Gradle fingerprints only the Gradle
+// properties a build reads; an unread -P changes nothing).
+$assert(AndroidBuild::gradleArguments([':app:assembleDebug', '--stacktrace'], '/work/app b')
+    === [':app:assembleDebug', '--stacktrace', '-Ppam.projectRoot=/work/app b'], 'Gradle builds get the project path as pam.projectRoot');
+$appGradle = (string) file_get_contents(dirname(__DIR__, 4) . '/android/app/build.gradle.kts');
+$assert(preg_match('/val pamProjectRoot = providers\.gradleProperty\("pam\.projectRoot"\)\s*\n\s*\.orElse\(pamProperties\.getProperty\("projectRoot", ""\)\)/', $appGradle) === 1,
+    'the app build reads pam.projectRoot at configuration time');
 $assert(AndroidBuild::transientRepositoryError('Received status code 429 from server: Too Many Requests')
     && AndroidBuild::transientRepositoryError('status code 502 from server') && AndroidBuild::transientRepositoryError('Read timed out')
     && !AndroidBuild::transientRepositoryError('status code 404 from server') && !AndroidBuild::transientRepositoryError('compilation failed'), 'transient repository errors');

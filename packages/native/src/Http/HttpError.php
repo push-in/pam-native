@@ -10,10 +10,18 @@ use Throwable;
 /**
  * Rejection reason of an `HttpClient` request: a transport failure (no
  * response: offline, DNS, TLS, timeout) or a response with status >= 400.
+ *
+ * The message of a status error names the endpoint without its query string
+ * or credentials (`HTTP 401 from GET https://api.example.com/me.`), because
+ * uncaught error messages reach logs and crash reports. The full URL stays
+ * in `$url`.
  */
 final class HttpError extends RuntimeException
 {
     public readonly int $status;
+
+    /** Full request URL, query string included. */
+    public readonly string $url;
 
     public function __construct(
         string $message,
@@ -22,7 +30,37 @@ final class HttpError extends RuntimeException
         ?Throwable $previous = null,
     ) {
         $this->status = $response?->status ?? 0;
+        $this->url = $request->fullUrl();
         parent::__construct($message, $this->status, $previous);
+    }
+
+    /** `HTTP {status} from {method} {endpoint}.`, the endpoint as `redactUrl()` gives it. */
+    public static function forStatus(Request $request, Response $response): self
+    {
+        return new self(
+            "HTTP {$response->status} from {$request->method} ".self::redactUrl($request->fullUrl()).'.',
+            $request,
+            $response,
+        );
+    }
+
+    /**
+     * `scheme://host[:port]/path` of a URL: no userinfo, query string or
+     * fragment, which may carry tokens (`?access_token=`, pre-signed URLs).
+     */
+    public static function redactUrl(string $url): string
+    {
+        $end = strcspn($url, '?#');
+        $url = substr($url, 0, $end);
+        $parts = parse_url($url);
+        if ($parts === false || !isset($parts['host'])) {
+            // Relative or malformed: drop anything up to an "@" in the authority.
+            return preg_replace('~^([a-z][a-z0-9+.-]*:)?//[^/]*@~i', '$1//', $url) ?? '';
+        }
+        $port = isset($parts['port']) ? ':'.$parts['port'] : '';
+        $scheme = isset($parts['scheme']) ? $parts['scheme'].':' : '';
+
+        return $scheme.'//'.$parts['host'].$port.($parts['path'] ?? '');
     }
 
     /** No response arrived (offline, DNS, TLS, timeout or cancelled transport). */
