@@ -115,6 +115,16 @@ that add up to the launch (median, range of the run medians, share of the
 launch and of the gap to the platform-native app), the platform stages of
 both apps side by side, and the stages off that path.
 
+Each startup report also gives the absolute `timeToInitialDisplayMs` (the
+activity's first frame) of both apps against 400 ms, the time to initial
+display that the Google Play Apps Experience Program asks of an alternative UI
+toolkit. With the default `appearance.firstFrame`, the host holds the
+window's first draw until PHP's first frame commits, so the PAM Native value
+is about `timeToFullDisplayMs`; with `"window"`, the themed window draws
+first. Compare the absolute value with 400 ms on a physical device only: on
+the CI emulator the platform-native app is itself far above it (about
+1,490 ms on API 34 with 2 CPUs), so there the ratio is what counts.
+
 `coldStartupOtaActive` (board #875) is `coldStartupInstalled` with an OTA
 update active. Only the PAM app has OTA, and the update has to be in the
 app's private directory before the run, so the test runs only with
