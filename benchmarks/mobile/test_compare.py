@@ -752,6 +752,78 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertNotIn("timeToInitialDisplayMs", text)
         self.assertIn("| **launch** | — | intent to first frame drawn | 1,705 | | 100% |", text)
 
+    def test_report_gives_the_launch_ratio_interval_against_the_startup_goal(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pam = [self.report(root, "pam", [self.pam_iteration(shift) for shift in (0, 20, 40)])]
+            native = [self.report(root, "native", [self.native_iteration(launch) for launch in (1000, 1010, 1020)])]
+            text = startup.report(pam, native)
+            short = startup.report(pam, [self.report(root, "few", [self.native_iteration(1000)] * 2)])
+
+        # 1725 ÷ 1010; every resample stays between 1705 ÷ 1020 and 1745 ÷ 1000.
+        line = next(line for line in text.splitlines() if line.startswith("- Launch ratio"))
+        self.assertTrue(line.startswith("- Launch ratio 1.71× (medians), 95% interval 1."), line)
+        self.assertIn("(bootstrap of the iterations within each run, 2,000 resamples): it misses the", line)
+        interval = startup.ratio_interval([[1705, 1725, 1745]], [[1000, 1010, 1020]])
+        assert interval is not None
+        self.assertGreaterEqual(interval.low, 1705 / 1020)
+        self.assertLessEqual(interval.high, 1745 / 1000)
+        self.assertIn(f"interval {interval.low:.2f}–{interval.high:.2f}×", line)
+        # Two native iterations are too few for an interval: the line is left out.
+        self.assertNotIn("Launch ratio", short)
+
+    def test_ratio_interval_is_reproducible_and_brackets_the_estimate(self) -> None:
+        pam = [[2277, 2042, 2190, 2060, 1975, 2403, 2444, 2332, 2006, 1977]]
+        native = [[1629, 1732, 1354, 1637, 1571, 1514, 1509, 1504, 1450, 1428]]
+
+        interval = startup.ratio_interval(pam, native)
+        assert interval is not None
+        self.assertEqual(interval, startup.ratio_interval(pam, native))
+        self.assertAlmostEqual(2125 / 1511.5, interval.estimate)
+        self.assertLess(interval.low, interval.estimate)
+        self.assertGreater(interval.high, interval.estimate)
+        self.assertNotEqual(interval, startup.ratio_interval(pam, native, seed=1))
+        # A wider confidence gives a wider interval from the same draws.
+        wider = startup.ratio_interval(pam, native, confidence=0.99)
+        assert wider is not None
+        self.assertLessEqual(wider.low, interval.low)
+        self.assertGreaterEqual(wider.high, interval.high)
+
+    def test_ratio_interval_pairs_runs_so_a_slow_runner_does_not_widen_it(self) -> None:
+        # Run 2 ran on a runner 1.5× slower for both apps; PAM is 1.3× in both runs.
+        pam = [[1290.0, 1300.0, 1310.0], [1935.0, 1950.0, 1965.0]]
+        native = [[990.0, 1000.0, 1010.0], [1485.0, 1500.0, 1515.0]]
+
+        paired = startup.ratio_interval(pam, native)
+        unpaired = startup.ratio_interval(pam, [native[0] + native[1]])
+        assert paired is not None and unpaired is not None
+
+        self.assertTrue(paired.paired)
+        self.assertAlmostEqual(1.3, paired.estimate)
+        self.assertGreater(paired.low, 1.25)
+        self.assertLess(paired.high, 1.35)
+        self.assertFalse(unpaired.paired)
+        self.assertAlmostEqual(1622.5 / 1247.5, unpaired.estimate)
+        self.assertGreater(unpaired.high - unpaired.low, 5 * (paired.high - paired.low))
+
+    def test_ratio_interval_needs_three_iterations_in_every_run(self) -> None:
+        self.assertIsNone(startup.ratio_interval([[1.0, 2.0, 3.0]], [[1.0, 2.0]]))
+        self.assertIsNone(startup.ratio_interval([[1.0, 2.0, 3.0], [1.0, 2.0]], [[1.0, 2.0, 3.0]] * 2))
+        self.assertIsNone(startup.ratio_interval([], [[1.0, 2.0, 3.0]]))
+        same = startup.ratio_interval([[1200.0] * 3], [[1000.0] * 3])
+        self.assertEqual(startup.RatioInterval(1.2, 1.2, 1.2, True), same)
+
+    def test_goal_verdict_reads_the_whole_interval(self) -> None:
+        def verdict(low: float, high: float) -> str:
+            return startup.goal_verdict(startup.RatioInterval((low + high) / 2, low, high, True))
+
+        self.assertEqual("meets the ≤ 1.20× cold-start goal of board #702", verdict(1.05, 1.2))
+        self.assertEqual("misses the ≤ 1.20× cold-start goal of board #702", verdict(1.21, 1.4))
+        self.assertTrue(verdict(1.13, 1.28).startswith("does not settle the ≤ 1.20× cold-start goal"))
+        self.assertIn("pool more runs", verdict(1.2, 1.21))
+
     def test_report_without_native_runs_has_no_gap_column(self) -> None:
         import tempfile
 
