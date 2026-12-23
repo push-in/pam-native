@@ -1,6 +1,21 @@
 # Changelog
 
-## 1.60.0 - 2026-12-23
+## Unreleased
+
+- Android 16 (API 36): an auto-focused input in a sheet that is closed and
+  opened again could stay focused with no keyboard. The window's insets
+  controller kept the keyboard as requested visible while the window never
+  received the keyboard inset, so every new request was dropped as unchanged.
+  After six unanswered requests (about 0.7 s) the auto-focus retry now hides
+  the keyboard request once, and the next request opens it. In the CI probe
+  the stuck case went from 6 of 90 opens to 0 of 80, with the reset firing
+  11 times.
+
+- Benchmarks: the cold-start reports give the PAM Native ÷ native launch
+  ratio with a 95% bootstrap interval and read it against the ≤ 1.20× goal
+  of board #702 (meets, misses, or does not settle it). Runs of the same code
+  passed in the same order to `--pam` and `--native` are paired, so a slower
+  CI runner does not widen the interval (board #1094).
 
 - Benchmarks: the cold-start reports (`startup.md`, `startup-installed.md`
   and `startup-ota.md`) give the absolute time to initial display
@@ -17,6 +32,19 @@
   `idleMainThreadWakeups`, for PAM Native and the platform-native app alike.
   Every iteration saves the split by thread, which
   `benchmarks/mobile/idle_cpu.py` lays out next to the native app's.
+
+- Android: a PHP state that is decoded while the UI thread is busy in a long
+  frame now shows in the next frame, not in the one after. When a long
+  frame ends, the next vsync is dispatched with its earlier timestamp, ahead
+  of the deliveries the runtime worker posted meanwhile, so that frame drew
+  without them; on the CI emulator, about 6% of the frames of a PHP state
+  stream missed a state that was already decoded (board #1057). A batch now
+  also registers a frame callback from the runtime worker, and the
+  deliveries keep their order. The state stream benchmark reports how many
+  of its frames showed a new state, the same way for PAM Native and for the
+  Compose baseline (`streamNewStatePerFrame`, `benchmarks/mobile/README.md`).
+
+## 1.60.0 - 2026-12-23
 
 - iOS: a native progress fill (`progress*`) added to a screen that is
   already shown grows from its leading edge and moves from its first frames.

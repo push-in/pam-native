@@ -50,6 +50,19 @@ class PamRuntime(
     private var onDiagnostic: (RuntimeDiagnostic) -> Unit = onDiagnostic
     private val main = Handler(Looper.getMainLooper())
     private val choreographer = Choreographer.getInstance()
+
+    /** Every worker-to-UI delivery, in order (see [RuntimeDeliveries]). */
+    private val deliveries = RuntimeDeliveries(main, choreographer).also {
+        // A batch drained by the frame callback asked for the next frame
+        // (scheduleFrame); this frame's callbacks were already taken, so it
+        // commits here and the traversal of this frame draws it.
+        it.onDrainedInFrame = { frameTimeNanos ->
+            if (frameScheduled) {
+                choreographer.removeFrameCallback(frameCallback)
+                frameCallback.doFrame(frameTimeNanos)
+            }
+        }
+    }
     @Volatile
     private var installedModules: NativeModuleRegistry? = null
     private val modulesInstalled = java.util.concurrent.CountDownLatch(1)
@@ -76,6 +89,9 @@ class PamRuntime(
      * retained tree on the new renderer.
      */
     private var awaitingRemount = false
+
+    /** Written on the UI thread; the runtime worker only reads it as a hint. */
+    @Volatile
     private var attachedSurface = true
 
     /**
@@ -118,6 +134,8 @@ class PamRuntime(
     /** Engine totals at the previous debug frame log (per-frame deltas). */
     private var lastLoggedStats: RuntimeStats? = null
     private val frameCallback = Choreographer.FrameCallback {
+        // Already run inline in this frame (RuntimeDeliveries.onDrainedInFrame).
+        if (!frameScheduled) return@FrameCallback
         frameScheduled = false
         flushEvents()
         if (deferCommitPastFrame()) return@FrameCallback
@@ -679,7 +697,7 @@ class PamRuntime(
                 onNativeError("Hot reload could not apply the edited files: ${error.message}")
             }
         }
-        main.postRuntimeDelivery { reloadReleases.remove(entryPath)?.invoke() }
+        deliveries.post { reloadReleases.remove(entryPath)?.invoke() }
     }
 
     fun stats(): RuntimeStats {
@@ -723,6 +741,7 @@ class PamRuntime(
             Thread({ nativeStop(active) }, "pam-runtime-stop").start()
         }
         main.removeCallbacksAndMessages(null)
+        deliveries.clear()
         reloadReleases.clear()
         reloadPreparations.clear()
         choreographer.removeFrameCallback(frameCallback)
@@ -751,7 +770,7 @@ class PamRuntime(
                 // The engine already retained this batch: later patches would
                 // target nodes this host never created ("Node N cannot
                 // contain children"). Replay the retained tree instead.
-                main.postRuntimeDelivery(::resynchronize)
+                deliveries.post(delivery = ::resynchronize)
                 return false
             }
         } finally {
@@ -800,7 +819,8 @@ class PamRuntime(
                 else -> scheduleFrame()
             }
         }
-        main.postRuntimeDelivery(deliver)
+        // Without a surface, no frame draws it: its message is enough.
+        deliveries.post(beforeNextFrame = attachedSurface && !closed.get(), delivery = deliver)
         return true
     }
 
@@ -824,10 +844,10 @@ class PamRuntime(
             null
         }
         val decodeNanos = System.nanoTime() - decodeStarted
-        main.postRuntimeDelivery {
+        deliveries.post {
             if (closed.get() || !attachedSurface) {
                 if (mutations != null) releaseBatch(batchHandle)
-                return@postRuntimeDelivery
+                return@post
             }
             awaitingRemount = false
             dropPendingBatches()
@@ -1028,7 +1048,7 @@ class PamRuntime(
     private fun onNativeError(message: String) {
         completeHotReload(failed = true)
         onDiagnostic(RuntimeDiagnostic(RuntimeDiagnosticKind.ERROR, message.take(120), failed = true))
-        main.postRuntimeDelivery {
+        deliveries.post {
             if (!closed.get()) {
                 reportError(message)
             }
