@@ -11400,7 +11400,7 @@ class PamRenderer(
      * keep asking (insets controller + IMM) until the IME is reported visible
      * or the deadline passes.
      */
-    private fun showAutoFocusKeyboard(input: PamEditText, deadline: Long, retry: Boolean) {
+    private fun showAutoFocusKeyboard(input: PamEditText, deadline: Long, retry: Boolean, attempt: Int = 0) {
         input.onInputConnectionCreated = {
             if (input.isShown && input.hasFocus() && input.hasWindowFocus() && !autoFocusImeVisible(input)) {
                 Log.i(AUTO_FOCUS_LOG, "input connection created; showing the IME")
@@ -11429,13 +11429,25 @@ class PamRenderer(
                 input.onInputConnectionCreated = null
                 return@postDelayed
             }
-            Log.i(AUTO_FOCUS_LOG, "showing the IME (retry=$retry)")
-            requestAutoFocusIme(input)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && attempt == AUTO_FOCUS_IME_RESET_ATTEMPT) {
+                // API 36 (#1027): after a sheet is closed and remounted, the
+                // window's insets controller can keep the IME as requested
+                // visible while the window never receives the IME inset (the
+                // previous show animation was cancelled). Every new show() is
+                // then dropped as "nothing changed" and the server reports the
+                // IME as shown. Hiding first clears the requested visibility,
+                // so the next show() starts a fresh IME control.
+                Log.i(AUTO_FOCUS_LOG, "IME still hidden after $attempt requests; resetting the insets request")
+                input.windowInsetsController?.hide(WindowInsets.Type.ime())
+            } else {
+                Log.i(AUTO_FOCUS_LOG, "showing the IME (retry=$retry)")
+                requestAutoFocusIme(input)
+            }
             if (
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 SystemClock.uptimeMillis() < deadline
             ) {
-                showAutoFocusKeyboard(input, deadline, retry = true)
+                showAutoFocusKeyboard(input, deadline, retry = true, attempt = attempt + 1)
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 input.onInputConnectionCreated = null
             } else {
@@ -13095,6 +13107,9 @@ class PamRenderer(
         const val AUTO_FOCUS_LOG = "PamAutoFocus"
         const val AUTO_FOCUS_RETRY_MS = 50L
         const val AUTO_FOCUS_KEYBOARD_RETRY_MS = 120L
+
+        /** The request (about 0.7 s in) that resets a stuck IME request once instead of asking again. */
+        const val AUTO_FOCUS_IME_RESET_ATTEMPT = 6
         const val LOCAL_MODAL_PREFIX = "pam:local-modal:"
         const val LOCAL_MODAL_TRIGGER_PREFIX = "pam:local-modal-trigger:"
         const val MODAL_CLOSE_MARKER = "pam:modal-close"
