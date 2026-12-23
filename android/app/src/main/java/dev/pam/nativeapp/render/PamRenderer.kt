@@ -184,6 +184,7 @@ private val SLICED_MOUNT_MOVING_KEYS: java.util.EnumSet<PropKey> = java.util.Enu
     PropKey.ANIMATION_PROGRAM,
     PropKey.WORKLET_PROGRAM,
     PropKey.WORKLET_TARGET,
+    PropKey.SCROLL_DRIVER,
     PropKey.TRANSITION_SPEC,
 )
 
@@ -1004,6 +1005,10 @@ class PamRenderer(
     }
     /** Nodes bound to a player position (`mediaClock` texts, `mediaProgress` fills). */
     private val mediaBoundIds = LinkedHashSet<Long>()
+    /** `scrollDriven` views and the scroll sources they follow (see [PamScrollDrivers]). */
+    private val scrollDrivers = PamScrollDrivers()
+    /** A driver or a source changed in this commit: bindings resolve their source after layout. */
+    private var scrollDriversDirty = false
     /** A node's initial properties include native time primitives ([syncTimeBinding] once at the end). */
     private var initialTimePending = false
     private val mediaBoundViews: () -> List<View> = {
@@ -1275,6 +1280,8 @@ class PamRenderer(
         (views[id] as? PamScrollContainer)?.let { scrollKeyboardInsets.remove(it)?.close() }
         routeListeners.remove(id)
         if (mediaBoundIds.remove(id)) views[id]?.let(::clearMediaBinding)
+        scrollDrivers.unbind(id)
+        if (views[id]?.let(PamScrollDrivers::sourceRef) != null) scrollDriversDirty = true
         views[id]?.let(PamTimeBinding::clear)
         scrollContainers.remove(id)
         pressableIds.remove(id)
@@ -1580,6 +1587,10 @@ class PamRenderer(
             }
         }
         remountViewState?.let(::restoreRemountLists)
+        if (scrollDriversDirty) {
+            scrollDriversDirty = false
+            scrollDrivers.sourcesChanged(::scrollDriverSources)
+        }
         ensureFocusedInputVisibleAfterCommit()
         scheduleIdlePrewarm()
         lastCommitEndNanos = System.nanoTime()
@@ -2497,6 +2508,7 @@ class PamRenderer(
         deferredViewportLayouts.clear()
         scrollKeyboardInsets.values.forEach(PamScrollKeyboardInset::close)
         scrollKeyboardInsets.clear()
+        scrollDrivers.clear()
         imageLoader.close()
         mediaCache.close()
         nativeViews.close()
@@ -5768,7 +5780,19 @@ class PamRenderer(
             PropKey.GESTURE_DRAG,
             -> configurePressable(view, state)
             PropKey.GESTURE_DRAG_SNAP_INDEX -> applyDragSnap(view, state)
-            PropKey.NATIVE_REF -> view.setTag(dev.pam.nativeapp.R.id.pam_native_ref, value.text(key))
+            PropKey.NATIVE_REF -> {
+                view.setTag(dev.pam.nativeapp.R.id.pam_native_ref, value.text(key))
+                installScrollDriverSource(view)
+            }
+            PropKey.SCROLL_DRIVER -> {
+                val spec = PamScrollDriverSpec.parse(value.text(key))
+                if (spec == null) {
+                    scrollDrivers.unbind(state.id)
+                } else {
+                    scrollDrivers.bind(state.id, PamScrollDriverBinding(view, spec), ::scrollDriverSources)
+                    scrollDriversDirty = true
+                }
+            }
             PropKey.MEDIA_KEEP_ALIVE_WHEN_COVERED ->
                 (view as? PamMediaView)?.setKeepAliveWhenCovered(value.flag())
             PropKey.MEDIA_IDLE_SURFACE -> (view as? PamMediaView)?.setIdleSurface(value.flag())
@@ -6848,7 +6872,11 @@ class PamRenderer(
                 state.motionRunner = null
                 state.motionProgramId = Long.MIN_VALUE
             }
-            PropKey.NATIVE_REF -> view.setTag(dev.pam.nativeapp.R.id.pam_native_ref, null)
+            PropKey.NATIVE_REF -> {
+                view.setTag(dev.pam.nativeapp.R.id.pam_native_ref, null)
+                installScrollDriverSource(view)
+            }
+            PropKey.SCROLL_DRIVER -> scrollDrivers.unbind(state.id)
             PropKey.MEDIA_KEEP_ALIVE_WHEN_COVERED -> (view as? PamMediaView)?.setKeepAliveWhenCovered(false)
             PropKey.MEDIA_IDLE_SURFACE -> (view as? PamMediaView)?.setIdleSurface(false)
             PropKey.MEDIA_AUDIO_TRACK -> (view as? PamMediaView)?.setAudioTrack("")
@@ -8856,6 +8884,32 @@ class PamRenderer(
                 null
             },
         )
+    }
+
+    /**
+     * A `Scroll` or list with a `nativeRef` publishes its offset to the
+     * `scrollDriven` views that follow it; without a ref it publishes nothing.
+     */
+    private fun installScrollDriverSource(view: View) {
+        val publish: ((Float, Float) -> Unit)? =
+            if (PamScrollDrivers.sourceRef(view) != null) {
+                { x, y -> scrollDrivers.publish(view, x, y, ::scrollDriverSources) }
+            } else {
+                null
+            }
+        when (view) {
+            is PamScrollContainer -> view.setOnOffsetChanged(publish)
+            is PamRecyclerList -> view.setOnOffsetChanged(publish)
+            else -> return
+        }
+        scrollDriversDirty = true
+    }
+
+    private fun scrollDriverSources(): Sequence<View> = sequence {
+        for (index in 0 until views.size()) {
+            val view = views.valueAt(index) ?: continue
+            if (PamScrollDrivers.sourceRef(view) != null) yield(view)
+        }
     }
 
     private fun installScrollEvents(scroll: PamScrollContainer, state: NodeState) {
@@ -13347,6 +13401,8 @@ class PamRenderer(
             PropKey.TEST_ID,
             // The sensitive layers live on the node's own view.
             PropKey.SENSITIVE,
+            // A scroll driver moves the node's own view.
+            PropKey.SCROLL_DRIVER,
             PropKey.RIPPLE_COLOR,
             PropKey.RIPPLE_BORDERLESS,
             PropKey.RIPPLE_RADIUS,
