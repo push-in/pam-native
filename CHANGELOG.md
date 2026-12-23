@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Benchmarks: the cold-start reports break `bindApplication` down for PAM
+  Native and the platform-native app: the main thread's time by scheduler
+  state (running, waiting for a CPU, disk wait, sleeping) and the platform's
+  sections in it (`OpenDexFilesFromOat`, `GetBestInfo`, the App Startup
+  initializers, `makeApplication`, graphics and resources setup), so a gap in
+  the bind shows whether it is the app's own work or the emulator's disk
+  (board #1096).
+
 - Benchmarks: the cold-start reports give the PAM Native ÷ native launch
   ratio with a 95% bootstrap interval and read it against the ≤ 1.20× goal
   of board #702 (meets, misses, or does not settle it). Runs of the same code
