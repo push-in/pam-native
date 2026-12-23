@@ -29,6 +29,7 @@ class PamImeProbeInstrumentedTest {
             },
         )
         val failures = mutableListOf<String>()
+        val resets = mutableListOf<String>()
         repeat(REPEATS) { rep ->
             for ((name, run) in cases) {
                 Log.i(TAG, "start $name rep=${rep + 1}")
@@ -36,9 +37,16 @@ class PamImeProbeInstrumentedTest {
                 val error = runCatching(run).exceptionOrNull()
                 Log.i(TAG, "end $name rep=${rep + 1} ${error?.let { "FAILED $it" } ?: "ok"}")
                 if (error != null) failures += "$name rep=${rep + 1}: $error\nwindow: ${PamImeRequester.windowImeDump()}\n${imeLogcat(since)}"
+                val autoFocus = imeLogcat(since).lines().filter { it.contains("PamAutoFocus") }
+                if (autoFocus.any { it.contains("resetting the insets request") }) {
+                    resets += "$name rep=${rep + 1} ${if (error == null) "ok" else "FAILED"}:\n" +
+                        autoFocus.takeLast(RESET_LINES).joinToString("\n")
+                }
             }
         }
         assertTrue("${failures.size} of ${REPEATS * cases.size}:\n${failures.joinToString("\n")}", failures.isEmpty())
+        // Probe only: surface the reset path of the fix in the Gradle output even when every case passed.
+        assertTrue("PROBE INFO: 0 failures, reset fired ${resets.size}x:\n${resets.joinToString("\n")}", resets.isEmpty())
     }
 
     /** The IME-related logcat lines since [sinceMs], last [MAX_LINES] only. */
@@ -55,6 +63,7 @@ class PamImeProbeInstrumentedTest {
         const val TAG = "PamImeProbe"
         const val REPEATS = 15
         const val MAX_LINES = 150
+        const val RESET_LINES = 12
         val IME_LINES = Regex(
             "PamAutoFocus|PamImeProbe|ImeTracker|InputMethodManager|InputMethodService|" +
                 "InsetsController|ImeInsetsSource|InsetsSourceConsumer|ImeFocusController|" +
