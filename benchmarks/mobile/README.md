@@ -42,8 +42,12 @@ keep the three above):
    iteration (no PHP per keystroke: the field has no change handler);
    `animation`: 12 cards scale to 1.15, fade to 0.6 and lift 12 dp and back
    (600 ms each way, CSS ease-in-out), forever, on the UI thread; 5 s are
-   measured. Both are `"platforms": ["android"]`: a reader for another
-   platform skips them until it implements them;
+   measured; `chatStream`: a chat receiving messages from PHP, one new
+   message every 8 ms for 5 s at the bottom of an inverted, keyed list of
+   bubbles of 1 to 3 lines (40 messages of history), resting on the newest
+   one; nothing scrolls by hand, and the newest message has to be on screen
+   when the stream ends. All three are `"platforms": ["android"]`: a reader
+   for another platform skips them until it implements them;
 6. `idleMemory`: memory of the launch screen 5 s after its first frame,
    without interaction.
 

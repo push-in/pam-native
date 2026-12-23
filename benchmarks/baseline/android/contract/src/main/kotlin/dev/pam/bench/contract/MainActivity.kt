@@ -30,7 +30,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -71,8 +74,8 @@ import kotlinx.coroutines.flow.flowOn
 /**
  * The screens of `benchmarks/mobile/contract.json` as a plain Compose app:
  * the showcase gallery (launch screen), its technical lab, the 10,000-row
- * list, the 120 Hz state stream, the photo list, the keyboard screen and the
- * animated cards. The accessibility
+ * list, the 120 Hz state stream, the photo list, the keyboard screen, the
+ * animated cards and the chat receiving messages. The accessibility
  * descriptions are the contract's targets, so the same macrobenchmark drives
  * both apps. Keep the screens in step with `examples/showcase`.
  */
@@ -84,7 +87,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Route { Gallery, Lab, Details, Stream, Images, Keyboard, Animation }
+private enum class Route { Gallery, Lab, Details, Stream, Images, Keyboard, Animation, Chat }
 
 /** contract.json phpStateStream: one state change every 8 ms for 5 s. */
 private const val UPDATE_INTERVAL_MS = 8L
@@ -109,6 +112,31 @@ private class StreamState {
     var run by mutableIntStateOf(0)
 }
 
+/** contract.json chatStream: 40 messages of history, then one every 8 ms for 5 s. */
+private const val CHAT_HISTORY = 40
+private val chatTexts = listOf(
+    "On my way.",
+    "The build finished, the store upload is next. I will post the link here.",
+    "Can you check the second screen? The list keeps its place when new rows arrive, and the keyboard no longer covers the field after the last change.",
+    "Sounds good!",
+)
+
+private class Message(val id: Int) {
+    val text = "#$id ${chatTexts[id % chatTexts.size]}"
+}
+
+private fun chatHistory(): List<Message> = (CHAT_HISTORY downTo 1).map(::Message)
+
+@Stable
+private class ChatState {
+    /** Newest first, like the inverted PAM list. */
+    val messages = mutableStateListOf<Message>().apply { addAll(chatHistory()) }
+    var received by mutableIntStateOf(0)
+    var streaming by mutableStateOf(false)
+    var streamed by mutableStateOf(false)
+    var run by mutableIntStateOf(0)
+}
+
 private data class Tick(val updates: Int, val progress: Float, val done: Boolean)
 
 /** The data source the screen subscribes to, producing off the main thread. */
@@ -129,6 +157,7 @@ private fun ticks(): Flow<Tick> = flow {
 private fun ContractApp() {
     val stack = remember { mutableStateListOf(Route.Gallery) }
     val stream = remember { StreamState() }
+    val chat = remember { ChatState() }
     var count by remember { mutableIntStateOf(0) }
     val push: (Route) -> Unit = { stack.add(it) }
     val back: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
@@ -142,6 +171,20 @@ private fun ContractApp() {
             if (tick.done) {
                 stream.streaming = false
                 stream.streamed = true
+            }
+        }
+    }
+
+    LaunchedEffect(chat.run) {
+        if (chat.run == 0) return@LaunchedEffect
+        // The same producer as the stream, off the main thread: each tick is
+        // one message received.
+        ticks().collect { tick ->
+            chat.received = tick.updates
+            chat.messages.add(0, Message(CHAT_HISTORY + tick.updates))
+            if (tick.done) {
+                chat.streaming = false
+                chat.streamed = true
             }
         }
     }
@@ -163,6 +206,16 @@ private fun ContractApp() {
         Route.Images -> Images(back)
         Route.Keyboard -> Keyboard(back)
         Route.Animation -> AnimatedCards(back)
+        Route.Chat -> Chat(chat, back) {
+            if (!chat.streaming) {
+                chat.streaming = true
+                chat.streamed = false
+                chat.received = 0
+                chat.messages.clear()
+                chat.messages.addAll(chatHistory())
+                chat.run++
+            }
+        }
     }
 }
 
@@ -268,6 +321,7 @@ private fun Lab(count: Int, onPatch: () -> Unit, push: (Route) -> Unit) {
         Row(Modifier.height(44.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             LabButton("Keyboard", "benchmark-keyboard-route", Color(0xFF334155), Color(0xFFF8FAFC)) { push(Route.Keyboard) }
             LabButton("Animation", "benchmark-animation-route", Color(0xFF334155), Color(0xFFF8FAFC)) { push(Route.Animation) }
+            LabButton("Chat", "benchmark-chat-route", Color(0xFF334155), Color(0xFFF8FAFC)) { push(Route.Chat) }
         }
         Text("PHP logic. Native pixels.", Modifier.height(76.dp), color = Color(0xFFF8FAFC), fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp)
         Text("Real Android views, persistent PHP and incremental C diffing.", Modifier.height(52.dp), color = Color(0xFFCBD5E1), fontSize = 15.sp, lineHeight = 21.sp)
@@ -427,6 +481,48 @@ private fun AnimatedCards(back: () -> Unit) = Page {
                 .padding(12.dp),
         ) {
             Text("Card ${card + 1}", fontSize = 16.sp)
+        }
+    }
+}
+
+/**
+ * chatStream: an inverted, keyed list of bubbles (1 to 3 lines) resting on
+ * the newest message; a reader at the newest message stays there as
+ * messages arrive (LazyColumn keeps the first visible key otherwise).
+ */
+@Composable
+private fun Chat(state: ChatState, back: () -> Unit, start: () -> Unit) = Page {
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.received) {
+        if (listState.firstVisibleItemIndex <= 1) listState.scrollToItem(0)
+    }
+    Row(Modifier.height(52.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        BackButton(back)
+        Button(onClick = start, modifier = Modifier.weight(1f).semantics { contentDescription = "benchmark-chat-start" }) {
+            Text("Start")
+        }
+    }
+    val status = if (state.streamed) "Done: ${state.received} messages" else "Received ${state.received}"
+    val description = if (state.streamed) "benchmark-chat-done" else "benchmark-chat-status"
+    Text(status, Modifier.height(32.dp).semantics { contentDescription = description }, fontSize = 17.sp)
+    LazyColumn(
+        Modifier.weight(1f).semantics { contentDescription = "benchmark-chat-list" },
+        state = listState,
+        reverseLayout = true,
+    ) {
+        items(state.messages, key = { it.id }) { message ->
+            val sent = message.id % 2 == 0
+            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = if (sent) Alignment.CenterEnd else Alignment.CenterStart) {
+                Text(
+                    message.text,
+                    Modifier.fillMaxWidth(0.8f).wrapContentWidth(if (sent) Alignment.End else Alignment.Start)
+                        .background(if (sent) Color(0xFF2563EB) else Color(0xFFE2E8F0), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    color = if (sent) Color.White else Color(0xFF0F172A),
+                    fontSize = 16.sp,
+                    lineHeight = 21.sp,
+                )
+            }
         }
     }
 }
