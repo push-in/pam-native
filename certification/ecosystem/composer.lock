@@ -4,27 +4,27 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "5b1d8ba656529801df62dc890dda6d0a",
+    "content-hash": "275a482867b3094db41b3ea08f010343",
     "packages": [
         {
             "name": "pushinbr/pam-native",
-            "version": "v1.58.0",
+            "version": "v1.60.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native.git",
-                "reference": "2a545dc68b9b280e2c96bb1ade8788bbca9670d5"
+                "reference": "087d8bf3bfe96188fa0718c763bbdf66d74716e0"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native/zipball/2a545dc68b9b280e2c96bb1ade8788bbca9670d5",
-                "reference": "2a545dc68b9b280e2c96bb1ade8788bbca9670d5",
+                "url": "https://api.github.com/repos/push-in/pam-native/zipball/087d8bf3bfe96188fa0718c763bbdf66d74716e0",
+                "reference": "087d8bf3bfe96188fa0718c763bbdf66d74716e0",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5"
             },
             "conflict": {
-                "pushinbr/pam-native-notifications": "<0.2.2"
+                "pushinbr/pam-native-notifications": "<0.4.0"
             },
             "suggest": {
                 "pushinbr/pam-native-audio": "Voice recorder (moved out of the core in 1.46: Pam\\Native\\Audio\\AudioRecorder) and the headless audio player.",
@@ -441,7 +441,7 @@
                 "issues": "https://github.com/push-in/pam-native/issues",
                 "source": "https://github.com/push-in/pam-native"
             },
-            "time": "2026-12-15T11:05:27+00:00"
+            "time": "2026-12-23T19:12:02+00:00"
         },
         {
             "name": "pushinbr/pam-native-3d",
@@ -1664,21 +1664,21 @@
         },
         {
             "name": "pushinbr/pam-native-notifications",
-            "version": "v0.3.2",
+            "version": "v0.4.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-notifications.git",
-                "reference": "6fd0c6fed139e7196ad55089a024e392c42eb6fd"
+                "reference": "65d3438c1a7b596ce735c3d16e1c2391cb2bbab2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-notifications/zipball/6fd0c6fed139e7196ad55089a024e392c42eb6fd",
-                "reference": "6fd0c6fed139e7196ad55089a024e392c42eb6fd",
+                "url": "https://api.github.com/repos/push-in/pam-native-notifications/zipball/65d3438c1a7b596ce735c3d16e1c2391cb2bbab2",
+                "reference": "65d3438c1a7b596ce735c3d16e1c2391cb2bbab2",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^1.58"
+                "pushinbr/pam-native": "^1.60.0"
             },
             "type": "pam-native-plugin",
             "extra": {
@@ -1708,9 +1708,9 @@
             "support": {
                 "docs": "https://pamphp.com/native/notifications/",
                 "issues": "https://github.com/push-in/pam-native-notifications/issues",
-                "source": "https://github.com/push-in/pam-native-notifications/tree/v0.3.2"
+                "source": "https://github.com/push-in/pam-native-notifications/tree/v0.4.0"
             },
-            "time": "2026-12-16T13:44:35+00:00"
+            "time": "2026-12-23T21:02:57+00:00"
         },
         {
             "name": "pushinbr/pam-native-observability",
