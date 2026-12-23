@@ -1770,12 +1770,26 @@ internal class PamRecyclerList(context: Context) : RecyclerView(context), PamDra
         endStateAfterLayout = true
     }
 
-    /** Inverted, idle and showing its newest row (position 0) whole. */
+    /**
+     * Inverted, idle and with its newest row (position 0) on the list's edge.
+     * The edge, not "completely visible": a newest row taller than the list
+     * (a photo with the keyboard open) is never whole on screen, and the
+     * next message must still be followed.
+     */
     private fun restingAtNewest(): Boolean {
         if (!inverted || !initialPositionApplied || !isLaidOut || isUserScrolling()) return false
         if (newestFollowPending) return true
         val layout = layoutManager as? LinearLayoutManager ?: return false
-        return (adapter?.itemCount ?: 0) > 0 && layout.findFirstCompletelyVisibleItemPosition() == 0
+        if ((adapter?.itemCount ?: 0) == 0) return false
+        val newest = layout.findViewByPosition(0) ?: return false
+        val helper = OrientationHelper.createOrientationHelper(layout, layout.orientation)
+        // Item 0 sits at the screen's end edge of a reversed list.
+        val reversed = layout.reverseLayout xor (horizontal && layoutDirection == LAYOUT_DIRECTION_RTL)
+        return if (reversed) {
+            helper.getDecoratedEnd(newest) <= helper.endAfterPadding
+        } else {
+            helper.getDecoratedStart(newest) >= helper.startAfterPadding
+        }
     }
 
     private fun restingAtEnd(): Boolean {

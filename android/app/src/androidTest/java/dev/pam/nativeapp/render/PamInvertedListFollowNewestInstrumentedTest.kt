@@ -56,6 +56,38 @@ class PamInvertedListFollowNewestInstrumentedTest {
         assertNewestShown(chat, 41L, "server row")
     }
 
+    @Test fun aMessageAfterARowTallerThanTheListIsShown() = withChat(history = 40) { chat ->
+        // A photo taller than the 900 px list (the keyboard open) is on the
+        // edge at offset 0 but never completely visible.
+        chat.receive(41L, extent = 2000f)
+        settle()
+        main {
+            val manager = chat.list.layoutManager as LinearLayoutManager
+            assertEquals("tall row: first visible position", 0, manager.findFirstVisibleItemPosition())
+        }
+        chat.receive(42L)
+        settle()
+        assertNewestShown(chat, 42L, "after the tall row")
+    }
+
+    @Test fun aReaderPartwayUpATallRowKeepsTheirPlace() = withChat(history = 40) { chat ->
+        chat.receive(41L, extent = 2000f)
+        settle()
+        main { chat.list.scrollBy(0, -300) }
+        settle()
+        var tallTop = 0
+        main { tallTop = (chat.list.layoutManager as LinearLayoutManager).findViewByPosition(0)!!.top }
+        chat.receive(42L)
+        settle()
+        main {
+            val manager = chat.list.layoutManager as LinearLayoutManager
+            val tall = manager.findViewByPosition(chat.ids.indexOf(41L))
+            assertTrue("the tall row still on screen", tall != null)
+            assertEquals("the tall row top", tallTop, tall!!.top)
+            assertTrue("the newest row stays out of view", manager.findFirstVisibleItemPosition() > 0)
+        }
+    }
+
     @Test fun aReaderScrolledIntoTheHistoryKeepsTheirPlace() = withChat(history = 40) { chat ->
         main { chat.list.scrollBy(0, -400) }
         settle()
@@ -89,10 +121,12 @@ class PamInvertedListFollowNewestInstrumentedTest {
         /** Newest first, as an inverted list's data. */
         var ids: List<Long> = (history.toLong() downTo 1L).toList()
             private set
+        private val extents = mutableMapOf<Long, Float>()
 
-        fun receive(id: Long) = main { receiveNow(id) }
+        fun receive(id: Long, extent: Float = 80f) = main { receiveNow(id, extent) }
 
-        fun receiveNow(id: Long) {
+        fun receiveNow(id: Long, extent: Float = 80f) {
+            extents[id] = extent
             ids = listOf(id) + ids
             submit()
         }
@@ -105,7 +139,7 @@ class PamInvertedListFollowNewestInstrumentedTest {
         fun submit() {
             list.setRichItems(
                 ids = ids,
-                extents = ids.associateWith { 80f },
+                extents = ids.associateWith { extents[it] ?: 80f },
                 mount = { _, holder ->
                     holder.addView(
                         View(list.context),
