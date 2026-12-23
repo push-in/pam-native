@@ -29,7 +29,13 @@ keep the three above):
    showed) are written to `phpStateStream-updates.json`. A frame shows at most
    one state, so `frameCount`, and on PAM Native `PamNative.mountCount`, bound
    what reached the screen; `compare.py --native` prints the three per
-   iteration.
+   iteration. `StreamStateFramesMetric` measures what did, the same way in
+   both apps: `streamFrames` (main-thread traversals from the first state of
+   the stream to the frame that drew the last one), `streamNewStateFrames`
+   (those preceded by a new state since the previous traversal:
+   `PamNative.mount` in PAM Native, `PamBench.state` in the Compose app,
+   which emits it when a recomposition reads a new value) and their ratio
+   `streamNewStatePerFrame` (1 when every frame showed a new state).
    `phpStateStreamBare` is the same stream started with
    `benchmark-stream-start-bare`, with the list off the screen (text and
    progress bar only, same swipes): the fixed cost of an update, apart from
@@ -114,6 +120,16 @@ With the first `php.flush`, `php.render`, `engine.commit`, `decode`,
 that add up to the launch (median, range of the run medians, share of the
 launch and of the gap to the platform-native app), the platform stages of
 both apps side by side, and the stages off that path.
+
+Each startup report also gives the absolute `timeToInitialDisplayMs` (the
+activity's first frame) of both apps against 400 ms, the time to initial
+display that the Google Play Apps Experience Program asks of an alternative UI
+toolkit. With the default `appearance.firstFrame`, the host holds the
+window's first draw until PHP's first frame commits, so the PAM Native value
+is about `timeToFullDisplayMs`; with `"window"`, the themed window draws
+first. Compare the absolute value with 400 ms on a physical device only: on
+the CI emulator the platform-native app is itself far above it (about
+1,490 ms on API 34 with 2 CPUs), so there the ratio is what counts.
 
 `coldStartupOtaActive` (board #875) is `coldStartupInstalled` with an OTA
 update active. Only the PAM app has OTA, and the update has to be in the

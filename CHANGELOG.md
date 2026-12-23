@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Benchmarks: the cold-start reports (`startup.md`, `startup-installed.md`
+  and `startup-ota.md`) give the absolute time to initial display
+  (`timeToInitialDisplayMs`) of PAM Native and of the platform-native app,
+  against the 400 ms the Google Play Apps Experience Program asks of an
+  alternative UI toolkit. `androidx.benchmark` already reported it, and the
+  reports left it out (board #1071).
+
+- Android: a PHP state that is decoded while the UI thread is busy in a long
+  frame now shows in the next frame, not in the one after. When a long
+  frame ends, the next vsync is dispatched with its earlier timestamp, ahead
+  of the deliveries the runtime worker posted meanwhile, so that frame drew
+  without them; on the CI emulator, about 6% of the frames of a PHP state
+  stream missed a state that was already decoded (board #1057). A batch now
+  also registers a frame callback from the runtime worker, and the
+  deliveries keep their order. The state stream benchmark reports how many
+  of its frames showed a new state, the same way for PAM Native and for the
+  Compose baseline (`streamNewStatePerFrame`, `benchmarks/mobile/README.md`).
+
 - Scroll-driven motion: `->scrollDriven(ScrollDriver)` binds opacity,
   translation, scale or rotation of a view to the scroll offset of the
   `Scroll` or list whose `nativeRef` it names, on the UI thread, with no PHP
