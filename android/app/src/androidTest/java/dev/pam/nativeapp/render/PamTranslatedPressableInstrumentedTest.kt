@@ -2,10 +2,12 @@ package dev.pam.nativeapp.render
 
 import android.app.Instrumentation
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.EditText
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -111,13 +113,13 @@ class PamTranslatedPressableInstrumentedTest {
                 waitUntil("composer panned above the IME and the button routed as a translated target", timeoutMs = 30_000) {
                     ime.askAgainUnless(shown = activity.host.imeBottomInset > 0)
                     lastGeometry = "ty=${composer.translationY} ime=${activity.host.imeBottomInset} " +
-                        "legacy=${activity.host.legacyImeInsets.bottom} " +
+                        "legacy=${activity.host.legacyImeInsets.bottom} rootIme=${rootIme(activity.host)} " +
                         "routed=${activity.host.isTranslatedTouchTarget(button)} " +
                         "host=${activity.host.height} top=${composer.top} ${ime.diagnostics()}"
                     composer.translationY < 0f && activity.host.isTranslatedTouchTarget(button)
                 }
             } catch (timeout: AssertionError) {
-                throw AssertionError("${timeout.message} input_method: ${PamImeRequester.inputMethodDump()}", timeout)
+                throw AssertionError("${timeout.message} ${PamImeRequester.timeoutDiagnostics()}", timeout)
             }
             // Let the IME animation and the posted keyboard reconciles settle.
             SystemClock.sleep(800)
@@ -193,6 +195,17 @@ class PamTranslatedPressableInstrumentedTest {
         } finally {
             event.recycle()
         }
+    }
+
+    /**
+     * The window's own IME insets, next to the host's [PamRootHost.imeBottomInset]:
+     * both empty while the system shows the IME means the window never got
+     * the IME insets; only the host's empty means the host dropped them.
+     */
+    private fun rootIme(view: View): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return "n/a"
+        val insets = view.rootWindowInsets ?: return "none"
+        return "${insets.isVisible(WindowInsets.Type.ime())}/${insets.getInsets(WindowInsets.Type.ime()).bottom}"
     }
 
     private fun waitUntil(description: String, timeoutMs: Long = 10_000, condition: () -> Boolean) {
