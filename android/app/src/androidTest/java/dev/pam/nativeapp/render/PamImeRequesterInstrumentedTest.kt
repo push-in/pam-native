@@ -50,6 +50,7 @@ class PamImeRequesterInstrumentedTest {
             assertTrue("focus line: $dump", dump.contains("mCurrentFocus"))
             assertTrue("an app window header: $dump", Regex("Window #\\d+ Window\\{[^}]*$app").containsMatchIn(dump))
             assertTrue("its visibility: $dump", dump.contains("mViewVisibility"))
+            assertTrue("its type: $dump", dump.contains("mAttrs=") && dump.contains(" ty="))
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
         }

@@ -102,9 +102,13 @@ internal class PamImeRequester(
          * own windows with their visibility and exit state. `dumpsys
          * input_method` can say the IME is shown for our client while the
          * focused window gets no IME inset: a dialog of the previous case
-         * still being removed may hold the control target (#1027).
+         * still being removed may hold the control target (#1027). Each app
+         * window keeps its own state lines: a Dialog over the activity often
+         * has the very same `mViewVisibility`/`isOnScreen` text, and `mAttrs`
+         * (type, `ALT_FOCUSABLE_IM`/`NOT_FOCUSABLE` flags) tells which window
+         * the IME can sit over.
          */
-        fun windowImeDump(maxLines: Int = 40): String = runCatching {
+        fun windowImeDump(maxLines: Int = 60): String = runCatching {
             val app = InstrumentationRegistry.getInstrumentation().targetContext.packageName
             val lines = mutableListOf<String>()
             var inAppWindow = false
@@ -124,7 +128,9 @@ internal class PamImeRequester(
                     WINDOW_TARGET_KEYS.containsMatchIn(line) -> lines += line
                 }
             }
-            lines.distinct().take(maxLines).joinToString(" | ")
+            // Dedupe only the global target lines: window state lines repeat per window.
+            val seen = mutableSetOf<String>()
+            lines.filter { it.startsWith("  ") || seen.add(it) }.take(maxLines).joinToString(" | ")
         }.getOrElse { "dumpsys failed: $it" }
 
         private val WINDOW_HEADER = Regex("^Window #\\d+ Window\\{")
@@ -133,7 +139,8 @@ internal class PamImeRequester(
                 "mInputMethodInputTarget|mInputMethodWindow|mCurrentFocus|mFocusedApp",
         )
         private val WINDOW_STATE_KEYS =
-            Regex("mViewVisibility|mAnimatingExit|mRemoveOnExit|mDestroying|isOnScreen|mHasSurface")
+            // LayoutParams.toString(prefix) puts the flags (fl=) on their own line under mAttrs=.
+            Regex("mAttrs=|^fl=|mViewVisibility|mAnimatingExit|mRemoveOnExit|mDestroying|isOnScreen|mHasSurface")
 
         /** The IME-related logcat lines since [sinceMs] (wall clock), the last [maxLines] only. */
         fun imeLogcat(sinceMs: Long, maxLines: Int = 120): String = runCatching {
