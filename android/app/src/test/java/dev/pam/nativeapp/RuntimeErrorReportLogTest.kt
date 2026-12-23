@@ -44,6 +44,22 @@ class RuntimeErrorReportLogTest {
         assertFalse(line.contains("SECRET"))
     }
 
+    /** The bridge reports PHP fatal errors without a fingerprint: the fallback is a hash, never the text. */
+    @Test
+    fun releaseLogLineOfAReportWithoutAFingerprintLeavesTheMessageOut() {
+        val report = RuntimeErrorReport.parse(
+            "PAMERR1\n" + JSONObject()
+                .put("type", "PHP Fatal error")
+                .put("message", "Uncaught RuntimeException: $secret")
+                .put("file", "src/Login.php")
+                .put("line", 12)
+                .put("phase", "terminated")
+                .put("fatal", true)
+                .put("frames", org.json.JSONArray()),
+        )
+        assertEquals("PHP Fatal error (Uncaught error, fatal) fingerprint=-21727882", report.logText(debugBuild = false))
+    }
+
     @Test
     fun debugLogLineKeepsTheWholeReportUpTo4000Characters() {
         val report = RuntimeErrorReport.parse(payload())
