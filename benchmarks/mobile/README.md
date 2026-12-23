@@ -114,6 +114,18 @@ bundle and compiles PHP like on the first launch after an install.
 | `entry` | worker | C bridge | the app's entry script: Composer autoload, bootstrap, what it renders |
 | `reportFullyDrawn` | main | host | `reportFullyDrawn()` after the first frame commits |
 
+Inside `bindApplication` (board #1096), for both apps, the metric also
+reports the main thread's time by scheduler state (`PamNative.bind.runningMs`,
+`runnableMs`, `diskWaitMs`, `sleepingMs`, `otherMs`; they add up to the bind)
+and the platform's sections in it (`openDexMs` for `OpenDexFilesFromOat`,
+with its own `openDexRunningMs`, `openDexRunnableMs` and `openDexDiskWaitMs`,
+`getBestInfoMs`, `startupMs` for the Jetpack App Startup initializers,
+`makeApplicationMs`, `graphicsMs` and `resourcesMs`). The startup reports put
+them side by side under "Inside `bindApplication`". On the CI emulator most of
+the bind is uninterruptible sleep in `OpenDexFilesFromOat` (page faults on the
+APK and its oat files) in both apps, so read the running time for the app's
+own cost.
+
 With the first `php.flush`, `php.render`, `engine.commit`, `decode`,
 `queue.batch` and `mount` of the launch, `report` runs `startup.py --pam …
 --native …` into `startup.md`: the path to the first full frame as segments
