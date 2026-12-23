@@ -295,7 +295,9 @@
   point (or 30 stable frames, when a layout or a `contentOffset` leaves the
   scroll off one).
 
-- **Security:** signed OTA manifests can no longer be replayed. Version 2
+- **Security:** an installation refuses signed OTA manifests older than the
+  newest one it activated. A fresh install has no record yet: `docs/ota.md`
+  shows how to ship a minimum sequence with the app. Version 2
   manifests sign a `sequence` (and an optional `expiresAt`); `UpdateSlotManager`
   records the newest activated sequence in `pam/updates.sequence`, which store
   updates do not erase, and `UpdateVerifier::evaluate()` takes it
@@ -367,7 +369,11 @@
   (`HTTP 401 from GET https://api.example.com/me.`; tokens in
   `?access_token=` or pre-signed URLs used to reach logs and crash reports).
   The full URL is in the new `HttpError::$url`; `HttpError::redactUrl()`
-  gives the same redaction to apps that log URLs themselves.
+  gives the same redaction to apps that log URLs themselves, and
+  `[malformed URL]` for a URL without a readable host. On iOS, a PHP fatal
+  error reported without a fingerprint gets a hash of its text, as on
+  Android, and the native bridge no longer writes reports to stderr in
+  release builds.
 
 - Android: `pam mobile build` in a copy of an already built project
   (`cp -a app app-v2`) builds the copy. Gradle reused the configuration cache

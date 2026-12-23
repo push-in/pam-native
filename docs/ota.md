@@ -75,6 +75,13 @@ has never activated a version 2 one, so apps that already publish them keep
 updating. They have no replay protection: switch the signing step to version 2;
 from the first version 2 activation on, version 1 manifests are refused.
 
+The record belongs to the installation. A fresh install, a reinstall or
+cleared app data starts at 0, so an older signed manifest is accepted until
+the first activation. To close that window, ship the sequence current at build
+time inside the app and pass the higher of the two, for example
+`minimumSequence: max($slots->minimumSequence(), $bundledSequence)`, and set a
+short `expiresAt`.
+
 ## Building and installing an update
 
 Manifests are capped at 64 KiB and bundles at 256 MiB. Unknown fields,
