@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Benchmarks: the cold-start reports give the PAM Native ÷ native launch
+  ratio with a 95% bootstrap interval and read it against the ≤ 1.20× goal
+  of board #702 (meets, misses, or does not settle it). Runs of the same code
+  passed in the same order to `--pam` and `--native` are paired, so a slower
+  CI runner does not widen the interval (board #1094).
+
 - Benchmarks: the cold-start reports (`startup.md`, `startup-installed.md`
   and `startup-ota.md`) give the absolute time to initial display
   (`timeToInitialDisplayMs`) of PAM Native and of the platform-native app,
