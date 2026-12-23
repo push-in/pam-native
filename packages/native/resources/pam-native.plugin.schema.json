@@ -245,7 +245,7 @@
                     ]
                 }
             ],
-            "description": "Opt-in capabilities and values an application sets in plugins.<configKey> of pam-native.json. A flag (plugins.<configKey>.<flag>: true) adds its Android manifest fragment (services, permissions) and Info.plist fragment (for example UIBackgroundModes); flags require PAM Native 1.57.0 or later. A field (plugins.<configKey>.<field>: value) is written as an Android resource, an Android manifest placeholder or an Info.plist key; fields require PAM Native 1.59.2 or later.",
+            "description": "Opt-in capabilities and values an application sets in plugins.<configKey> of pam-native.json. A flag (plugins.<configKey>.<flag>: true) adds its Android manifest fragment (services, permissions) and Info.plist fragment (for example UIBackgroundModes); flags require PAM Native 1.57.0 or later. A field (plugins.<configKey>.<field>: value) is written as an Android resource, an Android manifest placeholder or an Info.plist key; fields require PAM Native 1.60.0 or later.",
             "properties": {
                 "configKey": {
                     "type": "string",

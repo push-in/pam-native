@@ -75,6 +75,21 @@ has never activated a version 2 one, so apps that already publish them keep
 updating. They have no replay protection: switch the signing step to version 2;
 from the first version 2 activation on, version 1 manifests are refused.
 
+**Migration:** PAM Native 1.59.1 and older refuse a version 2 manifest
+(`InvalidManifest`). Switch the feed to version 2 only for apps built with
+1.60.0 or later: keep serving version 1 manifests, from a separate endpoint or
+chosen by the version of the installed store build (not of the active update),
+to installations of older builds
+until they have moved to a store build with 1.60.0. A bundle published over the
+air does not change the native host, so an old build cannot switch by itself.
+
+The record belongs to the installation. A fresh install, a reinstall or
+cleared app data starts at 0, so an older signed manifest is accepted until
+the first activation. To close that window, ship the sequence current at build
+time inside the app and pass the higher of the two, for example
+`minimumSequence: max($slots->minimumSequence(), $bundledSequence)`, and set a
+short `expiresAt`.
+
 ## Building and installing an update
 
 Manifests are capped at 64 KiB and bundles at 256 MiB. Unknown fields,

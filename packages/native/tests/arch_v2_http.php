@@ -143,7 +143,20 @@ foreach ([
     'http://[::1]:8080/x?y=1' => 'http://[::1]:8080/x',
     'https://u@host.test' => 'https://host.test',
     '/relative/path?token=1' => '/relative/path',
-    'http://us:er@pa@ss@host.test:x/p' => 'http://host.test:x/p',
+    '/users/@me:x' => '/users/@me:x',
+    'users/1?token=1' => 'users/1',
+    '' => '',
+    'http://us:er@pa@ss@host.test:x/p' => '[malformed URL]',
+    ' https://u:SECRET@host.test/p' => '[malformed URL]',
+    "\nhttps://u:SECRET@host.test/p" => '[malformed URL]',
+    'https:/u:SECRET@host.test/p' => '[malformed URL]',
+    'https:u:SECRET@host.test/p' => '[malformed URL]',
+    'https:\\\\u:SECRET@host.test/p' => '[malformed URL]',
+    'https://u:SEC/SECRET@host.test/p' => '[malformed URL]',
+    '///u:SECRET@host.test/p' => '[malformed URL]',
+    '/\\u:SECRET@host.test/p' => '[malformed URL]',
+    'u:SECRET@host.test/p' => '[malformed URL]',
+    'SECRET@host.test/p' => '[malformed URL]',
 ] as $input => $expected) {
     $assert(HttpError::redactUrl($input) === $expected, "redactUrl({$input}) = ".HttpError::redactUrl($input));
 }

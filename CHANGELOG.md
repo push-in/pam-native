@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Benchmarks: the cold-start reports (`startup.md`, `startup-installed.md`
+  and `startup-ota.md`) give the absolute time to initial display
+  (`timeToInitialDisplayMs`) of PAM Native and of the platform-native app,
+  against the 400 ms the Google Play Apps Experience Program asks of an
+  alternative UI toolkit. `androidx.benchmark` already reported it, and the
+  reports left it out (board #1071).
+
 - Android: a PHP state that is decoded while the UI thread is busy in a long
   frame now shows in the next frame, not in the one after. When a long
   frame ends, the next vsync is dispatched with its earlier timestamp, ahead
@@ -12,6 +19,8 @@
   deliveries keep their order. The state stream benchmark reports how many
   of its frames showed a new state, the same way for PAM Native and for the
   Compose baseline (`streamNewStatePerFrame`, `benchmarks/mobile/README.md`).
+
+## 1.60.0 - 2026-12-23
 
 - iOS: a native progress fill (`progress*`) added to a screen that is
   already shown grows from its leading edge and moves from its first frames.
@@ -67,8 +76,9 @@
   `ios.firebaseMessaging: false` still turns it off. **Migration:** an app
   that receives FCM pushes updates `pushinbr/pam-native-notifications` to
   0.4.0, which asks for Firebase Messaging, together with the core
-  (`pam composer update pushinbr/pam-native
-  pushinbr/pam-native-notifications`). The package conflicts with
+  (`pam composer require -W pushinbr/pam-native:^1.60
+  pushinbr/pam-native-notifications:^0.4`; `composer update` alone stays on
+  the old pair, as `^0.3` excludes 0.4). The package conflicts with
   `pushinbr/pam-native-notifications` below 0.4.0, so Composer refuses the
   partial update instead of building an app whose pushes stop arriving.
 - Plugin options: a flag can carry an entitlements fragment
@@ -220,7 +230,7 @@
   plugin's library and as an `App/Info.plist` key. The plugin lock and
   `plugin:doctor` name the fields that have a value, never the values. A
   plugin may now declare fields without flags. Plugins that use fields need
-  `pamNative.minimum` 1.59.2 (`docs/plugins.md`, "Values an application
+  `pamNative.minimum` 1.60.0 (`docs/plugins.md`, "Values an application
   sets").
 
 - Android and iOS: a cold start with an OTA update active no longer hashes the whole
@@ -306,7 +316,9 @@
   point (or 30 stable frames, when a layout or a `contentOffset` leaves the
   scroll off one).
 
-- **Security:** signed OTA manifests can no longer be replayed. Version 2
+- **Security:** an installation refuses signed OTA manifests older than the
+  newest one it activated. A fresh install has no record yet: `docs/ota.md`
+  shows how to ship a minimum sequence with the app. Version 2
   manifests sign a `sequence` (and an optional `expiresAt`); `UpdateSlotManager`
   records the newest activated sequence in `pam/updates.sequence`, which store
   updates do not erase, and `UpdateVerifier::evaluate()` takes it
@@ -316,8 +328,10 @@
   under the slot lock. Before, any older signed manifest served by a
   compromised feed or CDN was `Approved` and put back a bundle with a fixed
   bug, and a Nightly manifest installed on Stable. Version 1 manifests are
-  accepted only until the installation activates a version 2 one: switch the
-  signing step to version 2 (`docs/ota.md`). The sequence goes up to 2^53 - 1
+  accepted only until the installation activates a version 2 one.
+  **Migration:** sign version 2 manifests for apps built with 1.60.0 or
+  later, and keep a version 1 feed for installations of older builds, which
+  refuse version 2 (`docs/ota.md`). The sequence goes up to 2^53 - 1
   (`SignedUpdateManifest::MAX_SEQUENCE`); a larger one is refused when the
   manifest is built, so it can never be recorded on a device. The Android and
   iOS hosts accept version 2 slot metadata.
@@ -362,6 +376,11 @@
   last player. A platform player that fails to be created now reports
   `onError` instead of ending the app (board #999).
 
+- Android: the renderer's `PamAutoFocus` log names each `autoFocus` request,
+  the hidden ancestor that defers it and the moment the input is shown, and
+  the keyboard and slide-fade modal instrumented tests explain or avoid their
+  timing failures on API 36. No behavior change (boards #1027, #978).
+
 - Security (board #111): release builds no longer write the full report of
   an uncaught PHP error to logcat or the iOS unified log. The host and the
   Android bridge log only the error class, the phase and the fingerprint
@@ -373,7 +392,11 @@
   (`HTTP 401 from GET https://api.example.com/me.`; tokens in
   `?access_token=` or pre-signed URLs used to reach logs and crash reports).
   The full URL is in the new `HttpError::$url`; `HttpError::redactUrl()`
-  gives the same redaction to apps that log URLs themselves.
+  gives the same redaction to apps that log URLs themselves, and
+  `[malformed URL]` for a URL without a readable host. On iOS, a PHP fatal
+  error reported without a fingerprint gets a hash of its text, as on
+  Android, and the native bridge no longer writes reports to stderr in
+  release builds.
 
 - Android: `pam mobile build` in a copy of an already built project
   (`cp -a app app-v2`) builds the copy. Gradle reused the configuration cache
