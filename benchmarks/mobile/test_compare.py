@@ -245,6 +245,7 @@ class CompareReportsTest(unittest.TestCase):
                 "phpStateStreamBare",
                 "listWithImages",
                 "idleMemory",
+                "idleCpu",
             ],
             compare.contract_scenarios(self.contract()),
         )

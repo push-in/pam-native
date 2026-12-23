@@ -17,8 +17,10 @@
 #   report   compare.py --pam --native, plus the stream updates and the
 #            emulator, into results-dir/comparison.md (and the job summary),
 #            idle_memory.py (where the idle RAM goes; #732) into
-#            results-dir/idle-memory.md, stages.py --pam (time per stream
-#            update, by stage; #730) into results-dir/stages.md and startup.py
+#            results-dir/idle-memory.md, idle_cpu.py (which threads use the
+#            CPU of the idle screen; #1076) into results-dir/idle-cpu.md,
+#            stages.py --pam (time per stream update, by stage; #730) into
+#            results-dir/stages.md and startup.py
 #            (the cold-start path to the first full frame; #731) into
 #            results-dir/startup.md (first launch), startup-installed.md
 #            (a later launch) and startup-ota.md (a later launch with an OTA
@@ -228,6 +230,9 @@ report() {
   python3 "$root/benchmarks/mobile/idle_memory.py" \
     --pam "$results/pam-idle-memory" --native "$results/native-idle-memory" \
     --output "$results/idle-memory.md" --json "$results/idle-memory.json"
+  python3 "$root/benchmarks/mobile/idle_cpu.py" \
+    --pam "$results/pam" --native "$results/native" \
+    --output "$results/idle-cpu.md" --json "$results/idle-cpu.json"
   python3 "$root/benchmarks/mobile/stages.py" --pam "$results/pam" --output "$results/stages.md"
   python3 "$root/benchmarks/mobile/startup.py" \
     --pam "$results/pam" --native "$results/native" --output "$results/startup.md"
@@ -236,7 +241,7 @@ report() {
   python3 "$root/benchmarks/mobile/startup.py" --scenario coldStartupOtaActive \
     --native-scenario coldStartupInstalled \
     --pam "$results/pam-ota" --native "$results/native" --output "$results/startup-ota.md"
-  local reports=(comparison idle-memory stages startup startup-installed startup-ota)
+  local reports=(comparison idle-memory idle-cpu stages startup startup-installed startup-ota)
   if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
     for report in "${reports[@]}"; do cat "$results/$report.md"; done >> "$GITHUB_STEP_SUMMARY"
   fi

@@ -9,6 +9,15 @@
   alternative UI toolkit. `androidx.benchmark` already reported it, and the
   reports left it out (board #1071).
 
+- Benchmarks: the contract measures the CPU of an idle screen (`idleCpu`,
+  board #1076), the #702 target that had no number. A cold start sits 8 s on
+  its launch screen, then `IdleCpuMetric` reads the scheduler slices of the
+  app's threads over a 10 s window from the Perfetto trace: `idleCpuMs`,
+  `idleWakeups` (a thread of the app put on a CPU) and
+  `idleMainThreadWakeups`, for PAM Native and the platform-native app alike.
+  Every iteration saves the split by thread, which
+  `benchmarks/mobile/idle_cpu.py` lays out next to the native app's.
+
 - iOS: a native progress fill (`progress*`) added to a screen that is
   already shown grows from its leading edge and moves from its first frames.
   It was bound before its first layout, with no width: its first tick came

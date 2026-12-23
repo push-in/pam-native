@@ -18,7 +18,7 @@ automation-friendly scenarios:
 2. 30 keyed property patches, including memory plus decode/mount trace sections;
 3. repeated flings through 10,000 recycled rows.
 
-The contract adds four more, which run when the instrumentation receives
+The contract adds five more, which run when the instrumentation receives
 `pamContractScenarios=all` (`pam mobile benchmark` and the renderer CI job
 keep the three above):
 
@@ -38,6 +38,16 @@ keep the three above):
    `benchmarks/mount-scenarios/generate-photos.py`, cycled);
 6. `idleMemory`: memory of the launch screen 5 s after its first frame,
    without interaction.
+7. `idleCpu`: CPU of the same untouched launch screen. After 8 s (past the
+   baseline profile that AndroidX ProfileInstaller writes once, 5 to 6 s
+   after the first frame), `PamNativeBenchmark.idleCpu` opens the `PamBenchmark.idleWindow` trace
+   section in the benchmark process for 10 s, and `IdleCpuMetric` sums the
+   kernel's scheduler slices (`sched`) of every thread of the app inside it:
+   `idleCpuMs` (CPU time), `idleWakeups` (how many times a thread of the app
+   was put on a CPU) and `idleMainThreadWakeups`. It also saves
+   `idleCpu-<n>-threads.tsv` per iteration, the same numbers by thread, and
+   `idle_cpu.py --pam <dir> --native <dir> --output idle-cpu.md` names the
+   threads that differ (board #1076; the #702 target is idle CPU ≈ 0).
 
 Metric names are the ones AndroidX Macrobenchmark 1.4.1 writes
 (`memoryRssAnonLastKb`, `PamNative.mountSumMs`, …); `fixtures/` keeps a real

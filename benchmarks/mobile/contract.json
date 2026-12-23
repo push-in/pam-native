@@ -100,6 +100,18 @@
                 "memoryRssFileLastKb",
                 "memoryHeapSizeLastKb"
             ]
+        },
+        {
+            "id": "idleCpu",
+            "kind": 10,
+            "iterations": 5,
+            "idleAfterFirstFrameMs": 8000,
+            "windowMs": 10000,
+            "metrics": [
+                "idleCpuMs",
+                "idleWakeups",
+                "idleMainThreadWakeups"
+            ]
         }
     ],
     "accessibilityTargets": {
