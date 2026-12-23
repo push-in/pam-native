@@ -32,8 +32,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -135,6 +135,27 @@ private class ChatState {
     var streaming by mutableStateOf(false)
     var streamed by mutableStateOf(false)
     var run by mutableIntStateOf(0)
+    val list = LazyListState()
+
+    /**
+     * Idle with the newest message whole on the edge. Read before a message
+     * lands: until the next measure the list still reports its old position,
+     * so every message of a burst between two frames sees the same answer.
+     */
+    fun restingAtNewest(): Boolean =
+        !list.isScrollInProgress && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
+
+    /**
+     * A reader resting on the newest message keeps seeing the newest one, like
+     * the inverted PAM list. LazyColumn keeps the first visible key otherwise:
+     * the old newest message stays on the edge and the new one lands out of
+     * view. A reader scrolled into the history keeps their place.
+     */
+    fun receive(message: Message) {
+        val follow = restingAtNewest()
+        messages.add(0, message)
+        if (follow) list.requestScrollToItem(0)
+    }
 }
 
 private data class Tick(val updates: Int, val progress: Float, val done: Boolean)
@@ -181,7 +202,7 @@ private fun ContractApp() {
         // one message received.
         ticks().collect { tick ->
             chat.received = tick.updates
-            chat.messages.add(0, Message(CHAT_HISTORY + tick.updates))
+            chat.receive(Message(CHAT_HISTORY + tick.updates))
             if (tick.done) {
                 chat.streaming = false
                 chat.streamed = true
@@ -213,6 +234,7 @@ private fun ContractApp() {
                 chat.received = 0
                 chat.messages.clear()
                 chat.messages.addAll(chatHistory())
+                chat.list.requestScrollToItem(0)
                 chat.run++
             }
         }
@@ -488,14 +510,10 @@ private fun AnimatedCards(back: () -> Unit) = Page {
 /**
  * chatStream: an inverted, keyed list of bubbles (1 to 3 lines) resting on
  * the newest message; a reader at the newest message stays there as
- * messages arrive (LazyColumn keeps the first visible key otherwise).
+ * messages arrive ([ChatState.receive]).
  */
 @Composable
 private fun Chat(state: ChatState, back: () -> Unit, start: () -> Unit) = Page {
-    val listState = rememberLazyListState()
-    LaunchedEffect(state.received) {
-        if (listState.firstVisibleItemIndex <= 1) listState.scrollToItem(0)
-    }
     Row(Modifier.height(52.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         BackButton(back)
         Button(onClick = start, modifier = Modifier.weight(1f).semantics { contentDescription = "benchmark-chat-start" }) {
@@ -507,7 +525,7 @@ private fun Chat(state: ChatState, back: () -> Unit, start: () -> Unit) = Page {
     Text(status, Modifier.height(32.dp).semantics { contentDescription = description }, fontSize = 17.sp)
     LazyColumn(
         Modifier.weight(1f).semantics { contentDescription = "benchmark-chat-list" },
-        state = listState,
+        state = state.list,
         reverseLayout = true,
     ) {
         items(state.messages, key = { it.id }) { message ->
