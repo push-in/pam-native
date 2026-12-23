@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Android: an inverted list (a chat) resting on its newest row shows each
+  row that becomes the newest, as on iOS and in a React Native inverted
+  `FlatList`. RecyclerView's own anchor kept the previous newest row on the
+  edge, so every message received pushed itself out of view until the user
+  scrolled. A reader scrolled into the history still keeps their place
+  (board #1095).
+
 ## 1.60.0 - 2026-12-23
 
 - iOS: a native progress fill (`progress*`) added to a screen that is

@@ -266,6 +266,12 @@ return VirtualizedList::make(...$cells)
     ->onEndReached($loadOlder, threshold: 0.25);
 ```
 
+An inverted list (a chat timeline, newest row first) resting on its newest
+row shows each row that becomes the newest, like a React Native inverted
+`FlatList` at offset 0: a message received, sent or replaced (an optimistic
+row swapped for the server's) appears without a scroll call. A reader
+scrolled back into the history keeps their place while rows arrive.
+
 Scrolling and recycling do not require a PHP callback per frame.
 When an Android route is retained off-screen, aggregate visibility restoration
 also repairs visible holders whose rich subtree was released. Recovery is
