@@ -190,6 +190,10 @@ public final class PamRenderer: @unchecked Sendable {
     private var routeListeners: [Int64: PamRouteFocusTracker] = [:]
     /// Nodes bound to a player position (`mediaClock`, `mediaProgress`).
     private var mediaBoundIds: Set<Int64> = []
+    /// `scrollDriven` views and the scroll sources they follow (see `PamScrollDrivers`).
+    private let scrollDrivers = PamScrollDrivers()
+    /// A driver or a source changed in this commit: bindings resolve their source after layout.
+    private var scrollDriversDirty = false
     /// Mounted `accessibilityLiveRegion` polite/assertive nodes and what
     /// VoiceOver last announced for each (`announceLiveRegions`).
     private var liveRegions: [Int64: PamLiveRegion] = [:]
@@ -383,6 +387,10 @@ public final class PamRenderer: @unchecked Sendable {
         }
         dirtyLists.forEach { syncVirtualList($0) }
         if !pendingScrollAnchors.isEmpty { restorePendingScrollAnchors(layoutsChanged: !dirtyLayouts.isEmpty) }
+        if scrollDriversDirty, !outerCommit {
+            scrollDriversDirty = false
+            scrollDrivers.sourcesChanged(scrollDriverSources)
+        }
         flushPendingImageLoads()
         if !residentImages.isEmpty {
             PamImageResidency.requestSweep()
@@ -773,6 +781,8 @@ public final class PamRenderer: @unchecked Sendable {
         animationDelegates.removeAll()
         workletAnimators.values.forEach { $0.stop() }
         workletAnimators.removeAll()
+        scrollDrivers.clear()
+        for view in views.values { (view as? PamContentScrollView)?.pamOnOffsetChanged = nil }
         localModalActions.removeAll()
         keyboardInsetObservers.removeAll()
         viewPool.removeAll()
@@ -943,6 +953,11 @@ public final class PamRenderer: @unchecked Sendable {
         interactionBridges.removeValue(forKey: id)?.detach()
         animationDelegates[id] = nil
         workletAnimators.removeValue(forKey: id)?.stop()
+        scrollDrivers.unbind(id)
+        if let source = views[id] as? PamContentScrollView, source.pamNativeRef != nil {
+            source.pamOnOffsetChanged = nil
+            scrollDriversDirty = true
+        }
         motion.remove(id)
         localModalActions[id] = nil
         liveRegions[id] = nil
@@ -5666,6 +5681,7 @@ public final class PamRenderer: @unchecked Sendable {
     /// Gesture/animation properties added in 1.5.0 (`nil` = property removed).
     private static let motionPropertyOrder = [
         PamConstants.nativeRef,
+        PamConstants.scrollDriver,
         PamConstants.transitionSpec,
         PamConstants.animateChanges,
         PamConstants.gestureDrag,
@@ -5693,10 +5709,42 @@ public final class PamRenderer: @unchecked Sendable {
         PamMotionKeys.pressDelayOutMs,
     ]
 
+    /// A `Scroll` or list with a `nativeRef` publishes its offset to the
+    /// `scrollDriven` views that follow it; without a ref it publishes nothing.
+    private func installScrollDriverSource(_ view: UIView) {
+        guard let scroll = view as? PamContentScrollView else { return }
+        scroll.pamOnOffsetChanged = scroll.pamNativeRef == nil ? nil : { [weak self] source in
+            guard let self else { return }
+            self.scrollDrivers.publish(source, sources: self.scrollDriverSources)
+        }
+        scrollDriversDirty = true
+    }
+
+    private func scrollDriverSources() -> [PamContentScrollView] {
+        views.values.compactMap { view in
+            guard let scroll = view as? PamContentScrollView, scroll.pamNativeRef != nil else { return nil }
+            return scroll
+        }
+    }
+
     private func applyMotionProperty(view: UIView, nodeId: Int64, key: Int, value: PropValue?) {
         switch key {
         case PamConstants.nativeRef:
             view.pamNativeRef = value?.textOrNil()
+            installScrollDriverSource(view)
+        case PamConstants.scrollDriver:
+            if let text = value?.textOrNil(), let spec = PamScrollDriverSpec.parse(text) {
+                scrollDrivers.bind(nodeId, PamScrollDriverBinding(view: view, spec: spec), sources: scrollDriverSources)
+                scrollDriversDirty = true
+            } else {
+                scrollDrivers.unbind(nodeId)
+                // The view's own opacity and transform win again.
+                let own = nodes[nodeId]?.properties ?? [:]
+                for key in [PamConstants.opacity, PamConstants.translationX, PamConstants.translationY,
+                            PamConstants.scaleX, PamConstants.scaleY, PamConstants.rotation] {
+                    if let authored = own[key] { applyProperty(view: view, nodeId: nodeId, key: key, value: authored) }
+                }
+            }
         case PamConstants.transitionSpec:
             motion.setTransitionSpec(nodeId: nodeId, source: value?.textOrNil())
         case PamConstants.animateChanges,

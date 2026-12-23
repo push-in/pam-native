@@ -320,6 +320,13 @@ final class PamPressButton: UIButton, PamPointerEventsHost, PamAccessibilityAdju
 /// avoidance adds its own delta, so changing padding never erases the IME.
 class PamContentScrollView: UIScrollView {
     private(set) var pamContentPadding: UIEdgeInsets = .zero
+    /// Called on every offset change while this view has a `nativeRef`
+    /// (`scrollDriven` views follow it); independent of the scroll delegate.
+    var pamOnOffsetChanged: ((PamContentScrollView) -> Void)?
+
+    override var contentOffset: CGPoint {
+        didSet { if contentOffset != oldValue { pamOnOffsetChanged?(self) } }
+    }
     /// `stackFromEnd` (extension property 1011): extra top inset that rests
     /// rows which all fit against the viewport end. It is not content: the
     /// logical offset (scroll events, scroll requests) ignores it.

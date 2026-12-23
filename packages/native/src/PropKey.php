@@ -600,4 +600,6 @@ enum PropKey: int
     case OnMediaTracks = 1041;
     // Views kept from untrusted accessibility services and obscured touches.
     case Sensitive = 1042;
+    // Transforms driven by another view's scroll offset.
+    case ScrollDriver = 1043;
 }

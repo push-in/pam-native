@@ -91,6 +91,7 @@ internal class PamRecyclerList(context: Context) : RecyclerView(context), PamDra
     private var interceptDownY = 0f
     private var crossAxisDrag = false
     private var viewportChanged: ((Float, Int, Int, Int) -> Unit)? = null
+    private var offsetChanged: ((Float, Float) -> Unit)? = null
     private var scrollPhase: ((Int, Float, Float, Float, Float) -> Unit)? = null
     private var pagerSnap: PagerSnapHelper? = null
     private var phaseDragging = false
@@ -176,6 +177,10 @@ internal class PamRecyclerList(context: Context) : RecyclerView(context), PamDra
                 (adapter as? RichRecyclerAdapter)?.mountShown()
                 updateAccessibilityVisibility()
                 dispatchViewport()
+                offsetChanged?.let { listener ->
+                    val offset = offsetDp()
+                    listener(offset[0], offset[1])
+                }
             }
         })
     }
@@ -1230,6 +1235,22 @@ internal class PamRecyclerList(context: Context) : RecyclerView(context), PamDra
 
     fun setOnViewportChanged(listener: ((Float, Int, Int, Int) -> Unit)?) {
         viewportChanged = listener
+    }
+
+    /** Every scroll step's offset in dp, for `scrollDriven` views; independent of the scroll events. */
+    fun setOnOffsetChanged(listener: ((Float, Float) -> Unit)?) {
+        offsetChanged = listener
+    }
+
+    /** The current offset in dp (x, y); the list axis uses the exact sum of rich row extents. */
+    fun offsetDp(): FloatArray {
+        val density = resources.displayMetrics.density.coerceAtLeast(0.01f)
+        val primary = logicalScrollOffsetPx() / density
+        return if (horizontal) {
+            floatArrayOf(primary, computeVerticalScrollOffset() / density)
+        } else {
+            floatArrayOf(computeHorizontalScrollOffset() / density, primary)
+        }
     }
 
     /** App hidden: drop the offscreen rows waiting for reuse; budgets stay. */

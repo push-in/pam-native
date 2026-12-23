@@ -96,6 +96,7 @@ internal class PamScrollContainer @JvmOverloads constructor(
         applyRequestedOffset()
     }
     private var viewportChanged: ((Float, Float) -> Unit)? = null
+    private var offsetChanged: ((Float, Float) -> Unit)? = null
     private val pageTransformer = PamPageTransformer()
     private val stickyChildren = LinkedHashSet<View>()
     private val content = object : FrameLayout(context) {
@@ -708,6 +709,17 @@ internal class PamScrollContainer @JvmOverloads constructor(
         viewportChanged = listener
     }
 
+    /** Every scroll step's offset in dp, for `scrollDriven` views; independent of the scroll events. */
+    fun setOnOffsetChanged(listener: ((Float, Float) -> Unit)?) {
+        offsetChanged = listener
+    }
+
+    /** The current offset in dp (x, y). */
+    fun offsetDp(): FloatArray {
+        val density = resources.displayMetrics.density
+        return floatArrayOf(scrollXOf(activeScroll) / density, scrollYOf(activeScroll) / density)
+    }
+
     fun primaryOffset(x: Float, y: Float): Float = if (horizontal) x else y
 
     /** Pixels left before the end of the content along the scroll axis. */
@@ -954,6 +966,7 @@ internal class PamScrollContainer @JvmOverloads constructor(
             emitPhase(SCROLL_PHASE_BEGIN_DRAG, 0f, 0f)
         }
         viewportChanged?.invoke(scrollX / density, scrollY / density)
+        offsetChanged?.invoke(scrollX / density, scrollY / density)
     }
 
     /**
