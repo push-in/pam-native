@@ -65,6 +65,30 @@ class IdleCpuTest(unittest.TestCase):
         self.assertAlmostEqual(1000 * 24 / 5092.842352, summary["median"]["wakeupsPerSecond"])
         self.assertAlmostEqual(1000 * 2 / 5092.842352, summary["median"]["mainThreadWakeupsPerSecond"])
 
+    def test_each_iteration_reports_its_own_rates(self) -> None:
+        busy = "# window_ms\t2000\ntid\tthread\tmain\tcpu_ms\truns\n1\tapp\t1\t4\t6\n2\tRenderThread\t0\t1\t2\n"
+        summary = idle_cpu.summarize([idle_cpu.parse(busy, 0), idle_cpu.parse(NATIVE, 1)])
+
+        first = summary["iterations"][0]
+        self.assertEqual(0, first["index"])
+        self.assertAlmostEqual(5.0, first["cpuMs"])
+        self.assertAlmostEqual(100 * 5 / 2000, first["cpuPercent"])
+        self.assertAlmostEqual(1000 * 8 / 2000, first["wakeupsPerSecond"])
+        self.assertAlmostEqual(1000 * 6 / 2000, first["mainThreadWakeupsPerSecond"])
+        self.assertIn("5.00 / 4.0, ", idle_cpu.iteration_list(summary))
+
+    def test_refuses_a_window_of_zero_length(self) -> None:
+        with self.assertRaisesRegex(ValueError, "no idle window length"):
+            idle_cpu.parse("# window_ms\t0\ntid\tthread\tmain\tcpu_ms\truns\n", 3)
+
+    def test_refuses_the_same_iteration_twice(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root / "a", 0, PAM)
+            self.write(root / "b", 0, NATIVE)
+            with self.assertRaisesRegex(ValueError, "two idleCpu-0-threads.tsv"):
+                idle_cpu.iterations(root)
+
     def test_report_puts_the_busiest_threads_of_either_app_first(self) -> None:
         report = idle_cpu.markdown(
             idle_cpu.summarize([idle_cpu.parse(PAM, 0)]),
