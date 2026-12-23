@@ -263,6 +263,10 @@ android {
         jniLibs {
             useLegacyPackaging = false
         }
+        // Probe (board #1096, not for main): dex stored, not deflated.
+        dex {
+            useLegacyPackaging = false
+        }
         resources {
             excludes += setOf(
                 "META-INF/DEPENDENCIES",
