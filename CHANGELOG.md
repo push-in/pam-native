@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Android 16 (API 36): an auto-focused input in a sheet that is closed and
+  opened again could stay focused with no keyboard. The window's insets
+  controller kept the keyboard as requested visible while the window never
+  received the keyboard inset, so every new request was dropped as unchanged.
+  After six unanswered requests (about 0.7 s) the auto-focus retry now hides
+  the keyboard request once, and the next request opens it. In the CI probe
+  the stuck case went from 6 of 90 opens to 0 of 80, with the reset firing
+  11 times.
+
 - Benchmarks: the cold-start reports give the PAM Native ÷ native launch
   ratio with a 95% bootstrap interval and read it against the ≤ 1.20× goal
   of board #702 (meets, misses, or does not settle it). Runs of the same code
