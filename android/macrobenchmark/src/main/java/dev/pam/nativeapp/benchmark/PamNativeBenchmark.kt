@@ -315,6 +315,50 @@ class PamNativeBenchmark {
     }
 
     /**
+     * A chat receiving messages: PHP adds one message every 8 ms for 5 s
+     * to an inverted list of keyed bubbles resting on the newest one, and
+     * nothing scrolls by hand. The messages received per iteration go to
+     * `chatStream-messages.json`; the newest one has to be on screen when
+     * the stream ends (a list that stopped following its end fails here,
+     * not only in its frame times).
+     */
+    @Test
+    fun chatStream() {
+        assumeContractScenarios()
+        val received = mutableListOf<Int>()
+        benchmarkRule.measureRepeated(
+            packageName = BuildConfig.TARGET_PACKAGE,
+            metrics = listOf(FrameTimingMetric(), PamUpdateStagesMetric()),
+            compilationMode = CompilationMode.Full(),
+            iterations = INTERACTION_ITERATIONS,
+            setupBlock = {
+                pressHome()
+                startActivityAndWait()
+                if (!device.hasObject(By.desc("benchmark-chat-list"))) {
+                    device.ensureHome()
+                    device.requireObject("benchmark-chat-route").click()
+                }
+                device.requireObject("benchmark-chat-list")
+            },
+            measureBlock = {
+                // Never idle while messages arrive (see stateStream).
+                withoutIdleWait {
+                    device.requireObject("benchmark-chat-start").click()
+                    device.requireObject("benchmark-chat-status")
+                    val done = device.requireObject("benchmark-chat-done", STREAM_DURATION_MS + UI_TIMEOUT_MS)
+                    val messages = CHAT_DONE.find(done.text.orEmpty())?.groupValues?.get(1)?.toInt()
+                        ?: error("Unexpected chat status: ${done.text}")
+                    received += messages
+                    val newest = "#${CHAT_HISTORY + messages} "
+                    device.wait(Until.findObject(By.textStartsWith(newest)), UI_TIMEOUT_MS)
+                        ?: error("The newest message ($newest…) is not on screen after the stream")
+                }
+            },
+        )
+        writeOutput("chatStream-messages.json", received.joinToString(",", "{\"messages\":[", "]}"))
+    }
+
+    /**
      * Memory of the launch screen 5 s after its first frame, untouched.
      *
      * With `pamIdleMemoryDetail=true` (and root for smaps: `adb root`, or
@@ -492,5 +536,9 @@ class PamNativeBenchmark {
         const val ANIMATION_MS = 5_000L
         const val LAUNCH_SCREEN = "Open the technical lab"
         val DONE = Regex("""Done: (\d+) updates""")
+        val CHAT_DONE = Regex("""Done: (\d+) messages""")
+
+        /** contract.json chatStream.items: messages the chat opens with. */
+        const val CHAT_HISTORY = 40
     }
 }

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\BenchmarkChat;
 use App\BenchmarkScenarios;
 use App\BenchmarkStream;
 use App\Showcase;
@@ -50,6 +51,7 @@ $navigator = Route::stack(
         Route::screen('images', BenchmarkScenarios::images(...));
         Route::screen('keyboard', BenchmarkScenarios::keyboard(...));
         Route::screen('animation', BenchmarkScenarios::animation(...));
+        Route::screen('chat-stream', BenchmarkChat::class);
         Route::screen('tags', $template);
     },
     transition: NavigationTransition::PlatformDefault,

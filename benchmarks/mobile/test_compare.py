@@ -246,6 +246,7 @@ class CompareReportsTest(unittest.TestCase):
                 "listWithImages",
                 "keyboardOpen",
                 "animation",
+                "chatStream",
                 "idleMemory",
             ],
             compare.contract_scenarios(self.contract()),
