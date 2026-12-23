@@ -307,6 +307,8 @@ class PamActivityConfigurationChangeInstrumentedTest {
             instrumentation.waitForIdleSync()
             assertNotRecreated(first)
             assertFillsItsWindow(first)
+            throw AssertionError("forced failure while split (push-in/pam-team#1103 proof, never merged)")
+            @Suppress("UNREACHABLE_CODE")
             if (adjacent != null) {
                 // Multi-resume (Android 10+): the other window has the focus and
                 // PamActivity stays resumed, so PHP and its media keep running.
