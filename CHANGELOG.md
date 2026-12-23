@@ -9,6 +9,17 @@
   lift on the UI thread for 5 s) and `chatStream` (PHP adds a message every
   8 ms to an inverted, keyed chat list that rests on the newest message)
   (boards #1074 and #1095).
+- Performance: a data-driven list (`VirtualizedList::of`) with a `static`
+  row builder reuses its rows when its component renders again. A row whose
+  key and item (`===`) are unchanged is neither built nor diffed again, so a
+  chat receiving a message from PHP builds that row instead of every row on
+  screen: on the showcase chat, the encode of each message fell from
+  1.18-1.61 ms to 0.29-0.37 ms with the native encoder, with byte-identical
+  frames. A row is still built again when its item, the
+  builder's captured variables or (for a builder that takes it) its index
+  change, when it read tracked state or mounted a component, and after a
+  global invalidation; closures bound to an object are not reused (board
+  #1095).
 
 - Tests: a failure in the Android split-screen contract still ends the split
   screen, and the contract then checks that a new task takes the window focus
