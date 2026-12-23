@@ -21,12 +21,10 @@ class PamImeProbeInstrumentedTest {
     @Test
     fun repeatTheApi36KeyboardTests() {
         assumeTrue(Build.VERSION.SDK_INT >= 36)
+        // Every stuck request seen so far (6 of 90 on 5ec73a6a) was in the remounted sheet; repeat only that case
+        // so a run reaches the reset path within the job timeout.
         val cases = listOf<Pair<String, () -> Unit>>(
             "sheet#remounted" to { PamSheetKeyboardInstrumentedTest().remountedAutoFocusInputOpensTheKeyboardOnEveryOpen() },
-            "dismiss#explicitBack" to { PamKeyboardDismissInstrumentedTest().explicitBackKeepsImeClosedWithRetainedHeightAvoidingInput() },
-            "translated#tapAndHold" to {
-                PamTranslatedPressableInstrumentedTest().tapAndHoldOnAPannedPressableEachYieldOneCallbackAndReleaseThePress()
-            },
         )
         val failures = mutableListOf<String>()
         val resets = mutableListOf<String>()
@@ -61,7 +59,7 @@ class PamImeProbeInstrumentedTest {
 
     private companion object {
         const val TAG = "PamImeProbe"
-        const val REPEATS = 15
+        const val REPEATS = 40
         const val MAX_LINES = 150
         const val RESET_LINES = 12
         val IME_LINES = Regex(
