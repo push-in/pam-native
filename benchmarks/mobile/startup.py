@@ -41,7 +41,12 @@ SCENARIOS = {
 }
 PREFIX = "PamNative.start."
 TTFD = "timeToFullDisplayMs"
+TTID = "timeToInitialDisplayMs"
 LAUNCH = "launch"
+
+# The Google Play Apps Experience Program's criterion for an alternative UI
+# toolkit: time to initial display below 400 ms (board ADR 0046 tracks it).
+AEP_TTID_MS = 400.0
 
 # (segment, ends at boundary, thread, kind, what it is). A boundary is
 # "<stage>@start" or "<stage>@end" of the first section of that stage, or
@@ -209,6 +214,35 @@ def fmt(value: float) -> str:
     return f"{value:,.0f}" if abs(value) >= 100 else f"{value:.1f}"
 
 
+def time_to_initial_display(
+    runs: list[list[dict[str, float]]],
+    native_runs: list[list[dict[str, float]]],
+    native_scenario: str | None = None,
+) -> list[str]:
+    """The absolute time to initial display, against the AEP criterion and the platform-native app.
+
+    Empty when the PAM runs carry no ``timeToInitialDisplayMs``.
+    """
+    per_run = [[it[TTID] for it in run if TTID in it] for run in runs]
+    values = [value for run in per_run for value in run]
+    if not values:
+        return []
+    value = median(values)
+    run_medians = [median(run) for run in per_run if run]
+    spread = f", runs {fmt(min(run_medians))}–{fmt(max(run_medians))}" if len(run_medians) > 1 else ""
+    verdict = "below" if value < AEP_TTID_MS else "above"
+    line = (
+        f"- `{TTID}` (first frame of the activity) {fmt(value)} ms in median ({len(values)} iterations{spread}):"
+        f" {verdict} the {AEP_TTID_MS:.0f} ms of the Play AEP alternative-toolkit criterion"
+        f" ({value / AEP_TTID_MS:.2f}×)"
+    )
+    theirs = [it[TTID] for run in native_runs for it in run if TTID in it]
+    if theirs:
+        against = f" of `{native_scenario}`" if native_scenario else ""
+        line += f"; platform-native app {fmt(median(theirs))} ms{against} ({value / median(theirs):.2f}×)"
+    return [line + "."]
+
+
 def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native_scenario: str | None = None) -> str:
     runs = [iterations(cold_start(path, scenario)) for path in pam]
     if not all(runs):
@@ -264,6 +298,7 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native
         f" {100 * by_kind['platform'] / sum(summed):.0f}% (process start, bind, first draw), gaps between"
         f" sections {100 * by_kind['gap'] / sum(summed):.1f}% of the launch.",
     ]
+    lines += time_to_initial_display(runs, native_runs, native_scenario if native_scenario != scenario else None)
     if gap is not None:
         native_segments = [segments(iteration, NATIVE_PATH) for iteration in native_flat]
         against = "" if native_scenario == scenario else f" of `{native_scenario}`"

@@ -2,6 +2,13 @@
 
 ## 1.60.0 - 2026-12-23
 
+- Benchmarks: the cold-start reports (`startup.md`, `startup-installed.md`
+  and `startup-ota.md`) give the absolute time to initial display
+  (`timeToInitialDisplayMs`) of PAM Native and of the platform-native app,
+  against the 400 ms the Google Play Apps Experience Program asks of an
+  alternative UI toolkit. `androidx.benchmark` already reported it, and the
+  reports left it out (board #1071).
+
 - iOS: a native progress fill (`progress*`) added to a screen that is
   already shown grows from its leading edge and moves from its first frames.
   It was bound before its first layout, with no width: its first tick came
