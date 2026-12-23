@@ -47,8 +47,9 @@ final class HttpError extends RuntimeException
     /**
      * `scheme://host[:port]/path` of a URL: no userinfo, query string or
      * fragment, which may carry tokens (`?access_token=`, pre-signed URLs).
-     * A relative path stays as it is; a URL without a readable host gives
-     * `[malformed URL]`, as its credentials cannot be told from its path.
+     * An absolute path (`/feed`) stays as it is; anything else without a
+     * readable host may give `[malformed URL]`, as its credentials cannot be
+     * told from its path.
      */
     public static function redactUrl(string $url): string
     {

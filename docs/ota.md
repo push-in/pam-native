@@ -78,7 +78,8 @@ from the first version 2 activation on, version 1 manifests are refused.
 **Migration:** PAM Native 1.59.1 and older refuse a version 2 manifest
 (`InvalidManifest`). Switch the feed to version 2 only for apps built with
 1.60.0 or later: keep serving version 1 manifests, from a separate endpoint or
-chosen by the app version in the request, to installations of older builds
+chosen by the version of the installed store build (not of the active update),
+to installations of older builds
 until they have moved to a store build with 1.60.0. A bundle published over the
 air does not change the native host, so an old build cannot switch by itself.
 

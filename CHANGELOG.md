@@ -56,8 +56,9 @@
   `ios.firebaseMessaging: false` still turns it off. **Migration:** an app
   that receives FCM pushes updates `pushinbr/pam-native-notifications` to
   0.4.0, which asks for Firebase Messaging, together with the core
-  (`pam composer update pushinbr/pam-native
-  pushinbr/pam-native-notifications`). The package conflicts with
+  (`pam composer require -W pushinbr/pam-native:^1.60
+  pushinbr/pam-native-notifications:^0.4`; `composer update` alone stays on
+  the old pair, as `^0.3` excludes 0.4). The package conflicts with
   `pushinbr/pam-native-notifications` below 0.4.0, so Composer refuses the
   partial update instead of building an app whose pushes stop arriving.
 - Plugin options: a flag can carry an entitlements fragment
