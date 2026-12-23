@@ -168,6 +168,11 @@ class PamStartupStagesMetric : TraceMetric() {
         measurements += Measurement("${INSTALL}cpus", cpus.toDouble())
         measurements += Measurement("${INSTALL}cpuBusyMs", busy / NS_PER_MS)
         measurements += Measurement("${INSTALL}cpuAppMs", app / NS_PER_MS)
+        val groups = traceSession.query(cpuGroupsQuery(startNs, startNs + durationNs, packageName))
+            .associate { it.string("grp") to it.long("busy") }
+        for (group in CPU_GROUPS) {
+            measurements += Measurement("${INSTALL}cpu${group.replaceFirstChar { it.uppercase() }}Ms", (groups[group] ?: 0L) / NS_PER_MS)
+        }
         measurements += Measurement("${INSTALL}windowMs", durationNs / NS_PER_MS)
         return measurements
     }
@@ -224,6 +229,34 @@ class PamStartupStagesMetric : TraceMetric() {
             LEFT JOIN process p ON t.upid = p.upid
             WHERE s.utid != 0 AND s.ts < $endNs AND s.ts + s.dur > $startNs
             ${if (packageName == null) "" else "AND (p.name = '$packageName' OR p.name GLOB '$packageName:*')"}
+        """.trimIndent()
+
+        /** Groups of the other processes' CPU time in the install window, in report order. */
+        val CPU_GROUPS = listOf("systemServer", "graphics", "tracing", "compiler", "harness", "kernel", "other")
+
+        // CPU time in [start, end) of every process but the target one, by
+        // group: who else the install shares the CPUs with on a first launch.
+        fun cpuGroupsQuery(startNs: Long, endNs: Long, packageName: String) = """
+            SELECT CASE
+                WHEN p.name = 'system_server' THEN 'systemServer'
+                WHEN p.name GLOB '*surfaceflinger*' OR p.name GLOB '*graphics*' OR p.name GLOB '*composer*'
+                  OR p.name GLOB '*hwcomposer*' OR p.name GLOB '*gralloc*' THEN 'graphics'
+                WHEN p.name GLOB '*traced*' OR p.name GLOB '*perfetto*' OR p.name GLOB '*heapprofd*' THEN 'tracing'
+                WHEN p.name GLOB '*dex2oat*' OR p.name GLOB '*artd*' OR p.name GLOB '*installd*'
+                  OR p.name GLOB '*dexopt*' OR p.name GLOB '*odrefresh*' OR p.name GLOB '*profman*' THEN 'compiler'
+                WHEN p.name GLOB '*benchmark*' OR p.name GLOB '*adbd*' OR p.name GLOB '*logcat*'
+                  OR p.name GLOB '/system/bin/sh' OR p.name GLOB '*app_process*' OR p.name GLOB '*cmd' THEN 'harness'
+                WHEN p.upid IS NULL OR p.name IS NULL OR p.pid = 2
+                  OR p.parent_upid IN (SELECT upid FROM process WHERE pid = 2)
+                  OR p.name GLOB 'kworker/*' OR p.name GLOB 'ksoftirqd/*' OR p.name GLOB 'rcu_*' THEN 'kernel'
+                ELSE 'other'
+            END AS grp, COALESCE(SUM(MIN(s.ts + s.dur, $endNs) - MAX(s.ts, $startNs)), 0) AS busy
+            FROM sched s
+            JOIN thread t USING (utid)
+            LEFT JOIN process p ON t.upid = p.upid
+            WHERE s.utid != 0 AND s.ts < $endNs AND s.ts + s.dur > $startNs
+              AND (p.name IS NULL OR (p.name != '$packageName' AND p.name NOT GLOB '$packageName:*'))
+            GROUP BY grp
         """.trimIndent()
 
         // PamNative thread slices of the target process with their thread.

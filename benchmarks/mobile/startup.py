@@ -212,6 +212,18 @@ INSTALL_ROLES = (
 INSTALL_STATES = ("running", "runnable", "diskWait", "sleeping")
 
 
+# Groups of the other processes' CPU time in the install window (metric suffix, label).
+INSTALL_CPU_GROUPS = (
+    ("systemServer", "`system_server`"),
+    ("graphics", "graphics (SurfaceFlinger, composer, allocator)"),
+    ("tracing", "tracing (perfetto)"),
+    ("compiler", "ART compilation (dex2oat, artd, installd)"),
+    ("harness", "harness (benchmark, adbd, shell, logcat)"),
+    ("kernel", "kernel threads"),
+    ("other", "other"),
+)
+
+
 def install_breakdown(flat: list[dict[str, float]]) -> list[str]:
     """Markdown rows of the install's threads by scheduler state and the CPU load (empty without them)."""
     with_states = [iteration for iteration in flat if f"{INSTALL}windowMs" in iteration]
@@ -242,6 +254,12 @@ def install_breakdown(flat: list[dict[str, float]]) -> list[str]:
             f" ({100 * busy / capacity:.0f}%), {fmt(app)} ms of it in the app ({100 * app / capacity:.0f}%),"
             f" {fmt(busy - app)} ms in other processes.",
         ]
+        groups = [(label, value(f"cpu{name[0].upper()}{name[1:]}Ms")) for name, label in INSTALL_CPU_GROUPS]
+        if any(f"{INSTALL}cpuOtherMs" in iteration for iteration in with_states):
+            lines.append(
+                "The other processes, by group (median per iteration): "
+                + ", ".join(f"{label} {fmt(ms)}" for label, ms in groups) + "."
+            )
     return lines
 
 

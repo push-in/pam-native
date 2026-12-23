@@ -132,10 +132,15 @@ every install thread's time by scheduler state, summed per role
 `workers`, `plain`, `startup`, `launch`, `main`, told apart by the sections
 their threads run, since the kernel truncates the install threads' names
 alike), and the CPU load of the window: `cpus`, `cpuBusyMs` (every process)
-and `cpuAppMs` (the app), with `windowMs`. The startup reports print them
-under "every install thread by scheduler state". When the CPUs are near 100%
-busy and most of it is other processes, a slow install is contention on the
-emulator rather than the install's own work.
+and `cpuAppMs` (the app), with `windowMs`, and the other processes' CPU time
+by group: `cpuSystemServerMs`, `cpuGraphicsMs` (SurfaceFlinger, composer,
+allocator), `cpuTracingMs` (perfetto), `cpuCompilerMs` (dex2oat, artd,
+installd), `cpuHarnessMs` (the benchmark, adbd, shell, logcat),
+`cpuKernelMs` (kernel threads) and `cpuOtherMs`. The startup reports print
+them under "every install thread by scheduler state". When the CPUs are near
+100% busy and most of it is other processes, a slow install is contention on
+the emulator rather than the install's own work; the groups tell whether that
+is the platform launching the app or the measurement itself.
 
 With the first `php.flush`, `php.render`, `engine.commit`, `decode`,
 `queue.batch` and `mount` of the launch, `report` runs `startup.py --pam …

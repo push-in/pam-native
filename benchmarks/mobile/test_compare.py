@@ -974,6 +974,32 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertIn("CPU in the window: 540 of 600 ms busy on 2 CPUs (90%), 200 ms of it in the app (33%),"
                       " 340 ms in other processes.", text)
         self.assertNotIn("every install thread by scheduler state", old)
+        # Reports from before the groups existed print no group line.
+        self.assertNotIn("The other processes, by group", text)
+
+    def test_report_splits_the_other_processes_cpu_by_group(self) -> None:
+        import tempfile
+
+        def with_groups(system_server: float) -> dict[str, float]:
+            iteration = self.pam_iteration()
+            values = {"windowMs": 300, "cpus": 2, "cpuBusyMs": 540, "cpuAppMs": 200,
+                      "cpuSystemServerMs": system_server, "cpuGraphicsMs": 40, "cpuTracingMs": 6,
+                      "cpuCompilerMs": 0, "cpuHarnessMs": 12, "cpuKernelMs": 17, "cpuOtherMs": 20}
+            for name, value in values.items():
+                iteration[f"PamNative.install.{name}"] = value
+            return iteration
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            text = startup.report([self.report(root, "pam", [with_groups(s) for s in (10, 27, 90)])], [])
+
+        self.assertIn(
+            "The other processes, by group (median per iteration): `system_server` 27.0,"
+            " graphics (SurfaceFlinger, composer, allocator) 40.0, tracing (perfetto) 6.0,"
+            " ART compilation (dex2oat, artd, installd) 0.0, harness (benchmark, adbd, shell, logcat) 12.0,"
+            " kernel threads 17.0, other 20.0.",
+            text,
+        )
 
     def test_ota_scenario_lists_the_digest_and_compares_with_the_installed_native_launch(self) -> None:
         import tempfile
