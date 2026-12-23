@@ -48,17 +48,17 @@ class PamScrollDriverInstrumentedTest {
         // same scroll callback, before the frame draws.
         for (step in 1..120) {
             main {
-                scrollTo(scroll, step)
-                assertEquals("opacity at $step dp", 1f - step / 120f, header.alpha, 0.002f)
-                assertEquals("lift at $step dp", -step / 3f * density, header.translationY, 0.02f * density)
+                val offset = scrollTo(scroll, step)
+                assertEquals("opacity at $step dp", 1f - offset / 120f, header.alpha, 0.002f)
+                assertEquals("lift at $step dp", -offset / 3f * density, header.translationY, 0.02f * density)
             }
         }
         main {
             scrollTo(scroll, 500)
             assertEquals(0f, header.alpha, 0.001f)
             assertEquals("clamped lift", -40f * density, header.translationY, 0.01f * density)
-            scrollTo(scroll, 30)
-            assertEquals(0.75f, header.alpha, 0.002f)
+            val offset = scrollTo(scroll, 30)
+            assertEquals(1f - offset / 120f, header.alpha, 0.002f)
         }
         instrumentation.waitForIdleSync()
         assertEquals("no PHP event while scrolling", emptyList<String>(), events.toList())
@@ -83,8 +83,8 @@ class PamScrollDriverInstrumentedTest {
         val header = views()[HEADER]!!
         val scroll = views()[SCROLL] as PamScrollContainer
         main {
-            scrollTo(scroll, 60, horizontal = true)
-            assertEquals(0.5f, header.alpha, 0.002f)
+            val offset = scrollTo(scroll, 60, horizontal = true)
+            assertEquals(1f - offset / 120f, header.alpha, 0.002f)
         }
     }
 
@@ -101,12 +101,12 @@ class PamScrollDriverInstrumentedTest {
         val first = views()[HEADER]!!
         val second = views()[OTHER_HEADER]!!
         main {
-            scrollTo(views()[OTHER_SCROLL] as PamScrollContainer, 60)
+            val offset = scrollTo(views()[OTHER_SCROLL] as PamScrollContainer, 60)
             assertEquals("the other screen's header stays", 1f, first.alpha, 0.001f)
-            assertEquals(0.5f, second.alpha, 0.002f)
+            assertEquals(1f - offset / 120f, second.alpha, 0.002f)
             scrollTo(views()[SCROLL] as PamScrollContainer, 120)
             assertEquals(0f, first.alpha, 0.001f)
-            assertEquals(0.5f, second.alpha, 0.002f)
+            assertEquals(1f - offset / 120f, second.alpha, 0.002f)
         }
     }
 
@@ -118,8 +118,8 @@ class PamScrollDriverInstrumentedTest {
         commit(renderer, scroll(SCROLL, SCREEN, 1, "feed"))
         val scroll = views()[SCROLL] as PamScrollContainer
         main {
-            scrollTo(scroll, 60)
-            assertEquals(0.5f, header.alpha, 0.002f)
+            val offset = scrollTo(scroll, 60)
+            assertEquals(1f - offset / 120f, header.alpha, 0.002f)
         }
 
         // The source loses its ref: the header goes back to offset 0 and
@@ -182,10 +182,17 @@ class PamScrollDriverInstrumentedTest {
         }
     }
 
-    private fun scrollTo(scroll: PamScrollContainer, dp: Int, horizontal: Boolean = false) {
-        val px = (dp * scroll.resources.displayMetrics.density).toInt()
+    /**
+     * Scrolls to [dp] on the pixel grid and returns the offset (dp) the view
+     * actually reached: off whole-number densities (2.625 on the CI
+     * emulators) 1 dp lands on 2 px, 0.762 dp, and that is what the driver reads.
+     */
+    private fun scrollTo(scroll: PamScrollContainer, dp: Int, horizontal: Boolean = false): Float {
+        val density = scroll.resources.displayMetrics.density
+        val px = (dp * density).toInt()
         val inner = scroll.getChildAt(0)
         if (horizontal) inner.scrollTo(px, 0) else inner.scrollTo(0, px)
+        return (if (horizontal) inner.scrollX else inner.scrollY) / density
     }
 
     private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
