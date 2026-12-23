@@ -29,7 +29,13 @@ keep the three above):
    showed) are written to `phpStateStream-updates.json`. A frame shows at most
    one state, so `frameCount`, and on PAM Native `PamNative.mountCount`, bound
    what reached the screen; `compare.py --native` prints the three per
-   iteration.
+   iteration. `StreamStateFramesMetric` measures what did, the same way in
+   both apps: `streamFrames` (main-thread traversals from the first state of
+   the stream to the frame that drew the last one), `streamNewStateFrames`
+   (those preceded by a new state since the previous traversal:
+   `PamNative.mount` in PAM Native, `PamBench.state` in the Compose app,
+   which emits it when a recomposition reads a new value) and their ratio
+   `streamNewStatePerFrame` (1 when every frame showed a new state).
    `phpStateStreamBare` is the same stream started with
    `benchmark-stream-start-bare`, with the list off the screen (text and
    progress bar only, same swipes): the fixed cost of an update, apart from
