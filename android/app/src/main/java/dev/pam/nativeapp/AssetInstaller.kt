@@ -243,8 +243,12 @@ internal class AssetInstaller(
 
     private fun manifestDigest(directory: File, legacyComponentOrder: Boolean): String {
         val digest = MessageDigest.getInstance("SHA-256")
+        // The Gradle build adds the third-party notices asset (ADR 0043)
+        // after the CLI hashed the bundle, and the CLI refuses an app file of
+        // that name, so it is never part of the digest.
+        val notices = File(directory, NOTICES_ASSET)
         val files = files(directory)
-            .filter { it.name != "manifest.sha256" }
+            .filter { it.name != "manifest.sha256" && it != notices }
             .let { candidates ->
                 if (legacyComponentOrder) {
                     candidates.sortedWith { left, right ->
@@ -293,6 +297,7 @@ internal class AssetInstaller(
         const val ASSET_ROOT = "pam"
         const val BUNDLE_LISTING = "pam-files.txt"
         const val BUNDLE_PACK = "pam-bundle.pnb"
+        const val NOTICES_ASSET = "NOTICES"
 
         fun installThreads(): Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
         const val RETAINED_INACTIVE_RELEASES = 1
