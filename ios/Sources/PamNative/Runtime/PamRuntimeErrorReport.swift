@@ -132,8 +132,15 @@ public struct PamRuntimeErrorReport: Equatable {
             frames: [],
             appFrame: nil,
             snippet: nil,
-            fingerprint: "native:\(text.hashValue)"
+            fingerprint: "native:\(textHash(text))"
         )
+    }
+
+    /// Java's `String.hashCode()`, as on Android: the release log prints the
+    /// fingerprint, so it never holds the text itself, and the same error has
+    /// the same value on every launch (`hashValue` is seeded per process).
+    private static func textHash(_ text: String) -> String {
+        String(text.utf16.reduce(Int32(0)) { $0 &* 31 &+ Int32($1) })
     }
 
     private static func fromJSON(_ json: [String: Any]) -> PamRuntimeErrorReport {
@@ -174,7 +181,7 @@ public struct PamRuntimeErrorReport: Equatable {
             )
         }
         let fingerprint = (json["fingerprint"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            ?? "\(type)\u{0}\(message)\u{0}\(file)\u{0}\(line)"
+            ?? textHash("\(type)\u{0}\(message)\u{0}\(file)\u{0}\(line)")
         return PamRuntimeErrorReport(
             type: type,
             message: message,

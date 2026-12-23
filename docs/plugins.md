@@ -349,7 +349,7 @@ putting it in the plugin's `android.manifest` or `ios.infoPlist`. Set
 ```
 
 Each flag has an Android manifest fragment, an Info.plist fragment, an
-entitlements fragment (`ios.entitlements`, 1.59.2 or later), or any of them
+entitlements fragment (`ios.entitlements`, 1.60.0 or later), or any of them
 together (package-relative files), and an optional one-line `description`.
 An application turns flags on in its `pam-native.json`:
 
@@ -405,7 +405,7 @@ on the `#if PAM_OPTION_<FLAG>` condition.
 ### Firebase Cloud Messaging
 
 The host app adds Firebase Cloud Messaging only when an installed plugin asks
-for it (1.59.2 or later):
+for it (1.60.0 or later):
 
 ```json
 {
@@ -432,7 +432,7 @@ Some plugins need a value only the application knows: the privacy policy URL
 Health Connect shows, a maps API key, a scope list. Declare it as a field of
 `options`, and the application sets it next to the flags. Prepare checks it
 before the build starts, instead of the plugin failing on the first call at
-runtime. Set `pamNative.minimum` (and the Composer requirement) to 1.59.2 or
+runtime. Set `pamNative.minimum` (and the Composer requirement) to 1.60.0 or
 later.
 
 ```json

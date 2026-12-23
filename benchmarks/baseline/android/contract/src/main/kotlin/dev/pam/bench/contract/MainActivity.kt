@@ -2,6 +2,7 @@ package dev.pam.bench.contract
 
 import android.os.Bundle
 import android.os.SystemClock
+import android.os.Trace
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawn
@@ -33,6 +34,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -81,6 +83,9 @@ private const val UPDATE_INTERVAL_MS = 8L
 private const val STREAM_DURATION_MS = 5_000L
 private const val ROWS = 10_000
 private const val PHOTOS = 32
+
+/** The marker of StreamStateFramesMetric in android/macrobenchmark. */
+private const val STATE_SECTION = "PamBench.state"
 
 @Stable
 private class StreamState {
@@ -315,6 +320,14 @@ private fun Stream(state: StreamState, back: () -> Unit, start: (bare: Boolean) 
     }
     val status = if (state.streamed) "Done: ${state.updates} updates" else "Update ${state.updates}"
     val description = if (state.streamed) "benchmark-stream-done" else "benchmark-stream-status"
+    // This scope recomposes only when it read a new value of the stream, and
+    // a recomposition is applied in the frame that draws it: one section per
+    // frame with a new state, the PamNative.mount of the PAM app
+    // (StreamStateFramesMetric, board #1057).
+    SideEffect {
+        Trace.beginSection(STATE_SECTION)
+        Trace.endSection()
+    }
     Text(status, Modifier.height(32.dp).semantics { contentDescription = description }, fontSize = 17.sp)
     Box(Modifier.fillMaxWidth().height(8.dp).background(Color(0xFFE2E8F0))) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(state.progress).background(Color(0xFF22C55E)))

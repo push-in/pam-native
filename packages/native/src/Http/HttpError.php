@@ -47,6 +47,9 @@ final class HttpError extends RuntimeException
     /**
      * `scheme://host[:port]/path` of a URL: no userinfo, query string or
      * fragment, which may carry tokens (`?access_token=`, pre-signed URLs).
+     * An absolute path (`/feed`) stays as it is; anything else without a
+     * readable host may give `[malformed URL]`, as its credentials cannot be
+     * told from its path.
      */
     public static function redactUrl(string $url): string
     {
@@ -54,8 +57,9 @@ final class HttpError extends RuntimeException
         $url = substr($url, 0, $end);
         $parts = parse_url($url);
         if ($parts === false || !isset($parts['host'])) {
-            // Relative or malformed: drop anything up to an "@" in the authority.
-            return preg_replace('~^([a-z][a-z0-9+.-]*:)?//[^/]*@~i', '$1//', $url) ?? '';
+            return preg_match('~^(?:/(?!/)[^\\\\]*|[^\\s:@\\\\/][^\\s:@\\\\]*)?$~D', $url) === 1
+                ? $url
+                : '[malformed URL]';
         }
         $port = isset($parts['port']) ? ':'.$parts['port'] : '';
         $scheme = isset($parts['scheme']) ? $parts['scheme'].':' : '';
