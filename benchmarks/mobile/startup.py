@@ -197,6 +197,54 @@ def bundle_steps(flat: list[dict[str, float]]) -> list[str]:
     return lines
 
 
+INSTALL = "PamNative.install."
+
+# Inside bundleInstall (board #1107): (role, thread, what). The roles are told
+# apart by the sections their threads run.
+INSTALL_ROLES = (
+    ("installer", "asset-install", "reads the pack, parses the index, renames the release"),
+    ("workers", "workers", "inflate, verify and write the chunks"),
+    ("plain", "plain", "copies the plain APK assets"),
+    ("startup", "startup", "`System.loadLibrary` of the engine, then waits for the install"),
+    ("launch", "launch", "waits for `pam-startup`"),
+    ("main", "main", "`PamActivity.onCreate`, then the platform"),
+)
+INSTALL_STATES = ("running", "runnable", "diskWait", "sleeping")
+
+
+def install_breakdown(flat: list[dict[str, float]]) -> list[str]:
+    """Markdown rows of the install's threads by scheduler state and the CPU load (empty without them)."""
+    with_states = [iteration for iteration in flat if f"{INSTALL}windowMs" in iteration]
+    if not with_states:
+        return []
+
+    def value(name: str) -> float:
+        return median([it.get(f"{INSTALL}{name}", 0.0) for it in with_states])
+
+    window, cpus = value("windowMs"), value("cpus")
+    capacity = window * cpus
+    busy, app = value("cpuBusyMs"), value("cpuAppMs")
+    lines = [
+        "",
+        f"Inside `bundleInstall` ({fmt(window)} ms in median), every install thread by scheduler state,"
+        " summed per role (median per iteration):",
+        "",
+        "| Role | Thread | What | Threads | Running | Waiting for a CPU | Disk (`D`) | Sleeping |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for role, thread, what in INSTALL_ROLES:
+        states = " | ".join(fmt(value(f"{role}{state[0].upper()}{state[1:]}Ms")) for state in INSTALL_STATES)
+        lines.append(f"| `{role}` | {thread} | {what} | {value(f'{role}Threads'):.0f} | {states} |")
+    if capacity:
+        lines += [
+            "",
+            f"CPU in the window: {fmt(busy)} of {fmt(capacity)} ms busy on {cpus:.0f} CPUs"
+            f" ({100 * busy / capacity:.0f}%), {fmt(app)} ms of it in the app ({100 * app / capacity:.0f}%),"
+            f" {fmt(busy - app)} ms in other processes.",
+        ]
+    return lines
+
+
 def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--pam", required=True, type=Path, nargs="+", help="PAM report directories (runs)")
@@ -472,6 +520,7 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native
         if durations:
             lines.append(f"| `{stage}` | {thread} | {what} | {fmt(median(durations))} | {fmt(median(starts))} |")
     lines += bundle_steps(flat)
+    lines += install_breakdown(flat)
     return "\n".join(lines) + "\n"
 
 

@@ -89,6 +89,7 @@ class PamStartupStagesMetric : TraceMetric() {
             measurements += Measurement("${START}${stage}Ms", section.durationNs / NS_PER_MS)
         }
         measurements += bindMeasurements(traceSession, packageName, launch.startNs)
+        if (pam) measurements += installMeasurements(traceSession, packageName, launch.startNs)
         val bundle = slices.filter { it.name.startsWith(BUNDLE) }
         if (bundle.isNotEmpty()) {
             for (step in BUNDLE_STEPS) {
@@ -128,6 +129,49 @@ class PamStartupStagesMetric : TraceMetric() {
         return measurements
     }
 
+    /**
+     * Inside `bundleInstall` (board #1107): every install thread's time by
+     * scheduler state, summed per role (the threads are told apart by the
+     * sections they run, their names are truncated alike to 15 characters),
+     * and how busy the CPUs were.
+     */
+    private fun installMeasurements(
+        traceSession: TraceProcessor.Session,
+        packageName: String,
+        launchStartNs: Long,
+    ): List<Measurement> {
+        val threads = traceSession.query(threadSlicesQuery(packageName, launchStartNs))
+            .map { row -> Triple(row.string("name"), row.long("utid"), row.long("ts") to row.long("dur")) }
+            .toList()
+        val install = threads.firstOrNull { it.first == "${START}bundleInstall" } ?: return emptyList()
+        val (startNs, durationNs) = install.third
+        val window = listOf(startNs to durationNs)
+        val measurements = mutableListOf<Measurement>()
+        for ((role, section) in INSTALL_ROLES) {
+            val utids = threads.filter { it.first == section }.map { it.second }.distinct()
+            measurements += Measurement("${INSTALL}${role}Threads", utids.size.toDouble())
+            val totals = THREAD_STATES.keys.associateWith { 0L }.toMutableMap()
+            for (utid in utids) {
+                traceSession.query(threadStateQuery(utid, startNs, startNs + durationNs)).forEach { row ->
+                    val state = stateGroup(row.string("state"))
+                    totals[state] = totals.getValue(state) + row.long("dur")
+                }
+            }
+            totals.forEach { (state, ns) ->
+                measurements += Measurement("$INSTALL$role${state.replaceFirstChar { it.uppercase() }}Ms", ns / NS_PER_MS)
+            }
+        }
+        val cpus = traceSession.query(CPU_COUNT_QUERY).map { it.long("cpus") }.firstOrNull() ?: 0L
+        val busy = traceSession.query(busyQuery(startNs, startNs + durationNs, null)).map { it.long("busy") }.firstOrNull() ?: 0L
+        val app = traceSession.query(busyQuery(startNs, startNs + durationNs, packageName))
+            .map { it.long("busy") }.firstOrNull() ?: 0L
+        measurements += Measurement("${INSTALL}cpus", cpus.toDouble())
+        measurements += Measurement("${INSTALL}cpuBusyMs", busy / NS_PER_MS)
+        measurements += Measurement("${INSTALL}cpuAppMs", app / NS_PER_MS)
+        measurements += Measurement("${INSTALL}windowMs", durationNs / NS_PER_MS)
+        return measurements
+    }
+
     private fun threadStates(
         traceSession: TraceProcessor.Session,
         utid: Long,
@@ -157,6 +201,42 @@ class PamStartupStagesMetric : TraceMetric() {
         const val BUNDLE = "PamNative.bundle."
         const val BIND = "PamNative.bind."
         const val OPEN_DEX_GLOB = "OpenDexFilesFromOat*"
+        const val INSTALL = "PamNative.install."
+
+        /** Install roles (metric name to the section that marks the thread). */
+        val INSTALL_ROLES = listOf(
+            "installer" to "${START}bundleInstall",
+            "workers" to "${BUNDLE}inflate",
+            "plain" to "${BUNDLE}plain",
+            "startup" to "${START}library",
+            "launch" to "${START}awaitBundle",
+            "main" to "${START}onCreate",
+        )
+
+        const val CPU_COUNT_QUERY = "SELECT COUNT(DISTINCT cpu) AS cpus FROM sched"
+
+        // CPU time on every CPU in [start, end), of every thread but the idle
+        // ones (utid 0) or only of the target process.
+        fun busyQuery(startNs: Long, endNs: Long, packageName: String?) = """
+            SELECT COALESCE(SUM(MIN(s.ts + s.dur, $endNs) - MAX(s.ts, $startNs)), 0) AS busy
+            FROM sched s
+            JOIN thread t USING (utid)
+            LEFT JOIN process p ON t.upid = p.upid
+            WHERE s.utid != 0 AND s.ts < $endNs AND s.ts + s.dur > $startNs
+            ${if (packageName == null) "" else "AND (p.name = '$packageName' OR p.name GLOB '$packageName:*')"}
+        """.trimIndent()
+
+        // PamNative thread slices of the target process with their thread.
+        fun threadSlicesQuery(packageName: String, launchStartNs: Long) = """
+            SELECT s.name AS name, s.ts AS ts, s.dur AS dur, t.utid AS utid
+            FROM slice s
+            JOIN thread_track tt ON s.track_id = tt.id
+            JOIN thread t ON tt.utid = t.utid
+            JOIN process p ON t.upid = p.upid
+            WHERE (p.name = '$packageName' OR p.name GLOB '$packageName:*')
+              AND s.name GLOB '$PREFIX*' AND s.dur > 0 AND s.ts >= $launchStartNs
+            ORDER BY s.ts
+        """.trimIndent()
 
         /**
          * Platform sections inside `bindApplication` (metric name to slice
