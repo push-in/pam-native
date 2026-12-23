@@ -11,6 +11,7 @@ use App\CommerceDemo;
 use App\FinanceDemo;
 use App\ChatDemo;
 use App\FieldDemo;
+use App\ScrollHeaderBench;
 use Pam\Native\App;
 use Pam\Native\Navigation\NavigationTransition;
 use Pam\Native\Routing\Route;
@@ -48,6 +49,9 @@ $navigator = Route::stack(
         Route::screen('details', Showcase::details(...));
         Route::screen('stream', BenchmarkStream::class);
         Route::screen('images', BenchmarkScenarios::images(...));
+        Route::screen('header-plain', new ScrollHeaderBench('plain'));
+        Route::screen('header-driven', new ScrollHeaderBench('driven'));
+        Route::screen('header-php', new ScrollHeaderBench('php'));
         Route::screen('tags', $template);
     },
     transition: NavigationTransition::PlatformDefault,

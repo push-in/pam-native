@@ -115,6 +115,15 @@ final class Showcase extends Component
                                 Navigation::push('images');
                             }),
                     )->key('benchmark-routes')->style(new Style(height: 44, gap: 10)),
+                    Row::make(
+                        ...array_map(static fn (string $mode): Button => Button::make($mode)
+                            ->key("header-{$mode}")
+                            ->accessibilityLabel("benchmark-header-{$mode}")
+                            ->style(new Style(flexGrow: 1, textColor: 0xFFF8FAFC, backgroundColor: 0xFF334155, borderRadius: 10))
+                            ->onPress(static function () use ($mode): void {
+                                Navigation::push("header-{$mode}");
+                            }), ['plain', 'driven', 'php']),
+                    )->key('header-routes')->style(new Style(height: 44, gap: 10)),
                     Text::make('PHP logic. Native pixels.')
                         ->key('title')
                         ->style(new Style(

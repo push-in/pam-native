@@ -36,7 +36,7 @@ gradle_args=(
   --no-daemon
   -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR
   -Pandroid.testInstrumentationRunnerArguments.pamContractScenarios=all
-  -Pandroid.testInstrumentationRunnerArguments.class=dev.pam.nativeapp.benchmark.PamNativeBenchmark
+  -Pandroid.testInstrumentationRunnerArguments.class=dev.pam.nativeapp.benchmark.PamNativeBenchmark#scrollHeaderPlain,dev.pam.nativeapp.benchmark.PamNativeBenchmark#scrollHeaderDriven,dev.pam.nativeapp.benchmark.PamNativeBenchmark#scrollHeaderPhp
 )
 
 require_benchmark_class() {
@@ -96,6 +96,9 @@ measure() {
     || failed=1
   collect "$pam_android" "$results/pam"
   echo "pam=$(( $(date +%s) - started ))" > "$results/durations.txt"
+  # Probe for board #1067: the scroll-header scenarios exist in PAM only.
+  adb shell getprop ro.build.fingerprint > "$results/device.txt"
+  return "$failed"
   started=$(date +%s)
   "$root/android/gradlew" -p "$baseline" "${gradle_args[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
     || failed=1

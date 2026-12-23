@@ -162,6 +162,45 @@ class PamNativeBenchmark {
     )
 
     /**
+     * Probe for board #1067 (not for main): one list, three headers. The
+     * header changes on every scroll step in `driven` (UI thread) and `php`
+     * (scroll event -> PHP -> patch); `plain` is the same screen without it.
+     */
+    @Test
+    fun scrollHeaderPlain() = scrollHeader("plain")
+
+    @Test
+    fun scrollHeaderDriven() = scrollHeader("driven")
+
+    @Test
+    fun scrollHeaderPhp() = scrollHeader("php")
+
+    private fun scrollHeader(mode: String) = benchmarkRule.measureRepeated(
+        packageName = BuildConfig.TARGET_PACKAGE,
+        metrics = listOf(
+            FrameTimingMetric(),
+            TraceSectionMetric("PamNative.decode", TraceSectionMetric.Mode.Count),
+            TraceSectionMetric("PamNative.mount", TraceSectionMetric.Mode.Count),
+        ),
+        compilationMode = CompilationMode.Full(),
+        iterations = INTERACTION_ITERATIONS,
+        setupBlock = {
+            pressHome()
+            startActivityAndWait()
+            device.ensureHome()
+            device.requireObject("benchmark-header-$mode").click()
+            device.requireObject("benchmark-header-list")
+        },
+        measureBlock = {
+            repeat(SCROLLS_PER_ITERATION / 2) {
+                device.swipeUp()
+                device.swipeDown()
+            }
+            device.waitForIdle()
+        },
+    )
+
+    /**
      * PHP changes a text and a progress bar every 8 ms for 5 s while the
      * list below keeps scrolling. The state changes produced per iteration
      * (the stream's own tick counter, not what a frame showed) go to
