@@ -307,8 +307,10 @@
   under the slot lock. Before, any older signed manifest served by a
   compromised feed or CDN was `Approved` and put back a bundle with a fixed
   bug, and a Nightly manifest installed on Stable. Version 1 manifests are
-  accepted only until the installation activates a version 2 one: switch the
-  signing step to version 2 (`docs/ota.md`). The sequence goes up to 2^53 - 1
+  accepted only until the installation activates a version 2 one.
+  **Migration:** sign version 2 manifests for apps built with 1.60.0 or
+  later, and keep a version 1 feed for installations of older builds, which
+  refuse version 2 (`docs/ota.md`). The sequence goes up to 2^53 - 1
   (`SignedUpdateManifest::MAX_SEQUENCE`); a larger one is refused when the
   manifest is built, so it can never be recorded on a device. The Android and
   iOS hosts accept version 2 slot metadata.
