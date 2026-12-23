@@ -45,6 +45,10 @@ class PamNativeBenchmark {
         setupBlock = {
             pressHome()
             device.executeShellCommand("pm clear ${BuildConfig.TARGET_PACKAGE}")
+            // Probe (board #1096, not for main): let the deletes of pm clear
+            // and the previous launch's writes reach the disk first.
+            device.executeShellCommand("sync")
+            Thread.sleep(3_000)
         },
         measureBlock = { startActivityAndWait() },
     )
