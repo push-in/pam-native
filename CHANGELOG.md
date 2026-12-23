@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Tests: a failure in the Android split-screen contract still ends the split
+  screen, and the contract then checks that a new task takes the window focus
+  (closing system dialogs and going home once if it does not), naming the
+  window that holds the focus otherwise, instead of leaving 57 later tests
+  without window focus and the API 36 job out of time (board #1103).
+
 - Benchmarks: the cold-start reports (`startup.md`, `startup-installed.md`
   and `startup-ota.md`) give the absolute time to initial display
   (`timeToInitialDisplayMs`) of PAM Native and of the platform-native app,
