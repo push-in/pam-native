@@ -12,6 +12,11 @@
   byte-for-byte the same; `native_encoder_equivalence.php` covers the shared
   values (same string, same bytes in a new string, changed string, one string
   as text and as binary, invalid UTF-8, template-encoded values).
+  The encoder also stops testing every row of a `VirtualizedList::of()`
+  list against the window on each frame: rows outside the window only grow
+  the placeholder run, so it walks the window ranges and builds those rows.
+  Host build, a status change next to a 10,000-message chat: 0.21 ms to
+  0.17 ms per frame (50,000 messages: 0.51 ms to 0.28 ms).
 
 - Benchmarks: three Android scenarios for the board #702 goal lines that had
   no score, each measured on PAM Native and on the Compose reference:

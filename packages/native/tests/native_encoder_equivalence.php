@@ -383,6 +383,19 @@ foreach ([[2_000, 2_010], [2_003, 2_006], [4_990, 4_999], [100, 140]] as $step =
     }
     $check("lazy#grown{$step}", $lp, $ln, $lazyAll);
 }
+// The list shrinks below grown window ranges: the native encoder clips them
+// to the rows left, down to a range of a single row (#702).
+$lazyShrink = new TreeEncoder(false);
+$lazyShrinkNative = new TreeEncoder(true);
+$check('lazy#shrink-full', $lazyShrink, $lazyShrinkNative, $lazyAll);
+[$listId] = $listIds($lazyShrink);
+foreach ([[4_990, 4_999], [2_000, 2_010]] as [$from, $to]) {
+    $lazyShrink->extendWindowRows($listId, $from, $to);
+    $lazyShrinkNative->extendWindowRows($listId, $from, $to);
+}
+foreach ([4_999, 4_992, 4_927, 4_926, 2_075, 1_937, 1_936, 97] as $count) {
+    $check("lazy#shrink{$count}", $lazyShrink, $lazyShrinkNative, $lazy(range(0, $count - 1)));
+}
 $check('lazy#filtered', $lp, $ln, $lazy(array_values(array_filter(range(0, 4_999), static fn (int $i): bool => $i % 3 === 0))));
 $check('lazy#short', $lp, $ln, $lazy(range(0, 60)));
 $check('lazy#duplicate-keys', $lp, $ln, Column::make(VirtualizedList::of([1, 1], static fn (int $i) => Text::make((string) $i), static fn (int $i) => (string) $i))->toElement());

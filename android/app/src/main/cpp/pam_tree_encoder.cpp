@@ -972,52 +972,8 @@ bool encode_node(Encoder& encoder, zend_object* element, std::uint64_t id, std::
         // building them; rows inside it are built by LazyRows::row().
         zval* keys = prop(lazy, layout.lazy_keys);
         if (Z_TYPE_P(keys) != IS_ARRAY) return true;
-        zend_ulong row;
-        zend_string* string_key;
-        zval* key;
-        ZEND_HASH_FOREACH_KEY_VAL(Z_ARRVAL_P(keys), row, string_key, key) {
-            if (string_key != nullptr || Z_TYPE_P(key) != IS_STRING) continue;
-            if (window != nullptr && !in_ranges(window_copy, static_cast<zend_long>(row)) && runs) {
-                join_run(static_cast<zend_long>(row));
-                continue;
-            }
-            if (sized && !in_ranges(window_copy, static_cast<zend_long>(row))) {
-                // LazyRows::placeholder(): sized like the row last measured.
-                zval argument, placeholder;
-                ZVAL_LONG(&argument, static_cast<zend_long>(row));
-                zend_call_method_with_1_params(lazy, lazy->ce, nullptr, "placeholder", &placeholder, &argument);
-                if (EG(exception)) {
-                    zval_ptr_dtor(&placeholder);
-                    return false;
-                }
-                const bool encoded = Z_TYPE(placeholder) != IS_OBJECT || encode_child(Z_OBJ(placeholder), row);
-                zval_ptr_dtor(&placeholder);
-                if (!encoded) return false;
-                continue;
-            }
-            if (window != nullptr && !in_ranges(window_copy, static_cast<zend_long>(row))) {
-                segment.assign("key:", 4);
-                segment.append(Z_STRVAL_P(key), Z_STRLEN_P(key));
-                path.push_back('/');
-                path.append(segment);
-                std::uint64_t child_id = 0;
-                bool encoded = node_id(encoder, path, nullptr, encoder.window.view_kind, child_id);
-                path.resize(mark);
-                if (!encoded) return false;
-                row_indexes[child_id] = static_cast<zend_long>(row);
-                if (++encoder.node_count > kMaxNodes) {
-                    throw_logic("Pam Native trees cannot exceed 100,000 nodes.");
-                    return false;
-                }
-                NodeRecord placeholder;
-                placeholder.id = child_id;
-                placeholder.parent = id;
-                placeholder.index = static_cast<std::uint32_t>(row);
-                placeholder.kind = static_cast<std::uint8_t>(encoder.window.view_kind);
-                placeholder.values.emplace_back(static_cast<std::uint16_t>(encoder.window.placeholder), std::string("\x04\x01", 2));
-                encoder.nodes.push_back(std::move(placeholder));
-                continue;
-            }
+        // Builds one row inside the window (LazyRows::row()).
+        auto build_row = [&](zend_ulong row) -> bool {
             zval argument, built;
             ZVAL_LONG(&argument, static_cast<zend_long>(row));
             zend_call_method_with_1_params(lazy, lazy->ce, nullptr, "row", &built, &argument);
@@ -1027,8 +983,87 @@ bool encode_node(Encoder& encoder, zend_object* element, std::uint64_t id, std::
             }
             const bool encoded = Z_TYPE(built) != IS_OBJECT || (flush_run() && encode_child(Z_OBJ(built), row));
             zval_ptr_dtor(&built);
-            if (!encoded) return false;
-        } ZEND_HASH_FOREACH_END();
+            return encoded;
+        };
+        HashTable* key_table = Z_ARRVAL_P(keys);
+        if (runs && HT_IS_PACKED(key_table) && HT_IS_WITHOUT_HOLES(key_table)) {
+            // A list of keys (the VirtualizedList::of() case): rows outside the
+            // window only grow the current run, so walk the window ranges and
+            // build their rows instead of testing every row against the
+            // window. Same rows and order as the loop below (#702).
+            const zend_long count = static_cast<zend_long>(zend_hash_num_elements(key_table));
+            Ranges inside;
+            for (const auto& [from, to] : window_copy) {
+                const zend_long a = std::max<zend_long>(from, 0);
+                const zend_long b = std::min(to, count);
+                if (a < b) inside = add_range(std::move(inside), a, b);
+            }
+            zval* packed = key_table->arPacked;
+            auto join_rows = [&](zend_long from, zend_long to) {
+                for (zend_long row = from; row < to; ++row) {
+                    if (Z_TYPE(packed[row]) == IS_STRING) join_run(row);
+                }
+            };
+            zend_long next = 0;
+            for (const auto& [from, to] : inside) {
+                join_rows(next, from);
+                for (zend_long row = from; row < to; ++row) {
+                    if (Z_TYPE(packed[row]) != IS_STRING) continue;
+                    if (!build_row(static_cast<zend_ulong>(row))) return false;
+                }
+                next = to;
+            }
+            join_rows(next, count);
+        } else {
+            zend_ulong row;
+            zend_string* string_key;
+            zval* key;
+            ZEND_HASH_FOREACH_KEY_VAL(key_table, row, string_key, key) {
+                if (string_key != nullptr || Z_TYPE_P(key) != IS_STRING) continue;
+                if (window != nullptr && !in_ranges(window_copy, static_cast<zend_long>(row)) && runs) {
+                    join_run(static_cast<zend_long>(row));
+                    continue;
+                }
+                if (sized && !in_ranges(window_copy, static_cast<zend_long>(row))) {
+                    // LazyRows::placeholder(): sized like the row last measured.
+                    zval argument, placeholder;
+                    ZVAL_LONG(&argument, static_cast<zend_long>(row));
+                    zend_call_method_with_1_params(lazy, lazy->ce, nullptr, "placeholder", &placeholder, &argument);
+                    if (EG(exception)) {
+                        zval_ptr_dtor(&placeholder);
+                        return false;
+                    }
+                    const bool encoded = Z_TYPE(placeholder) != IS_OBJECT || encode_child(Z_OBJ(placeholder), row);
+                    zval_ptr_dtor(&placeholder);
+                    if (!encoded) return false;
+                    continue;
+                }
+                if (window != nullptr && !in_ranges(window_copy, static_cast<zend_long>(row))) {
+                    segment.assign("key:", 4);
+                    segment.append(Z_STRVAL_P(key), Z_STRLEN_P(key));
+                    path.push_back('/');
+                    path.append(segment);
+                    std::uint64_t child_id = 0;
+                    bool encoded = node_id(encoder, path, nullptr, encoder.window.view_kind, child_id);
+                    path.resize(mark);
+                    if (!encoded) return false;
+                    row_indexes[child_id] = static_cast<zend_long>(row);
+                    if (++encoder.node_count > kMaxNodes) {
+                        throw_logic("Pam Native trees cannot exceed 100,000 nodes.");
+                        return false;
+                    }
+                    NodeRecord placeholder;
+                    placeholder.id = child_id;
+                    placeholder.parent = id;
+                    placeholder.index = static_cast<std::uint32_t>(row);
+                    placeholder.kind = static_cast<std::uint8_t>(encoder.window.view_kind);
+                    placeholder.values.emplace_back(static_cast<std::uint16_t>(encoder.window.placeholder), std::string("\x04\x01", 2));
+                    encoder.nodes.push_back(std::move(placeholder));
+                    continue;
+                }
+                if (!build_row(row)) return false;
+            } ZEND_HASH_FOREACH_END();
+        }
         if (!flush_run()) return false;
         // Rows built before but outside this window are dropped (their
         // components unmount): LazyRows::settle().
