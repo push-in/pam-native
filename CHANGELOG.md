@@ -9,6 +9,14 @@
   lift on the UI thread for 5 s) and `chatStream` (PHP adds a message every
   8 ms to an inverted, keyed chat list that rests on the newest message)
   (boards #1074 and #1095).
+- Benchmarks: the two scroll scenarios (`listWithImages`,
+  `virtualizedListScroll`) save, for every frame, its overrun, the jank types
+  SurfaceFlinger gave it, the self time of the main thread's and the
+  RenderThread's sections and the two threads' scheduler states, and the
+  native baseline report compares the slowest tenth of the frames with the
+  others, PAM Native next to the platform-native app, so a worse
+  `frameOverrunMs` P95 shows whether it is the app's own work, the emulator's
+  GPU or frames queued faster than they are shown (board #1138).
 
 - Tests: a failure in the Android split-screen contract still ends the split
   screen, and the contract then checks that a new task takes the window focus

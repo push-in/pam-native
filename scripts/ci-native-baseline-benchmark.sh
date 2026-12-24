@@ -24,7 +24,10 @@
 #            (the cold-start path to the first full frame; #731) into
 #            results-dir/startup.md (first launch), startup-installed.md
 #            (a later launch) and startup-ota.md (a later launch with an OTA
-#            update active), appended to the summary.
+#            update active), and scroll_frames.py (what the slow frames of
+#            the two scrolls were spent on; #1138) into
+#            results-dir/scroll-frames-images.md and scroll-frames-list.md,
+#            appended to the summary.
 #
 # An emulator measures proportions, not absolute device numbers.
 set -euo pipefail
@@ -241,7 +244,14 @@ report() {
   python3 "$root/benchmarks/mobile/startup.py" --scenario coldStartupOtaActive \
     --native-scenario coldStartupInstalled \
     --pam "$results/pam-ota" --native "$results/native" --output "$results/startup-ota.md"
-  local reports=(comparison idle-memory idle-cpu stages startup startup-installed startup-ota)
+  python3 "$root/benchmarks/mobile/scroll_frames.py" --scenario listWithImages \
+    --pam "$results/pam" --native "$results/native" \
+    --output "$results/scroll-frames-images.md" --json "$results/scroll-frames-images.json"
+  python3 "$root/benchmarks/mobile/scroll_frames.py" --scenario virtualizedListScroll \
+    --pam "$results/pam" --native "$results/native" \
+    --output "$results/scroll-frames-list.md" --json "$results/scroll-frames-list.json"
+  local reports=(comparison idle-memory idle-cpu stages startup startup-installed startup-ota
+    scroll-frames-images scroll-frames-list)
   if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
     for report in "${reports[@]}"; do cat "$results/$report.md"; done >> "$GITHUB_STEP_SUMMARY"
   fi
