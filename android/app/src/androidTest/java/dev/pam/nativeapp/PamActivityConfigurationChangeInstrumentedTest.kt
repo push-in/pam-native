@@ -53,6 +53,7 @@ class PamActivityConfigurationChangeInstrumentedTest {
     private var deviceStateChanged = false
     private var naturalConfiguration: Configuration? = null
     private var adjacentActivity: Activity? = null
+    private var splitScreenEntered = false
     private var originalFoldBehavior: String? = null
     private var originalDeviceState: Int? = null
     private val callbacks = object : Application.ActivityLifecycleCallbacks {
@@ -137,6 +138,7 @@ class PamActivityConfigurationChangeInstrumentedTest {
         }
         activity?.let { launched -> instrumentation.runOnMainSync { launched.finish() } }
         app.unregisterActivityLifecycleCallbacks(callbacks)
+        if (splitScreenEntered) assertANewTaskTakesTheFocus()
     }
 
     @Test
@@ -291,31 +293,44 @@ class PamActivityConfigurationChangeInstrumentedTest {
         assumeTrue("split screen needs Android 7", Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
         val first = activity!!
         val running = first.firstFrameUptimeMillis > 0
+        splitScreenEntered = true
         val adjacent = enterSplitScreen(first)
         assumeTrue(
             "this image does not enter split screen without a user: ${onMain { describeWindow(first) }}",
             waitFor(5_000) { first.isInMultiWindowMode },
         )
-        instrumentation.waitForIdleSync()
-        assertNotRecreated(first)
-        assertFillsItsWindow(first)
-        if (adjacent != null) {
-            // Multi-resume (Android 10+): the other window has the focus and
-            // PamActivity stays resumed, so PHP and its media keep running.
-            assertTrue("the adjacent window never took the focus", waitFor { adjacent.hasWindowFocus() })
-            SystemClock.sleep(500)
-            assertEquals(
-                "PamActivity must stay resumed next to the focused window",
-                Lifecycle.State.RESUMED,
-                onMain { first.lifecycle.currentState },
-            )
+        // A failure while split must still end the split: a window left split
+        // and focused next to the test task fails every later test that needs
+        // the window focus (push-in/pam-team#1103).
+        var failure: Throwable? = null
+        try {
+            instrumentation.waitForIdleSync()
+            assertNotRecreated(first)
+            assertFillsItsWindow(first)
+            if (adjacent != null) {
+                // Multi-resume (Android 10+): the other window has the focus and
+                // PamActivity stays resumed, so PHP and its media keep running.
+                assertTrue("the adjacent window never took the focus", waitFor { adjacent.hasWindowFocus() })
+                SystemClock.sleep(500)
+                assertEquals(
+                    "PamActivity must stay resumed next to the focused window",
+                    Lifecycle.State.RESUMED,
+                    onMain { first.lifecycle.currentState },
+                )
+            }
+        } catch (thrown: Throwable) {
+            failure = thrown
+            throw thrown
+        } finally {
+            val notLeft = runCatching {
+                leaveSplitScreen(adjacent)
+                assertTrue(
+                    "the Activity never left split screen: ${onMain { describeWindow(first) }}",
+                    waitFor { !first.isInMultiWindowMode },
+                )
+            }.exceptionOrNull()
+            if (notLeft != null) failure?.addSuppressed(notLeft) ?: throw notLeft
         }
-
-        leaveSplitScreen(adjacent)
-        assertTrue(
-            "the Activity never left split screen: ${onMain { describeWindow(first) }}",
-            waitFor { !first.isInMultiWindowMode },
-        )
         instrumentation.waitForIdleSync()
         assertNotRecreated(first)
         assertFillsTheWindow(first)
@@ -419,6 +434,54 @@ class PamActivityConfigurationChangeInstrumentedTest {
             instrumentation.removeMonitor(monitor)
         }
     }
+
+    /**
+     * The classes after this one start an Activity in a new task and require
+     * its window focus (PamGestureAnimationInstrumentedTest and 20 others). On
+     * attempt 3 of run 51381546298, after this test failed in split screen, 57
+     * later tests failed with "Test activity never gained window focus" and
+     * the job ran out of time (push-in/pam-team#1103). So after split screen
+     * a probe Activity in a new task must take the focus. Otherwise system
+     * dialogs are closed and the device goes home once; if the probe still
+     * gets no focus, this test fails and names the window that holds it.
+     */
+    private fun assertANewTaskTakesTheFocus() {
+        var focusHolder = ""
+        for (attempt in 1..2) {
+            val probe = instrumentation.startActivitySync(
+                Intent(context, CapabilityTestActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK),
+            )
+            val focused = try {
+                waitFor(10_000) { probe.hasWindowFocus() }.also { focused ->
+                    if (!focused) focusHolder = focusedWindows()
+                }
+            } finally {
+                instrumentation.runOnMainSync { probe.finishAndRemoveTask() }
+            }
+            if (focused) return
+            if (attempt == 1) {
+                shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
+                instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                DeviceScreen.wakeAndUnlock(instrumentation)
+                instrumentation.waitForIdleSync()
+            }
+        }
+        throw AssertionError(
+            "after split screen, a new task never took the window focus, even after closing system dialogs " +
+                "and going home; later tests need it. Window manager: $focusHolder",
+        )
+    }
+
+    /** The focused window and app as the window manager reports them, for a failure message. */
+    private fun focusedWindows(): String =
+        shell("dumpsys window")
+            .lineSequence()
+            .map(String::trim)
+            .filter { it.startsWith("mCurrentFocus=") || it.startsWith("mFocusedApp=") }
+            .distinct()
+            .joinToString("; ")
+            .ifEmpty { "no focus lines in dumpsys window" }
 
     /** Closing the adjacent window ends the split; without one, the accessibility action does. */
     private fun leaveSplitScreen(adjacent: Activity?) {

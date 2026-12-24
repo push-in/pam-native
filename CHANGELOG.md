@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Tests: a failure in the Android split-screen contract still ends the split
+  screen, and the contract then checks that a new task takes the window focus
+  (closing system dialogs and going home once if it does not), naming the
+  window that holds the focus otherwise, instead of leaving 57 later tests
+  without window focus and the API 36 job out of time (board #1103).
+
 - Android 16 (API 36): an auto-focused input in a sheet that is closed and
   opened again could stay focused with no keyboard. The window's insets
   controller kept the keyboard as requested visible while the window never
