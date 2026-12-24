@@ -119,9 +119,13 @@ changes, when the builder's captured (`use`) variables change, when its index
 moves and the builder takes the index (`fn ($item, int $index)`), when it read
 tracked state (a signal, a store, component state) or mounted a component, and
 after a global invalidation (`Runtime::requestRender()`, a theme or window
-change). A non-`static` closure (`fn` bound to `$this`) is built on every
-render, so use one for a row that reads untracked state, such as a property of
-the component it is declared in.
+change). Items and captured variables are compared with `===`: an object
+mutated in place (`$message->status = 'read'`) is still the same item, so
+replace it with a new object, or use a builder that is built on every render.
+Only a closure written `static fn`/`static function` is reused; any other
+builder (a plain `fn`, even one declared in a static method, or a callable such
+as `self::row(...)`) is built on every render, so use one for a row that reads
+untracked state, such as a property of the component or a static property.
 
 ```php
 // Reused: depends on $message only.
