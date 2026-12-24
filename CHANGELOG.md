@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.61.0 - 2026-12-24
 
 - SQLite: deleted text no longer stays in the free space of database files.
   Databases open with `secure_delete=ON`, the new `SQLite::compact()` empties
@@ -10,8 +10,6 @@
 
 - Android: closing the SQLite module waits for the statements already queued
   instead of closing the database under them.
-
-## 1.61.0 - 2026-12-24
 
 - Plugins: an option flag can add iOS app extensions
   (`options.flags.<flag>.ios.extensions`), so only the applications that turn
