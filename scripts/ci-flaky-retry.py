@@ -275,14 +275,16 @@ def android(results: Path, report_dir: Path, label: str, command: list[str], dev
         print("::error::the command failed but every test result passed: not a test failure, no retry")
         return status
 
+    # Before the first attempt's results move away: with no second attempt they
+    # stay where the upload and report steps read them.
+    after = failed[0].test if failed else "the instrumentation stopped"
+    if not restore_device(after, device_timeout):
+        return status
+    print_device_state(2)
     with tempfile.TemporaryDirectory() as keep:
         # The retry's results must not mix with the first attempt's.
         saved = Path(keep) / "first-attempt"
         shutil.move(results, saved)
-        after = failed[0].test if failed else "the instrumentation stopped"
-        if not restore_device(after, device_timeout):
-            return status
-        print_device_state(2)
         if incomplete:
             print("::warning::the instrumentation stopped before the last test: running the whole command once more")
             second_status, second_incomplete = run(command)

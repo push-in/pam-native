@@ -319,6 +319,9 @@ class AndroidRetryTests(unittest.TestCase):
         )
         self.assertEqual([*STATE, "gradle", "adb wait-for-device"], self.events())
         self.assertEqual([], self.flaky_lines())
+        # The job fails with the first attempt's results still where the upload and report steps read them.
+        _, cases = self.results()
+        self.assertEqual({f"{RENDER}.A#one": "fail"}, cases)
 
     def test_an_emulator_that_does_not_finish_booting_gets_no_second_attempt(self):
         result, calls = self.run_retry(
@@ -333,6 +336,8 @@ class AndroidRetryTests(unittest.TestCase):
         self.assertEqual(1, len(calls))
         self.assertIn("the emulator did not come back after the instrumentation stopped within 1 s", result.stdout)
         self.assertNotIn("adb shell wm size reset", self.events())
+        _, cases = self.results()
+        self.assertEqual({f"{RENDER}.A#one": "pass"}, cases)
 
     def test_a_reset_command_that_fails_is_logged_and_the_retry_goes_on(self):
         result, calls = self.run_retry(
