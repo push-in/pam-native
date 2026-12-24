@@ -42,6 +42,18 @@ keep the three above):
    the cost of a large tree. Both report the stages of every update (below);
 5. `listWithImages`: 10,000 rows with a local photo each (the 32 photos of
    `benchmarks/mount-scenarios/generate-photos.py`, cycled);
+   `keyboardOpen`: the keyboard opens over a message field under a
+   10,000-row list that resizes with it, 24 characters are typed one key
+   event at a time (`input text`) and the keyboard closes, 3 times per
+   iteration (no PHP per keystroke: the field has no change handler);
+   `animation`: 12 cards scale to 1.15, fade to 0.6 and lift 12 dp and back
+   (600 ms each way, CSS ease-in-out), forever, on the UI thread; 5 s are
+   measured; `chatStream`: a chat receiving messages from PHP, one new
+   message every 8 ms for 5 s at the bottom of an inverted, keyed list of
+   bubbles of 1 to 3 lines (40 messages of history), resting on the newest
+   one; nothing scrolls by hand, and the newest message has to be on screen
+   when the stream ends. All three are `"platforms": ["android"]`: a reader
+   for another platform skips them until it implements them;
 6. `idleMemory`: memory of the launch screen 5 s after its first frame,
    without interaction.
 7. `idleCpu`: CPU of the same untouched launch screen. After 8 s (past the

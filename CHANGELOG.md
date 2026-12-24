@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Benchmarks: three Android scenarios for the board #702 goal lines that had
+  no score, each measured on PAM Native and on the Compose reference:
+  `keyboardOpen` (the keyboard opens over a message field under a 10,000-row
+  list and 24 characters are typed), `animation` (12 cards scale, fade and
+  lift on the UI thread for 5 s) and `chatStream` (PHP adds a message every
+  8 ms to an inverted, keyed chat list that rests on the newest message)
+  (boards #1074 and #1095).
+
 - Tests: a failure in the Android split-screen contract still ends the split
   screen, and the contract then checks that a new task takes the window focus
   (closing system dialogs and going home once if it does not), naming the
