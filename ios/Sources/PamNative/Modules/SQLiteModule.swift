@@ -12,6 +12,7 @@ final class SQLiteModule: NativeModule, ClosableNativeModule {
     private static let clean = "clean"
     private static let maxAttempts = 3
     static let maxRebuildBytes: Int64 = 64 * 1_024 * 1_024
+    private static let spareBytes: Int64 = 16 * 1_024 * 1_024
     private let cleaningIdle: TimeInterval
     /// Databases an older version wrote, waiting for an idle moment; queue only.
     private var uncleaned: [String] = []
@@ -143,7 +144,15 @@ final class SQLiteModule: NativeModule, ClosableNativeModule {
     private func canRebuild(_ database: OpaquePointer) -> Bool {
         guard let pages = first(database, "PRAGMA page_count"), let free = first(database, "PRAGMA freelist_count"),
               let size = first(database, "PRAGMA page_size") else { return false }
-        return (pages - free) * size <= Self.maxRebuildBytes && keepsRowIds(database)
+        let live = (pages - free) * size
+        return live <= Self.maxRebuildBytes && hasRoom(for: live * 2 + Self.spareBytes) && keepsRowIds(database)
+    }
+
+    /// The host's privacy manifest declares this reading (E174.1). Unknown counts as room: a full disk rolls back.
+    private func hasRoom(for bytes: Int64) -> Bool {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        guard let free = try? home.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity else { return true }
+        return Int64(free) > bytes
     }
 
     /// VACUUM renumbers the rowids of a table without an INTEGER PRIMARY KEY

@@ -1,5 +1,6 @@
 package dev.pam.nativeapp.modules
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.database.Cursor
 import android.database.DefaultDatabaseErrorHandler
@@ -13,6 +14,7 @@ import dev.pam.nativeapp.protocol.WireValue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
@@ -27,14 +29,16 @@ internal class SQLiteModule(
 
     private enum class Compaction { DONE, SKIPPED, INTERRUPTED, FAILED }
 
-    private val executor = ScheduledThreadPoolExecutor(1).apply {
-        executeExistingDelayedTasksAfterShutdownPolicy = false
-    }
+    /**
+     * Keeps its default policy of running delayed tasks after shutdown():
+     * without it Android discards the whole queue, statements included.
+     */
+    private val executor = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
     private val databases = mutableMapOf<String, SQLiteDatabase>()
 
     /** Databases an older version wrote, waiting for an idle moment; executor thread only. */
     private val uncleaned = linkedSetOf<String>()
-    private var cleaningScheduled = false
+    private var nextCleaning: ScheduledFuture<*>? = null
     private var compacting = false
     @Volatile private var lastRequest = System.nanoTime()
     @Volatile private var cleaning: CancellationSignal? = null
@@ -189,6 +193,8 @@ internal class SQLiteModule(
         database.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() && it.getInt(0) == 0 }
 
     /** VACUUM rebuilds the live data in memory and writes it to the log first. */
+    // SQLite allocates by itself, so space the system could free from other apps' caches does not count.
+    @SuppressLint("UsableSpace")
     private fun canRebuild(database: SQLiteDatabase): Boolean {
         val live = (number(database, "page_count") - number(database, "freelist_count")) * number(database, "page_size")
         return live <= MAX_REBUILD_BYTES &&
@@ -216,14 +222,14 @@ internal class SQLiteModule(
         }
 
     private fun scheduleCleaning(delayMillis: Long) {
-        if (cleaningScheduled) return
-        cleaningScheduled = true
-        executor.schedule(::cleanWhenIdle, delayMillis, TimeUnit.MILLISECONDS)
+        if (nextCleaning != null) return
+        // Refused while closing: the next launch cleans, and the statement that opened the database goes on.
+        nextCleaning = runCatching { executor.schedule(::cleanWhenIdle, delayMillis, TimeUnit.MILLISECONDS) }.getOrNull()
     }
 
     /** Once per database after the update that brought secure_delete: what was deleted before it is still in the file. */
     private fun cleanWhenIdle() {
-        cleaningScheduled = false
+        nextCleaning = null
         val request = lastRequest
         val wait = cleaningIdleMillis - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - request)
         if (wait > 0) return scheduleCleaning(wait)
@@ -402,6 +408,7 @@ internal class SQLiteModule(
         runCatching {
             executor.execute {
                 uncleaned.clear()
+                nextCleaning?.cancel(false)
                 databases.values.forEach(SQLiteDatabase::close)
                 databases.clear()
             }

@@ -142,6 +142,18 @@ final class SQLiteSecureDeleteTests: XCTestCase {
         XCTAssertEqual(try value("SELECT body FROM m WHERE id = 'k3999'"), "kept-3999")
     }
 
+    func testClosingWithAFullQueueLosesNoWrite() throws {
+        try call("execute", "CREATE TABLE q (id INTEGER PRIMARY KEY)")
+        for index in 0..<500 {
+            module.invoke(method: "execute", payload: try WireMap.encode([
+                "database": .text(databaseName), "sql": .text("INSERT INTO q VALUES (?)"), "arguments": .text("[\(index)]"),
+            ])) { status, _ in XCTAssertTrue(status == .success) }
+        }
+        module.close()
+        module = SQLiteModule(cleaningIdle: 0.1)
+        XCTAssertEqual(try value("SELECT COUNT(*) FROM q"), "500")
+    }
+
     func testATableWhoseRowidsWouldChangeIsLeftAlone() throws {
         try call("execute", "CREATE TABLE plain (body TEXT)")
         try call("execute", "INSERT INTO plain VALUES ('a'), ('b'), ('c')")

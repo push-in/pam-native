@@ -16,7 +16,9 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Deleted text must not stay in the files, and removing it must never cost data. */
 @RunWith(AndroidJUnit4::class)
@@ -148,6 +150,35 @@ class SQLiteSecureDeleteInstrumentedTest {
         assertFalse(compact())
         assertEquals(before, file.length())
         assertEquals("kept-3999", value("SELECT body FROM m WHERE id = 'k3999'"))
+    }
+
+    /** Android's executor, unlike the JDK's, can drop queued statements at shutdown. */
+    @Test
+    fun closingWithAFullQueueLosesNoWrite() {
+        older()
+        module.close()
+        // The one-time cleaning waits far beyond the test: closing must not wait for it.
+        module = SQLiteModule(context, 60_000)
+        value("SELECT COUNT(*) FROM m")
+        val answers = CountDownLatch(500)
+        val refused = AtomicInteger()
+        repeat(500) {
+            module.invoke("execute", WireMap.encode(mapOf(
+                "database" to WireValue.Text(name),
+                "sql" to WireValue.Text("INSERT INTO m VALUES (?, ?)"),
+                "arguments" to WireValue.Text("[\"q$it\",\"queued\"]"),
+            ))) { status, _ ->
+                if (status != ModuleResultStatus.SUCCESS) refused.incrementAndGet()
+                answers.countDown()
+            }
+        }
+        module.close()
+        assertTrue("${answers.count} queued writes were never answered", answers.await(20, TimeUnit.SECONDS))
+        assertEquals(0, refused.get())
+        val executor = SQLiteModule::class.java.getDeclaredField("executor").apply { isAccessible = true }.get(module) as ExecutorService
+        assertTrue("the module's thread outlived it", executor.awaitTermination(5, TimeUnit.SECONDS))
+        module = SQLiteModule(context, IDLE)
+        assertEquals("500", value("SELECT COUNT(*) FROM m WHERE body = 'queued'"))
     }
 
     @Test
