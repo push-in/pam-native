@@ -148,6 +148,7 @@ jobs:
           python3 scripts/ci-quarantine.py check
           python3 -m unittest scripts/test_protocol_parity.py
           python3 -m unittest benchmarks/mobile/test_compare.py
+          python3 -m unittest benchmarks/ios-native-baseline/test_xcresult_metrics.py
           python3 -m unittest benchmarks/package/test_gate.py
           python3 -m unittest benchmarks/package/test_reproducibility.py
           python3 -m unittest scripts/test_deterministic_zip.py
