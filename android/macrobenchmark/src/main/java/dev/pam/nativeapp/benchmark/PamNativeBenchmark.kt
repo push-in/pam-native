@@ -143,7 +143,7 @@ class PamNativeBenchmark {
     @Test
     fun virtualizedListScroll() = benchmarkRule.measureRepeated(
         packageName = BuildConfig.TARGET_PACKAGE,
-        metrics = listOf(FrameTimingMetric()),
+        metrics = listOf(FrameTimingMetric(), ScrollFramesMetric("virtualizedListScroll")),
         compilationMode = CompilationMode.Full(),
         iterations = INTERACTION_ITERATIONS,
         setupBlock = {
@@ -229,7 +229,7 @@ class PamNativeBenchmark {
         assumeContractScenarios()
         benchmarkRule.measureRepeated(
             packageName = BuildConfig.TARGET_PACKAGE,
-            metrics = listOf(FrameTimingMetric()),
+            metrics = listOf(FrameTimingMetric(), ScrollFramesMetric("listWithImages")),
             compilationMode = CompilationMode.Full(),
             iterations = INTERACTION_ITERATIONS,
             setupBlock = {
