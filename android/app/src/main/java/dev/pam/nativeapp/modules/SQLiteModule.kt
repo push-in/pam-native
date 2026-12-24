@@ -1,30 +1,65 @@
 package dev.pam.nativeapp.modules
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.database.Cursor
+import android.database.DefaultDatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteStatement
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
+import android.util.Log
 import dev.pam.nativeapp.protocol.WireMap
 import dev.pam.nativeapp.protocol.WireValue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
-internal class SQLiteModule(private val context: Context) : NativeModule, AutoCloseable {
+internal class SQLiteModule(
+    private val context: Context,
+    private val cleaningIdleMillis: Long = 5_000,
+) : NativeModule, AutoCloseable {
     private data class TransactionStatement(
         val sql: String,
         val argumentSets: List<Array<Any?>>,
     )
 
-    private val executor = Executors.newSingleThreadExecutor()
+    private enum class Compaction { DONE, SKIPPED, INTERRUPTED, FAILED }
+
+    /**
+     * Keeps its default policy of running delayed tasks after shutdown():
+     * without it Android discards the whole queue, statements included.
+     */
+    private val executor = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
     private val databases = mutableMapOf<String, SQLiteDatabase>()
 
+    /** Databases an older version wrote, waiting for an idle moment; executor thread only. */
+    private val uncleaned = linkedSetOf<String>()
+    private var nextCleaning: ScheduledFuture<*>? = null
+    private var compacting = false
+    @Volatile private var lastRequest = System.nanoTime()
+    @Volatile private var cleaning: CancellationSignal? = null
+
     override fun invoke(method: String, payload: ByteArray, completion: ModuleCompletion) {
+        // The one-time cleaning always gives way to the app.
+        lastRequest = System.nanoTime()
+        cleaning?.cancel()
         executor.execute {
             runCatching {
                 val values = WireMap.decode(payload)
-                val database = open(values.requiredText("database"))
+                val name = values.requiredText("database")
+                val database = open(name)
+                if (method == "compact") {
+                    val done = compactNow(name, database)
+                    completion.complete(
+                        ModuleResultStatus.SUCCESS,
+                        WireMap.encode(mapOf("compacted" to WireValue.Flag(done))),
+                    )
+                    return@execute
+                }
                 val sql = values.requiredText("sql")
                 when (method) {
                     "execute" -> {
@@ -76,14 +111,158 @@ internal class SQLiteModule(private val context: Context) : NativeModule, AutoCl
     private fun open(name: String): SQLiteDatabase =
         databases.getOrPut(name) {
             val root = File(context.filesDir, "pam-databases").apply { mkdirs() }
-            SQLiteDatabase.openOrCreateDatabase(File(root, name), null).apply {
+            val file = File(root, name)
+            val existed = file.length() > 0
+            // A rebuild reads every page: damage it finds must not make Android delete a file the app can still read.
+            SQLiteDatabase.openOrCreateDatabase(file.path, null) { damaged ->
+                if (!compacting) DefaultDatabaseErrorHandler().onCorruption(damaged)
+            }.apply {
                 enableWriteAheadLogging()
                 setForeignKeyConstraintsEnabled(true)
                 pragma(this, "synchronous=NORMAL")
                 pragma(this, "busy_timeout=5000")
                 pragma(this, "temp_store=MEMORY")
+                secureDelete(this)
+                if (!existed) {
+                    writeState(name, CLEAN)
+                } else if (readState(name).let { it != CLEAN && (it.toIntOrNull() ?: 0) < MAX_ATTEMPTS }) {
+                    uncleaned += name
+                    scheduleCleaning(cleaningIdleMillis)
+                }
             }
         }
+
+    /**
+     * Deleted text is overwritten with zeros instead of staying in free space.
+     * The setting belongs to one connection of the pool, and only a
+     * transaction is sure to run on the one that writes.
+     */
+    private fun secureDelete(database: SQLiteDatabase) {
+        runCatching {
+            database.beginTransactionNonExclusive()
+            try {
+                pragma(database, "secure_delete=ON")
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+            }
+        }.onFailure { Log.w(TAG, "secure_delete is unavailable", it) }
+    }
+
+    /** `compact`: true only when nothing deleted is left in the file or its log. Never fails and never loses data. */
+    private fun compactNow(name: String, database: SQLiteDatabase): Boolean {
+        // Until it finishes the database counts as uncleaned, so the next launch retries a killed or refused one.
+        writeState(name, "0")
+        val done = compact(database, null) == Compaction.DONE
+        if (done) {
+            uncleaned -= name
+            writeState(name, CLEAN)
+        }
+        return done
+    }
+
+    private fun compact(database: SQLiteDatabase, signal: CancellationSignal?): Compaction {
+        compacting = true
+        return try {
+            checkpoint(database)
+            if (!canRebuild(database)) {
+                Compaction.SKIPPED
+            } else {
+                if (signal == null) {
+                    database.execSQL("VACUUM")
+                } else {
+                    database.rawQuery("VACUUM", null, signal).use(Cursor::moveToFirst)
+                }
+                if (checkpoint(database)) Compaction.DONE else Compaction.FAILED
+            }
+        } catch (_: OperationCanceledException) {
+            Compaction.INTERRUPTED
+        } catch (error: Exception) {
+            // SQLite rolled the rebuild back: the database is what it was.
+            Log.w(TAG, "SQLite compaction failed", error)
+            Compaction.FAILED
+        } finally {
+            // A rebuild that stopped halfway leaves its pages in the log.
+            runCatching { checkpoint(database) }
+            compacting = false
+        }
+    }
+
+    /** Moves the log into the database and empties it; false when a reader is in the way. */
+    private fun checkpoint(database: SQLiteDatabase): Boolean =
+        database.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() && it.getInt(0) == 0 }
+
+    /** VACUUM rebuilds the live data in memory and writes it to the log first. */
+    // SQLite allocates by itself, so space the system could free from other apps' caches does not count.
+    @SuppressLint("UsableSpace")
+    private fun canRebuild(database: SQLiteDatabase): Boolean {
+        val live = (number(database, "page_count") - number(database, "freelist_count")) * number(database, "page_size")
+        return live <= MAX_REBUILD_BYTES &&
+            File(database.path).usableSpace > live * 2 + SPARE_BYTES &&
+            keepsRowIds(database)
+    }
+
+    private fun number(database: SQLiteDatabase, pragma: String): Long =
+        database.rawQuery("PRAGMA $pragma", null).use { if (it.moveToFirst()) it.getLong(0) else 0 }
+
+    /** VACUUM renumbers the rowids of a table without an INTEGER PRIMARY KEY or an index, and the app may have stored them. */
+    private fun keepsRowIds(database: SQLiteDatabase): Boolean =
+        database.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table' AND rootpage > 0 AND name <> 'android_metadata' AND name NOT LIKE 'sqlite~_%' ESCAPE '~'", null).use { tables ->
+            while (tables.moveToNext()) {
+                val table = "\"" + tables.getString(0).replace("\"", "\"\"") + "\""
+                val indexed = database.rawQuery("PRAGMA index_list($table)", null).use { it.count > 0 }
+                val aliased = database.rawQuery("PRAGMA table_info($table)", null).use { columns ->
+                    val type = columns.getColumnIndexOrThrow("type")
+                    val key = columns.getColumnIndexOrThrow("pk")
+                    generateSequence { if (columns.moveToNext()) columns.getInt(key) > 0 && columns.getString(type).equals("INTEGER", ignoreCase = true) else null }.any { it }
+                }
+                if (!indexed && !aliased) return false
+            }
+            true
+        }
+
+    private fun scheduleCleaning(delayMillis: Long) {
+        if (nextCleaning != null) return
+        // Refused while closing: the next launch cleans, and the statement that opened the database goes on.
+        nextCleaning = runCatching { executor.schedule(::cleanWhenIdle, delayMillis, TimeUnit.MILLISECONDS) }.getOrNull()
+    }
+
+    /** Once per database after the update that brought secure_delete: what was deleted before it is still in the file. */
+    private fun cleanWhenIdle() {
+        nextCleaning = null
+        val request = lastRequest
+        val wait = cleaningIdleMillis - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - request)
+        if (wait > 0) return scheduleCleaning(wait)
+        val name = uncleaned.firstOrNull() ?: return
+        val database = databases[name] ?: return
+        val attempts = readState(name).toIntOrNull() ?: 0
+        // Counted before it starts: one that kills the process does not run forever.
+        writeState(name, "${attempts + 1}")
+        val signal = CancellationSignal()
+        cleaning = signal
+        if (lastRequest != request) signal.cancel()
+        val outcome = compact(database, signal)
+        cleaning = null
+        when (outcome) {
+            Compaction.DONE -> writeState(name, CLEAN)
+            Compaction.SKIPPED, Compaction.INTERRUPTED -> writeState(name, "$attempts")
+            Compaction.FAILED -> Unit
+        }
+        if (outcome != Compaction.INTERRUPTED) uncleaned -= name
+        if (uncleaned.isNotEmpty()) scheduleCleaning(cleaningIdleMillis)
+    }
+
+    /** `clean`, or how many cleanings were tried; nothing for a database of an older version. */
+    private fun stateFile(name: String) = File(File(context.filesDir, "pam-database-state"), name)
+
+    private fun readState(name: String): String =
+        runCatching { stateFile(name).readText() }.getOrDefault("")
+
+    private fun writeState(name: String, state: String) {
+        runCatching {
+            stateFile(name).apply { parentFile?.mkdirs() }.writeText(state)
+        }.onFailure { Log.w(TAG, "SQLite cleaning state was not saved", it) }
+    }
 
     private fun pragma(database: SQLiteDatabase, expression: String) {
         database.rawQuery("PRAGMA $expression", emptyArray()).use { cursor ->
@@ -224,15 +403,28 @@ internal class SQLiteModule(private val context: Context) : NativeModule, AutoCl
         }
 
     override fun close() {
+        cleaning?.cancel()
+        // On the module's thread, after what is already queued and never under a running statement.
+        runCatching {
+            executor.execute {
+                uncleaned.clear()
+                nextCleaning?.cancel(false)
+                databases.values.forEach(SQLiteDatabase::close)
+                databases.clear()
+            }
+        }
         executor.shutdown()
-        databases.values.forEach(SQLiteDatabase::close)
-        databases.clear()
     }
 
     private fun Map<String, WireValue>.requiredText(key: String): String =
         (this[key] as? WireValue.Text)?.value ?: error("Missing text field $key")
 
     private companion object {
+        const val TAG = "PamSQLite"
+        const val CLEAN = "clean"
+        const val MAX_ATTEMPTS = 3
+        const val MAX_REBUILD_BYTES = 64L * 1_024 * 1_024
+        const val SPARE_BYTES = 16L * 1_024 * 1_024
         const val MAX_QUERY_ROWS = 1_000
         const val MAX_QUERY_COLUMNS = 256
         const val MAX_BATCH_ROWS = 10_000

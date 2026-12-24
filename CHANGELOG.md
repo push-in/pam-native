@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## 1.61.0 - 2026-12-24
+
+- SQLite: deleted text no longer stays in the free space of database files.
+  Databases open with `secure_delete=ON`, the new `SQLite::compact()` empties
+  the log and rebuilds the file off the screen thread (call it at sign-out),
+  and databases of older versions are cleaned once, in an idle moment and
+  giving way to any SQLite call. Without room or on failure nothing is lost.
+
+- Android: closing the SQLite module waits for the statements already queued
+  instead of closing the database under them.
+
+- Plugins: an option flag can add iOS app extensions
+  (`options.flags.<flag>.ios.extensions`), so only the applications that turn
+  the flag on get the extra target, bundle identifier and provisioning
+  profile. Option fields with `ios.plistKey` are also written to the
+  `Info.plist` of the plugin's app extensions. A flag can list in `requires`
+  the fields it needs, so prepare fails when an application turns it on
+  without them. Nothing changes for plugins that do not use them.
 
 - Benchmarks: three Android scenarios for the board #702 goal lines that had
   no score, each measured on PAM Native and on the Compose reference:
