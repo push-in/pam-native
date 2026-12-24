@@ -8296,6 +8296,7 @@ require __DIR__.'/handler_purity.php';
 require __DIR__.'/granular_render.php';
 require __DIR__.'/protocol_extension.php';
 require __DIR__.'/memory_bounds.php';
+require __DIR__.'/frame_cycle_collection.php';
 // Heap measurements need an isolated process, without prior tests' retained fixtures.
 passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/navigation_memory.php'), $navigationMemoryStatus);
 $assert($navigationMemoryStatus === 0, 'Navigation memory regression harness must pass.');

@@ -83,6 +83,18 @@ is exhausted. The queue is bounded to prevent unbounded memory growth.
 Runtime render requests use one coalesced render task. Reentrant mutations set a
 new render generation rather than nesting renderer calls.
 
+## Cycle collection between frames
+
+While the runtime runs, PHP's automatic cycle collector is off and the
+runtime collects after a frame is committed, once 40,000 possible roots are
+buffered (`PAM_NATIVE_FRAME_GC`: `0` keeps PHP's own scheduling, a number of
+at least 10,001 sets the base budget). Live data also comes back to the root
+buffer: changing a list of 50,000 items copies the array, and releasing the
+old copy buffers every item. A collection that frees fewer than 100 values
+therefore moves the budget to the roots it traversed plus the base, so the
+same live state is not traversed after every frame. A collection that frees
+garbage lowers the budget by a quarter of the base, down to the base.
+
 ## Granular dependencies
 
 Reads from component local state and Pam Store properties are recorded against
