@@ -86,8 +86,10 @@ final class VirtualizedList extends Element
      * A `static` $row is a function of its item: the next render reuses
      * every row whose key and item (`===`) are unchanged, unless the
      * builder's captured variables changed, it takes the index and that
-     * moved, or the row read tracked state or mounted a component. A
-     * closure bound to an object is built on every render.
+     * moved, or the row read tracked state or mounted a component. Items
+     * and captured variables are compared with `===`, so an object mutated
+     * in place keeps its row: replace it. Any other builder (a plain fn, a
+     * callable such as self::row(...)) is built on every render.
      *
      * @param iterable<mixed> $items
      * @param Closure(mixed, int): (Renderable|false|null) $row

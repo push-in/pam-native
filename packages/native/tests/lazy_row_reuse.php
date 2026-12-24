@@ -35,7 +35,7 @@ final class RowReuseChat extends Component
     /** @var list<array{id: int, text: string}> newest first */
     public array $messages = [];
 
-    /** static | bound | captured | indexed | signal | component */
+    /** static | bound | captured | indexed | signal | component | helper | callable */
     public string $builder = 'static';
 
     public string $suffix = '';
@@ -85,6 +85,10 @@ final class RowReuseChat extends Component
 
                 return Column::make(new RowReuseBadge($message['id']))->key((string) $message['id'])->toElement();
             },
+            // a plain fn declared where there is no $this, and a first-class
+            // callable of a static method: both may read untracked state
+            'helper' => self::helperBuilder(),
+            'callable' => self::helperRow(...),
             default => throw new LogicException($this->builder),
         };
 
@@ -96,6 +100,22 @@ final class RowReuseChat extends Component
         }
 
         return Screen::make(VirtualizedList::of($this->messages, $row)->inverted())->toElement();
+    }
+
+    /** Untracked state a row may read: a formatter, a locale. */
+    public static string $format = '';
+
+    private static function helperBuilder(): Closure
+    {
+        return fn (array $message): Element => self::helperRow($message);
+    }
+
+    /** @param array{id: int, text: string} $message */
+    public static function helperRow(array $message): Element
+    {
+        self::$builds++;
+
+        return self::bubble($message, self::$format);
     }
 
     /** @param array{id: int, text: string} $message */
@@ -169,6 +189,21 @@ $assert(
         && $reuseBuilds(static fn () => $chat->receive(32)) === 32,
     'A non-static row builder must build every row on every render.',
 );
+// Only a closure written `static` is reused: a plain fn without $this and a
+// callable of a static method may read untracked state (a static property).
+foreach (['helper', 'callable'] as $untracked) {
+    $reuseBuilds(static fn () => $chat->builder = $untracked);
+    $rows = count($chat->messages);
+    $assert(
+        $reuseBuilds(static function () use ($chat, $untracked): void {
+            RowReuseChat::$format = ' (format 2)';
+            $chat->suffix = "unused by {$untracked}";
+        }) === $rows && $reuseFrameHas('message 1 (format 2)'),
+        "A {$untracked} row builder that is not a static closure must build every row on every render.",
+    );
+    RowReuseChat::$format = '';
+}
+$reuseBuilds(static fn () => $chat->builder = 'static');
 // Captured variables are part of the builder: a new value rebuilds every row.
 $reuseBuilds(static fn () => $chat->builder = 'captured');
 $assert(
@@ -266,4 +301,4 @@ $assert(
     'A stream of messages must send the same frames with reused rows as with rows built again.',
 );
 
-echo "LAZY_ROW_REUSE_OK new-row-only unchanged edited bound captured indexed signal unflagged epoch memo-off component equivalence stream\n";
+echo "LAZY_ROW_REUSE_OK new-row-only unchanged edited bound unbound captured indexed signal unflagged epoch memo-off component equivalence stream\n";

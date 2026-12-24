@@ -46,7 +46,7 @@ final class LazyRows
 
     /**
      * The row builder's code site, captured variables and whether it reads
-     * the index; false for a builder bound to an object.
+     * the index; false for any builder but a `static` closure.
      *
      * @var array{string, array<string, mixed>, bool}|false|null
      */
@@ -383,7 +383,10 @@ final class LazyRows
             return $this->builder = false;
         }
         $function = new ReflectionFunction($this->render);
-        if ($function->getClosureThis() !== null) {
+        // Only a closure written `static fn`/`static function`: a plain fn
+        // declared where there is no $this, or a first-class callable of a
+        // method (self::row(...)), may read state the tracker does not see.
+        if (!$function->isStatic() || !str_contains($function->getName(), '{closure')) {
             return $this->builder = false;
         }
         $site = ($function->getClosureScopeClass()?->getName() ?? '').'::'.$function->getName()
