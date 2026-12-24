@@ -699,7 +699,7 @@ foreach ([
     '{"configKey":"Audio","flags":{"a":{"ios":{"infoPlist":"ios/background.plist"}}}}' => 'plugin vendor/audio options configKey "Audio" must be a lowerCamelCase identifier',
     '{"configKey":"audio","flags":{}}' => 'plugin vendor/audio options must declare 1 to 32 flags',
     '{"configKey":"audio","flags":{"Background":{"ios":{"infoPlist":"ios/background.plist"}}}}' => 'plugin vendor/audio option "Background" must be a lowerCamelCase identifier',
-    '{"configKey":"audio","flags":{"background":{}}}' => 'plugin vendor/audio option "background" must declare android.manifest, ios.infoPlist or ios.entitlements',
+    '{"configKey":"audio","flags":{"background":{}}}' => 'plugin vendor/audio option "background" must declare android.manifest, ios.infoPlist, ios.entitlements or ios.extensions',
     '{"configKey":"audio","flags":{"background":{"android":{"manifest":"android"}}}}' => 'plugin vendor/audio option "background" path android must be a file',
     '{"configKey":"audio","flags":{"background":{"android":{"manifest":"../x.xml"}}}}' => null,
     '{"configKey":"audio","flags":{"background":{"description":"two\nlines","ios":{"infoPlist":"ios/background.plist"}}}}' => 'plugin vendor/audio option "background" description must be one line of at most 512 bytes',
@@ -884,6 +884,56 @@ $write($plutilBin . '/plutil', "#!/bin/sh\nexec " . escapeshellarg(PHP_BINARY) .
 chmod($plutilBin . '/plutil', 0755);
 $previousPath = (string) getenv('PATH');
 putenv('PATH=' . $plutilBin . ':' . $previousPath);
+
+// An option's iOS app extensions reach only the apps that turn it on, with the plugin's Info.plist values.
+$service = '{"configKey":"audio","flags":{"receipts":{"ios":{"extensions":[{"kind":3,"name":"AudioNotificationService","bundleSuffix":"notification-service","sourceDirs":["ios/Service"],"infoPlist":"ios/service.plist"}]}}},'
+    . '"fields":{"receiptUrl":{"type":"url","ios":{"plistKey":"AudioReceiptURL"}}}}';
+$serviceFiles = [
+    'ios/Service/NotificationService.swift' => "import UserNotifications\n",
+    'ios/service.plist' => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>NSExtension</key><dict><key>NSExtensionPrincipalClass</key><string>$(PRODUCT_MODULE_NAME).NotificationService</string></dict></dict></plist>\n",
+];
+foreach (['{"audio":{"receipts":true,"receiptUrl":"https://api.example.com/delivered"}}' => true, '{"audio":{"receiptUrl":"https://api.example.com/delivered"}}' => false] as $config => $on) {
+    $root = $optionsPlugin($service, $config, $serviceFiles);
+    $loaded = Project::load($root);
+    $names = array_column($loaded->plugins[0]->iosExtensions($loaded->manifest), 'name');
+    $assert($names === ($on ? ['AudioNotificationService'] : []), 'option extension ' . ($on ? 'on' : 'off') . ': ' . json_encode($names));
+    $assert(array_column($loaded->plugins[0]->iosExtensions(null), 'name') === ['AudioNotificationService'], 'the plugin harness compiles every option extension');
+    PluginPlans::writeLock($loaded);
+    $lock = json_decode((string) file_get_contents($root . '/.pam-native/plugins.lock.json'), true);
+    $assert($lock['plugins'][0]['iosExtensions'] === $names, 'the lock lists the extensions the app gets');
+    PluginPlans::writeIosPlan($loaded);
+    $plan = json_decode((string) file_get_contents($root . '/.pam-native/ios/plugins.json'), true);
+    $assert(array_column($plan['plugins'][0]['extensions'] ?? [], 'name') === $names, 'the iOS plan lists the extensions the app gets');
+    $audited = array_filter(Audit::findings($loaded), static fn (array $finding): bool => $finding['resource'] === 'vendor/audio:AudioNotificationService');
+    $assert(count($audited) === ($on ? 1 : 0), 'the audit reports the extensions the app gets');
+
+    $iosWorkspace = $root . '/ios-workspace';
+    $template = (string) file_get_contents(dirname(__DIR__, 4) . '/ios-host/PamNativeApp.xcodeproj/project.pbxproj');
+    $write($iosWorkspace . '/PamNativeApp.xcodeproj/project.pbxproj', $template);
+    (new ReflectionMethod(AppleHost::class, 'integrateExtensions'))->invoke(null, $loaded, $iosWorkspace);
+    $pbx = (string) file_get_contents($iosWorkspace . '/PamNativeApp.xcodeproj/project.pbxproj');
+    if (!$on) {
+        $assert($pbx === $template && !is_dir($iosWorkspace . '/Extensions'), 'with the option off the Xcode project is untouched');
+        $remove($root);
+        continue;
+    }
+    $assert(str_contains($pbx, 'PRODUCT_BUNDLE_IDENTIFIER = __PAM_APPLICATION_ID__.notification-service;') && str_contains($pbx, 'AudioNotificationService.appex in Embed App Extensions'), 'the option adds the extension target');
+    $plist = (string) file_get_contents($iosWorkspace . '/Extensions/AudioNotificationService/Info.plist');
+    $assert(str_contains($plist, 'com.apple.usernotifications.service') && str_contains($plist, '$(PRODUCT_MODULE_NAME).NotificationService'), 'notification service Info.plist: ' . $plist);
+    $assert(str_contains($plist, '<key>AudioReceiptURL</key>') && str_contains($plist, 'https://api.example.com/delivered'), 'option fields reach the extension Info.plist: ' . $plist);
+    $remove($root);
+}
+$duplicate = str_replace('"flags":{', '"flags":{"other":{"ios":{"extensions":[{"kind":3,"name":"AudioNotificationService","bundleSuffix":"other","sourceDirs":["ios/Service"]}]}},', $service);
+foreach ([
+    'repeated name' => [$duplicate, 'plugin vendor/audio contains an invalid iOS extension declaration'],
+    'missing directory' => [str_replace('ios/Service', 'ios/service.plist', $service), 'plugin vendor/audio option "receipts" iOS path ios/service.plist must be a directory'],
+    'plist directory' => [str_replace('ios/service.plist', 'ios/Service', $service), 'plugin vendor/audio option "receipts" path ios/Service must be a file'],
+] as $case => [$options, $message]) {
+    $root = $optionsPlugin($options, '{}', $serviceFiles);
+    $assert($fails(static fn () => Project::load($root)) === $message, 'invalid option extension, ' . $case);
+    $remove($root);
+}
+
 $backgroundModes = static function (string $config) use ($optionsRoot, $write, $remove): mixed {
     $write($optionsRoot . '/pam-native.json', '{"version":1,"applicationId":"app.pam.options","name":"Options","entry":"index.php","plugins":' . $config . '}');
     $iosWorkspace = $optionsRoot . '/ios-workspace';

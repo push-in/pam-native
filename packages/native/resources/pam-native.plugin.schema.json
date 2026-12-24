@@ -245,7 +245,7 @@
                     ]
                 }
             ],
-            "description": "Opt-in capabilities and values an application sets in plugins.<configKey> of pam-native.json. A flag (plugins.<configKey>.<flag>: true) adds its Android manifest fragment (services, permissions) and Info.plist fragment (for example UIBackgroundModes); flags require PAM Native 1.57.0 or later. A field (plugins.<configKey>.<field>: value) is written as an Android resource, an Android manifest placeholder or an Info.plist key; fields require PAM Native 1.60.0 or later.",
+            "description": "Opt-in capabilities and values an application sets in plugins.<configKey> of pam-native.json. A flag (plugins.<configKey>.<flag>: true) adds its Android manifest fragment (services, permissions) and Info.plist fragment (for example UIBackgroundModes); flags require PAM Native 1.57.0 or later. A field (plugins.<configKey>.<field>: value) is written as an Android resource, an Android manifest placeholder or an Info.plist key (of the app and of the plugin's iOS extensions); fields require PAM Native 1.60.0 or later.",
             "properties": {
                 "configKey": {
                     "type": "string",
@@ -289,6 +289,14 @@
                                     "entitlements": {
                                         "$ref": "#/$defs/path",
                                         "description": "Entitlements fragment merged into the app only when the flag is on, so only apps whose provisioning profile has the capability carry it."
+                                    },
+                                    "extensions": {
+                                        "type": "array",
+                                        "uniqueItems": true,
+                                        "items": {
+                                            "$ref": "#/$defs/iosExtension"
+                                        },
+                                        "description": "App extensions embedded only when the flag is on, so other apps need no extra bundle identifier or provisioning profile. Requires PAM Native 1.61.0 or later."
                                     }
                                 }
                             }

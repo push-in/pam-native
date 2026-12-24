@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Plugins: an option flag can add iOS app extensions
+  (`options.flags.<flag>.ios.extensions`), so only the applications that turn
+  the flag on get the extra target, bundle identifier and provisioning
+  profile. Option fields with `ios.plistKey` are also written to the
+  `Info.plist` of the plugin's app extensions. Nothing changes for plugins
+  that do not use them.
+
 - Benchmarks: three Android scenarios for the board #702 goal lines that had
   no score, each measured on PAM Native and on the Compose reference:
   `keyboardOpen` (the keyboard opens over a message field under a 10,000-row

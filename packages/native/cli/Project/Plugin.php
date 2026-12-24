@@ -591,6 +591,7 @@ final class Plugin
             }
         }
         self::validateIosIntegration($package, $ios);
+        self::validateIosExtensions($package, self::declaredIosExtensions($manifest));
         if ($manifest['idl'] !== null) {
             self::validatePath($package, $root, $manifest['idl']);
             if (!is_file(Fs::join($root, $manifest['idl']))) {
@@ -615,9 +616,9 @@ final class Plugin
 
     /**
      * `options`: capabilities an app turns on in `plugins.<configKey>`, each
-     * one an Android manifest fragment, an Info.plist fragment and/or an
-     * entitlements fragment that only the apps enabling it receive (ADR 0022,
-     * entitlements: ADR 0034).
+     * one an Android manifest fragment, an Info.plist fragment, an
+     * entitlements fragment and/or iOS app extensions that only the apps
+     * enabling it receive (ADR 0022, entitlements: ADR 0034).
      */
     private static function validateOptions(string $package, string $root, ?array $options): void
     {
@@ -643,8 +644,26 @@ final class Plugin
             $manifest = $option['android']['manifest'];
             $infoPlist = $option['ios']['info_plist'];
             $entitlements = $option['ios']['entitlements'];
-            if ($manifest === null && $infoPlist === null && $entitlements === null) {
-                throw new Failure($label . ' must declare android.manifest, ios.infoPlist or ios.entitlements');
+            $extensions = $option['ios']['extensions'];
+            if ($manifest === null && $infoPlist === null && $entitlements === null && $extensions === []) {
+                throw new Failure($label . ' must declare android.manifest, ios.infoPlist, ios.entitlements or ios.extensions');
+            }
+            foreach ($extensions as $extension) {
+                foreach ([...$extension['source_dirs'], ...$extension['resource_dirs']] as $path) {
+                    self::validatePath($package, $root, $path);
+                    if (!is_dir(Fs::join($root, $path))) {
+                        throw new Failure($label . ' iOS path ' . Fs::display($path) . ' must be a directory');
+                    }
+                }
+                foreach ([$extension['entitlements'], $extension['info_plist']] as $path) {
+                    if ($path === null) {
+                        continue;
+                    }
+                    self::validatePath($package, $root, $path);
+                    if (!is_file(Fs::join($root, $path))) {
+                        throw new Failure($label . ' path ' . Fs::display($path) . ' must be a file');
+                    }
+                }
             }
             foreach ([$manifest, $infoPlist, $entitlements] as $path) {
                 if ($path === null) {
@@ -792,6 +811,51 @@ final class Plugin
         return $enabled;
     }
 
+    /**
+     * The iOS app extensions this plugin adds: its own (`ios.extensions`) and
+     * those of the options the app turned on (`options.flags.<flag>.ios.extensions`),
+     * so an application gets a new target, bundle identifier and provisioning
+     * profile only when it asked for the feature. Without an application (the
+     * plugin harness) every option counts.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function iosExtensions(?array $app): array
+    {
+        return self::declaredIosExtensions($this->manifest, $app === null ? null : $this->enabledOptions($app));
+    }
+
+    /** @param list<string>|null $enabled null for every option @return list<array<string, mixed>> */
+    private static function declaredIosExtensions(array $manifest, ?array $enabled = null): array
+    {
+        $extensions = $manifest['ios']['extensions'];
+        foreach ($manifest['options']['flags'] ?? [] as [$flag, $option]) {
+            if ($enabled === null || in_array($flag, $enabled, true)) {
+                array_push($extensions, ...$option['ios']['extensions']);
+            }
+        }
+
+        return $extensions;
+    }
+
+    /** @param list<array<string, mixed>> $extensions names and bundle suffixes are unique in the plugin */
+    private static function validateIosExtensions(string $package, array $extensions): void
+    {
+        $names = [];
+        $suffixes = [];
+        foreach ($extensions as $extension) {
+            if (!Validate::appleIdentifier($extension['name'])
+                || !Validate::bundleSuffix($extension['bundle_suffix'])
+                || isset($names["\0" . $extension['name']])
+                || isset($suffixes["\0" . $extension['bundle_suffix']])
+                || $extension['source_dirs'] === []) {
+                throw new Failure('plugin ' . $package . ' contains an invalid iOS extension declaration');
+            }
+            $names["\0" . $extension['name']] = true;
+            $suffixes["\0" . $extension['bundle_suffix']] = true;
+        }
+    }
+
     /** @return array{manifest: ?string, info_plist: ?string, description: ?string} one declared option */
     public function option(string $name): array
     {
@@ -907,19 +971,6 @@ final class Plugin
             if (!Project::validUsageDescription($key, $value)) {
                 throw new Failure('plugin ' . $package . ' contains an invalid iOS usage description');
             }
-        }
-        $names = [];
-        $suffixes = [];
-        foreach ($ios['extensions'] as $extension) {
-            if (!Validate::appleIdentifier($extension['name'])
-                || !Validate::bundleSuffix($extension['bundle_suffix'])
-                || isset($names["\0" . $extension['name']])
-                || isset($suffixes["\0" . $extension['bundle_suffix']])
-                || $extension['source_dirs'] === []) {
-                throw new Failure('plugin ' . $package . ' contains an invalid iOS extension declaration');
-            }
-            $names["\0" . $extension['name']] = true;
-            $suffixes["\0" . $extension['bundle_suffix']] = true;
         }
     }
 }
