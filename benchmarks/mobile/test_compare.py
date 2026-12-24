@@ -480,7 +480,42 @@ class CompareReportsTest(unittest.TestCase):
         self.assertIn("| frames drawn (`frameCount`) | 194, 174, 175, 173, 181 | 177, 181, 182, 196, 186 |", section)
         self.assertIn("| screen patches applied (`PamNative.mountCount`) | 91, 95, 92, 94, 95 | — |", section)
         self.assertNotIn("applied per iteration", section)
-        self.assertEqual(missing.count("missing"), 5)
+        self.assertEqual(missing.count("missing"), 11)
+        self.assertNotIn("PAM ÷ native", missing)
+
+    def test_stream_section_compares_the_frames_that_showed_a_new_state(self) -> None:
+        import tempfile
+
+        # Board #1057: StreamStateFramesMetric in both apps (run 51049440407
+        # for PAM Native, from its traces; the native values are made up).
+        pam_entries = [{"name": "phpStateStream", "metrics": {
+            "streamFrames": {"runs": [183.0, 182.0, 192.0, 198.0, 196.0]},
+            "streamNewStateFrames": {"runs": [172.0, 173.0, 174.0, 187.0, 183.0]},
+            "streamNewStatePerFrame": {"runs": [0.93989, 0.95055, 0.90625, 0.94444, 0.93367]},
+        }}]
+        native_entries = [{"name": "phpStateStream", "metrics": {
+            "streamFrames": {"runs": [170.0, 180.0, 175.0, 190.0, 185.0]},
+            "streamNewStateFrames": {"runs": [170.0, 179.0, 175.0, 188.0, 185.0]},
+            "streamNewStatePerFrame": {"runs": [1.0, 0.99444, 1.0, 0.98947, 1.0]},
+        }}]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            section = compare.render_stream(root, root, pam_entries, native_entries)
+            pam_only = compare.render_stream(root, root, pam_entries, [])
+
+        self.assertIn("| frames of the stream (`streamFrames`) | 183, 182, 192, 198, 196 | 170, 180, 175, 190, 185 |", section)
+        self.assertIn(
+            "| frames with a new state (`streamNewStateFrames`) | 172, 173, 174, 187, 183 | 170, 179, 175, 188, 185 |",
+            section,
+        )
+        self.assertIn(
+            "| new state per frame (`streamNewStatePerFrame`) | 0.940, 0.951, 0.906, 0.944, 0.934 "
+            "| 1.000, 0.994, 1.000, 0.989, 1.000 |",
+            section,
+        )
+        self.assertIn("New state per frame, median: PAM Native 0.940, native 1.000, PAM ÷ native 0.94×", section)
+        self.assertIn("| new state per frame (`streamNewStatePerFrame`) | 0.940, 0.951, 0.906, 0.944, 0.934 | missing |", pam_only)
+        self.assertNotIn("PAM ÷ native", pam_only)
 
 
 
@@ -627,6 +662,7 @@ class ColdStartStagesTest(unittest.TestCase):
             iteration[f"PamNative.start.{stage}Ms"] = duration
         iteration["PamNative.start.launchMs"] = self.LAUNCH + shift
         iteration["timeToFullDisplayMs"] = self.LAUNCH + shift + 12
+        iteration["timeToInitialDisplayMs"] = self.LAUNCH + shift + 2
         return iteration
 
     def native_iteration(self, launch: float) -> dict[str, float]:
@@ -637,6 +673,7 @@ class ColdStartStagesTest(unittest.TestCase):
             "PamNative.start.bindApplicationMs": 30,
             "PamNative.start.launchMs": launch,
             "timeToFullDisplayMs": launch + 12,
+            "timeToInitialDisplayMs": launch + 2,
         }
 
     def test_segments_add_up_to_the_launch(self) -> None:
@@ -701,6 +738,129 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertIn("| `process` | launch intent until the new process binds | 100 | 70.0 | 30.0 |", text)
         self.assertIn("| ↳ `ActivityThreadMain` | in `process`: the new process before it binds | 30.0 | 10.0 | 20.0 |", text)
         self.assertIn("| `bundleInstall` | asset-install |", text)
+
+    def test_report_gives_the_absolute_time_to_initial_display_against_the_aep_criterion(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pam = [
+                self.report(root, "pam1", [self.pam_iteration(0), self.pam_iteration(20)]),
+                self.report(root, "pam2", [self.pam_iteration(40), self.pam_iteration(60)]),
+            ]
+            native = [self.report(root, "native", [self.native_iteration(300), self.native_iteration(340)])]
+            text = startup.report(pam, native)
+            alone = startup.report(pam[:1], [])
+
+        # PAM: 1707, 1727, 1747, 1767 → median 1737, run medians 1717 and 1757;
+        # native: 302 and 342 → 322.
+        self.assertIn(
+            "- `timeToInitialDisplayMs` (first frame of the activity) 1,737 ms in median (4 iterations,"
+            " runs 1,717–1,757): above the 400 ms of the Play AEP alternative-toolkit criterion (4.34×);"
+            " platform-native app 322 ms (5.39×).",
+            text,
+        )
+        self.assertIn(
+            "- `timeToInitialDisplayMs` (first frame of the activity) 1,717 ms in median (2 iterations):"
+            " above the 400 ms of the Play AEP alternative-toolkit criterion (4.29×).",
+            alone,
+        )
+
+    def test_time_to_initial_display_below_the_criterion_and_against_another_native_scenario(self) -> None:
+        fast = {"timeToInitialDisplayMs": 350.0}
+        lines = startup.time_to_initial_display([[fast, fast]], [[{"timeToInitialDisplayMs": 280.0}]], "coldStartupInstalled")
+
+        self.assertEqual(
+            [
+                "- `timeToInitialDisplayMs` (first frame of the activity) 350 ms in median (2 iterations):"
+                " below the 400 ms of the Play AEP alternative-toolkit criterion (0.88×); platform-native app"
+                " 280 ms of `coldStartupInstalled` (1.25×)."
+            ],
+            lines,
+        )
+
+    def test_reports_without_time_to_initial_display_leave_the_line_out(self) -> None:
+        import tempfile
+
+        old = self.pam_iteration()
+        del old["timeToInitialDisplayMs"]
+        with tempfile.TemporaryDirectory() as temporary:
+            text = startup.report([self.report(Path(temporary), "pam", [old])], [])
+
+        self.assertNotIn("timeToInitialDisplayMs", text)
+        self.assertIn("| **launch** | — | intent to first frame drawn | 1,705 | | 100% |", text)
+
+    def test_report_gives_the_launch_ratio_interval_against_the_startup_goal(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pam = [self.report(root, "pam", [self.pam_iteration(shift) for shift in (0, 20, 40)])]
+            native = [self.report(root, "native", [self.native_iteration(launch) for launch in (1000, 1010, 1020)])]
+            text = startup.report(pam, native)
+            short = startup.report(pam, [self.report(root, "few", [self.native_iteration(1000)] * 2)])
+
+        # 1725 ÷ 1010; every resample stays between 1705 ÷ 1020 and 1745 ÷ 1000.
+        line = next(line for line in text.splitlines() if line.startswith("- Launch ratio"))
+        self.assertTrue(line.startswith("- Launch ratio 1.71× (medians), 95% interval 1."), line)
+        self.assertIn("(bootstrap of the iterations within each run, 2,000 resamples): it misses the", line)
+        interval = startup.ratio_interval([[1705, 1725, 1745]], [[1000, 1010, 1020]])
+        assert interval is not None
+        self.assertGreaterEqual(interval.low, 1705 / 1020)
+        self.assertLessEqual(interval.high, 1745 / 1000)
+        self.assertIn(f"interval {interval.low:.2f}–{interval.high:.2f}×", line)
+        # Two native iterations are too few for an interval: the line is left out.
+        self.assertNotIn("Launch ratio", short)
+
+    def test_ratio_interval_is_reproducible_and_brackets_the_estimate(self) -> None:
+        pam = [[2277, 2042, 2190, 2060, 1975, 2403, 2444, 2332, 2006, 1977]]
+        native = [[1629, 1732, 1354, 1637, 1571, 1514, 1509, 1504, 1450, 1428]]
+
+        interval = startup.ratio_interval(pam, native)
+        assert interval is not None
+        self.assertEqual(interval, startup.ratio_interval(pam, native))
+        self.assertAlmostEqual(2125 / 1511.5, interval.estimate)
+        self.assertLess(interval.low, interval.estimate)
+        self.assertGreater(interval.high, interval.estimate)
+        self.assertNotEqual(interval, startup.ratio_interval(pam, native, seed=1))
+        # A wider confidence gives a wider interval from the same draws.
+        wider = startup.ratio_interval(pam, native, confidence=0.99)
+        assert wider is not None
+        self.assertLessEqual(wider.low, interval.low)
+        self.assertGreaterEqual(wider.high, interval.high)
+
+    def test_ratio_interval_pairs_runs_so_a_slow_runner_does_not_widen_it(self) -> None:
+        # Run 2 ran on a runner 1.5× slower for both apps; PAM is 1.3× in both runs.
+        pam = [[1290.0, 1300.0, 1310.0], [1935.0, 1950.0, 1965.0]]
+        native = [[990.0, 1000.0, 1010.0], [1485.0, 1500.0, 1515.0]]
+
+        paired = startup.ratio_interval(pam, native)
+        unpaired = startup.ratio_interval(pam, [native[0] + native[1]])
+        assert paired is not None and unpaired is not None
+
+        self.assertTrue(paired.paired)
+        self.assertAlmostEqual(1.3, paired.estimate)
+        self.assertGreater(paired.low, 1.25)
+        self.assertLess(paired.high, 1.35)
+        self.assertFalse(unpaired.paired)
+        self.assertAlmostEqual(1622.5 / 1247.5, unpaired.estimate)
+        self.assertGreater(unpaired.high - unpaired.low, 5 * (paired.high - paired.low))
+
+    def test_ratio_interval_needs_three_iterations_in_every_run(self) -> None:
+        self.assertIsNone(startup.ratio_interval([[1.0, 2.0, 3.0]], [[1.0, 2.0]]))
+        self.assertIsNone(startup.ratio_interval([[1.0, 2.0, 3.0], [1.0, 2.0]], [[1.0, 2.0, 3.0]] * 2))
+        self.assertIsNone(startup.ratio_interval([], [[1.0, 2.0, 3.0]]))
+        same = startup.ratio_interval([[1200.0] * 3], [[1000.0] * 3])
+        self.assertEqual(startup.RatioInterval(1.2, 1.2, 1.2, True), same)
+
+    def test_goal_verdict_reads_the_whole_interval(self) -> None:
+        def verdict(low: float, high: float) -> str:
+            return startup.goal_verdict(startup.RatioInterval((low + high) / 2, low, high, True))
+
+        self.assertEqual("meets the ≤ 1.20× cold-start goal of board #702", verdict(1.05, 1.2))
+        self.assertEqual("misses the ≤ 1.20× cold-start goal of board #702", verdict(1.21, 1.4))
+        self.assertTrue(verdict(1.13, 1.28).startswith("does not settle the ≤ 1.20× cold-start goal"))
+        self.assertIn("pool more runs", verdict(1.2, 1.21))
 
     def test_report_without_native_runs_has_no_gap_column(self) -> None:
         import tempfile
