@@ -11,6 +11,7 @@ use InvalidArgumentException;
 use Pam\Native\Element;
 use Pam\Native\EventKind;
 use Pam\Native\Internal\LazyRows;
+use Pam\Native\Internal\ListKeys;
 use Pam\Native\Internal\PackedLists;
 use Pam\Native\Internal\Wire;
 use Pam\Native\NodeKind;
@@ -91,6 +92,13 @@ final class VirtualizedList extends Element
      * in place keeps its row: replace it. Any other builder (a plain fn, a
      * callable such as self::row(...)) is built on every render.
      *
+     * Keys are kept across renders too: the items of a previous list of
+     * the same component (an unchanged array, or one with items added or
+     * removed at its start or end) keep their keys, and only new items'
+     * keys are computed. That holds for the default key and a `static`
+     * $key taking the item only; an object item's key is read again only
+     * when the object is replaced.
+     *
      * @param iterable<mixed> $items
      * @param Closure(mixed, int): (Renderable|false|null) $row
      * @param (Closure(mixed, int): (string|int))|null $key
@@ -98,13 +106,8 @@ final class VirtualizedList extends Element
     public static function of(iterable $items, Closure $row, ?Closure $key = null): self
     {
         $values = is_array($items) ? array_values($items) : iterator_to_array($items, false);
-        $keys = [];
-        foreach ($values as $index => $item) {
-            $value = $key !== null ? $key($item, $index) : self::defaultKey($item, $index);
-            $keys[] = (string) $value;
-        }
         $list = new self(NodeKind::VirtualList);
-        $list->lazyRows = new LazyRows($values, $keys, $row, reusable: true);
+        $list->lazyRows = new LazyRows($values, ListKeys::of($values, $row, $key), $row, reusable: true);
 
         return $list;
     }
@@ -194,25 +197,6 @@ final class VirtualizedList extends Element
         $list->lazyRows = $rows;
 
         return $list;
-    }
-
-    private static function defaultKey(mixed $item, int $index): string|int
-    {
-        if (is_array($item)) {
-            foreach (['key', 'id'] as $field) {
-                if (isset($item[$field]) && (is_string($item[$field]) || is_int($item[$field]))) {
-                    return $item[$field];
-                }
-            }
-        } elseif (is_object($item)) {
-            foreach (['key', 'id'] as $field) {
-                if (isset($item->{$field}) && (is_string($item->{$field}) || is_int($item->{$field}))) {
-                    return $item->{$field};
-                }
-            }
-        }
-
-        return $index;
     }
 
     public function rowHeight(float $height): self
