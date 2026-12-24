@@ -48,7 +48,8 @@ class PamNativeBenchmark {
             pressHome()
             device.executeShellCommand("pm clear ${BuildConfig.TARGET_PACKAGE}")
         },
-        measureBlock = { startActivityAndWait() },
+        // Probe #1164: firstFrame "window" returns at the window's first frame; trace on until PHP's.
+        measureBlock = { startActivityAndWait(); SystemClock.sleep(3_000) },
     )
 
     /**
@@ -77,7 +78,8 @@ class PamNativeBenchmark {
                     launchedOnce = true
                 }
             },
-            measureBlock = { startActivityAndWait() },
+            // Probe #1164: firstFrame "window" returns at the window's first frame; trace on until PHP's.
+            measureBlock = { startActivityAndWait(); SystemClock.sleep(3_000) },
         )
     }
 
@@ -112,7 +114,8 @@ class PamNativeBenchmark {
                     launchedOnce = true
                 }
             },
-            measureBlock = { startActivityAndWait() },
+            // Probe #1164: firstFrame "window" returns at the window's first frame; trace on until PHP's.
+            measureBlock = { startActivityAndWait(); SystemClock.sleep(3_000) },
         )
     }
 
