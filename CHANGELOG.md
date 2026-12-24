@@ -46,6 +46,15 @@
   alternative UI toolkit. `androidx.benchmark` already reported it, and the
   reports left it out (board #1071).
 
+- Benchmarks: the contract measures the CPU of an idle screen (`idleCpu`,
+  board #1076), the #702 target that had no number. A cold start sits 8 s on
+  its launch screen, then `IdleCpuMetric` reads the scheduler slices of the
+  app's threads over a 10 s window from the Perfetto trace: `idleCpuMs`,
+  `idleWakeups` (a thread of the app put on a CPU) and
+  `idleMainThreadWakeups`, for PAM Native and the platform-native app alike.
+  Every iteration saves the split by thread, which
+  `benchmarks/mobile/idle_cpu.py` lays out next to the native app's.
+
 - Android: a PHP state that is decoded while the UI thread is busy in a long
   frame now shows in the next frame, not in the one after. When a long
   frame ends, the next vsync is dispatched with its earlier timestamp, ahead
