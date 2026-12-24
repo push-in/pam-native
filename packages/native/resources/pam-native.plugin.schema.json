@@ -268,6 +268,16 @@
                                 "maxLength": 512,
                                 "description": "One line shown by pam-native plugin:doctor."
                             },
+                            "requires": {
+                                "type": "array",
+                                "uniqueItems": true,
+                                "maxItems": 32,
+                                "items": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][A-Za-z0-9]{0,63}$"
+                                },
+                                "description": "Fields of these options the application must set when the flag is on (or that have a default); prepare fails otherwise. Requires PAM Native 1.61.0 or later."
+                            },
                             "android": {
                                 "type": "object",
                                 "additionalProperties": false,

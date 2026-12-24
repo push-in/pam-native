@@ -386,6 +386,17 @@ final class Plugin
                     . ($field['description'] === null ? '' : ' (' . $field['description'] . ')'));
             }
         }
+        foreach ($options['flags'] as [$flag, $option]) {
+            if (($config?->has($flag) ?? false) !== true || $config->get($flag) !== true) {
+                continue;
+            }
+            foreach ($option['requires'] as $name) {
+                if (!$config->has($name) && $fields[$name]['default'] === null) {
+                    throw new Failure($label . '.' . $name . ' is required by plugin ' . $plugin->package . ' when ' . $flag . ' is true'
+                        . ($fields[$name]['description'] === null ? '' : ' (' . $fields[$name]['description'] . ')'));
+                }
+            }
+        }
     }
 
     /** The application's `plugins.<key>` value, or null when it sets none. */
@@ -641,6 +652,10 @@ final class Plugin
             if ($description !== null && ($description === '' || strlen($description) > 512 || strpbrk($description, "\n\r\0") !== false)) {
                 throw new Failure($label . ' description must be one line of at most 512 bytes');
             }
+            $fields = array_map(static fn (array $field): string => $field[0], $options['fields']);
+            if (array_diff($option['requires'], $fields) !== [] || array_unique($option['requires']) !== $option['requires']) {
+                throw new Failure($label . ' requires must name fields of the same options, each once');
+            }
             $manifest = $option['android']['manifest'];
             $infoPlist = $option['ios']['info_plist'];
             $entitlements = $option['ios']['entitlements'];
@@ -779,7 +794,7 @@ final class Plugin
             'string' => is_string($value) && $value !== '' && strlen($value) <= self::FIELD_MAX_BYTES && preg_match('/[\x00-\x1f\x7f]/', $value) !== 1
                 ? null : 'must be a non-empty string of at most ' . self::FIELD_MAX_BYTES . ' bytes without control characters',
             'url' => is_string($value) && strlen($value) <= self::FIELD_MAX_BYTES && preg_match('~^https://[^\s/?#@]+(?:[/?#][^\s]*)?$~D', $value) === 1
-                && preg_match('/[\x00-\x1f\x7f]/', $value) !== 1 ? null : 'must be an https:// URL of at most ' . self::FIELD_MAX_BYTES . ' bytes',
+                && preg_match('/[\x00-\x1f\x7f]/', $value) !== 1 ? null : 'must be an https:// URL without user or password, of at most ' . self::FIELD_MAX_BYTES . ' bytes',
         };
     }
 

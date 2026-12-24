@@ -279,6 +279,7 @@ final class Schema
                 ['configKey', 'config_key', T::string(), self::R],
                 ['flags', 'flags', T::map(T::struct('PluginOption', [
                     ['description', 'description', T::option(T::string()), null],
+                    ['requires', 'requires', self::strings(), []],
                     ['android', 'android', T::struct('PluginOptionAndroid', [
                         ['manifest', 'manifest', T::option(T::path()), null],
                     ]), self::E],

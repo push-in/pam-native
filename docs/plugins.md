@@ -363,7 +363,11 @@ putting it in the plugin's `android.manifest` or `ios.infoPlist`. Set
 Each flag has an Android manifest fragment, an Info.plist fragment, an
 entitlements fragment (`ios.entitlements`, 1.60.0 or later), iOS app
 extensions (`ios.extensions`, 1.61.0 or later), or any of them together
-(package-relative paths), and an optional one-line `description`.
+(package-relative paths), and an optional one-line `description`. A flag that
+is useless without a [value](#values-an-application-sets) lists it in
+`requires` (`"requires": ["receiptUrl"]`, 1.61.0 or later): prepare fails when
+the application turns the flag on and leaves that field out, while
+applications without the flag do not need it.
 An application turns flags on in its `pam-native.json`:
 
 ```json

@@ -765,10 +765,10 @@ $assert($fieldsOf($health, '{"health":{"privacyPolicyUrl":"https://example.com/p
 $assert($fieldsOf($health, '{"health":{"privacyPolicyUrl":"https://example.com/p","maxRecords":-5,"debug":true,"label":"Steps & sleep","backgroundSync":true}}')
     === [['debug', true], ['label', 'Steps & sleep'], ['maxRecords', -5], ['privacyPolicyUrl', 'https://example.com/p']], 'the app overrides defaults; flags and fields share the object');
 foreach ([
-    '"privacyPolicyUrl":"http://example.com/privacy"' => 'privacyPolicyUrl must be an https:// URL of at most 4096 bytes',
-    '"privacyPolicyUrl":"https://user@example.com/"' => 'privacyPolicyUrl must be an https:// URL of at most 4096 bytes',
-    '"privacyPolicyUrl":"https://example.com/a b"' => 'privacyPolicyUrl must be an https:// URL of at most 4096 bytes',
-    '"privacyPolicyUrl":true' => 'privacyPolicyUrl must be an https:// URL of at most 4096 bytes',
+    '"privacyPolicyUrl":"http://example.com/privacy"' => 'privacyPolicyUrl must be an https:// URL without user or password, of at most 4096 bytes',
+    '"privacyPolicyUrl":"https://user@example.com/"' => 'privacyPolicyUrl must be an https:// URL without user or password, of at most 4096 bytes',
+    '"privacyPolicyUrl":"https://example.com/a b"' => 'privacyPolicyUrl must be an https:// URL without user or password, of at most 4096 bytes',
+    '"privacyPolicyUrl":true' => 'privacyPolicyUrl must be an https:// URL without user or password, of at most 4096 bytes',
     '"privacyPolicyUrl":"https://e.com","maxRecords":"100"' => 'maxRecords must be an integer from -2147483648 through 2147483647',
     '"privacyPolicyUrl":"https://e.com","maxRecords":2147483648' => 'maxRecords must be an integer from -2147483648 through 2147483647',
     '"privacyPolicyUrl":"https://e.com","maxRecords":1.5' => 'maxRecords must be an integer from -2147483648 through 2147483647',
@@ -921,6 +921,31 @@ foreach (['{"audio":{"receipts":true,"receiptUrl":"https://api.example.com/deliv
     $plist = (string) file_get_contents($iosWorkspace . '/Extensions/AudioNotificationService/Info.plist');
     $assert(str_contains($plist, 'com.apple.usernotifications.service') && str_contains($plist, '$(PRODUCT_MODULE_NAME).NotificationService'), 'notification service Info.plist: ' . $plist);
     $assert(str_contains($plist, '<key>AudioReceiptURL</key>') && str_contains($plist, 'https://api.example.com/delivered'), 'option fields reach the extension Info.plist: ' . $plist);
+    $remove($root);
+}
+// A flag's `requires`: the field is needed only by the apps that turn the flag on.
+$needsUrl = str_replace('"receipts":{', '"receipts":{"requires":["receiptUrl"],', $service);
+$urlError = 'pam-native.json plugins.audio.receiptUrl must be an https:// URL without user or password, of at most 4096 bytes';
+foreach ([
+    '{}' => null,
+    '{"audio":{"receipts":false}}' => null,
+    '{"audio":{"receipts":true,"receiptUrl":"https://api.example.com/delivered"}}' => null,
+    '{"audio":{"receipts":true}}' => 'pam-native.json plugins.audio.receiptUrl is required by plugin vendor/audio when receipts is true',
+    '{"audio":{"receipts":true,"receiptUrl":"http://api.example.com/delivered"}}' => $urlError,
+    '{"audio":{"receipts":true,"receiptUrl":"https://user:secret@api.example.com/delivered"}}' => $urlError,
+    '{"audio":{"receipts":true,"receiptUrl":"https://user@api.example.com/delivered"}}' => $urlError,
+    '{"audio":{"receipts":true,"receiptUrl":""}}' => $urlError,
+] as $config => $message) {
+    $root = $optionsPlugin($needsUrl, $config, $serviceFiles);
+    $assert($fails(static fn () => Project::load($root)) === $message, 'flag requires a field: ' . $config);
+    $remove($root);
+}
+$root = $optionsPlugin(str_replace('"type":"url",', '"type":"url","default":"https://api.example.com/default",', $needsUrl), '{"audio":{"receipts":true}}', $serviceFiles);
+$assert($fails(static fn () => Project::load($root)) === null, 'a default satisfies requires');
+$remove($root);
+foreach (['["other"]', '["receiptUrl","receiptUrl"]'] as $requires) {
+    $root = $optionsPlugin(str_replace('["receiptUrl"]', $requires, $needsUrl), '{}', $serviceFiles);
+    $assert($fails(static fn () => Project::load($root)) === 'plugin vendor/audio option "receipts" requires must name fields of the same options, each once', 'invalid requires ' . $requires);
     $remove($root);
 }
 $duplicate = str_replace('"flags":{', '"flags":{"other":{"ios":{"extensions":[{"kind":3,"name":"AudioNotificationService","bundleSuffix":"other","sourceDirs":["ios/Service"]}]}},', $service);
