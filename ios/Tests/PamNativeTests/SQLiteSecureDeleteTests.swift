@@ -42,10 +42,13 @@ final class SQLiteSecureDeleteTests: XCTestCase {
         ["", "-wal"].contains { (try? Data(contentsOf: URL(fileURLWithPath: file.path + $0)))?.range(of: Data(text.utf8)) != nil }
     }
 
-    private func waitForState(_ expected: String) {
+    @discardableResult
+    private func waitForState(_ expected: String) -> Bool {
         let limit = Date().addingTimeInterval(30)
         while (try? String(contentsOf: state, encoding: .utf8)) != expected, Date() < limit { usleep(20_000) }
-        XCTAssertEqual(try? String(contentsOf: state, encoding: .utf8), expected)
+        let found = try? String(contentsOf: state, encoding: .utf8)
+        XCTAssertEqual(found, expected)
+        return found == expected
     }
 
     private func raw(_ sql: [String], mode: String = "OFF") throws {
@@ -119,6 +122,32 @@ final class SQLiteSecureDeleteTests: XCTestCase {
         XCTAssertFalse(onDisk("OLDSECRET"))
     }
 
+    /// The app may ask for something at any point of a cleaning, the log's
+    /// last checkpoint included: it is an interruption, never a failed attempt.
+    func testAnInterruptionAtAnyPointIsNotAFailedAttempt() throws {
+        try older(rows: 20_000)
+        /// Reopens as an older version's database and returns when its cleaning started.
+        func start() throws -> Date {
+            module.close()
+            try? FileManager.default.removeItem(at: state)
+            module = SQLiteModule(cleaningIdle: 0.02)
+            _ = try value("SELECT 1")
+            let limit = Date().addingTimeInterval(30)
+            while (try? String(contentsOf: state, encoding: .utf8)) == nil, Date() < limit { usleep(200) }
+            return Date()
+        }
+        let began = try start()
+        waitForState("clean")
+        let length = max(Date().timeIntervalSince(began), 0.04)
+        for step in 0..<40 {
+            let began = try start()
+            let request = length * Double(step) / 36
+            while Date().timeIntervalSince(began) < request { usleep(100) }
+            XCTAssertEqual(try value("SELECT COUNT(*) FROM m"), "20000")
+            guard waitForState("clean") else { return XCTFail("stopped by a request \(Int(request * 1_000)) of \(Int(length * 1_000)) ms into the cleaning") }
+        }
+    }
+
     func testDamageFoundByTheRebuildLosesNothingAndStopsAfterThreeLaunches() throws {
         try older(rows: 4_000)
         // One page with rows is ruined; the app can still read the others.
@@ -129,10 +158,15 @@ final class SQLiteSecureDeleteTests: XCTestCase {
         try handle.write(contentsOf: Data(repeating: 0x55, count: 4_096))
         try handle.close()
         for attempt in 1...3 {
-            _ = try value("SELECT 1")
-            waitForState("\(attempt)")
-            module.close()
-            module = SQLiteModule(cleaningIdle: 0.1)
+            // Closing during an attempt interrupts it, and that does not count: then the next launch repeats it.
+            for _ in 0..<20 {
+                _ = try value("SELECT 1")
+                waitForState("\(attempt)")
+                usleep(50_000)
+                module.close()
+                module = SQLiteModule(cleaningIdle: 0.1)
+                if (try? String(contentsOf: state, encoding: .utf8)) == "\(attempt)" { break }
+            }
         }
         _ = try value("SELECT 1")
         usleep(400_000)

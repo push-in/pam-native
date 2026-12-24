@@ -121,13 +121,21 @@ final class SQLiteModule: NativeModule, ClosableNativeModule {
     }
 
     private func compact(_ database: OpaquePointer) -> Compaction {
+        // sqlite3_interrupt stops whatever is running, the checkpoints and the checks included.
+        var interrupted: Bool { sqlite3_errcode(database) == SQLITE_INTERRUPT }
         // A rebuild that stopped halfway leaves its pages in the log.
         defer { _ = checkpoint(database) }
-        _ = checkpoint(database)
-        guard canRebuild(database) else { return .skipped }
+        if !checkpoint(database), interrupted { return .interrupted }
+        guard canRebuild(database) else { return interrupted ? .interrupted : .skipped }
         // On any error, a full disk included, SQLite rolls the rebuild back.
         switch sqlite3_exec(database, "VACUUM", nil, nil, nil) {
-        case SQLITE_OK: return checkpoint(database) ? .done : .failed
+        case SQLITE_OK:
+            if checkpoint(database) { return .done }
+            // Rebuilt already: what is left is short, so it ends now instead of starting over later.
+            if interrupted, checkpoint(database) { return .done }
+            if interrupted { return .interrupted }
+            NSLog("PamNative: SQLite compaction could not empty the log")
+            return .failed
         case SQLITE_INTERRUPT: return .interrupted
         default:
             NSLog("PamNative: SQLite compaction failed: %@", String(cString: sqlite3_errmsg(database)))
