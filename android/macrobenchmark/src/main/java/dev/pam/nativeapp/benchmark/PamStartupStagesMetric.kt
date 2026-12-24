@@ -43,9 +43,20 @@ import androidx.benchmark.traceprocessor.TraceProcessor
  * not run), so a launch that reuses an extracted release reports only
  * `manifest` and `reuse`.
  *
+ * Inside `bindApplication` (board #1096), for any app, the main thread's
+ * time by scheduler state (`PamNative.bind.<state>Ms`: running, waiting for
+ * a CPU, in uninterruptible sleep, the disk reads of page faults on the APK
+ * and its oat files, and sleeping) and the platform's own sections in it
+ * (`PamNative.bind.<section>Ms`, zero when absent): the dex files opened
+ * from their oat files (`OpenDexFilesFromOat`, and `GetBestInfo`, the oat
+ * file status check inside it), the Jetpack App Startup initializers
+ * (`Startup`), `makeApplication`, the graphics setup and the resources. The
+ * same states are reported inside `OpenDexFilesFromOat`
+ * (`PamNative.bind.openDex<State>Ms`).
+ *
  * An app without `PamNative.*` sections (the platform-native baseline)
- * reports only the launch and the platform stages; a PAM app that misses a
- * stage fails the iteration.
+ * reports only the launch, the platform stages and the bind; a PAM app that
+ * misses a stage fails the iteration.
  */
 @OptIn(ExperimentalMetricApi::class)
 class PamStartupStagesMetric : TraceMetric() {
@@ -77,6 +88,8 @@ class PamStartupStagesMetric : TraceMetric() {
             measurements += Measurement("${START}${stage}AtMs", (section.startNs - launch.startNs) / NS_PER_MS)
             measurements += Measurement("${START}${stage}Ms", section.durationNs / NS_PER_MS)
         }
+        measurements += bindMeasurements(traceSession, packageName, launch.startNs)
+        if (pam) measurements += installMeasurements(traceSession, packageName, launch.startNs)
         val bundle = slices.filter { it.name.startsWith(BUNDLE) }
         if (bundle.isNotEmpty()) {
             for (step in BUNDLE_STEPS) {
@@ -94,12 +107,231 @@ class PamStartupStagesMetric : TraceMetric() {
         return measurements
     }
 
+    private fun bindMeasurements(
+        traceSession: TraceProcessor.Session,
+        packageName: String,
+        launchStartNs: Long,
+    ): List<Measurement> {
+        val bind = traceSession.query(bindQuery(packageName, launchStartNs))
+            .map { row -> Bind(row.long("id"), row.long("ts"), row.long("dur"), row.long("utid")) }
+            .firstOrNull() ?: return emptyList()
+        val sections = traceSession.query(bindSectionsQuery(bind.id))
+            .map { row -> row.string("name") to Section(row.string("name"), row.long("ts"), row.long("dur")) }
+            .toList()
+        val measurements = mutableListOf<Measurement>()
+        for ((section, glob) in BIND_SECTIONS) {
+            val found = sections.filter { (name, _) -> globMatches(glob, name) }.map { it.second }
+            measurements += Measurement("$BIND${section}Ms", found.sumOf { it.durationNs } / NS_PER_MS)
+        }
+        measurements += threadStates(traceSession, bind.utid, listOf(bind.startNs to bind.durationNs), "")
+        val openDex = sections.filter { (name, _) -> globMatches(OPEN_DEX_GLOB, name) }.map { it.second }
+        measurements += threadStates(traceSession, bind.utid, openDex.map { it.startNs to it.durationNs }, "openDex")
+        return measurements
+    }
+
+    /**
+     * Inside `bundleInstall` (board #1107): every install thread's time by
+     * scheduler state, summed per role (the threads are told apart by the
+     * sections they run, their names are truncated alike to 15 characters),
+     * and how busy the CPUs were.
+     */
+    private fun installMeasurements(
+        traceSession: TraceProcessor.Session,
+        packageName: String,
+        launchStartNs: Long,
+    ): List<Measurement> {
+        val threads = traceSession.query(threadSlicesQuery(packageName, launchStartNs))
+            .map { row -> Triple(row.string("name"), row.long("utid"), row.long("ts") to row.long("dur")) }
+            .toList()
+        val install = threads.firstOrNull { it.first == "${START}bundleInstall" } ?: return emptyList()
+        val (startNs, durationNs) = install.third
+        val window = listOf(startNs to durationNs)
+        val measurements = mutableListOf<Measurement>()
+        for ((role, section) in INSTALL_ROLES) {
+            val utids = threads.filter { it.first == section }.map { it.second }.distinct()
+            measurements += Measurement("${INSTALL}${role}Threads", utids.size.toDouble())
+            val totals = THREAD_STATES.keys.associateWith { 0L }.toMutableMap()
+            for (utid in utids) {
+                traceSession.query(threadStateQuery(utid, startNs, startNs + durationNs)).forEach { row ->
+                    val state = stateGroup(row.string("state"))
+                    totals[state] = totals.getValue(state) + row.long("dur")
+                }
+            }
+            totals.forEach { (state, ns) ->
+                measurements += Measurement("$INSTALL$role${state.replaceFirstChar { it.uppercase() }}Ms", ns / NS_PER_MS)
+            }
+        }
+        val cpus = traceSession.query(CPU_COUNT_QUERY).map { it.long("cpus") }.firstOrNull() ?: 0L
+        val busy = traceSession.query(busyQuery(startNs, startNs + durationNs, null)).map { it.long("busy") }.firstOrNull() ?: 0L
+        val app = traceSession.query(busyQuery(startNs, startNs + durationNs, packageName))
+            .map { it.long("busy") }.firstOrNull() ?: 0L
+        measurements += Measurement("${INSTALL}cpus", cpus.toDouble())
+        measurements += Measurement("${INSTALL}cpuBusyMs", busy / NS_PER_MS)
+        measurements += Measurement("${INSTALL}cpuAppMs", app / NS_PER_MS)
+        val groups = traceSession.query(cpuGroupsQuery(startNs, startNs + durationNs, packageName))
+            .associate { it.string("grp") to it.long("busy") }
+        for (group in CPU_GROUPS) {
+            measurements += Measurement("${INSTALL}cpu${group.replaceFirstChar { it.uppercase() }}Ms", (groups[group] ?: 0L) / NS_PER_MS)
+        }
+        measurements += Measurement("${INSTALL}windowMs", durationNs / NS_PER_MS)
+        return measurements
+    }
+
+    private fun threadStates(
+        traceSession: TraceProcessor.Session,
+        utid: Long,
+        windows: List<Pair<Long, Long>>,
+        prefix: String,
+    ): List<Measurement> {
+        val totals = THREAD_STATES.keys.associateWith { 0L }.toMutableMap()
+        for ((startNs, durationNs) in windows) {
+            traceSession.query(threadStateQuery(utid, startNs, startNs + durationNs)).forEach { row ->
+                val state = stateGroup(row.string("state"))
+                totals[state] = totals.getValue(state) + row.long("dur")
+            }
+        }
+        return totals.map { (state, ns) ->
+            val name = if (prefix.isEmpty()) state else prefix + state.replaceFirstChar { it.uppercase() }
+            Measurement("$BIND${name}Ms", ns / NS_PER_MS)
+        }
+    }
+
     private data class Section(val name: String, val startNs: Long, val durationNs: Long)
+
+    private data class Bind(val id: Long, val startNs: Long, val durationNs: Long, val utid: Long)
 
     private companion object {
         const val PREFIX = "PamNative."
         const val START = "PamNative.start."
         const val BUNDLE = "PamNative.bundle."
+        const val BIND = "PamNative.bind."
+        const val OPEN_DEX_GLOB = "OpenDexFilesFromOat*"
+        const val INSTALL = "PamNative.install."
+
+        /** Install roles (metric name to the section that marks the thread). */
+        val INSTALL_ROLES = listOf(
+            "installer" to "${START}bundleInstall",
+            "workers" to "${BUNDLE}inflate",
+            "plain" to "${BUNDLE}plain",
+            "startup" to "${START}library",
+            "launch" to "${START}awaitBundle",
+            "main" to "${START}onCreate",
+        )
+
+        const val CPU_COUNT_QUERY = "SELECT COUNT(DISTINCT cpu) AS cpus FROM sched"
+
+        // CPU time on every CPU in [start, end), of every thread but the idle
+        // ones (utid 0) or only of the target process.
+        fun busyQuery(startNs: Long, endNs: Long, packageName: String?) = """
+            SELECT COALESCE(SUM(MIN(s.ts + s.dur, $endNs) - MAX(s.ts, $startNs)), 0) AS busy
+            FROM sched s
+            JOIN thread t USING (utid)
+            LEFT JOIN process p ON t.upid = p.upid
+            WHERE s.utid != 0 AND s.ts < $endNs AND s.ts + s.dur > $startNs
+            ${if (packageName == null) "" else "AND (p.name = '$packageName' OR p.name GLOB '$packageName:*')"}
+        """.trimIndent()
+
+        /** Groups of the other processes' CPU time in the install window, in report order. */
+        val CPU_GROUPS = listOf("systemServer", "graphics", "tracing", "compiler", "harness", "kernel", "other")
+
+        // CPU time in [start, end) of every process but the target one, by
+        // group: who else the install shares the CPUs with on a first launch.
+        fun cpuGroupsQuery(startNs: Long, endNs: Long, packageName: String) = """
+            SELECT CASE
+                WHEN p.name = 'system_server' THEN 'systemServer'
+                WHEN p.name GLOB '*surfaceflinger*' OR p.name GLOB '*graphics*' OR p.name GLOB '*composer*'
+                  OR p.name GLOB '*hwcomposer*' OR p.name GLOB '*gralloc*' THEN 'graphics'
+                WHEN p.name GLOB '*traced*' OR p.name GLOB '*perfetto*' OR p.name GLOB '*heapprofd*' THEN 'tracing'
+                WHEN p.name GLOB '*dex2oat*' OR p.name GLOB '*artd*' OR p.name GLOB '*installd*'
+                  OR p.name GLOB '*dexopt*' OR p.name GLOB '*odrefresh*' OR p.name GLOB '*profman*' THEN 'compiler'
+                WHEN p.name GLOB '*benchmark*' OR p.name GLOB '*adbd*' OR p.name GLOB '*logcat*'
+                  OR p.name GLOB '/system/bin/sh' OR p.name GLOB '*app_process*' OR p.name GLOB '*cmd' THEN 'harness'
+                WHEN p.upid IS NULL OR p.name IS NULL OR p.pid = 2
+                  OR p.parent_upid IN (SELECT upid FROM process WHERE pid = 2)
+                  OR p.name GLOB 'kworker/*' OR p.name GLOB 'ksoftirqd/*' OR p.name GLOB 'rcu_*' THEN 'kernel'
+                ELSE 'other'
+            END AS grp, COALESCE(SUM(MIN(s.ts + s.dur, $endNs) - MAX(s.ts, $startNs)), 0) AS busy
+            FROM sched s
+            JOIN thread t USING (utid)
+            LEFT JOIN process p ON t.upid = p.upid
+            WHERE s.utid != 0 AND s.ts < $endNs AND s.ts + s.dur > $startNs
+              AND (p.name IS NULL OR (p.name != '$packageName' AND p.name NOT GLOB '$packageName:*'))
+            GROUP BY grp
+        """.trimIndent()
+
+        // PamNative thread slices of the target process with their thread.
+        fun threadSlicesQuery(packageName: String, launchStartNs: Long) = """
+            SELECT s.name AS name, s.ts AS ts, s.dur AS dur, t.utid AS utid
+            FROM slice s
+            JOIN thread_track tt ON s.track_id = tt.id
+            JOIN thread t ON tt.utid = t.utid
+            JOIN process p ON t.upid = p.upid
+            WHERE (p.name = '$packageName' OR p.name GLOB '$packageName:*')
+              AND s.name GLOB '$PREFIX*' AND s.dur > 0 AND s.ts >= $launchStartNs
+            ORDER BY s.ts
+        """.trimIndent()
+
+        /**
+         * Platform sections inside `bindApplication` (metric name to slice
+         * name, `*` as in SQL GLOB), at any depth: `GetBestInfo` is inside
+         * `OpenDexFilesFromOat`, which is inside a slice named after the APK.
+         */
+        val BIND_SECTIONS = listOf(
+            "openDex" to OPEN_DEX_GLOB,
+            "getBestInfo" to "GetBestInfo",
+            "startup" to "Startup",
+            "makeApplication" to "makeApplication",
+            "graphics" to "setupGraphicsSupport",
+            "resources" to "ResourcesManager#getResources",
+        )
+
+        /**
+         * Scheduler states (perfetto `thread_state.state`) by group: running,
+         * runnable (preempted or woken, waiting for a CPU), uninterruptible
+         * sleep (`D`: disk reads, page faults on file mappings) and sleeping
+         * (`S`: locks, binder, futex). Anything else counts as `other`.
+         */
+        val THREAD_STATES = linkedMapOf(
+            "running" to setOf("Running"),
+            "runnable" to setOf("R", "R+"),
+            "diskWait" to setOf("D", "DK", "D+"),
+            "sleeping" to setOf("S"),
+            "other" to emptySet(),
+        )
+
+        fun stateGroup(state: String) =
+            THREAD_STATES.entries.firstOrNull { (_, states) -> state in states }?.key ?: "other"
+
+        /** SQL GLOB with only `*`, the only wildcard [BIND_SECTIONS] uses. */
+        fun globMatches(glob: String, name: String) =
+            if (glob.endsWith("*")) name.startsWith(glob.dropLast(1)) else name == glob
+
+        // The first bindApplication of the target process in this launch.
+        fun bindQuery(packageName: String, launchStartNs: Long) = """
+            SELECT s.id AS id, s.ts AS ts, s.dur AS dur, t.utid AS utid
+            FROM slice s
+            JOIN thread_track tt ON s.track_id = tt.id
+            JOIN thread t ON tt.utid = t.utid
+            JOIN process p ON t.upid = p.upid
+            WHERE s.name = 'bindApplication' AND s.dur > 0 AND s.ts >= $launchStartNs
+              AND (p.name = '$packageName' OR p.name GLOB '$packageName:*')
+            ORDER BY s.ts LIMIT 1
+        """.trimIndent()
+
+        // Every slice under bindApplication on its thread.
+        fun bindSectionsQuery(bindId: Long) = """
+            SELECT s.name AS name, s.ts AS ts, s.dur AS dur
+            FROM descendant_slice($bindId) s
+            WHERE s.dur > 0
+        """.trimIndent()
+
+        // The thread's scheduler states, clipped to [start, end).
+        fun threadStateQuery(utid: Long, startNs: Long, endNs: Long) = """
+            SELECT COALESCE(ts.state, '?') AS state,
+              MIN(ts.ts + ts.dur, $endNs) - MAX(ts.ts, $startNs) AS dur
+            FROM thread_state ts
+            WHERE ts.utid = $utid AND ts.ts < $endNs AND ts.ts + ts.dur > $startNs
+        """.trimIndent()
 
         /** `PamTrace.BUNDLE_*`, in the order an install reaches them. */
         val BUNDLE_STEPS = listOf(
