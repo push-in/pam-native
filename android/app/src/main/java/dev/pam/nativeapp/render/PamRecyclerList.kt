@@ -68,6 +68,12 @@ internal class PamRecyclerList(context: Context) : RecyclerView(context), PamDra
     // at its end (initialScrollIndex) that the user scrolled away from must
     // never be pulled back by a resize, a re-measured row or a page landing.
     private var scrollMoved = false
+    /**
+     * A newest-row follow is waiting for its layout: until then the rows on
+     * screen are the ones before it, and the next update (several can land
+     * before a layout) still counts the list as resting on its newest row.
+     */
+    private var newestFollowPending = false
     private var prefetchItems = 5
     private var adaptivePrefetchItems = prefetchItems
     private var lastScrollNanos = 0L
@@ -195,6 +201,7 @@ internal class PamRecyclerList(context: Context) : RecyclerView(context), PamDra
         android.os.Trace.beginSection("PamList.layout")
         try {
             super.onLayout(changed, left, top, right, bottom)
+            newestFollowPending = false
             if (endStateAfterLayout) {
                 endStateAfterLayout = false
                 scrollMoved = true
@@ -393,6 +400,12 @@ internal class PamRecyclerList(context: Context) : RecyclerView(context), PamDra
         // FlatList: anchoring a kept row there opened the list ~70 dp down
         // with its first header hidden (#290).
         val keepStart = (ids != richIds || pixelExtents != richExtents) && restingAtUntouchedStart()
+        // An inverted list resting on its newest row (a chat) shows the row
+        // that becomes the newest, like a React Native inverted FlatList at
+        // offset 0; RecyclerView's own anchor kept the old newest row on the
+        // edge and pushed the new one out of view. Scrolled away, the reader
+        // keeps their place.
+        val keepNewest = keepsNewestRow(richIds, ids, restingAtNewest())
         val headAnchor = if (keepStart) null else headInsertAnchorCapture(richIds, ids)
         val idAnchor = if (!keepStart && headAnchor == null && ids != richIds) firstVisibleKeptAnchor(ids) else null
         // Rows re-measured at rest (media, a preview or reactions arriving):
@@ -445,6 +458,10 @@ internal class PamRecyclerList(context: Context) : RecyclerView(context), PamDra
         // RecyclerView's own anchor keeps the old first row where it was,
         // pushing rows inserted before it out of view.
         if (keepStart && ids.isNotEmpty()) (layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(0, 0)
+        if (keepNewest) {
+            newestFollowPending = true
+            (layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(0, 0)
+        }
         headAnchor?.let(::restoreHeadInsertAnchor)
         resizeAnchor?.let(::restoreHeadInsertAnchor)
         if (sectionSwitch != null && sectionRestore != null) enterSection(sectionSwitch, sectionRestore)
@@ -1753,6 +1770,28 @@ internal class PamRecyclerList(context: Context) : RecyclerView(context), PamDra
         endStateAfterLayout = true
     }
 
+    /**
+     * Inverted, idle and with its newest row (position 0) on the list's edge.
+     * The edge, not "completely visible": a newest row taller than the list
+     * (a photo with the keyboard open) is never whole on screen, and the
+     * next message must still be followed.
+     */
+    private fun restingAtNewest(): Boolean {
+        if (!inverted || !initialPositionApplied || !isLaidOut || isUserScrolling()) return false
+        if (newestFollowPending) return true
+        val layout = layoutManager as? LinearLayoutManager ?: return false
+        if ((adapter?.itemCount ?: 0) == 0) return false
+        val newest = layout.findViewByPosition(0) ?: return false
+        val helper = OrientationHelper.createOrientationHelper(layout, layout.orientation)
+        // Item 0 sits at the screen's end edge of a reversed list.
+        val reversed = layout.reverseLayout xor (horizontal && layoutDirection == LAYOUT_DIRECTION_RTL)
+        return if (reversed) {
+            helper.getDecoratedEnd(newest) <= helper.endAfterPadding
+        } else {
+            helper.getDecoratedStart(newest) >= helper.startAfterPadding
+        }
+    }
+
     private fun restingAtEnd(): Boolean {
         val count = adapter?.itemCount ?: 0
         val layout = layoutManager as? LinearLayoutManager ?: return false
@@ -2343,6 +2382,15 @@ internal fun listPixelOrigin(startDp: Float, density: Float): Double {
 /** True when [next] keeps every id of a non-empty [previous] in order and adds rows after them. */
 internal fun isAppend(previous: List<Long>, next: List<Long>): Boolean =
     previous.isNotEmpty() && next.size > previous.size && next.subList(0, previous.size) == previous
+
+/**
+ * Whether an inverted list resting on its newest row ([restingAtNewest])
+ * scrolls to the new first row of [next]: a different row became the newest
+ * (sent, received, replaced or the newest one deleted). The same newest row
+ * re-measured stays on the edge through RecyclerView's own anchor.
+ */
+internal fun keepsNewestRow(previous: List<Long>, next: List<Long>, restingAtNewest: Boolean): Boolean =
+    restingAtNewest && previous.isNotEmpty() && next.isNotEmpty() && next.first() != previous.first()
 
 /**
  * True when [next] adds new rows before the first row of [previous] it keeps

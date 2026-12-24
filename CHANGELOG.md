@@ -51,6 +51,15 @@
   of its frames showed a new state, the same way for PAM Native and for the
   Compose baseline (`streamNewStatePerFrame`, `benchmarks/mobile/README.md`).
 
+- Android: an inverted list (a chat) resting on its newest row shows each
+  row that becomes the newest, as on iOS and in a React Native inverted
+  `FlatList`. RecyclerView's own anchor kept the previous newest row on the
+  edge, so every message received pushed itself out of view until the user
+  scrolled. The newest row counts as resting when it sits on the list's
+  edge, so a row taller than the list (a photo with the keyboard open) is
+  followed too. A reader scrolled into the history still keeps their place
+  (board #1095).
+
 ## 1.60.0 - 2026-12-23
 
 - iOS: a native progress fill (`progress*`) added to a screen that is
