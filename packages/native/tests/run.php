@@ -4253,6 +4253,30 @@ Runtime::dispatchModuleResult(
     '',
 );
 
+foreach ([
+    [\Pam\Native\ModuleResultStatus::Success, Wire::map(['compacted' => true]), true],
+    [\Pam\Native\ModuleResultStatus::Success, Wire::map(['compacted' => false]), false],
+    [\Pam\Native\ModuleResultStatus::Success, 'garbage', false],
+    // An older host does not know the method: a sign-out goes on all the same.
+    [\Pam\Native\ModuleResultStatus::Failure, 'Unknown SQLite method compact', false],
+] as [$compactStatus, $compactPayload, $compactExpected]) {
+    $compacted = [];
+    $compactRequestId = SQLite::compact('nitro.db', static function (bool $done) use (&$compacted): void {
+        $compacted[] = $done;
+    });
+    $compactCall = TestDiagnostics::$moduleCall;
+    $assert(
+        $compactCall !== null
+            && $compactCall['requestId'] === $compactRequestId
+            && $compactCall['module'] === 'sqlite'
+            && $compactCall['method'] === 'compact'
+            && Wire::decodeMap($compactCall['payload']) == ['database' => 'nitro.db', 'sql' => '', 'arguments' => '[]'],
+        'SQLite compact did not emit one typed bridge call.',
+    );
+    Runtime::dispatchModuleResult($compactRequestId, $compactStatus->value, $compactPayload);
+    $assert($compacted === [$compactExpected], 'SQLite compact must answer once whether the database is clean, and never throw.');
+}
+
 $transactionRequestId = SQLite::transaction(
     'nitro.db',
     [
