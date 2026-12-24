@@ -122,6 +122,56 @@ BUNDLE_STEPS = (
 )
 
 
+BIND = "PamNative.bind."
+
+# Inside bindApplication (board #1096): (metric, what). PamStartupStagesMetric
+# reports them for both apps: the main thread's time by scheduler state, and
+# the platform's sections in the bind.
+BIND_ROWS = (
+    ("running", "main thread running"),
+    ("runnable", "waiting for a CPU"),
+    ("diskWait", "uninterruptible sleep (`D`): disk reads, page faults on the APK and its oat files"),
+    ("sleeping", "sleeping (`S`): locks, binder, futex"),
+    ("other", "other scheduler states"),
+    ("openDex", "`OpenDexFilesFromOat`: opens the dex files from their oat files"),
+    ("openDexRunning", "↳ running"),
+    ("openDexRunnable", "↳ waiting for a CPU"),
+    ("openDexDiskWait", "↳ uninterruptible sleep (`D`)"),
+    ("getBestInfo", "↳ `GetBestInfo`: oat file status check"),
+    ("startup", "`Startup`: Jetpack App Startup initializers"),
+    ("makeApplication", "`makeApplication`: the Application class"),
+    ("graphics", "`setupGraphicsSupport`"),
+    ("resources", "`ResourcesManager#getResources`"),
+)
+
+
+def bind_breakdown(flat: list[dict[str, float]], native_flat: list[dict[str, float]]) -> list[str]:
+    """Markdown rows of where bindApplication's time goes, PAM Native and native side by side (empty without them)."""
+    mine = [iteration for iteration in flat if f"{BIND}runningMs" in iteration]
+    theirs = [iteration for iteration in native_flat if f"{BIND}runningMs" in iteration]
+    if not mine:
+        return []
+    binds = [it[f"{PREFIX}bindApplicationMs"] for it in mine if f"{PREFIX}bindApplicationMs" in it]
+    lines = [
+        "",
+        f"Inside `bindApplication` ({fmt(median(binds)) if binds else '—'} ms in median), median per iteration: the main"
+        " thread by scheduler state (adds up to the bind), then the platform's sections in it.",
+        "",
+    ]
+    if theirs:
+        lines += ["| Part | What | PAM Native | Native | Difference |", "| --- | --- | ---: | ---: | ---: |"]
+    else:
+        lines += ["| Part | What | PAM Native |", "| --- | --- | ---: |"]
+    for name, what in BIND_ROWS:
+        value = median([it.get(f"{BIND}{name}Ms", 0.0) for it in mine])
+        row = f"| `{name}` | {what} | {fmt(value)} |"
+        if theirs:
+            other = median([it.get(f"{BIND}{name}Ms", 0.0) for it in theirs])
+            row += f" {fmt(other)} | {fmt(value - other)} |"
+        lines.append(row)
+    return lines
+
+
 def bundle_steps(flat: list[dict[str, float]]) -> list[str]:
     """Markdown rows of the bundle install, step by step (empty without bundle metrics)."""
     with_steps = [iteration for iteration in flat if f"{BUNDLE}manifestWallMs" in iteration]
@@ -144,6 +194,72 @@ def bundle_steps(flat: list[dict[str, float]]) -> list[str]:
         count = median([it.get(f"{BUNDLE}{step}Count", 0.0) for it in with_steps])
         share = f"{100 * wall / install:.0f}%" if install else "—"
         lines.append(f"| `{step}` | {thread} | {what} | {fmt(wall)} | {share} | {fmt(total)} | {count:.0f} |")
+    return lines
+
+
+INSTALL = "PamNative.install."
+
+# Inside bundleInstall (board #1107): (role, thread, what). The roles are told
+# apart by the sections their threads run.
+INSTALL_ROLES = (
+    ("installer", "asset-install", "reads the pack, parses the index, renames the release"),
+    ("workers", "workers", "inflate, verify and write the chunks"),
+    ("plain", "plain", "copies the plain APK assets"),
+    ("startup", "startup", "`System.loadLibrary` of the engine, then waits for the install"),
+    ("launch", "launch", "waits for `pam-startup`"),
+    ("main", "main", "`PamActivity.onCreate`, then the platform"),
+)
+INSTALL_STATES = ("running", "runnable", "diskWait", "sleeping")
+
+
+# Groups of the other processes' CPU time in the install window (metric suffix, label).
+INSTALL_CPU_GROUPS = (
+    ("systemServer", "`system_server`"),
+    ("graphics", "graphics (SurfaceFlinger, composer, allocator)"),
+    ("tracing", "tracing (perfetto)"),
+    ("compiler", "ART compilation (dex2oat, artd, installd)"),
+    ("harness", "harness (benchmark, adbd, shell, logcat)"),
+    ("kernel", "kernel threads"),
+    ("other", "other"),
+)
+
+
+def install_breakdown(flat: list[dict[str, float]]) -> list[str]:
+    """Markdown rows of the install's threads by scheduler state and the CPU load (empty without them)."""
+    with_states = [iteration for iteration in flat if f"{INSTALL}windowMs" in iteration]
+    if not with_states:
+        return []
+
+    def value(name: str) -> float:
+        return median([it.get(f"{INSTALL}{name}", 0.0) for it in with_states])
+
+    window, cpus = value("windowMs"), value("cpus")
+    capacity = window * cpus
+    busy, app = value("cpuBusyMs"), value("cpuAppMs")
+    lines = [
+        "",
+        f"Inside `bundleInstall` ({fmt(window)} ms in median), every install thread by scheduler state,"
+        " summed per role (median per iteration):",
+        "",
+        "| Role | Thread | What | Threads | Running | Waiting for a CPU | Disk (`D`) | Sleeping |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for role, thread, what in INSTALL_ROLES:
+        states = " | ".join(fmt(value(f"{role}{state[0].upper()}{state[1:]}Ms")) for state in INSTALL_STATES)
+        lines.append(f"| `{role}` | {thread} | {what} | {value(f'{role}Threads'):.0f} | {states} |")
+    if capacity:
+        lines += [
+            "",
+            f"CPU in the window: {fmt(busy)} of {fmt(capacity)} ms busy on {cpus:.0f} CPUs"
+            f" ({100 * busy / capacity:.0f}%), {fmt(app)} ms of it in the app ({100 * app / capacity:.0f}%),"
+            f" {fmt(busy - app)} ms in other processes.",
+        ]
+        groups = [(label, value(f"cpu{name[0].upper()}{name[1:]}Ms")) for name, label in INSTALL_CPU_GROUPS]
+        if any(f"{INSTALL}cpuOtherMs" in iteration for iteration in with_states):
+            lines.append(
+                "The other processes, by group (median per iteration): "
+                + ", ".join(f"{label} {fmt(ms)}" for label, ms in groups) + "."
+            )
     return lines
 
 
@@ -413,6 +529,7 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native
                     f"| ↳ `{stage}` | in `process`: the new process before it binds | {fmt(mine)} | {fmt(theirs)}"
                     f" | {fmt(mine - theirs)} |"
                 )
+    lines += bind_breakdown(flat, native_flat)
     lines += ["", "Where else the time went (median duration; off the path or inside a segment above):", ""]
     lines += ["| Stage | Thread | What | Median | Started at |", "| --- | --- | --- | ---: | ---: |"]
     for stage, thread, what in DETAILS:
@@ -421,6 +538,7 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native
         if durations:
             lines.append(f"| `{stage}` | {thread} | {what} | {fmt(median(durations))} | {fmt(median(starts))} |")
     lines += bundle_steps(flat)
+    lines += install_breakdown(flat)
     return "\n".join(lines) + "\n"
 
 

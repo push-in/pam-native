@@ -126,6 +126,34 @@ bundle and compiles PHP like on the first launch after an install.
 | `entry` | worker | C bridge | the app's entry script: Composer autoload, bootstrap, what it renders |
 | `reportFullyDrawn` | main | host | `reportFullyDrawn()` after the first frame commits |
 
+Inside `bindApplication` (board #1096), for both apps, the metric also
+reports the main thread's time by scheduler state (`PamNative.bind.runningMs`,
+`runnableMs`, `diskWaitMs`, `sleepingMs`, `otherMs`; they add up to the bind)
+and the platform's sections in it (`openDexMs` for `OpenDexFilesFromOat`,
+with its own `openDexRunningMs`, `openDexRunnableMs` and `openDexDiskWaitMs`,
+`getBestInfoMs`, `startupMs` for the Jetpack App Startup initializers,
+`makeApplicationMs`, `graphicsMs` and `resourcesMs`). The startup reports put
+them side by side under "Inside `bindApplication`". On the CI emulator most of
+the bind is uninterruptible sleep in `OpenDexFilesFromOat` (page faults on the
+APK and its oat files) in both apps, so read the running time for the app's
+own cost.
+
+Inside `bundleInstall` (board #1107), PAM Native only, the metric reports
+every install thread's time by scheduler state, summed per role
+(`PamNative.install.<role><State>Ms` and `<role>Threads`; roles `installer`,
+`workers`, `plain`, `startup`, `launch`, `main`, told apart by the sections
+their threads run, since the kernel truncates the install threads' names
+alike), and the CPU load of the window: `cpus`, `cpuBusyMs` (every process)
+and `cpuAppMs` (the app), with `windowMs`, and the other processes' CPU time
+by group: `cpuSystemServerMs`, `cpuGraphicsMs` (SurfaceFlinger, composer,
+allocator), `cpuTracingMs` (perfetto), `cpuCompilerMs` (dex2oat, artd,
+installd), `cpuHarnessMs` (the benchmark, adbd, shell, logcat),
+`cpuKernelMs` (kernel threads) and `cpuOtherMs`. The startup reports print
+them under "every install thread by scheduler state". When the CPUs are near
+100% busy and most of it is other processes, a slow install is contention on
+the emulator rather than the install's own work; the groups tell whether that
+is the platform launching the app or the measurement itself.
+
 With the first `php.flush`, `php.render`, `engine.commit`, `decode`,
 `queue.batch` and `mount` of the launch, `report` runs `startup.py --pam …
 --native …` into `startup.md`: the path to the first full frame as segments

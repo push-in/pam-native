@@ -10,6 +10,12 @@
   8 ms to an inverted, keyed chat list that rests on the newest message)
   (boards #1074 and #1095).
 
+- Tests: a failure in the Android split-screen contract still ends the split
+  screen, and the contract then checks that a new task takes the window focus
+  (closing system dialogs and going home once if it does not), naming the
+  window that holds the focus otherwise, instead of leaving 57 later tests
+  without window focus and the API 36 job out of time (board #1103).
+
 - Android 16 (API 36): an auto-focused input in a sheet that is closed and
   opened again could stay focused with no keyboard. The window's insets
   controller kept the keyboard as requested visible while the window never
@@ -18,6 +24,22 @@
   the keyboard request once, and the next request opens it. In the CI probe
   the stuck case went from 6 of 90 opens to 0 of 80, with the reset firing
   11 times.
+
+- Benchmarks: the cold-start reports break the first launch's bundle install
+  down by thread role (installer, chunk workers, plain copy, engine library,
+  launch, main) and scheduler state, with how busy the CPUs were in the
+  window, how much of it was the app and which other processes took the rest
+  (`system_server`, graphics, perfetto, ART compilation, the harness, kernel
+  threads), so a slow install shows whether it is its own work, waiting for a
+  CPU or waiting for the disk (board #1107).
+
+- Benchmarks: the cold-start reports break `bindApplication` down for PAM
+  Native and the platform-native app: the main thread's time by scheduler
+  state (running, waiting for a CPU, disk wait, sleeping) and the platform's
+  sections in it (`OpenDexFilesFromOat`, `GetBestInfo`, the App Startup
+  initializers, `makeApplication`, graphics and resources setup), so a gap in
+  the bind shows whether it is the app's own work or the emulator's disk
+  (board #1096).
 
 - Benchmarks: the cold-start reports give the PAM Native ÷ native launch
   ratio with a 95% bootstrap interval and read it against the ≤ 1.20× goal
@@ -42,6 +64,15 @@
   deliveries keep their order. The state stream benchmark reports how many
   of its frames showed a new state, the same way for PAM Native and for the
   Compose baseline (`streamNewStatePerFrame`, `benchmarks/mobile/README.md`).
+
+- Android: an inverted list (a chat) resting on its newest row shows each
+  row that becomes the newest, as on iOS and in a React Native inverted
+  `FlatList`. RecyclerView's own anchor kept the previous newest row on the
+  edge, so every message received pushed itself out of view until the user
+  scrolled. The newest row counts as resting when it sits on the list's
+  edge, so a row taller than the list (a photo with the keyboard open) is
+  followed too. A reader scrolled into the history still keeps their place
+  (board #1095).
 
 ## 1.60.0 - 2026-12-23
 
