@@ -122,6 +122,56 @@ BUNDLE_STEPS = (
 )
 
 
+BIND = "PamNative.bind."
+
+# Inside bindApplication (board #1096): (metric, what). PamStartupStagesMetric
+# reports them for both apps: the main thread's time by scheduler state, and
+# the platform's sections in the bind.
+BIND_ROWS = (
+    ("running", "main thread running"),
+    ("runnable", "waiting for a CPU"),
+    ("diskWait", "uninterruptible sleep (`D`): disk reads, page faults on the APK and its oat files"),
+    ("sleeping", "sleeping (`S`): locks, binder, futex"),
+    ("other", "other scheduler states"),
+    ("openDex", "`OpenDexFilesFromOat`: opens the dex files from their oat files"),
+    ("openDexRunning", "↳ running"),
+    ("openDexRunnable", "↳ waiting for a CPU"),
+    ("openDexDiskWait", "↳ uninterruptible sleep (`D`)"),
+    ("getBestInfo", "↳ `GetBestInfo`: oat file status check"),
+    ("startup", "`Startup`: Jetpack App Startup initializers"),
+    ("makeApplication", "`makeApplication`: the Application class"),
+    ("graphics", "`setupGraphicsSupport`"),
+    ("resources", "`ResourcesManager#getResources`"),
+)
+
+
+def bind_breakdown(flat: list[dict[str, float]], native_flat: list[dict[str, float]]) -> list[str]:
+    """Markdown rows of where bindApplication's time goes, PAM Native and native side by side (empty without them)."""
+    mine = [iteration for iteration in flat if f"{BIND}runningMs" in iteration]
+    theirs = [iteration for iteration in native_flat if f"{BIND}runningMs" in iteration]
+    if not mine:
+        return []
+    binds = [it[f"{PREFIX}bindApplicationMs"] for it in mine if f"{PREFIX}bindApplicationMs" in it]
+    lines = [
+        "",
+        f"Inside `bindApplication` ({fmt(median(binds)) if binds else '—'} ms in median), median per iteration: the main"
+        " thread by scheduler state (adds up to the bind), then the platform's sections in it.",
+        "",
+    ]
+    if theirs:
+        lines += ["| Part | What | PAM Native | Native | Difference |", "| --- | --- | ---: | ---: | ---: |"]
+    else:
+        lines += ["| Part | What | PAM Native |", "| --- | --- | ---: |"]
+    for name, what in BIND_ROWS:
+        value = median([it.get(f"{BIND}{name}Ms", 0.0) for it in mine])
+        row = f"| `{name}` | {what} | {fmt(value)} |"
+        if theirs:
+            other = median([it.get(f"{BIND}{name}Ms", 0.0) for it in theirs])
+            row += f" {fmt(other)} | {fmt(value - other)} |"
+        lines.append(row)
+    return lines
+
+
 def bundle_steps(flat: list[dict[str, float]]) -> list[str]:
     """Markdown rows of the bundle install, step by step (empty without bundle metrics)."""
     with_steps = [iteration for iteration in flat if f"{BUNDLE}manifestWallMs" in iteration]
@@ -413,6 +463,7 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native
                     f"| ↳ `{stage}` | in `process`: the new process before it binds | {fmt(mine)} | {fmt(theirs)}"
                     f" | {fmt(mine - theirs)} |"
                 )
+    lines += bind_breakdown(flat, native_flat)
     lines += ["", "Where else the time went (median duration; off the path or inside a segment above):", ""]
     lines += ["| Stage | Thread | What | Median | Started at |", "| --- | --- | --- | ---: | ---: |"]
     for stage, thread, what in DETAILS:

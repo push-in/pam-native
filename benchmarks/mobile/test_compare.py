@@ -893,6 +893,37 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertIn("| **launch** | — | intent to first frame drawn | 1,555 | | 100% |", installed)
         self.assertIn("| `awaitBundle` | launch | waits for the engine library and the bundle | 10.0 |", installed)
 
+    def test_report_breaks_the_bind_down_by_thread_state_and_section_in_both_apps(self) -> None:
+        import tempfile
+
+        def with_bind(iteration: dict[str, float], disk: float, open_dex: float) -> dict[str, float]:
+            parts = {"running": 20, "runnable": 10, "diskWait": disk, "sleeping": 5, "other": 0,
+                     "openDex": open_dex, "openDexRunning": 4, "openDexRunnable": 2, "openDexDiskWait": open_dex - 6,
+                     "getBestInfo": open_dex / 2, "startup": 3, "makeApplication": 0.5, "graphics": 2, "resources": 1}
+            for name, value in parts.items():
+                iteration[f"PamNative.bind.{name}Ms"] = value
+            return iteration
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pam = [self.report(root, "pam", [with_bind(self.pam_iteration(), disk, disk - 10) for disk in (200, 300, 400)])]
+            native = [self.report(root, "native", [with_bind(self.native_iteration(900), disk, disk - 10) for disk in (90, 100, 110)])]
+            text = startup.report(pam, native)
+            alone = startup.report(pam, [])
+            old = startup.report([self.report(root, "old", [self.pam_iteration()])], [self.report(root, "oldn", [self.native_iteration(900)])])
+
+        # bindApplication is 40 ms in the PAM fixture; the parts are medians of their own.
+        self.assertIn("Inside `bindApplication` (40.0 ms in median)", text)
+        self.assertIn("| `diskWait` | uninterruptible sleep (`D`): disk reads, page faults on the APK and its oat files | 300 | 100 | 200 |", text)
+        self.assertIn("| `openDex` | `OpenDexFilesFromOat`: opens the dex files from their oat files | 290 | 90.0 | 200 |", text)
+        self.assertIn("| `openDexDiskWait` | ↳ uninterruptible sleep (`D`) | 284 | 84.0 | 200 |", text)
+        self.assertIn("| `getBestInfo` | ↳ `GetBestInfo`: oat file status check | 145 | 45.0 | 100 |", text)
+        self.assertIn("| `running` | main thread running | 20.0 | 20.0 | 0.0 |", text)
+        # Without native runs, only the PAM column; without the metrics (older runs), no table.
+        self.assertIn("| Part | What | PAM Native |\n", alone)
+        self.assertIn("| `diskWait` | uninterruptible sleep (`D`): disk reads, page faults on the APK and its oat files | 300 |\n", alone)
+        self.assertNotIn("Inside `bindApplication`", old)
+
     def test_report_lays_the_bundle_install_out_step_by_step(self) -> None:
         import tempfile
 
