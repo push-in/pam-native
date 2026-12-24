@@ -25,7 +25,11 @@ use Pam\Native\Protocol;
 final class Inspect
 {
 
-    public static function doctor(string $path): int
+    /**
+     * The Android doctor. `$iosMinimumBlocks`: an `ios.minimumVersion` below
+     * what a plugin requires fails it too (off for Android-only releases).
+     */
+    public static function doctor(string $path, bool $iosMinimumBlocks = true): int
     {
         $project = Project::load($path);
         $nativeHome = Runtime::nativeHome();
@@ -36,11 +40,8 @@ final class Inspect
         $debugId = $project->isolatedDebugApplicationId($error);
         $healthy = $debugId !== null;
         Tools::check('Debug application ID', $debugId !== null, $debugId ?? (string) $error);
-        $javaVersion = Tools::version('java', ['-version']);
-        $major = Tools::javaMajorVersion($javaVersion);
-        $javaReady = Tools::commandExists('java') && $major !== null && $major >= 17;
-        $healthy = $healthy && $javaReady;
-        Tools::check('Java 17+', $javaReady, $javaVersion);
+        $iosReady = self::iosMinimumCheck($project);
+        $healthy = self::javaCheck() && $healthy;
         $sdk = self::androidSdk($sdkError);
         $healthy = $healthy && $sdk !== null;
         Tools::check('Android SDK', $sdk !== null, $sdk === null ? (string) $sdkError : Fs::display($sdk));
@@ -74,6 +75,9 @@ final class Inspect
             throw new Failure('Pam Native doctor found blocking Android requirements');
         }
         echo "\nPam Native is ready to build Android applications.\n";
+        if (!$iosReady && $iosMinimumBlocks) {
+            throw new Failure('Pam Native doctor found an iOS minimum below what the installed plugins require');
+        }
 
         return 0;
     }
@@ -176,6 +180,26 @@ final class Inspect
         return null;
     }
 
+    /**
+     * The `ios.minimumVersion` row: it must meet the highest iOS minimum of
+     * the installed plugins. Only iOS work needs it, so the other checks go
+     * on, and `doctor --fix` raises it (#785).
+     */
+    private static function iosMinimumCheck(Project $project): bool
+    {
+        $minimum = $project->manifest['ios']['minimum_version'];
+        $requirement = $project->iosPluginRequirement();
+        Tools::check(
+            'iOS minimum version',
+            $requirement === null,
+            $requirement === null
+                ? $minimum . ', meets every installed plugin'
+                : Project::iosRequirementText($requirement, $minimum) . '; run `pam mobile doctor --fix` to raise it',
+        );
+
+        return $requirement === null;
+    }
+
     /** The C engine sources the build compiles; their fingerprint, or what is missing. */
     private static function engineCheck(string $nativeHome, string $how): bool
     {
@@ -219,6 +243,7 @@ final class Inspect
         Tools::check('PHP ' . $runtime->release['php_version'] . ' iOS runtime', true, $detail);
         $engine = self::engineCheck(Runtime::nativeHome(), 'prebuilt for this fingerprint or built with scripts/build-ios-engine.sh');
         $healthy = $healthy && $engine;
+        $healthy = self::iosMinimumCheck($project) && $healthy;
         if (!$healthy) {
             throw new Failure('Pam Native doctor found blocking iOS requirements');
         }
@@ -403,6 +428,7 @@ final class Inspect
         $nativeHome = Runtime::nativeHome();
         if (is_file(Fs::join($path, Project::MANIFEST_NAME))) {
             $project = Project::load($path);
+            $project->requireIosPluginMinimum();
             [$root, $plugins, $iosMinimum, $subject, $ownTests] = [$project->root, $project->plugins, $project->manifest['ios']['minimum_version'], $project->manifest['name'], false];
         } else {
             $plugin = Plugin::fromPackage($path);
@@ -530,5 +556,26 @@ final class Inspect
         }
 
         return $errors;
+    }
+
+    /**
+     * The Java row: the JDK Gradle will use (JAVA_HOME first, then the PATH)
+     * and where it came from. A JAVA_HOME without bin/java is a warning, and
+     * the PATH is checked instead.
+     */
+    public static function javaCheck(): bool
+    {
+        $java = Tools::java();
+        if ($java['invalid'] !== null) {
+            Tools::warn('JAVA_HOME', Fs::display($java['invalid']) . ' has no bin/java; Gradle will refuse it');
+        }
+        $version = Tools::version($java['command'], ['-version']);
+        $major = Tools::javaMajorVersion($version);
+        $found = Tools::commandExists($java['command']);
+        $ready = $found && $major !== null && $major >= 17;
+        $firstLine = (string) (preg_split('/\r?\n/', $version)[0] ?? '');
+        Tools::check('Java 17+', $ready, $found ? $firstLine . ' (' . $java['source'] . ')' : $version);
+
+        return $ready;
     }
 }

@@ -510,8 +510,8 @@ On the Mac (VM or host) with Xcode, PHP 8.5, Rust and the iOS Simulator:
    `diff -r /tmp/showcase-rust/.pam-native/ios/App .pam-native/ios/App`
    must print nothing (repeat with `tvos:prepare` and `.pam-native/tvos/App`).
 6. Real builds with the PHP CLI: `php ../../packages/native/bin/pam-native ios:build .`
-   and `tvos:build .` must print `Built …/DerivedData/Build/Products/Debug-iphonesimulator/Pam Native Showcase.app`
-   (`Debug-appletvsimulator` for tvOS) and `Preserved dist/…-ios-debug.app`;
+   and `tvos:build .` must print `Built dist/…-ios-debug.app` (`-tvos-debug.app`;
+   before board #129 they printed the deleted `DerivedData` app and `Preserved dist/…`);
    with a booted iPhone simulator, `ios:run .`, `ios:logs .` (Ctrl+C),
    `ios:screenshot .`, `ios:devtools .` and `ios:diagnostics .` must work;
    with a booted Apple TV simulator, `tvos:run .`.

@@ -7,6 +7,9 @@ namespace Pam\Native\Cli\Project;
 use Pam\Native\Cli\Failure;
 use Pam\Native\Cli\Json\Deserializer;
 use Pam\Native\Cli\Json\JsonError;
+use Pam\Native\Cli\Json\JsonObject;
+use Pam\Native\Cli\Json\Type;
+use Pam\Native\Cli\Json\Writer;
 use Pam\Native\Cli\Support\Fs;
 use Pam\Native\Cli\Support\Rust;
 
@@ -37,6 +40,214 @@ final class Project
         $plugins = Plugin::discover($root, $manifest);
 
         return new self($root, $manifest, $plugins);
+    }
+
+    /**
+     * The highest iOS minimum an installed plugin requires above
+     * `ios.minimumVersion`, and the plugins that require it; null when the
+     * app minimum already meets every plugin.
+     *
+     * @return array{version: string, packages: list<string>}|null
+     */
+    public function iosPluginRequirement(): ?array
+    {
+        $highest = Validate::iosVersion($this->manifest['ios']['minimum_version']);
+        $packages = [];
+        foreach ($this->plugins as $plugin) {
+            // Plugin::validateManifest already checked the major.minor format.
+            $version = Validate::iosVersion($plugin->manifest['ios']['minimum_version']);
+            if ($version === null || $version < $highest || ($version == $highest && $packages === [])) {
+                continue;
+            }
+            if ($version > $highest) {
+                $highest = $version;
+                $packages = [];
+            }
+            $packages[] = $plugin->package;
+        }
+        if ($packages === []) {
+            return null;
+        }
+
+        return ['version' => $highest[0] . '.' . $highest[1], 'packages' => $packages];
+    }
+
+    /** iOS host generation needs an app minimum that meets every plugin (Android builds do not). */
+    public function requireIosPluginMinimum(): void
+    {
+        $requirement = $this->iosPluginRequirement();
+        if ($requirement !== null) {
+            throw new Failure(self::iosRequirementText($requirement, $this->manifest['ios']['minimum_version'])
+                . '; raise ios.minimumVersion in ' . self::MANIFEST_NAME . ' (`pam mobile doctor --fix` does it)');
+        }
+    }
+
+    /** @param array{version: string, packages: list<string>} $requirement */
+    public static function iosRequirementText(array $requirement, string $appMinimum): string
+    {
+        $packages = $requirement['packages'];
+
+        return (count($packages) === 1 ? 'plugin ' . $packages[0] . ' requires' : 'plugins ' . implode(', ', $packages) . ' require')
+            . ' iOS ' . $requirement['version'] . ', but the app minimum is ' . $appMinimum;
+    }
+
+    /**
+     * `doctor --fix`: raises `ios.minimumVersion` in `pam-native.json` to the
+     * highest minimum of the installed plugins (never lowers it). The value is
+     * replaced in place, so the rest of the file keeps its bytes; a manifest
+     * without the key is rewritten with it. Returns the change it made, or
+     * null when there was nothing to raise.
+     */
+    public static function raiseIosMinimum(string $path): ?string
+    {
+        $project = self::load($path);
+        $requirement = $project->iosPluginRequirement();
+        if ($requirement === null) {
+            return null;
+        }
+        $manifestPath = Fs::join($project->root, self::MANIFEST_NAME);
+        $contents = Fs::readToString($manifestPath, $error);
+        if ($contents === null) {
+            throw new Failure('cannot read ' . Fs::display($manifestPath) . ': ' . $error);
+        }
+        $version = $requirement['version'];
+        $span = self::iosMinimumSpan($contents);
+        if ($span !== null) {
+            $next = substr_replace($contents, Writer::string($version), $span[0], $span[1]);
+        } else {
+            try {
+                $manifest = Deserializer::fromStr($contents, Type::value());
+            } catch (JsonError $error) {
+                throw new Failure('invalid ' . Fs::display($manifestPath) . ': ' . $error->getMessage());
+            }
+            if (!$manifest instanceof JsonObject) {
+                throw new Failure(Fs::display($manifestPath) . ' must contain a JSON object');
+            }
+            $ios = $manifest->get('ios');
+            if ($ios === null) {
+                $ios = new JsonObject();
+            }
+            if (!$ios instanceof JsonObject) {
+                throw new Failure(self::MANIFEST_NAME . ' ios must be an object');
+            }
+            $ios->set('minimumVersion', $version);
+            $manifest->set('ios', $ios);
+            $next = Writer::pretty($manifest) . "\n";
+        }
+        Fs::writeAtomic($manifestPath, $next);
+        $previous = $project->manifest['ios']['minimum_version'];
+        if (self::load($path)->manifest['ios']['minimum_version'] !== $version) {
+            Fs::writeAtomic($manifestPath, $contents);
+            throw new Failure('cannot raise ios.minimumVersion in ' . Fs::display($manifestPath) . '; set it to ' . $version . ' by hand');
+        }
+
+        return 'ios.minimumVersion ' . $previous . ' → ' . $version . ' (' . implode(', ', $requirement['packages']) . ')';
+    }
+
+    /**
+     * Byte offset and length of the string value of `ios.minimumVersion`
+     * (the manifest decoder refuses duplicate fields); null when the manifest
+     * has no such string or cannot be scanned.
+     *
+     * @return array{0: int, 1: int}|null
+     */
+    private static function iosMinimumSpan(string $json): ?array
+    {
+        $offset = 0;
+        $found = null;
+        $scanned = self::scanJsonValue($json, $offset, [], $found);
+        self::skipJsonWhitespace($json, $offset);
+
+        return $scanned && $offset === strlen($json) ? $found : null;
+    }
+
+    /**
+     * @param list<string|null> $path
+     * @param array{0: int, 1: int}|null $found
+     */
+    private static function scanJsonValue(string $json, int &$offset, array $path, ?array &$found): bool
+    {
+        self::skipJsonWhitespace($json, $offset);
+        $character = $json[$offset] ?? '';
+        if ($character === '{' || $character === '[') {
+            $object = $character === '{';
+            $close = $object ? '}' : ']';
+            $offset++;
+            self::skipJsonWhitespace($json, $offset);
+            if (($json[$offset] ?? '') === $close) {
+                $offset++;
+                return true;
+            }
+            while (true) {
+                $key = null;
+                if ($object) {
+                    self::skipJsonWhitespace($json, $offset);
+                    $start = $offset;
+                    if (!self::scanJsonString($json, $offset)) {
+                        return false;
+                    }
+                    $key = json_decode(substr($json, $start, $offset - $start));
+                    if (!is_string($key)) {
+                        return false;
+                    }
+                    self::skipJsonWhitespace($json, $offset);
+                    if (($json[$offset] ?? '') !== ':') {
+                        return false;
+                    }
+                    $offset++;
+                }
+                if (!self::scanJsonValue($json, $offset, [...$path, $key], $found)) {
+                    return false;
+                }
+                self::skipJsonWhitespace($json, $offset);
+                $next = $json[$offset] ?? '';
+                $offset++;
+                if ($next === $close) {
+                    return true;
+                }
+                if ($next !== ',') {
+                    return false;
+                }
+            }
+        }
+        if ($character === '"') {
+            $start = $offset;
+            if (!self::scanJsonString($json, $offset)) {
+                return false;
+            }
+            if ($path === ['ios', 'minimumVersion']) {
+                $found = [$start, $offset - $start];
+            }
+
+            return true;
+        }
+        $length = strcspn($json, ",}] \t\r\n", $offset);
+        $offset += $length;
+
+        return $length > 0;
+    }
+
+    private static function scanJsonString(string $json, int &$offset): bool
+    {
+        if (($json[$offset] ?? '') !== '"') {
+            return false;
+        }
+        $length = strlen($json);
+        for ($offset++; $offset < $length; $offset++) {
+            if ($json[$offset] === '\\') {
+                $offset++;
+            } elseif ($json[$offset] === '"') {
+                $offset++;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function skipJsonWhitespace(string $json, int &$offset): void
+    {
+        $offset += strspn($json, " \t\r\n", $offset);
     }
 
     /** @return array{0: string, 1: array} */

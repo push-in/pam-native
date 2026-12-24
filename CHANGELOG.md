@@ -275,6 +275,42 @@
   HTTP, app modules) is handed to the PHP worker under the runtime's state
   lock, as on Android. Closing or reloading the runtime while such a result
   was in flight could free the native state under it (use-after-free).
+- CLI: `pam mobile doctor`, and so `pam release --check`, find Java the way
+  Gradle does: `$JAVA_HOME/bin/java` first, then `java` on the PATH
+  (push-in/pam-team#113). A JDK reachable only through `JAVA_HOME` (Android
+  Studio's, SDKMAN's) was reported as `[missing] Java 17+`, and the release
+  check of a new app failed although the app built. The row says where Java
+  came from (`(JAVA_HOME)` or `(PATH)`), and a `JAVA_HOME` without
+  `bin/java` is a `[warn]` row before the PATH is tried.
+- CLI: a plugin whose iOS `minimumVersion` is above the app's
+  `ios.minimumVersion` no longer stops every command. It blocks only iOS work
+  (`ios:prepare`, iOS builds and releases, the app plugin harness), with the
+  same message and a pointer to the fix; `pam mobile build` for Android and
+  `release --platform android` go on. `pam mobile doctor` and `ios:doctor`
+  report it as an `iOS minimum version` row with their other checks (exit
+  code 1), and `pam mobile doctor --fix` raises `ios.minimumVersion` to the
+  highest minimum of the installed plugins (never lower), replacing only that
+  value in `pam-native.json` and printing
+  `ios.minimumVersion 15.0 → 18.0 (<plugin>)`. Before, installing
+  `pushinbr/pam-native-intents` (iOS 18) in a new app failed `doctor`,
+  `doctor --fix` and the Android build with that one line.
+- `pam mobile build` and `ios:build`/`tvos:build` end with
+  `Built <path>`, naming the copy in `dist/` (relative to the working directory
+  when the project is below it; for an APK, with the SHA-256 of its
+  `.sha256`). They used to print Gradle's or Xcode's own output under
+  `.pam-native/`, which the mandatory cleanup deletes right after, and never
+  named the file that stays. The iOS `Preserved dist/…` line is now that
+  `Built` line.
+- Tooling: `MobileRuntimeAudit::auditDirectory()` starts from an empty state
+  on every call. A second call on the same instance used to repeat the
+  findings of the directories audited before, with paths relative to their
+  roots, and a function those directories declared hid an unguarded call to
+  it in the new one. The CLI creates one instance per build and was not
+  affected.
+- The `extra.pam-native` paths of the published `pushinbr/pam-native` package
+  (`manifest-schema`, `plugin-schema` and `template-custom-data`) name the files
+  under `packages/native/resources/`, where the package ships them. They named a
+  `resources/` directory the package root never had.
 - CI: pull requests run the macOS work only when they change what it builds
   or tests (`scripts/ci-changed-areas.py`). The Swift package contracts run
   for `ios/`, the C engine and the Swift fixtures; the App Store audit of the

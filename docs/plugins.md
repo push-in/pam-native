@@ -245,6 +245,18 @@ plugin `minSdk` above the app `minSdk`. A plugin `minSdk` may be 24 to 36 and
 defaults to 24; an app that targets Android 7.x (`android.minSdk` 24) can only
 use plugins that declare 24 or omit it, see [Android 7.x](android-min-sdk.md).
 
+`ios.minimumVersion` is the oldest iOS the plugin's Swift code supports
+(default 15.0). A plugin that needs a newer iOS than the app's
+`ios.minimumVersion` only blocks iOS work (`ios:prepare`, iOS builds and
+releases), with `plugin vendor/maps-plugin requires iOS 18.0, but the app
+minimum is 15.0`; Android builds go on. `pam mobile doctor` and
+`pam mobile ios:doctor` report it next to their other checks, and
+`pam mobile doctor --fix` raises the app's `ios.minimumVersion` to the highest
+minimum of the installed plugins (it never lowers it), for example
+`ios.minimumVersion 15.0 → 18.0 (vendor/maps-plugin)`. Raising it drops the
+iPhones on older iOS releases from the app, so say in your README which iOS
+your plugin needs.
+
 Maven View libraries and precompiled Compose/View AARs work through
 `dependencies` or `localAars`. The plugin module participates in normal Android
 manifest merging, resource processing, R8 consumer rules, and JNI packaging.
