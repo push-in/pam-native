@@ -2,6 +2,7 @@ package dev.pam.nativeapp.benchmark
 
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.os.Trace
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.FrameTimingMetric
@@ -283,6 +284,41 @@ class PamNativeBenchmark {
     }
 
     /**
+     * CPU of the launch screen while it sits untouched (board #1076): a cold
+     * start, [IDLE_CPU_SETTLE_MS] to settle, then [IDLE_CPU_WINDOW_MS] inside
+     * the [IdleCpuMetric.WINDOW_SECTION] section, which [IdleCpuMetric] reads
+     * the scheduler slices of the app's threads in. The settle time is longer
+     * than `idleMemory`'s: AndroidX ProfileInstaller, in both apps, writes the
+     * baseline profile once, 5 to 6 s after the first frame (4.7 and 5.5 s in
+     * the CI traces of run 49673881173), which is start-up work, not idling.
+     */
+    @Test
+    fun idleCpu() {
+        assumeContractScenarios()
+        benchmarkRule.measureRepeated(
+            packageName = BuildConfig.TARGET_PACKAGE,
+            metrics = listOf(IdleCpuMetric()),
+            compilationMode = CompilationMode.Full(),
+            startupMode = StartupMode.COLD,
+            iterations = INTERACTION_ITERATIONS,
+            setupBlock = {
+                pressHome()
+                leaveOnLaunchScreen()
+            },
+            measureBlock = {
+                startActivityAndWait()
+                Thread.sleep(IDLE_CPU_SETTLE_MS)
+                Trace.beginSection(IdleCpuMetric.WINDOW_SECTION)
+                try {
+                    Thread.sleep(IDLE_CPU_WINDOW_MS)
+                } finally {
+                    Trace.endSection()
+                }
+            },
+        )
+    }
+
+    /**
      * A cold start of the PAM app reopens the stack its Router persisted
      * (`Router::restoreState()`, on by default). After `listWithImages` that
      * was the image list: every idle launch of the full contract decoded its
@@ -419,6 +455,8 @@ class PamNativeBenchmark {
         const val UI_TIMEOUT_MS = 5_000L
         const val STREAM_DURATION_MS = 5_000L
         const val IDLE_AFTER_FIRST_FRAME_MS = 5_000L
+        const val IDLE_CPU_SETTLE_MS = 8_000L
+        const val IDLE_CPU_WINDOW_MS = 10_000L
         const val UI_SETTLE_MS = 1_000L
         const val MAX_BACK_PRESSES = 4
         const val LAUNCH_SCREEN = "Open the technical lab"

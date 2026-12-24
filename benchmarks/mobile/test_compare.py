@@ -245,6 +245,7 @@ class CompareReportsTest(unittest.TestCase):
                 "phpStateStreamBare",
                 "listWithImages",
                 "idleMemory",
+                "idleCpu",
             ],
             compare.contract_scenarios(self.contract()),
         )
@@ -787,6 +788,78 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertNotIn("timeToInitialDisplayMs", text)
         self.assertIn("| **launch** | — | intent to first frame drawn | 1,705 | | 100% |", text)
 
+    def test_report_gives_the_launch_ratio_interval_against_the_startup_goal(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pam = [self.report(root, "pam", [self.pam_iteration(shift) for shift in (0, 20, 40)])]
+            native = [self.report(root, "native", [self.native_iteration(launch) for launch in (1000, 1010, 1020)])]
+            text = startup.report(pam, native)
+            short = startup.report(pam, [self.report(root, "few", [self.native_iteration(1000)] * 2)])
+
+        # 1725 ÷ 1010; every resample stays between 1705 ÷ 1020 and 1745 ÷ 1000.
+        line = next(line for line in text.splitlines() if line.startswith("- Launch ratio"))
+        self.assertTrue(line.startswith("- Launch ratio 1.71× (medians), 95% interval 1."), line)
+        self.assertIn("(bootstrap of the iterations within each run, 2,000 resamples): it misses the", line)
+        interval = startup.ratio_interval([[1705, 1725, 1745]], [[1000, 1010, 1020]])
+        assert interval is not None
+        self.assertGreaterEqual(interval.low, 1705 / 1020)
+        self.assertLessEqual(interval.high, 1745 / 1000)
+        self.assertIn(f"interval {interval.low:.2f}–{interval.high:.2f}×", line)
+        # Two native iterations are too few for an interval: the line is left out.
+        self.assertNotIn("Launch ratio", short)
+
+    def test_ratio_interval_is_reproducible_and_brackets_the_estimate(self) -> None:
+        pam = [[2277, 2042, 2190, 2060, 1975, 2403, 2444, 2332, 2006, 1977]]
+        native = [[1629, 1732, 1354, 1637, 1571, 1514, 1509, 1504, 1450, 1428]]
+
+        interval = startup.ratio_interval(pam, native)
+        assert interval is not None
+        self.assertEqual(interval, startup.ratio_interval(pam, native))
+        self.assertAlmostEqual(2125 / 1511.5, interval.estimate)
+        self.assertLess(interval.low, interval.estimate)
+        self.assertGreater(interval.high, interval.estimate)
+        self.assertNotEqual(interval, startup.ratio_interval(pam, native, seed=1))
+        # A wider confidence gives a wider interval from the same draws.
+        wider = startup.ratio_interval(pam, native, confidence=0.99)
+        assert wider is not None
+        self.assertLessEqual(wider.low, interval.low)
+        self.assertGreaterEqual(wider.high, interval.high)
+
+    def test_ratio_interval_pairs_runs_so_a_slow_runner_does_not_widen_it(self) -> None:
+        # Run 2 ran on a runner 1.5× slower for both apps; PAM is 1.3× in both runs.
+        pam = [[1290.0, 1300.0, 1310.0], [1935.0, 1950.0, 1965.0]]
+        native = [[990.0, 1000.0, 1010.0], [1485.0, 1500.0, 1515.0]]
+
+        paired = startup.ratio_interval(pam, native)
+        unpaired = startup.ratio_interval(pam, [native[0] + native[1]])
+        assert paired is not None and unpaired is not None
+
+        self.assertTrue(paired.paired)
+        self.assertAlmostEqual(1.3, paired.estimate)
+        self.assertGreater(paired.low, 1.25)
+        self.assertLess(paired.high, 1.35)
+        self.assertFalse(unpaired.paired)
+        self.assertAlmostEqual(1622.5 / 1247.5, unpaired.estimate)
+        self.assertGreater(unpaired.high - unpaired.low, 5 * (paired.high - paired.low))
+
+    def test_ratio_interval_needs_three_iterations_in_every_run(self) -> None:
+        self.assertIsNone(startup.ratio_interval([[1.0, 2.0, 3.0]], [[1.0, 2.0]]))
+        self.assertIsNone(startup.ratio_interval([[1.0, 2.0, 3.0], [1.0, 2.0]], [[1.0, 2.0, 3.0]] * 2))
+        self.assertIsNone(startup.ratio_interval([], [[1.0, 2.0, 3.0]]))
+        same = startup.ratio_interval([[1200.0] * 3], [[1000.0] * 3])
+        self.assertEqual(startup.RatioInterval(1.2, 1.2, 1.2, True), same)
+
+    def test_goal_verdict_reads_the_whole_interval(self) -> None:
+        def verdict(low: float, high: float) -> str:
+            return startup.goal_verdict(startup.RatioInterval((low + high) / 2, low, high, True))
+
+        self.assertEqual("meets the ≤ 1.20× cold-start goal of board #702", verdict(1.05, 1.2))
+        self.assertEqual("misses the ≤ 1.20× cold-start goal of board #702", verdict(1.21, 1.4))
+        self.assertTrue(verdict(1.13, 1.28).startswith("does not settle the ≤ 1.20× cold-start goal"))
+        self.assertIn("pool more runs", verdict(1.2, 1.21))
+
     def test_report_without_native_runs_has_no_gap_column(self) -> None:
         import tempfile
 
@@ -821,6 +894,37 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertIn("| **launch** | — | intent to first frame drawn | 1,555 | | 100% |", installed)
         self.assertIn("| `awaitBundle` | launch | waits for the engine library and the bundle | 10.0 |", installed)
 
+    def test_report_breaks_the_bind_down_by_thread_state_and_section_in_both_apps(self) -> None:
+        import tempfile
+
+        def with_bind(iteration: dict[str, float], disk: float, open_dex: float) -> dict[str, float]:
+            parts = {"running": 20, "runnable": 10, "diskWait": disk, "sleeping": 5, "other": 0,
+                     "openDex": open_dex, "openDexRunning": 4, "openDexRunnable": 2, "openDexDiskWait": open_dex - 6,
+                     "getBestInfo": open_dex / 2, "startup": 3, "makeApplication": 0.5, "graphics": 2, "resources": 1}
+            for name, value in parts.items():
+                iteration[f"PamNative.bind.{name}Ms"] = value
+            return iteration
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pam = [self.report(root, "pam", [with_bind(self.pam_iteration(), disk, disk - 10) for disk in (200, 300, 400)])]
+            native = [self.report(root, "native", [with_bind(self.native_iteration(900), disk, disk - 10) for disk in (90, 100, 110)])]
+            text = startup.report(pam, native)
+            alone = startup.report(pam, [])
+            old = startup.report([self.report(root, "old", [self.pam_iteration()])], [self.report(root, "oldn", [self.native_iteration(900)])])
+
+        # bindApplication is 40 ms in the PAM fixture; the parts are medians of their own.
+        self.assertIn("Inside `bindApplication` (40.0 ms in median)", text)
+        self.assertIn("| `diskWait` | uninterruptible sleep (`D`): disk reads, page faults on the APK and its oat files | 300 | 100 | 200 |", text)
+        self.assertIn("| `openDex` | `OpenDexFilesFromOat`: opens the dex files from their oat files | 290 | 90.0 | 200 |", text)
+        self.assertIn("| `openDexDiskWait` | ↳ uninterruptible sleep (`D`) | 284 | 84.0 | 200 |", text)
+        self.assertIn("| `getBestInfo` | ↳ `GetBestInfo`: oat file status check | 145 | 45.0 | 100 |", text)
+        self.assertIn("| `running` | main thread running | 20.0 | 20.0 | 0.0 |", text)
+        # Without native runs, only the PAM column; without the metrics (older runs), no table.
+        self.assertIn("| Part | What | PAM Native |\n", alone)
+        self.assertIn("| `diskWait` | uninterruptible sleep (`D`): disk reads, page faults on the APK and its oat files | 300 |\n", alone)
+        self.assertNotIn("Inside `bindApplication`", old)
+
     def test_report_lays_the_bundle_install_out_step_by_step(self) -> None:
         import tempfile
 
@@ -845,6 +949,58 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertIn("| `syncFiles` | seal + sync | after `bundleInstall`: fsyncs every file (16 threads) | 150 | 50% | 150 | 1 |", steps)
         self.assertIn("| `backpressure` | asset-install |", steps)
         self.assertNotIn("Inside `bundleInstall`", plain)
+
+    def test_report_breaks_the_install_down_by_thread_role_and_cpu_load(self) -> None:
+        import tempfile
+
+        def with_install(busy: float) -> dict[str, float]:
+            iteration = self.pam_iteration()
+            values = {"windowMs": 300, "cpus": 2, "cpuBusyMs": busy, "cpuAppMs": 200,
+                      "workersThreads": 2, "workersRunningMs": 70, "workersRunnableMs": 150,
+                      "workersDiskWaitMs": 1, "workersSleepingMs": 15, "plainThreads": 1, "plainRunnableMs": 60}
+            for name, value in values.items():
+                iteration[f"PamNative.install.{name}"] = value
+            return iteration
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            text = startup.report([self.report(root, "pam", [with_install(b) for b in (500, 540, 580)])], [])
+            old = startup.report([self.report(root, "old", [self.pam_iteration()])], [])
+
+        self.assertIn("Inside `bundleInstall` (300 ms in median), every install thread by scheduler state", text)
+        self.assertIn("| `workers` | workers | inflate, verify and write the chunks | 2 | 70.0 | 150 | 1.0 | 15.0 |", text)
+        self.assertIn("| `plain` | plain | copies the plain APK assets | 1 | 0.0 | 60.0 | 0.0 | 0.0 |", text)
+        # A role whose thread never ran in the window reports zeros, not a gap.
+        self.assertIn("| `main` | main | `PamActivity.onCreate`, then the platform | 0 | 0.0 | 0.0 | 0.0 | 0.0 |", text)
+        self.assertIn("CPU in the window: 540 of 600 ms busy on 2 CPUs (90%), 200 ms of it in the app (33%),"
+                      " 340 ms in other processes.", text)
+        self.assertNotIn("every install thread by scheduler state", old)
+        # Reports from before the groups existed print no group line.
+        self.assertNotIn("The other processes, by group", text)
+
+    def test_report_splits_the_other_processes_cpu_by_group(self) -> None:
+        import tempfile
+
+        def with_groups(system_server: float) -> dict[str, float]:
+            iteration = self.pam_iteration()
+            values = {"windowMs": 300, "cpus": 2, "cpuBusyMs": 540, "cpuAppMs": 200,
+                      "cpuSystemServerMs": system_server, "cpuGraphicsMs": 40, "cpuTracingMs": 6,
+                      "cpuCompilerMs": 0, "cpuHarnessMs": 12, "cpuKernelMs": 17, "cpuOtherMs": 20}
+            for name, value in values.items():
+                iteration[f"PamNative.install.{name}"] = value
+            return iteration
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            text = startup.report([self.report(root, "pam", [with_groups(s) for s in (10, 27, 90)])], [])
+
+        self.assertIn(
+            "The other processes, by group (median per iteration): `system_server` 27.0,"
+            " graphics (SurfaceFlinger, composer, allocator) 40.0, tracing (perfetto) 6.0,"
+            " ART compilation (dex2oat, artd, installd) 0.0, harness (benchmark, adbd, shell, logcat) 12.0,"
+            " kernel threads 17.0, other 20.0.",
+            text,
+        )
 
     def test_ota_scenario_lists_the_digest_and_compares_with_the_installed_native_launch(self) -> None:
         import tempfile
