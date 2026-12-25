@@ -59,7 +59,11 @@ final class Runtime
     /** Roots buffered before a frame-aligned cycle collection (PHP: 10,001). */
     private const CYCLE_ROOT_BUDGET = 40_000;
 
+    /** A collection that frees fewer than this many values found no garbage (PHP: 100). */
+    private const CYCLE_PRODUCTIVE = 100;
+
     private static bool $cycleCollection = false;
+    private static int $cycleRootBase = self::CYCLE_ROOT_BUDGET;
     private static int $cycleRootBudget = self::CYCLE_ROOT_BUDGET;
     private static ?Closure $backHandler = null;
 
@@ -416,10 +420,37 @@ final class Runtime
 
     private static function collectCycles(): void
     {
-        if (self::$cycleCollection && gc_status()['roots'] >= self::$cycleRootBudget) {
-            gc_collect_cycles();
+        if (self::$cycleCollection) {
+            $roots = gc_status()['roots'];
+            if ($roots >= self::$cycleRootBudget) {
+                self::adjustCycleRootBudget($roots, gc_collect_cycles());
+            }
         }
         self::watchMemory();
+    }
+
+    /**
+     * Adapts the root budget the way PHP adapts its own collector threshold.
+     * Roots are values whose refcount dropped but stayed above zero: live
+     * data comes back to the buffer whenever a copy of it is released (each
+     * change to a list of 50,000 items copies the array, and the old copy
+     * buffers all of them). A collection that frees (almost) nothing means
+     * the buffer held live data, so the next one waits for the base budget
+     * of new roots on top of it, instead of traversing the same live state
+     * after every frame. A productive collection lowers the budget a step,
+     * back to the base.
+     */
+    private static function adjustCycleRootBudget(int $roots, int $collected): void
+    {
+        self::$cycleRootBudget = $collected < self::CYCLE_PRODUCTIVE
+            ? $roots + self::$cycleRootBase
+            : max(self::$cycleRootBase, self::$cycleRootBudget - intdiv(self::$cycleRootBase, 4));
+    }
+
+    /** @return array{enabled: bool, base: int, budget: int} the frame collector's state, for tests */
+    public static function cycleCollection(): array
+    {
+        return ['enabled' => self::$cycleCollection, 'base' => self::$cycleRootBase, 'budget' => self::$cycleRootBudget];
     }
 
     private static ?int $memoryLimit = null;
@@ -473,7 +504,7 @@ final class Runtime
         if (self::$cycleCollection || !gc_enabled() || $setting === '0') {
             return;
         }
-        self::$cycleRootBudget = is_string($setting) && ctype_digit($setting)
+        self::$cycleRootBudget = self::$cycleRootBase = is_string($setting) && ctype_digit($setting)
             ? max(10_001, (int) $setting)
             : self::CYCLE_ROOT_BUDGET;
         gc_disable();
