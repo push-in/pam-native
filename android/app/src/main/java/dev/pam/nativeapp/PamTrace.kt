@@ -62,6 +62,12 @@ internal object PamTrace {
     const val BUNDLE_WRITE = "PamNative.bundle.write"
     const val BUNDLE_PLAIN = "PamNative.bundle.plain"
 
+    /**
+     * On `pam-opcache-prefetch`, from the start of the process: the OPcache
+     * file cache read into the page cache before PHP loads it (board #1191).
+     */
+    const val BUNDLE_PREFETCH = "PamNative.bundle.prefetch"
+
     inline fun <T> section(name: String, block: () -> T): T {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !Trace.isEnabled()) return block()
         Trace.beginSection(name)

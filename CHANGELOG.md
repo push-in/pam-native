@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Android: a cold start reads the OPcache file cache into the page cache
+  from the process start, on four threads beside the bundle install and the
+  engine library load. When the app had not run for a while, PHP loaded each
+  compiled script from disk one at a time, and the showcase's entry script
+  took 160-500 ms in median on the 4-vCPU emulator; it now takes 55 ms, as
+  with a warm cache (board #1191). Only the page cache is filled (the app's
+  memory does not grow), at most 32 MiB, and the threads end once it is read.
 - Performance (epic #702): the native tree encoder keeps the encoded bytes of
   large property values (4 KB and up, such as the packed rows of a
   `NativeList`) between frames while the component passes the same PHP
