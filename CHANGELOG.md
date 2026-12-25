@@ -36,6 +36,9 @@
   the start, so an idle application keeps 2 MiB less memory (board #1173).
   The showcase interns under 1 MiB of strings; an application that fills the
   buffer keeps working, with the extra strings stored per script.
+- Benchmarks: the Android baseline run fails when the idle memory of PAM
+  Native, by `dumpsys meminfo` Pss Total (OPcache's shared memory included),
+  is more than native + 15 MB, the board #702 target (board #1179).
 
 - Benchmarks: the board #702 goals are read on a 4-vCPU emulator, with a
   2-vCPU pass beside it as a stress reading (ADR 0047). Pull requests run the

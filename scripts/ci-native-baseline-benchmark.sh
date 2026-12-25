@@ -28,7 +28,9 @@
 #            the two scrolls were spent on; #1138) into
 #            results-dir/scroll-frames-images.md and scroll-frames-list.md,
 #            appended to the summary. Each report's title ends with the
-#            emulator's vCPU count (device.txt).
+#            emulator's vCPU count (device.txt). Fails, after writing every
+#            report, when the idle Pss Total of PAM is more than the #702
+#            target (native + 15 MB) above the native app's (#1179).
 #
 # An emulator measures proportions, not absolute device numbers.
 set -euo pipefail
@@ -221,6 +223,7 @@ ota_active() {
 }
 
 report() {
+  local target_missed=0
   python3 "$root/benchmarks/mobile/compare.py" \
     --pam "$results/pam" --native "$results/native" --output "$results/comparison.md"
   {
@@ -231,9 +234,13 @@ report() {
     echo "- Benchmark time in seconds: $(tr '\n' ' ' < "$results/durations.txt")"
     echo "- Native app dependencies: \`native-dependencies.txt\` in the artifact (no PAM package)."
   } >> "$results/comparison.md"
+  # Idle memory is the one #702 target the emulator measures without noise
+  # (Pss Total within ~100 KiB between runs of the same code): over the
+  # target, the job fails once the other reports are written.
   python3 "$root/benchmarks/mobile/idle_memory.py" \
     --pam "$results/pam-idle-memory" --native "$results/native-idle-memory" \
-    --output "$results/idle-memory.md" --json "$results/idle-memory.json"
+    --output "$results/idle-memory.md" --json "$results/idle-memory.json" \
+    --fail-above-target || target_missed=1
   python3 "$root/benchmarks/mobile/idle_cpu.py" \
     --pam "$results/pam" --native "$results/native" \
     --output "$results/idle-cpu.md" --json "$results/idle-cpu.json"
@@ -266,6 +273,7 @@ report() {
     for report in "${reports[@]}"; do cat "$results/$report.md"; done >> "$GITHUB_STEP_SUMMARY"
   fi
   for report in "${reports[@]}"; do cat "$results/$report.md"; done
+  return "$target_missed"
 }
 
 case ${1:-} in

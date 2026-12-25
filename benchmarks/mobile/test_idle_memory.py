@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -143,6 +144,18 @@ Uptime: 1 Realtime: 1
                         ------                         ------
            Java Heap:     5000                           5200
 """
+
+
+def write_idle_snapshots(directory: Path, pss_total: int, iterations: int = 3) -> None:
+    """Idle snapshots of one app whose dumpsys meminfo TOTAL Pss is ``pss_total``."""
+    directory.mkdir(parents=True)
+    meminfo = MEMINFO.replace("TOTAL    66600", f"TOTAL    {pss_total}")
+    for index in range(iterations):
+        (directory / f"idleMemory-{index}-smaps.txt").write_text(
+            smaps_entry(0x7000_2000_0000, 16384, "rw-p", "[anon:scudo:primary]", 9000)
+        )
+        (directory / f"idleMemory-{index}-status.txt").write_text("Name:\tx\nRssAnon:\t9000 kB\nRssShmem:\t12 kB\n")
+        (directory / f"idleMemory-{index}-meminfo.txt").write_text(meminfo)
 
 
 class MeminfoTest(unittest.TestCase):
@@ -309,6 +322,72 @@ class ReportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaisesRegex(ValueError, "no idleMemory"):
                 idle_memory.summarize(Path(temporary))
+
+
+class TargetTest(unittest.TestCase):
+    SCRIPT = Path(__file__).resolve().parent / "idle_memory.py"
+
+    def run_script(self, pam: Path, native: Path, output: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(self.SCRIPT), "--pam", str(pam), "--native", str(native), "--output", str(output), "--fail-above-target"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_target_is_native_plus_15_mb(self) -> None:
+        self.assertEqual(14648, idle_memory.TARGET_PSS_TOTAL_DIFFERENCE_KB)
+
+    def test_pss_total_at_the_target_passes_and_one_kib_above_fails(self) -> None:
+        target = idle_memory.TARGET_PSS_TOTAL_DIFFERENCE_KB
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_idle_snapshots(root / "native", 36000)
+            write_idle_snapshots(root / "at", 36000 + target)
+            write_idle_snapshots(root / "above", 36000 + target + 1)
+            native = idle_memory.summarize(root / "native")
+            at = idle_memory.summarize(root / "at", engine_in_apk=True)
+            above = idle_memory.summarize(root / "above", engine_in_apk=True)
+
+        self.assertEqual(target, idle_memory.pss_total_difference(at, native))
+        self.assertIsNone(idle_memory.target_failure(at, native))
+        self.assertEqual(
+            "idle memory target missed: Pss Total PAM − native +14,649 KiB exceeds +14,648 KiB (native + 15 MB, board #702)",
+            idle_memory.target_failure(above, native),
+        )
+
+    def test_missing_pss_total_fails_the_target(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_idle_snapshots(root / "native", 36000)
+            native = idle_memory.summarize(root / "native")
+        pam = {"meminfo": {"TOTAL": {"Pss Total": 0}}}
+
+        self.assertIsNone(idle_memory.pss_total_difference(pam, native))
+        self.assertIn("no Pss Total", idle_memory.target_failure(pam, native))
+
+    def test_real_snapshots_above_the_target_fail_after_writing_the_report(self) -> None:
+        # Run 49388698495 predates the interned strings buffer and OPcache
+        # changes: Pss Total PAM − native +20,729 KiB, over the target.
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "idle-memory.md"
+            result = self.run_script(FIXTURES / "pam", FIXTURES / "native", output)
+            report = output.read_text(encoding="utf-8")
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn("exceeds +14,648 KiB", result.stderr)
+        self.assertIn("| TOTAL | 53,148 | 32,419 | +20,729 |", report)
+        self.assertIn("The #702 target for idle memory is native + 15 MB (+14,648 KiB).", report)
+
+    def test_snapshots_within_the_target_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_idle_snapshots(root / "pam", 48536)
+            write_idle_snapshots(root / "native", 36330)
+            result = self.run_script(root / "pam", root / "native", root / "idle-memory.md")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("Idle memory target met: Pss Total PAM − native +12,206 KiB.", result.stdout)
 
 
 if __name__ == "__main__":
