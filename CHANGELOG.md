@@ -26,6 +26,13 @@
   measures each commit; debug builds keep the full line behind
   `setprop log.tag.PamNativePerf DEBUG`.
 
+- Benchmarks: the Android native baseline records a heapprofd profile of
+  each app from launch to the idle point and reports, in `native-heap.md`,
+  which libraries and which engine functions hold the `malloc` memory still
+  allocated there. PAM's native heap was 2.4 MiB above the Compose app's with
+  nothing to say where it went, and the idle memory target has 2 MiB left
+  (board #1225).
+
 - Benchmarks: the cold-start reports break `PamActivity.onCreate` and the
   first mount down step by step (theme, appearance, views, runtime, modules,
   window, content; the renderer's mutations, sliced mount, lists and layout),
