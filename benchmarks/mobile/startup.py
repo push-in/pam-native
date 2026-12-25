@@ -119,6 +119,7 @@ BUNDLE_STEPS = (
     ("syncFiles", "seal + sync", "after `bundleInstall`: fsyncs every file (16 threads)"),
     ("syncDirectories", "seal", "after `bundleInstall`: fsyncs every directory, deepest first"),
     ("seal", "seal", "after `bundleInstall`: writes the completion marker"),
+    ("prefetch", "opcache-prefetch", "beside the install, from the process start: reads the OPcache file cache into the page cache (#1191)"),
 )
 
 

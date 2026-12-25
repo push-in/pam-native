@@ -12,6 +12,8 @@ use Pam\Native\NodeKind;
 use Pam\Native\PropKey;
 use Pam\Native\Renderable;
 use Pam\Native\UI\View;
+use ReflectionFunction;
+use WeakMap;
 use WeakReference;
 
 /**
@@ -19,9 +21,40 @@ use WeakReference;
  * items, their keys, and the row builder, called only for the rows the
  * encoders materialize (the window). A built row is kept for the life of
  * this object, so re-encoding the same list never rebuilds it.
+ *
+ * A `static` row builder is a function of its item (and its captured
+ * variables): the next render of the same owner reuses each row whose key,
+ * item and builder are unchanged, like Compose skips an item whose inputs
+ * are equal. The encoders keep a reused row's encoded subtree, so a chat
+ * that receives one message builds and diffs one row, not the whole window.
  */
 final class LazyRows
 {
+    /**
+     * The list each owner last built rows for, by row builder (the code of
+     * a `static` closure): what the next render may reuse.
+     *
+     * @var WeakMap<Component, array<string, self>>|null
+     */
+    private static ?WeakMap $last = null;
+
+    /** @var array<int, array{mixed, Element}> rows the next render may reuse (item, row before theme and window) */
+    private array $reusableRows = [];
+
+    /** @var array<string, array{mixed, Element, int}>|null the previous render's reusable rows, by key */
+    private ?array $inherited = null;
+
+    /**
+     * The row builder's code site, captured variables and whether it reads
+     * the index; false for any builder but a `static` closure.
+     *
+     * @var array{string, array<string, mixed>, bool}|false|null
+     */
+    private array|false|null $builder = null;
+
+    /** DependencyTracker::epoch() when created: a global invalidation since forbids reuse. */
+    private readonly int $epoch;
+
     /** @var array<int, Element|false> */
     private array $built = [];
 
@@ -49,6 +82,9 @@ final class LazyRows
      *        the materialized rows, measures them and sizes their placeholders
      * @param array<int, true> $fixed rows always materialized (the static
      *        children around a template loop: list header and footer)
+     * @param bool $reusable whether a `static` $render is a function of the
+     *        item (VirtualizedList::of()); template rows read their
+     *        component's scope and are always built again
      */
     public function __construct(
         public readonly array $items,
@@ -58,9 +94,11 @@ final class LazyRows
         ?Component $owner = null,
         public readonly ?ListWindow $window = null,
         public readonly array $fixed = [],
+        private readonly bool $reusable = false,
     ) {
         $owner ??= ComponentLifecycle::current();
         $this->owner = $owner === null ? null : WeakReference::create($owner);
+        $this->epoch = DependencyTracker::epoch();
     }
 
     /**
@@ -81,6 +119,7 @@ final class LazyRows
             $this->owner?->get(),
             $this->window,
             $this->fixed,
+            $this->reusable,
         );
         $this->themed = WeakReference::create($copy);
 
@@ -123,7 +162,7 @@ final class LazyRows
     /** The same rows planned by $window (`windowSize`). */
     public function windowed(ListWindow $window): self
     {
-        return new self($this->items, $this->keys, $this->render, $this->transform, $this->owner?->get(), $window, $this->fixed);
+        return new self($this->items, $this->keys, $this->render, $this->transform, $this->owner?->get(), $window, $this->fixed, $this->reusable);
     }
 
     /**
@@ -219,12 +258,40 @@ final class LazyRows
         if ($built !== null) {
             return $built === false ? null : $built;
         }
+        $item = $this->items[$index];
+        $key = $this->keys[$index];
+        $element = $this->reused($key, $item, $index);
+        if ($element === null) {
+            $element = $this->build($index, $item, $key);
+            if ($element === null) {
+                return null;
+            }
+        } else {
+            $this->reusableRows[$index] = [$item, $element];
+        }
+        if ($this->transform !== null) {
+            $element = ($this->transform)($element);
+        }
+        if ($this->window !== null) {
+            $element = $this->window->observe($element, $key);
+        }
+
+        return $this->built[$index] = $element;
+    }
+
+    /**
+     * Calls the row builder for $index: the row keyed $key, before theme and
+     * window, or null for a hole (recorded as built).
+     */
+    private function build(int $index, mixed $item, string $key): ?Element
+    {
         // Rendered as part of the owner's render: its components mount as
         // the owner's children and state reads subscribe the owner.
         $render = $this->render;
-        $item = $this->items[$index];
+        $owner = $this->owner?->get();
+        $reads = $owner === null ? 0 : DependencyTracker::dependencyCount($owner);
         [$element, $components] = ComponentLifecycle::renderFor(
-            $this->owner?->get(),
+            $owner,
             static function () use ($render, $item, $index): ?Element {
                 $rendered = $render($item, $index);
                 if ($rendered === null || $rendered === false) {
@@ -245,17 +312,87 @@ final class LazyRows
 
             return null;
         }
-        if ($element->elementKey !== $this->keys[$index]) {
-            $element = $element->key($this->keys[$index]);
+        if ($element->elementKey !== $key) {
+            $element = $element->key($key);
         }
-        if ($this->transform !== null) {
-            $element = ($this->transform)($element);
-        }
-        if ($this->window !== null) {
-            $element = $this->window->observe($element, $this->keys[$index]);
+        // A row that mounted components or read tracked state (a signal, a
+        // store, component state) is not a function of its item alone.
+        if ($components === [] && $owner !== null && DependencyTracker::dependencyCount($owner) === $reads) {
+            $this->reusableRows[$index] = [$item, $element];
         }
 
-        return $this->built[$index] = $element;
+        return $element;
+    }
+
+    /**
+     * The previous render's row for $key when this owner rebuilt the same
+     * list with the same `static` builder (same captured variables, no
+     * global invalidation since) and the row's item is identical (`===`);
+     * a builder that takes the index also needs the same index.
+     */
+    private function reused(string $key, mixed $item, int $index): ?Element
+    {
+        $this->inherited ??= $this->inherit();
+        $row = $this->inherited[$key] ?? null;
+        if ($row === null || $row[0] !== $item) {
+            return null;
+        }
+        if ($row[2] !== $index && ($this->builder()[2] ?? true)) {
+            return null;
+        }
+
+        return $row[1];
+    }
+
+    /**
+     * Registers this list as its owner's last one for its builder and
+     * returns the reusable rows of the one it replaces, by key.
+     *
+     * @return array<string, array{mixed, Element, int}>
+     */
+    private function inherit(): array
+    {
+        $owner = $this->owner?->get();
+        $builder = $this->builder();
+        if ($owner === null || $builder === false || !DependencyTracker::memoization()) {
+            return [];
+        }
+        $lists = self::$last ??= new WeakMap();
+        $byBuilder = $lists[$owner] ?? [];
+        $previous = $byBuilder[$builder[0]] ?? null;
+        $byBuilder[$builder[0]] = $this;
+        $lists[$owner] = $byBuilder;
+        if ($previous === null || $previous === $this || $previous->epoch !== $this->epoch || $previous->builder() !== $builder) {
+            return [];
+        }
+        $rows = [];
+        foreach ($previous->reusableRows as $index => [$item, $element]) {
+            $rows[$previous->keys[$index]] = [$item, $element, $index];
+        }
+
+        return $rows;
+    }
+
+    /** @return array{string, array<string, mixed>, bool}|false */
+    private function builder(): array|false
+    {
+        if ($this->builder !== null) {
+            return $this->builder;
+        }
+        if (!$this->reusable) {
+            return $this->builder = false;
+        }
+        $function = new ReflectionFunction($this->render);
+        // Only a closure written `static fn`/`static function`: a plain fn
+        // declared where there is no $this, or a first-class callable of a
+        // method (self::row(...)), may read state the tracker does not see.
+        if (!$function->isStatic() || !str_contains($function->getName(), '{closure')) {
+            return $this->builder = false;
+        }
+        $site = ($function->getClosureScopeClass()?->getName() ?? '').'::'.$function->getName()
+            .'@'.$function->getFileName().':'.$function->getStartLine().'-'.$function->getEndLine();
+
+        return $this->builder = [$site, $function->getStaticVariables(), $function->getNumberOfParameters() >= 2];
     }
 
     /**
@@ -272,7 +409,7 @@ final class LazyRows
                 if (isset($this->touched[$index])) {
                     continue;
                 }
-                unset($this->built[$index]);
+                unset($this->built[$index], $this->reusableRows[$index]);
                 $components = $this->components[$index] ?? null;
                 if ($components !== null) {
                     unset($this->components[$index]);

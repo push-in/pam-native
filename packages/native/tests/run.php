@@ -8229,6 +8229,7 @@ require __DIR__.'/singularity.php';
 require __DIR__.'/signals.php';
 require __DIR__.'/visual_dom.php';
 require __DIR__.'/memoization.php';
+require __DIR__.'/lazy_row_reuse.php';
 require __DIR__.'/runtime_scheduler_continuation.php';
 require __DIR__.'/transient_state.php';
 require __DIR__.'/disposable_snapshot.php';

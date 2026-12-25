@@ -45,6 +45,17 @@ the same patch operations in the same order, the same callbacks and the same
 errors. Apps change nothing. The PHP encoder remains the reference and the
 fallback (`PAM_NATIVE_ENCODER=php` forces it).
 
+The one thing the native encoder keeps between frames is the encoded bytes
+of large values: a text or `BinaryValue` of 4 KB or more (a packed
+`NativeList` of 10,000 rows is ~320 KB) is validated and encoded once per PHP
+string and shared by every frame that passes the same string again, which
+`PackedLists` does while the rows array is unchanged. The patch then compares
+the two frames' values by identity instead of byte by byte. The encoder holds
+a reference to each such string until a committed frame stops using it, so
+the bytes cannot change behind it. On a host build, re-encoding a screen with
+that list next to a changing status text went from 37.5 µs to 11.6 µs per
+frame (median of 1,500; the same screen without the list takes 9.5 µs).
+
 `scripts/native-encoder-test.sh` builds the encoder as a host PHP extension
 and runs `packages/native/tests/native_encoder_equivalence.php` (full frames,
 patches, random trees with reused subtrees, DOM ids, holes, events, binary
