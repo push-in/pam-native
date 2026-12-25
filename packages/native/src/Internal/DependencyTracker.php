@@ -27,6 +27,22 @@ final class DependencyTracker
     private static ?WeakMap $pending = null;
     /** @var WeakMap<Component, Component>|null */
     private static ?WeakMap $parents = null;
+    /**
+     * More parents of a component used in several places: components whose
+     * render used its last render again (memoized) without it rendering
+     * under them, and the parent it rendered under before. Its changes lead
+     * each of them to it too.
+     *
+     * @var WeakMap<Component, WeakMap<Component, true>>|null
+     */
+    private static ?WeakMap $sharedParents = null;
+    /**
+     * The other way round: for each parent, the components it is listed for
+     * in $sharedParents (dropped when the parent renders again).
+     *
+     * @var WeakMap<Component, WeakMap<Component, true>>|null
+     */
+    private static ?WeakMap $sharedChildren = null;
     private static int $epoch = 0;
     /** Bumped whenever a component newly becomes dirty (pure event dispatch compares it). */
     private static int $revision = 0;
@@ -39,6 +55,10 @@ final class DependencyTracker
     public static function begin(Component $component): void
     {
         self::clear($component);
+        if (self::$sharedChildren !== null && isset(self::$sharedChildren[$component])) {
+            // Its children are listed again as its render reaches them.
+            self::dropShared($component);
+        }
         $last = array_key_last(self::$stack);
         $parent = $last === null ? null : self::$stack[$last];
         $parents = self::$parents ??= new WeakMap();
@@ -46,6 +66,11 @@ final class DependencyTracker
         // it was last rendered under, as ComponentLifecycle keeps the child,
         // so its later changes still lead that parent to it.
         if ($parent instanceof Component && $parent !== $component) {
+            $previous = $parents[$component] ?? null;
+            if ($previous !== null && $previous !== $parent) {
+                // The previous parent may still hold its last render.
+                self::share($component, $previous);
+            }
             $parents[$component] = $parent;
         } elseif ($parent === $component) {
             unset($parents[$component]);
@@ -54,6 +79,69 @@ final class DependencyTracker
         if (PortalRegistry::active()) {
             PortalRegistry::instance()->beginOwner($component);
         }
+    }
+
+    /**
+     * The component rendering now uses $component's last render again
+     * (memoized): $component's changes must lead to it as well, not only to
+     * the parent $component last rendered under.
+     */
+    public static function reused(Component $component): void
+    {
+        $last = array_key_last(self::$stack);
+        if ($last === null) {
+            return;
+        }
+        $parent = self::$stack[$last];
+        if (!$parent instanceof Component || $parent === $component) {
+            return;
+        }
+        $parents = self::$parents ??= new WeakMap();
+        $primary = $parents[$component] ?? null;
+        if ($primary === null) {
+            $parents[$component] = $parent;
+        } elseif ($primary !== $parent) {
+            self::share($component, $parent);
+        }
+    }
+
+    private static function share(Component $component, Component $parent): void
+    {
+        $shared = self::$sharedParents ??= new WeakMap();
+        $parents = $shared[$component] ?? null;
+        if ($parents === null) {
+            $parents = new WeakMap();
+            $shared[$component] = $parents;
+        }
+        $parents[$parent] = true;
+        $reverse = self::$sharedChildren ??= new WeakMap();
+        $children = $reverse[$parent] ?? null;
+        if ($children === null) {
+            $children = new WeakMap();
+            $reverse[$parent] = $children;
+        }
+        $children[$component] = true;
+    }
+
+    private static function dropShared(Component $parent): void
+    {
+        $reverse = self::$sharedChildren;
+        $shared = self::$sharedParents;
+        if ($reverse === null || !isset($reverse[$parent])) {
+            return;
+        }
+        if ($shared !== null) {
+            foreach ($reverse[$parent] as $child => $_) {
+                $parents = $shared[$child] ?? null;
+                if ($parents !== null) {
+                    unset($parents[$parent]);
+                    if (count($parents) === 0) {
+                        unset($shared[$child]);
+                    }
+                }
+            }
+        }
+        unset($reverse[$parent]);
     }
 
     /** The component currently rendering, if any. */
@@ -273,6 +361,10 @@ final class DependencyTracker
             }
         }
         unset($parents[$component]);
+        self::dropShared($component);
+        if (self::$sharedParents !== null) {
+            unset(self::$sharedParents[$component]);
+        }
     }
 
     public static function reset(): void
@@ -283,6 +375,8 @@ final class DependencyTracker
         self::$dirty = null;
         self::$pending = null;
         self::$parents = null;
+        self::$sharedParents = null;
+        self::$sharedChildren = null;
         self::$epoch++;
     }
 
@@ -307,22 +401,48 @@ final class DependencyTracker
             return;
         }
         $pending = self::$pending ??= new WeakMap();
+        $shared = self::$sharedParents;
         $child = $component;
-        while (isset($parents[$child])) {
-            $parent = $parents[$child];
-            if ($parent === $child) {
-                return;
+        $more = [];
+        while (true) {
+            if ($shared !== null && isset($shared[$child])) {
+                foreach ($shared[$child] as $parent => $_) {
+                    $more[] = [$child, $parent];
+                }
             }
-            $children = $pending[$parent] ?? null;
-            if ($children === null) {
-                $children = new WeakMap();
-                $pending[$parent] = $children;
-            } elseif (isset($children[$child])) {
-                return;
+            $parent = $parents[$child] ?? null;
+            if ($parent === null || $parent === $child || !self::listPending($pending, $parent, $child)) {
+                // Walk the paths through the other parents next.
+                do {
+                    $next = array_pop($more);
+                    if ($next === null) {
+                        return;
+                    }
+                    [$from, $parent] = $next;
+                } while ($parent === $from || !self::listPending($pending, $parent, $from));
             }
-            $children[$child] = true;
             $child = $parent;
         }
+    }
+
+    /**
+     * Lists $child in $parent's pending children; false when it was listed
+     * already (the path above is recorded).
+     *
+     * @param WeakMap<Component, WeakMap<Component, true>> $pending
+     */
+    private static function listPending(WeakMap $pending, Component $parent, Component $child): bool
+    {
+        $children = $pending[$parent] ?? null;
+        if ($children === null) {
+            $children = new WeakMap();
+            $pending[$parent] = $children;
+        } elseif (isset($children[$child])) {
+            return false;
+        }
+        $children[$child] = true;
+
+        return true;
     }
 
     private static function clear(Component $component): void
