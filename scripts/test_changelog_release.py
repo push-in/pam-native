@@ -90,6 +90,17 @@ class ChangelogReleaseTest(unittest.TestCase):
             result,
         )
 
+    def test_a_heading_in_a_fragment_of_a_flat_changelog_fails(self) -> None:
+        # One `### Fixed` fragment would turn the whole flat release into grouped headings.
+        self.write("CHANGELOG.md", FLAT)
+        self.write("changelog.d/218.md", "### Fixed\n\n- A new fix.\n")
+        self.assertEqual(MODULE.main(["--check", "--dir", str(self.directory)]), 1)
+        self.assertEqual(MODULE.main(["2.2.30", "--dir", str(self.directory), "--date", "2026-12-10"]), 1)
+        self.assertEqual((self.directory / "CHANGELOG.md").read_text(encoding="utf-8"), FLAT)
+        self.assertTrue((self.directory / "changelog.d/218.md").exists())
+        self.write("CHANGELOG.md", TYPED)
+        self.assertEqual(MODULE.main(["--check", "--dir", str(self.directory)]), 0)
+
     def test_without_unreleased_the_section_goes_above_the_last_release(self) -> None:
         self.write("CHANGELOG.md", "# Changelog\n\n## 2.2.29 - 2026-12-08\n\n- Released before.\n")
         self.write("changelog.d/a.md", "- New.\n")
@@ -123,6 +134,8 @@ class ChangelogReleaseTest(unittest.TestCase):
         self.write("changelog.d/bad.md", "### Fixes\n\n- Unknown heading.\n")
         self.assertEqual(MODULE.main(["--check", "--dir", str(self.directory)]), 1)
         self.write("changelog.d/bad.md", "### Fixed\n\n- Known heading.\n")
+        self.assertEqual(MODULE.main(["--check", "--dir", str(self.directory)]), 1)  # flat CHANGELOG
+        self.write("CHANGELOG.md", TYPED)
         self.assertEqual(MODULE.main(["--check", "--dir", str(self.directory)]), 0)
 
     def test_two_fragments_never_touch_the_same_file(self) -> None:
@@ -208,6 +221,28 @@ class NoNewUnreleasedEntriesTest(unittest.TestCase):
             "## 2.2.30 - 2026-12-22\n\nThis release keeps the HTTP behaviour of 2.2.28.\n\n- z-uncommitted.md\n\n- a-new.md\n\n- c-new.md\n\n- b-old.md\n\n"
             "- **Security:** an old",
             (self.directory / "CHANGELOG.md").read_text(encoding="utf-8"),
+        )
+
+    def test_a_merge_commit_dates_its_fragments_from_the_merge(self) -> None:
+        def commit(message: str, date: str, *args: str) -> None:
+            subprocess.run(
+                ["git", "-C", str(self.directory), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                 *args, "--quiet", "--message", message],
+                check=True, capture_output=True, env={**os.environ, "GIT_COMMITTER_DATE": date, "GIT_AUTHOR_DATE": date},
+            )
+        # A branch written on the 20th, merged with a merge commit on the 22nd, after a squash on the 21st.
+        self.git("checkout", "--quiet", "-b", "feature")
+        self.write("changelog.d/a-merged-last.md", "- a-merged-last.md\n")
+        self.git("add", "--all")
+        commit("feature", "2026-12-20T10:00:00Z", "commit")
+        self.git("checkout", "--quiet", "-")
+        self.write("changelog.d/b-squashed.md", "- b-squashed.md\n")
+        self.git("add", "--all")
+        commit("squash", "2026-12-21T10:00:00Z", "commit")
+        commit("merge feature", "2026-12-22T10:00:00Z", "merge", "--no-ff", "feature")
+        self.assertEqual(
+            [p.name for p in MODULE.newest_first(MODULE.fragments(self.directory))],
+            ["a-merged-last.md", "b-squashed.md"],
         )
 
     def test_an_unknown_base_fails(self) -> None:

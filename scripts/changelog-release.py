@@ -49,7 +49,10 @@ def fragments(directory: Path) -> list[Path]:
 def added_at(fragment: Path) -> float:
     """When the commit that added `fragment` was made (infinity when no commit has it yet)."""
     shown = subprocess.run(
-        ["git", "-C", str(fragment.parent), "log", "-1", "--diff-filter=A", "--format=%ct", "--", fragment.name],
+        # --first-parent -m: a pull request merged with a merge commit dates from the merge,
+        # not from its branch's commits (a squash or rebase merge is a first-parent commit).
+        ["git", "-C", str(fragment.parent), "log", "-1", "--first-parent", "-m", "--diff-filter=A", "--format=%ct",
+         "--", fragment.name],
         capture_output=True, text=True,
     )
     stamp = shown.stdout.strip()
@@ -97,6 +100,23 @@ def split_intro(body: str) -> tuple[str, str]:
         if line.startswith("- ") or HEADING.match(line):
             return "\n".join(lines[:index]), "\n".join(lines[index:])
     return body, ""
+
+
+def flat(changelog: str) -> bool:
+    """Whether the CHANGELOG's newest section, ## Unreleased or the last release, has no `###` heading.
+
+    A CHANGELOG without any section yet takes the fragments' style.
+    """
+    sections = re.split(r"^## .*$", changelog, flags=re.MULTILINE)[1:]
+    for body in sections[:2]:
+        if re.search(r"^### ", body, re.MULTILINE):
+            return False
+    return bool(sections)
+
+
+def refuse_headings(found: list[tuple[str | None, str]], source: str, changelog: Path) -> None:
+    if changelog.is_file() and flat(changelog.read_text(encoding="utf-8")) and any(kind for kind, _ in found):
+        raise ChangelogError(f"{source}: {changelog} is a flat list; drop the '###' heading and start a security fix with '- **Security:**'")
 
 
 def section_bounds(changelog: str) -> tuple[int, int] | None:
@@ -147,6 +167,7 @@ def release(directory: Path, version: str, date: str) -> list[Path]:
         found = entries(text, str(fragment))
         if not found:
             raise ChangelogError(f"{fragment}: no '- ' entry")
+        refuse_headings(found, str(fragment), path)
         items.extend(found)
         blocks.append(text.strip("\n"))
     if not items:
@@ -173,6 +194,7 @@ def check(directory: Path) -> int:
         found = entries(fragment.read_text(encoding="utf-8"), str(fragment))
         if not found:
             raise ChangelogError(f"{fragment}: no '- ' entry")
+        refuse_headings(found, str(fragment), directory / "CHANGELOG.md")
         unknown = sorted({kind for kind, _ in found if kind is not None and kind not in ORDER})
         if unknown:
             raise ChangelogError(f"{fragment}: unknown heading(s) {', '.join(unknown)}; use {', '.join(ORDER)}")
