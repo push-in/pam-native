@@ -4,20 +4,20 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "a80213a4c8335e4e91b13167bc218c7d",
+    "content-hash": "691231f57ec62b731f813afc9921814f",
     "packages": [
         {
             "name": "pushinbr/pam-native",
-            "version": "v1.60.0",
+            "version": "v1.61.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native.git",
-                "reference": "087d8bf3bfe96188fa0718c763bbdf66d74716e0"
+                "reference": "612d965f9159ea2c2a2bc6e4de33e7adc20d23b5"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native/zipball/087d8bf3bfe96188fa0718c763bbdf66d74716e0",
-                "reference": "087d8bf3bfe96188fa0718c763bbdf66d74716e0",
+                "url": "https://api.github.com/repos/push-in/pam-native/zipball/612d965f9159ea2c2a2bc6e4de33e7adc20d23b5",
+                "reference": "612d965f9159ea2c2a2bc6e4de33e7adc20d23b5",
                 "shasum": ""
             },
             "require": {
@@ -407,9 +407,9 @@
                 },
                 "pam-native": {
                     "protocol": 1,
-                    "plugin-schema": "resources/pam-native.plugin.schema.json",
-                    "manifest-schema": "resources/pam-native.schema.json",
-                    "template-custom-data": "resources/pam-native.custom-data.json"
+                    "plugin-schema": "packages/native/resources/pam-native.plugin.schema.json",
+                    "manifest-schema": "packages/native/resources/pam-native.schema.json",
+                    "template-custom-data": "packages/native/resources/pam-native.custom-data.json"
                 }
             },
             "autoload": {
@@ -441,8 +441,7 @@
                 "issues": "https://github.com/push-in/pam-native/issues",
                 "source": "https://github.com/push-in/pam-native"
             },
-            "time": "2026-12-23T19:12:02+00:00",
-            "published-time": "2026-12-23T20:48:52+00:00"
+            "time": "2026-12-24T21:09:48+00:00"
         },
         {
             "name": "pushinbr/pam-native-3d",
@@ -486,8 +485,7 @@
                 "issues": "https://github.com/push-in/pam-native-3d/issues",
                 "source": "https://github.com/push-in/pam-native-3d/tree/v0.1.1"
             },
-            "time": "2026-12-08T21:30:21+00:00",
-            "published-time": "2026-12-08T23:45:11+00:00"
+            "time": "2026-12-08T21:30:21+00:00"
         },
         {
             "name": "pushinbr/pam-native-age-range",
@@ -541,8 +539,7 @@
                 "issues": "https://github.com/push-in/pam-native-age-range/issues",
                 "source": "https://github.com/push-in/pam-native-age-range"
             },
-            "time": "2026-12-09T11:45:40+00:00",
-            "published-time": "2026-12-09T11:46:02+00:00"
+            "time": "2026-12-09T11:45:40+00:00"
         },
         {
             "name": "pushinbr/pam-native-analytics",
@@ -593,8 +590,7 @@
                 "issues": "https://github.com/push-in/pam-native-analytics/issues",
                 "source": "https://github.com/push-in/pam-native-analytics/tree/v0.1.2"
             },
-            "time": "2026-12-14T11:11:44+00:00",
-            "published-time": "2026-12-14T11:12:05+00:00"
+            "time": "2026-12-14T11:11:44+00:00"
         },
         {
             "name": "pushinbr/pam-native-audio",
@@ -647,8 +643,7 @@
                 "issues": "https://github.com/push-in/pam-native-audio/issues",
                 "source": "https://github.com/push-in/pam-native-audio/tree/v0.4.1"
             },
-            "time": "2026-11-24T03:19:07+00:00",
-            "published-time": "2026-11-24T03:19:16+00:00"
+            "time": "2026-11-24T03:19:07+00:00"
         },
         {
             "name": "pushinbr/pam-native-auth",
@@ -690,8 +685,7 @@
                 "issues": "https://github.com/push-in/pam-native-auth/issues",
                 "source": "https://github.com/push-in/pam-native-auth/tree/v0.5.2"
             },
-            "time": "2026-12-10T07:43:26+00:00",
-            "published-time": "2026-12-10T07:43:37+00:00"
+            "time": "2026-12-10T07:43:26+00:00"
         },
         {
             "name": "pushinbr/pam-native-auth-session",
@@ -747,8 +741,7 @@
                 "issues": "https://github.com/push-in/pam-native-auth-session/issues",
                 "source": "https://github.com/push-in/pam-native-auth-session"
             },
-            "time": "2026-12-10T20:12:07+00:00",
-            "published-time": "2026-12-10T20:13:14+00:00"
+            "time": "2026-12-10T20:12:07+00:00"
         },
         {
             "name": "pushinbr/pam-native-background-transfer",
@@ -794,8 +787,7 @@
                 "issues": "https://github.com/push-in/pam-native-background-transfer/issues",
                 "source": "https://github.com/push-in/pam-native-background-transfer/tree/v0.5.0"
             },
-            "time": "2026-11-19T00:22:10+00:00",
-            "published-time": "2026-11-19T00:22:20+00:00"
+            "time": "2026-11-19T00:22:10+00:00"
         },
         {
             "name": "pushinbr/pam-native-bluetooth",
@@ -835,8 +827,7 @@
                 "issues": "https://github.com/push-in/pam-native-bluetooth/issues",
                 "source": "https://github.com/push-in/pam-native-bluetooth/tree/v0.3.0"
             },
-            "time": "2026-12-10T00:14:26+00:00",
-            "published-time": "2026-12-10T00:14:37+00:00"
+            "time": "2026-12-10T00:14:26+00:00"
         },
         {
             "name": "pushinbr/pam-native-calls",
@@ -892,8 +883,7 @@
                 "issues": "https://github.com/push-in/pam-native-calls/issues",
                 "source": "https://github.com/push-in/pam-native-calls/tree/v0.2.5"
             },
-            "time": "2026-12-10T04:25:18+00:00",
-            "published-time": "2026-12-10T04:26:34+00:00"
+            "time": "2026-12-10T04:25:18+00:00"
         },
         {
             "name": "pushinbr/pam-native-camera",
@@ -939,8 +929,7 @@
                 "issues": "https://github.com/push-in/pam-native-camera/issues",
                 "source": "https://github.com/push-in/pam-native-camera/tree/v0.1.3"
             },
-            "time": "2026-12-10T04:26:19+00:00",
-            "published-time": "2026-12-10T04:26:35+00:00"
+            "time": "2026-12-10T04:26:19+00:00"
         },
         {
             "name": "pushinbr/pam-native-canvas",
@@ -997,8 +986,7 @@
                 "issues": "https://github.com/push-in/pam-native-canvas/issues",
                 "source": "https://github.com/push-in/pam-native-canvas"
             },
-            "time": "2026-10-06T03:15:18+00:00",
-            "published-time": "2026-10-06T03:16:00+00:00"
+            "time": "2026-10-06T03:15:18+00:00"
         },
         {
             "name": "pushinbr/pam-native-contacts",
@@ -1049,8 +1037,7 @@
                 "issues": "https://github.com/push-in/pam-native-contacts/issues",
                 "source": "https://github.com/push-in/pam-native-contacts/tree/v0.2.0"
             },
-            "time": "2026-12-19T19:44:33+00:00",
-            "published-time": "2026-12-19T19:44:49+00:00"
+            "time": "2026-12-19T19:44:33+00:00"
         },
         {
             "name": "pushinbr/pam-native-credentials",
@@ -1105,8 +1092,7 @@
                 "issues": "https://github.com/push-in/pam-native-credentials/issues",
                 "source": "https://github.com/push-in/pam-native-credentials"
             },
-            "time": "2026-12-12T11:26:57+00:00",
-            "published-time": "2026-12-12T11:27:10+00:00"
+            "time": "2026-12-12T11:26:57+00:00"
         },
         {
             "name": "pushinbr/pam-native-drawer",
@@ -1146,8 +1132,7 @@
                 "issues": "https://github.com/push-in/pam-native-drawer/issues",
                 "source": "https://github.com/push-in/pam-native-drawer/tree/v0.1.1"
             },
-            "time": "2026-11-08T18:50:42+00:00",
-            "published-time": "2026-11-08T18:50:49+00:00"
+            "time": "2026-11-08T18:50:42+00:00"
         },
         {
             "name": "pushinbr/pam-native-feature-flags",
@@ -1192,8 +1177,7 @@
                 "issues": "https://github.com/push-in/pam-native-feature-flags/issues",
                 "source": "https://github.com/push-in/pam-native-feature-flags/tree/v0.4.0"
             },
-            "time": "2026-12-09T05:08:49+00:00",
-            "published-time": "2026-12-09T05:09:15+00:00"
+            "time": "2026-12-09T05:08:49+00:00"
         },
         {
             "name": "pushinbr/pam-native-firebase",
@@ -1238,8 +1222,7 @@
                 "issues": "https://github.com/push-in/pam-native-firebase/issues",
                 "source": "https://github.com/push-in/pam-native-firebase/tree/v0.3.0"
             },
-            "time": "2026-12-15T01:58:01+00:00",
-            "published-time": "2026-12-15T01:58:12+00:00"
+            "time": "2026-12-15T01:58:01+00:00"
         },
         {
             "name": "pushinbr/pam-native-gpu",
@@ -1283,8 +1266,7 @@
                 "issues": "https://github.com/push-in/pam-native-gpu/issues",
                 "source": "https://github.com/push-in/pam-native-gpu/tree/v0.1.2"
             },
-            "time": "2026-12-10T08:08:20+00:00",
-            "published-time": "2026-12-10T08:08:56+00:00"
+            "time": "2026-12-10T08:08:20+00:00"
         },
         {
             "name": "pushinbr/pam-native-health",
@@ -1324,8 +1306,7 @@
                 "issues": "https://github.com/push-in/pam-native-health/issues",
                 "source": "https://github.com/push-in/pam-native-health/tree/v0.3.1"
             },
-            "time": "2026-12-10T22:35:36+00:00",
-            "published-time": "2026-12-10T22:35:50+00:00"
+            "time": "2026-12-10T22:35:36+00:00"
         },
         {
             "name": "pushinbr/pam-native-image",
@@ -1368,8 +1349,7 @@
                 "issues": "https://github.com/push-in/pam-native-image/issues",
                 "source": "https://github.com/push-in/pam-native-image/tree/v0.1.5"
             },
-            "time": "2026-08-25T21:34:40+00:00",
-            "published-time": "2026-08-25T21:50:35+00:00"
+            "time": "2026-08-25T21:34:40+00:00"
         },
         {
             "name": "pushinbr/pam-native-intents",
@@ -1409,8 +1389,7 @@
                 "issues": "https://github.com/push-in/pam-native-intents/issues",
                 "source": "https://github.com/push-in/pam-native-intents/tree/v0.2.2"
             },
-            "time": "2026-12-15T01:57:39+00:00",
-            "published-time": "2026-12-15T01:57:48+00:00"
+            "time": "2026-12-15T01:57:39+00:00"
         },
         {
             "name": "pushinbr/pam-native-live-activities",
@@ -1450,8 +1429,7 @@
                 "issues": "https://github.com/push-in/pam-native-live-activities/issues",
                 "source": "https://github.com/push-in/pam-native-live-activities/tree/v0.3.0"
             },
-            "time": "2026-12-15T01:57:49+00:00",
-            "published-time": "2026-12-15T01:58:00+00:00"
+            "time": "2026-12-15T01:57:49+00:00"
         },
         {
             "name": "pushinbr/pam-native-location",
@@ -1502,8 +1480,7 @@
                 "issues": "https://github.com/push-in/pam-native-location/issues",
                 "source": "https://github.com/push-in/pam-native-location/tree/v0.2.0"
             },
-            "time": "2026-12-09T21:41:44+00:00",
-            "published-time": "2026-12-09T22:36:51+00:00"
+            "time": "2026-12-09T21:41:44+00:00"
         },
         {
             "name": "pushinbr/pam-native-lottie",
@@ -1558,8 +1535,7 @@
                 "issues": "https://github.com/push-in/pam-native-lottie/issues",
                 "source": "https://github.com/push-in/pam-native-lottie"
             },
-            "time": "2026-11-18T01:13:07+00:00",
-            "published-time": "2026-11-18T04:03:05+00:00"
+            "time": "2026-11-18T01:13:07+00:00"
         },
         {
             "name": "pushinbr/pam-native-maps",
@@ -1599,8 +1575,7 @@
                 "issues": "https://github.com/push-in/pam-native-maps/issues",
                 "source": "https://github.com/push-in/pam-native-maps/tree/v0.3.0"
             },
-            "time": "2026-12-09T22:38:29+00:00",
-            "published-time": "2026-12-09T22:38:41+00:00"
+            "time": "2026-12-09T22:38:29+00:00"
         },
         {
             "name": "pushinbr/pam-native-media",
@@ -1645,8 +1620,7 @@
                 "issues": "https://github.com/push-in/pam-native-media/issues",
                 "source": "https://github.com/push-in/pam-native-media/tree/v0.8.0"
             },
-            "time": "2026-12-10T00:15:00+00:00",
-            "published-time": "2026-12-10T00:15:11+00:00"
+            "time": "2026-12-10T00:15:00+00:00"
         },
         {
             "name": "pushinbr/pam-native-nfc",
@@ -1686,26 +1660,25 @@
                 "issues": "https://github.com/push-in/pam-native-nfc/issues",
                 "source": "https://github.com/push-in/pam-native-nfc/tree/v0.2.3"
             },
-            "time": "2026-12-12T00:14:59+00:00",
-            "published-time": "2026-12-12T00:15:14+00:00"
+            "time": "2026-12-12T00:14:59+00:00"
         },
         {
             "name": "pushinbr/pam-native-notifications",
-            "version": "v0.5.0",
+            "version": "v0.6.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-notifications.git",
-                "reference": "e5468ee8ed6c7a29b63a3b24832e8858bb16d10b"
+                "reference": "66bbd1b6200be66944dae84152a50963228cfc54"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-notifications/zipball/e5468ee8ed6c7a29b63a3b24832e8858bb16d10b",
-                "reference": "e5468ee8ed6c7a29b63a3b24832e8858bb16d10b",
+                "url": "https://api.github.com/repos/push-in/pam-native-notifications/zipball/66bbd1b6200be66944dae84152a50963228cfc54",
+                "reference": "66bbd1b6200be66944dae84152a50963228cfc54",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^1.60.0"
+                "pushinbr/pam-native": "^1.61.0"
             },
             "type": "pam-native-plugin",
             "extra": {
@@ -1735,10 +1708,9 @@
             "support": {
                 "docs": "https://pamphp.com/native/notifications/",
                 "issues": "https://github.com/push-in/pam-native-notifications/issues",
-                "source": "https://github.com/push-in/pam-native-notifications/tree/v0.5.0"
+                "source": "https://github.com/push-in/pam-native-notifications/tree/v0.6.0"
             },
-            "time": "2026-12-24T15:11:43+00:00",
-            "published-time": "2026-12-24T15:14:32+00:00"
+            "time": "2026-12-24T23:06:49+00:00"
         },
         {
             "name": "pushinbr/pam-native-observability",
@@ -1790,8 +1762,7 @@
                 "issues": "https://github.com/push-in/pam-native-observability/issues",
                 "source": "https://github.com/push-in/pam-native-observability/tree/v0.5.5"
             },
-            "time": "2026-11-18T04:37:54+00:00",
-            "published-time": "2026-11-18T04:38:24+00:00"
+            "time": "2026-11-18T04:37:54+00:00"
         },
         {
             "name": "pushinbr/pam-native-payments",
@@ -1831,8 +1802,7 @@
                 "issues": "https://github.com/push-in/pam-native-payments/issues",
                 "source": "https://github.com/push-in/pam-native-payments/tree/v0.2.2"
             },
-            "time": "2026-12-14T11:11:24+00:00",
-            "published-time": "2026-12-14T11:12:00+00:00"
+            "time": "2026-12-14T11:11:24+00:00"
         },
         {
             "name": "pushinbr/pam-native-realtime",
@@ -1883,8 +1853,7 @@
                 "issues": "https://github.com/push-in/pam-native-realtime/issues",
                 "source": "https://github.com/push-in/pam-native-realtime/tree/v0.4.3"
             },
-            "time": "2026-11-19T00:22:18+00:00",
-            "published-time": "2026-11-19T00:22:27+00:00"
+            "time": "2026-11-19T00:22:18+00:00"
         },
         {
             "name": "pushinbr/pam-native-scanner",
@@ -1924,8 +1893,7 @@
                 "issues": "https://github.com/push-in/pam-native-scanner/issues",
                 "source": "https://github.com/push-in/pam-native-scanner/tree/v0.5.2"
             },
-            "time": "2026-12-10T10:04:16+00:00",
-            "published-time": "2026-12-10T10:04:32+00:00"
+            "time": "2026-12-10T10:04:16+00:00"
         },
         {
             "name": "pushinbr/pam-native-sensors",
@@ -1974,8 +1942,7 @@
                 "issues": "https://github.com/push-in/pam-native-sensors/issues",
                 "source": "https://github.com/push-in/pam-native-sensors/tree/v0.1.0"
             },
-            "time": "2026-10-28T15:44:16+00:00",
-            "published-time": "2026-10-28T15:45:46+00:00"
+            "time": "2026-10-28T15:44:16+00:00"
         },
         {
             "name": "pushinbr/pam-native-share-extension",
@@ -2017,8 +1984,7 @@
                 "issues": "https://github.com/push-in/pam-native-share-extension/issues",
                 "source": "https://github.com/push-in/pam-native-share-extension/tree/v0.5.3"
             },
-            "time": "2026-12-16T13:44:24+00:00",
-            "published-time": "2026-12-16T14:01:14+00:00"
+            "time": "2026-12-16T13:44:24+00:00"
         },
         {
             "name": "pushinbr/pam-native-subscriptions",
@@ -2058,8 +2024,7 @@
                 "issues": "https://github.com/push-in/pam-native-subscriptions/issues",
                 "source": "https://github.com/push-in/pam-native-subscriptions/tree/v0.2.1"
             },
-            "time": "2026-12-08T21:31:06+00:00",
-            "published-time": "2026-12-08T23:45:13+00:00"
+            "time": "2026-12-08T21:31:06+00:00"
         },
         {
             "name": "pushinbr/pam-native-svg",
@@ -2116,8 +2081,7 @@
                 "issues": "https://github.com/push-in/pam-native-svg/issues",
                 "source": "https://github.com/push-in/pam-native-svg"
             },
-            "time": "2026-11-18T01:13:08+00:00",
-            "published-time": "2026-11-18T04:03:31+00:00"
+            "time": "2026-11-18T01:13:08+00:00"
         },
         {
             "name": "pushinbr/pam-native-toast",
@@ -2159,8 +2123,7 @@
                 "issues": "https://github.com/push-in/pam-native-toast/issues",
                 "source": "https://github.com/push-in/pam-native-toast/tree/v0.1.3"
             },
-            "time": "2026-12-17T16:48:14+00:00",
-            "published-time": "2026-12-17T16:48:23+00:00"
+            "time": "2026-12-17T16:48:14+00:00"
         },
         {
             "name": "pushinbr/pam-native-video",
@@ -2206,8 +2169,7 @@
                 "issues": "https://github.com/push-in/pam-native-video/issues",
                 "source": "https://github.com/push-in/pam-native-video/tree/v0.5.0"
             },
-            "time": "2026-12-17T13:11:31+00:00",
-            "published-time": "2026-12-17T13:11:39+00:00"
+            "time": "2026-12-17T13:11:31+00:00"
         },
         {
             "name": "pushinbr/pam-native-webrtc",
@@ -2260,8 +2222,7 @@
                 "issues": "https://github.com/push-in/pam-native-webrtc/issues",
                 "source": "https://github.com/push-in/pam-native-webrtc/tree/v0.4.2"
             },
-            "time": "2026-12-17T16:47:22+00:00",
-            "published-time": "2026-12-17T16:47:37+00:00"
+            "time": "2026-12-17T16:47:22+00:00"
         },
         {
             "name": "pushinbr/pam-native-webview",
@@ -2311,8 +2272,7 @@
                 "issues": "https://github.com/push-in/pam-native-webview/issues",
                 "source": "https://github.com/push-in/pam-native-webview/tree/v0.3.0"
             },
-            "time": "2026-12-09T23:08:07+00:00",
-            "published-time": "2026-12-09T23:08:17+00:00"
+            "time": "2026-12-09T23:08:07+00:00"
         },
         {
             "name": "pushinbr/pam-native-widgets",
@@ -2352,8 +2312,7 @@
                 "issues": "https://github.com/push-in/pam-native-widgets/issues",
                 "source": "https://github.com/push-in/pam-native-widgets/tree/v0.2.2"
             },
-            "time": "2026-12-15T01:57:10+00:00",
-            "published-time": "2026-12-15T01:57:20+00:00"
+            "time": "2026-12-15T01:57:10+00:00"
         }
     ],
     "packages-dev": [],
@@ -2366,5 +2325,5 @@
         "php": "^8.5"
     },
     "platform-dev": {},
-    "plugin-api-version": "2.11.0"
+    "plugin-api-version": "2.9.0"
 }
