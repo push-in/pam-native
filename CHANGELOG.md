@@ -106,6 +106,16 @@
   others, PAM Native next to the platform-native app, so a worse
   `frameOverrunMs` P95 shows whether it is the app's own work, the emulator's
   GPU or frames queued faster than they are shown (board #1138).
+- CI: before the one retry of the Android instrumented tests, the emulator is
+  restored. A test that changed `wm size`, `wm density`, `font_scale` or the
+  fold state and crashed before its `@After` left the whole second attempt on
+  a tablet-sized screen, where 4 text-measure tests failed and turned the job
+  red (pam-native#423, API 26). `scripts/ci-flaky-retry.py` now waits for the
+  emulator (60 s; a device that does not come back gets no second attempt and
+  a clear error), resets size, density, font scale, fold state, lock screen
+  and foreground app (a reset command that fails is logged and the retry goes
+  on), and prints size, density and font scale before each attempt
+  (board #1124).
 
 - Tests: a failure in the Android split-screen contract still ends the split
   screen, and the contract then checks that a new task takes the window focus
