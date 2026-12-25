@@ -563,12 +563,27 @@ def markdown(pam: dict[str, Any], native: dict[str, Any], top: int = 12) -> str:
     if pam["php"]:
         lines += ["", "PHP counters at the idle point (median):", ""]
         lines += [f"- `{name}`: {number(value)}" for name, value in sorted(pam["php"].items()) if name.startswith("php")]
-    lines += ["", "`dumpsys meminfo -d`, Pss Total (KiB):", "", "| Row | PAM Native | Native |", "| --- | ---: | ---: |"]
+    lines += [
+        "",
+        "`dumpsys meminfo -d`, Pss Total (KiB):",
+        "",
+        "| Row | PAM Native | Native | PAM − native |",
+        "| --- | ---: | ---: | ---: |",
+    ]
     for label in sorted(set(pam["meminfo"]) | set(native["meminfo"]), key=lambda key: (key == "TOTAL", key)):
         a = pam["meminfo"].get(label, {}).get("Pss Total", 0)
         b = native["meminfo"].get(label, {}).get("Pss Total", 0)
         if a or b:
-            lines.append(f"| {label} | {number(a)} | {number(b)} |")
+            lines.append(f"| {label} | {number(a)} | {number(b)} | {signed(a - b)} |")
+    total_pam = pam["meminfo"].get("TOTAL", {}).get("Pss Total", 0)
+    total_native = native["meminfo"].get("TOTAL", {}).get("Pss Total", 0)
+    if total_pam and total_native:
+        lines += [
+            "",
+            f"Pss Total, which counts the shared memory RssAnon leaves out: PAM − native"
+            f" {signed(total_pam - total_native)} KiB ({(total_pam - total_native) / KIB:+.2f} MiB)."
+            " The #702 target for idle memory is native + 15 MB.",
+        ]
     for title, report in (("PAM Native", pam), ("Native", native)):
         classes = report.get("javaClasses")
         if not classes:

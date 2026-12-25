@@ -784,6 +784,27 @@ not interpolated. Query rows return typed JSON scalars. Databases use WAL with
 `synchronous=NORMAL` and a bounded busy timeout. `SQLite::executeMany()` reuses
 one prepared statement inside one native transaction for high-volume writes.
 
+Deleted rows are overwritten with zeros (`secure_delete=ON`). Until the next
+checkpoint the log beside the file (`-wal`) can still hold their old pages.
+After deleting an account's rows, for example at sign-out, call:
+
+```php
+SQLite::compact('app.db', static function (bool $clean): void {
+    // false: no room, too much data or another failure; nothing was lost.
+});
+```
+
+It empties the log, rebuilds the file (`VACUUM`) and empties the log again, on
+the SQLite queue: the screen does not wait, later SQLite calls do. It never
+throws. The rebuild needs memory and disk for the live data, so it is skipped
+(`false`) above 64 MiB, and also when a table has neither an
+`INTEGER PRIMARY KEY` nor an index, because `VACUUM` would renumber its rowids.
+
+A database written by an older PAM Native is cleaned the same way once, after
+five seconds without SQLite calls. A new call interrupts that cleaning, which
+starts over at the next pause; a refused or killed one is retried in later
+launches.
+
 ## Interaction and motion
 
 `InteractionRegion` provides system drag-and-drop and context menus.

@@ -961,7 +961,7 @@ final class AppleHost
     {
         $extensions = [];
         foreach ($project->plugins as $plugin) {
-            foreach ($plugin->manifest['ios']['extensions'] as $extension) {
+            foreach ($plugin->iosExtensions($project->manifest) as $extension) {
                 $extensions[] = [$plugin, $extension];
             }
         }
@@ -993,6 +993,18 @@ final class AppleHost
             if ($extension['info_plist'] !== null) {
                 $value = ApplePlist::replaceApplicationId(ApplePlist::read(PluginPlans::canonicalPath($plugin, $extension['info_plist'])), $applicationId);
                 ApplePlist::merge($info, $value, 'plugin ' . $plugin->package . ' extension ' . $name . ' Info.plist');
+            }
+            // The application's values reach the extension too: it runs in its
+            // own process, with its own Info.plist.
+            foreach ($plugin->fieldValues($project->manifest) as $field) {
+                if ($field['plist_key'] === null) {
+                    continue;
+                }
+                self::object($info, 'iOS extension Info.plist must be a dictionary');
+                if ($info->has($field['plist_key']) && !ApplePlist::equals($info->get($field['plist_key']), $field['value'])) {
+                    throw new Failure('plugin ' . $plugin->package . ' option field ' . $field['name'] . ' conflicts with the Info.plist of extension ' . $name . ' for ' . $field['plist_key']);
+                }
+                $info->set($field['plist_key'], $field['value']);
             }
             if ($kind === 'share') {
                 $types = $plugin->shareTypes($project->manifest);

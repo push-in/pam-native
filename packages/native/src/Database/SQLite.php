@@ -157,6 +157,39 @@ final class SQLite
     }
 
     /**
+     * Removes what deleted rows may have left in the database file and its
+     * log: checkpoint, VACUUM, checkpoint, on the native SQLite thread. Call it
+     * after deleting an account's rows, for example at sign-out; other calls to
+     * SQLite wait for it, the screen does not.
+     *
+     * It never throws and never loses data: without room or memory for it, or
+     * on any failure, the database stays as it was and the callback gets false.
+     *
+     * @param (Closure(bool): void)|null $callback Whether nothing was left behind.
+     */
+    public static function compact(string $database, ?Closure $callback = null): int
+    {
+        self::validateName($database);
+
+        return NativeModules::call(
+            'sqlite',
+            'compact',
+            ['database' => $database, 'sql' => '', 'arguments' => '[]'],
+            static function ($result) use ($callback): void {
+                $compacted = false;
+                if ($result->status === ModuleResultStatus::Success) {
+                    try {
+                        $compacted = (Wire::decodeMap($result->payload)['compacted'] ?? false) === true;
+                    } catch (Throwable) {
+                        // An unreadable answer is not a clean database.
+                    }
+                }
+                $callback?->__invoke($compacted);
+            },
+        );
+    }
+
+    /**
      * @param list<string|int|float|bool|null>|list<list<string|int|float|bool|null>> $arguments
      */
     private static function call(

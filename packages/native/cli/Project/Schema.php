@@ -207,6 +207,16 @@ final class Schema
             return $value;
         });
 
+        $extensions = T::vec(T::struct('PluginIosExtension', [
+            ['kind', 'kind', $kind('iOS extension kind must be an integer from 1 through 5'), self::R],
+            ['name', 'name', T::string(), self::R],
+            ['bundleSuffix', 'bundle_suffix', T::string(), self::R],
+            ['sourceDirs', 'source_dirs', self::paths(), []],
+            ['resourceDirs', 'resource_dirs', self::paths(), []],
+            ['entitlements', 'entitlements', T::option(T::path()), null],
+            ['infoPlist', 'info_plist', T::option(T::path()), null],
+        ]));
+
         return T::struct('PluginManifest', [
             ['$schema', 'schema', T::option(T::string()), null],
             ['version', 'version', T::unsigned(32), self::R],
@@ -255,15 +265,7 @@ final class Schema
                 ['entitlements', 'entitlements', T::option(T::path()), null],
                 ['infoPlist', 'info_plist', T::option(T::path()), null],
                 ['firebaseMessaging', 'firebase_messaging', T::bool(), false],
-                ['extensions', 'extensions', T::vec(T::struct('PluginIosExtension', [
-                    ['kind', 'kind', $kind('iOS extension kind must be an integer from 1 through 5'), self::R],
-                    ['name', 'name', T::string(), self::R],
-                    ['bundleSuffix', 'bundle_suffix', T::string(), self::R],
-                    ['sourceDirs', 'source_dirs', self::paths(), []],
-                    ['resourceDirs', 'resource_dirs', self::paths(), []],
-                    ['entitlements', 'entitlements', T::option(T::path()), null],
-                    ['infoPlist', 'info_plist', T::option(T::path()), null],
-                ])), []],
+                ['extensions', 'extensions', $extensions, []],
             ]), self::E],
             ['idl', 'idl', T::option(T::path()), null],
             ['modules', 'modules', T::vec($binding('NativeModule')), []],
@@ -277,12 +279,14 @@ final class Schema
                 ['configKey', 'config_key', T::string(), self::R],
                 ['flags', 'flags', T::map(T::struct('PluginOption', [
                     ['description', 'description', T::option(T::string()), null],
+                    ['requires', 'requires', self::strings(), []],
                     ['android', 'android', T::struct('PluginOptionAndroid', [
                         ['manifest', 'manifest', T::option(T::path()), null],
                     ]), self::E],
                     ['ios', 'ios', T::struct('PluginOptionIos', [
                         ['infoPlist', 'info_plist', T::option(T::path()), null],
                         ['entitlements', 'entitlements', T::option(T::path()), null],
+                        ['extensions', 'extensions', $extensions, []],
                     ]), self::E],
                 ])), []],
                 ['fields', 'fields', T::map(T::struct('PluginOptionField', [

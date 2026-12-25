@@ -361,8 +361,13 @@ putting it in the plugin's `android.manifest` or `ios.infoPlist`. Set
 ```
 
 Each flag has an Android manifest fragment, an Info.plist fragment, an
-entitlements fragment (`ios.entitlements`, 1.60.0 or later), or any of them
-together (package-relative files), and an optional one-line `description`.
+entitlements fragment (`ios.entitlements`, 1.60.0 or later), iOS app
+extensions (`ios.extensions`, 1.61.0 or later), or any of them together
+(package-relative paths), and an optional one-line `description`. A flag that
+is useless without a [value](#values-an-application-sets) lists it in
+`requires` (`"requires": ["receiptUrl"]`, 1.61.0 or later): prepare fails when
+the application turns the flag on and leaves that field out, while
+applications without the flag do not need it.
 An application turns flags on in its `pam-native.json`:
 
 ```json
@@ -387,6 +392,10 @@ During prepare Pam Native:
   with Apple (`com.apple.developer.applesignin`): a profile without the
   capability refuses an app that carries the entitlement, so a plugin-wide
   `ios.entitlements` would stop every other app from signing;
+- adds the app extensions of each enabled flag, declared like the plugin's own
+  `ios.extensions`. Every extension is one more bundle identifier the app has
+  to register and sign, so a feature only some applications want (a
+  Notification Service Extension, a widget) belongs in a flag;
 - compiles the plugin's Swift target with the condition `PAM_OPTION_<FLAG>`
   for each enabled flag (`backgroundPlayback` becomes
   `PAM_OPTION_BACKGROUND_PLAYBACK`; 1.58.0 or later);
@@ -516,7 +525,9 @@ During prepare Pam Native:
 - sets `ios.plistKey` in `App/Info.plist`, as a string, a boolean or an
   integer. Read it with `Bundle.main.object(forInfoDictionaryKey:)`. A key
   that the host template or a plugin `Info.plist` already sets to another
-  value fails prepare;
+  value fails prepare. The plugin's own iOS app extensions get the same keys
+  in their `Info.plist` (1.61.0 or later): an extension runs in its own
+  process, where `Bundle.main` is the extension;
 - records in `.pam-native/plugins.lock.json` which fields have a value
   (`optionFields`), never the values; `pam-native plugin:doctor` shows each
   field as set, default or not set, also without the value.

@@ -487,10 +487,17 @@ heap after GC holds 1,294 KiB of app objects, 423 KiB of them `byte[]`.
 Levers, largest first, with the #702 phase that owns them:
 
 1. **OPcache shared memory, about 8.5 MiB of PSS (phase 7, arenas).** 21 MiB
-   of 128 MiB are used and 8.7 MiB are resident. To measure: sizing
-   `opcache.memory_consumption` and `opcache.interned_strings_buffer` to the
-   app (4.7 of 16 MiB interned strings used), and loading scripts from the
-   file cache without a shared segment.
+   of 128 MiB are used and 8.7 MiB are resident. Untouched pages are never
+   resident, so `opcache.memory_consumption` and `max_accelerated_files`
+   barely count. The interned strings buffer does: its hash table, a quarter
+   of the buffer, is filled at start-up and counts in the "used" figure
+   (4,698 KiB used = 4,096 KiB of table + about 600 KiB of strings). Since
+   board #1173 the host reserves PHP's default 8 MiB instead of 16: the
+   resident shared memory drops 2,048 KiB (8,624 → 6,576 KiB, Pss Total
+   difference from native +15.2 → +11.9 MiB, runs 51678433705 and
+   51678439749 against main's 51678436726 and 51678442961, 4 vCPUs).
+   Still to measure: loading scripts from the file cache without a shared
+   segment.
 2. **Native malloc, about 2.7 MiB (phase 7).** Allocations outside the Zend
    heap, not attributed yet (engine start-up, the bridge and ICU are the
    candidates). The next step is heapprofd on the same scenario.

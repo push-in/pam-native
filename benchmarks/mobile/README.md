@@ -251,6 +251,38 @@ frames with a positive overrun). CI runs it on an x86_64 API 34 emulator in
 `.github/workflows/android-native-baseline.yml`. An emulator gives the
 proportion between the two apps, not device values.
 
+### Emulator vCPUs
+
+The board #702 goals are read on a 4-vCPU emulator, with a 2-vCPU pass kept
+beside it as a stress reading (ADR 0047). With 2 vCPUs, the emulator's
+software composition (graphics and SystemUI, ~470–500 ms of CPU in the first
+~400 ms of a launch) competes with the app for half of the machine, which no
+device does on its CPU: the cold-start ratio was 1.23–1.40× there and
+1.13–1.17× with 4 vCPUs on the same build (board #1107). Every report's title
+ends with the vCPU count the emulator had (`cpus=` in `device.txt`).
+
+Numbers measured before board #1150 came from 2 vCPUs, the workflow's default
+until then: compare them with the 2-vCPU column, not with the 4-vCPU one.
+
+Pull requests run the 4-vCPU pass only. The weekly schedule (Tuesday) and
+`workflow_dispatch` with `emulator-cores: 4,2` run both passes in one run, and
+`vcpus.py` puts the goal lines side by side in the job summary:
+
+```bash
+python3 benchmarks/mobile/vcpus.py --run results-4 --run results-2 --output vcpus.md
+```
+
+| Goal line | Goal | 4 vCPUs (goal) | 2 vCPUs (stress) |
+| --- | --- | ---: | ---: |
+| Cold start, `coldStartup` (launch, PAM ÷ native, 95% interval) | ≤ 1.20× | … | … |
+| `<scenario>` frame overrun P95 / P99 (ms, PAM vs native) | ≤ 1.05× native | … | … |
+| Idle RAM, `idleMemory` `memoryRssAnonLastKb` (PAM − native) | ≤ +15 MB | … | … |
+| New state per frame, `phpStateStream` (PAM ÷ native) | 1.00× ± 5% | … | … |
+
+A change of more than 5% in the 2-vCPU column without an explanation is a
+regression to look into. A pass that fails before its reports leaves its
+column `missing` and says so under the table.
+
 ### Where the idle memory goes
 
 After both runs, `measure` switches adb to root and runs `idleMemory` again in
