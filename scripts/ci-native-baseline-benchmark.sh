@@ -11,13 +11,15 @@
 #   build    photos, showcase prepare, both apps and their test APKs, and the
 #            native app's dependency tree (it must not contain PAM);
 #   measure  inside the emulator: both benchmarks, reports in results-dir,
-#            then idleMemory again with the memory detail (rooted adb), then
+#            then idleMemory again with the memory detail and a heapprofd
+#            profile of each app's idle native heap (rooted adb), then
 #            coldStartupOtaActive of the PAM app (an OTA update staged with
 #            rooted adb; #875);
 #   report   compare.py --pam --native, plus the stream updates and the
 #            emulator, into results-dir/comparison.md (and the job summary),
 #            idle_memory.py (where the idle RAM goes; #732) into
-#            results-dir/idle-memory.md, idle_cpu.py (which threads use the
+#            results-dir/idle-memory.md, native_heap.py (who holds the idle
+#            native heap; #1225) into results-dir/native-heap.md, idle_cpu.py (which threads use the
 #            CPU of the idle screen; #1076) into results-dir/idle-cpu.md,
 #            stages.py --pam (time per stream update, by stage; #730) into
 #            results-dir/stages.md and startup.py
@@ -138,9 +140,56 @@ idle_memory_detail() {
   "$root/android/gradlew" -p "$baseline" "${detail[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
     || failed=1
   collect "$baseline" "$results/native-idle-memory"
+  native_heap_profiles
   adb unroot || true
   adb wait-for-device
   return "$failed"
+}
+
+# Who holds the native malloc memory at the idle point (board #1225): one
+# heapprofd recording per app, from a cold launch to 5 s after its first frame
+# (the idle point of idleMemory), stopped there so the unreleased allocations
+# are what the app holds. Runs under the rooted adb of idle_memory_detail. A
+# diagnostic: a failure leaves a warning and the report says the trace is
+# missing, but does not fail the job.
+native_heap_profiles() {
+  local app package config trace pid activity
+  for app in pam:dev.pam.showcase native:dev.pam.bench.contract; do
+    package=${app#*:}
+    trace=/data/misc/perfetto-traces/native-heap-${app%%:*}.pftrace
+    mkdir -p "$results/${app%%:*}-native-heap"
+    config="buffers { size_kb: 65536 fill_policy: DISCARD }
+data_sources { config { name: \"android.heapprofd\" heapprofd_config {
+  process_cmdline: \"$package\" sampling_interval_bytes: 4096
+  shmem_size_bytes: 8388608 block_client: true } } }
+duration_ms: 60000"
+    if ! adb shell pm path "$package" > /dev/null; then
+      echo "::warning::native heap profile: $package is not installed"
+      continue
+    fi
+    adb shell am force-stop "$package"
+    adb shell rm -f "$trace"
+    # --background-wait returns once heapprofd is set up, so the launch below
+    # is profiled from the start of the process.
+    pid=$(adb shell "echo '$config' | perfetto --txt -c - -o $trace --background-wait" | tr -d '\r' | tail -1) || true
+    if [[ ! $pid =~ ^[0-9]+$ ]]; then
+      echo "::warning::native heap profile: perfetto did not start for $package ($pid)"
+      continue
+    fi
+    activity=$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$package" | tail -1 | tr -d '\r')
+    adb shell am start -W -n "$activity" > /dev/null
+    sleep 5
+    adb shell kill -TERM "$pid" || true
+    for _ in $(seq 60); do
+      adb shell "kill -0 $pid 2> /dev/null" || break
+      sleep 1
+    done
+    adb shell am force-stop "$package"
+    if ! adb pull "$trace" "$results/${app%%:*}-native-heap/heap.pftrace" > /dev/null; then
+      echo "::warning::native heap profile: no trace for $package"
+    fi
+    adb shell rm -f "$trace"
+  done
 }
 
 # coldStartupOtaActive (board #875): a later cold start with an OTA update
@@ -222,6 +271,37 @@ ota_active() {
   return "$failed"
 }
 
+# The Perfetto release the AndroidX traces are read with (v59.1), for
+# native_heap.py; pinned by the sha256 of its linux-amd64.zip.
+perfetto_version=v59.1
+perfetto_sha256=7deb8c2572c6ae7ec80cd719d388041079827b0c44a1659694d5d88faa4f501e
+
+# native-heap.md (board #1225) from the heapprofd traces of measure, the
+# engine's frames named with the unstripped libraries of the build. A
+# diagnostic: whatever fails, the report says so and the job goes on.
+native_heap_report() {
+  local tools=${RUNNER_TEMP:-/tmp}/perfetto-$perfetto_version symbolizer
+  if [[ ! -x $tools/linux-amd64/trace_processor_shell ]]; then
+    mkdir -p "$tools"
+    if ! curl -fsSL --retry 3 -o "$tools/linux-amd64.zip" \
+        "https://github.com/google/perfetto/releases/download/$perfetto_version/linux-amd64.zip" \
+      || ! echo "$perfetto_sha256  $tools/linux-amd64.zip" | sha256sum -c --quiet \
+      || ! unzip -q -o "$tools/linux-amd64.zip" linux-amd64/trace_processor_shell -d "$tools"; then
+      printf '# Native heap at the idle point, PAM Native vs native\n\nNo Perfetto %s trace_processor (download or sha256 failed).\n' \
+        "$perfetto_version" > "$results/native-heap.md"
+      return 0
+    fi
+  fi
+  symbolizer=$(compgen -G "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/nonexistent}}/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-symbolizer" | tail -1) || true
+  python3 "$root/benchmarks/mobile/native_heap.py" \
+    --pam "$results/pam-native-heap" --native "$results/native-native-heap" \
+    --trace-processor "$tools/linux-amd64/trace_processor_shell" \
+    ${symbolizer:+--symbolizer "$symbolizer"} --symbols "$pam_android/app/build/intermediates" \
+    --output "$results/native-heap.md" --json "$results/native-heap.json" \
+    || printf '# Native heap at the idle point, PAM Native vs native\n\nnative_heap.py failed: see the report log.\n' \
+      > "$results/native-heap.md"
+}
+
 report() {
   local target_missed=0
   python3 "$root/benchmarks/mobile/compare.py" \
@@ -258,7 +338,8 @@ report() {
   python3 "$root/benchmarks/mobile/scroll_frames.py" --scenario virtualizedListScroll \
     --pam "$results/pam" --native "$results/native" \
     --output "$results/scroll-frames-list.md" --json "$results/scroll-frames-list.json"
-  local reports=(comparison idle-memory idle-cpu stages startup startup-installed startup-ota
+  native_heap_report
+  local reports=(comparison idle-memory native-heap idle-cpu stages startup startup-installed startup-ota
     scroll-frames-images scroll-frames-list)
   # Numbers from emulators with different vCPU counts do not compare (ADR
   # 0047): every report's title says which one measured it.
