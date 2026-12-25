@@ -46,7 +46,9 @@ there yet.
 1. Merge the release commit to `main`: `Protocol::SDK_VERSION` set to
    `X.Y.Z` and a `## X.Y.Z - YYYY-MM-DD` section in `CHANGELOG.md`, written
    by `scripts/changelog-release.py X.Y.Z` from `## Unreleased` and the
-   fragments in `changelog.d/` (it deletes the fragments).
+   fragments in `changelog.d/` (it deletes the fragments). Run it in a full
+   clone: the newest change comes first, and a fragment's age is the commit
+   that added it.
 2. Start the workflow with the version and the full SHA of that commit:
 
    ```bash

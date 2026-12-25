@@ -10,7 +10,10 @@ requests never conflict on the same lines. The version pull request runs:
 
 which renames `## Unreleased` (entries written there before fragments existed
 stay) to `## <version> - <date>`, adds the fragments' entries and deletes the
-fragments. `--check` only validates the fragments, and `--no-new-entries BASE`
+fragments. Like the hand-written sections, the newest change comes first: a
+fragment's place is the commit that added it (the newest first; one not yet
+committed counts as the newest, and the file name breaks ties), its security
+fixes go first, and the fragments go above the entries kept from `## Unreleased`. `--check` only validates the fragments, and `--no-new-entries BASE`
 refuses entries a pull request wrote straight into a `## Unreleased` that
 exists at BASE (CI, with BASE the base branch).
 
@@ -22,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import math
 import re
 import subprocess
 import sys
@@ -40,6 +44,22 @@ def fragments(directory: Path) -> list[Path]:
     if not folder.is_dir():
         return []
     return sorted(p for p in folder.glob("*.md") if p.name != "README.md")
+
+
+def added_at(fragment: Path) -> float:
+    """When the commit that added `fragment` was made (infinity when no commit has it yet)."""
+    shown = subprocess.run(
+        ["git", "-C", str(fragment.parent), "log", "-1", "--diff-filter=A", "--format=%ct", "--", fragment.name],
+        capture_output=True, text=True,
+    )
+    stamp = shown.stdout.strip()
+    return float(stamp) if shown.returncode == 0 and stamp else math.inf
+
+
+def newest_first(files: list[Path]) -> list[Path]:
+    """The release order of fragments: the one added last first, then by file name."""
+    stamps = {fragment: added_at(fragment) for fragment in files}
+    return sorted(files, key=lambda fragment: (-stamps[fragment], fragment.name))
 
 
 def entries(text: str, source: str) -> list[tuple[str | None, str]]:
@@ -88,13 +108,19 @@ def section_bounds(changelog: str) -> tuple[int, int] | None:
     return match.start(), end
 
 
-def render(items: list[tuple[str | None, str]], typed: bool, added: int = 0) -> str:
-    """`items` are the entries already in ## Unreleased, in their order, then `added` from fragments."""
+def render(items: list[tuple[str | None, str]], typed: bool, blocks: list[str], kept: str) -> str:
+    """The entries of a release: `items` for a CHANGELOG with headings, else the text as written.
+
+    A flat section has `blocks`, the fragments' text in release order (those that start with a
+    security fix first), then `kept`, the entries of ## Unreleased, each as it is and a blank
+    line between two of them, the style of CHANGELOG.md.
+    """
     if not typed:
-        kept = [text for _, text in items[:len(items) - added]]
-        new = [text for _, text in items[len(items) - added:]]
-        security = [text for text in new if text.startswith("- **Security:**")]
-        return "\n".join(kept + security + [text for text in new if text not in security]) + "\n"
+        security = [block for block in blocks if block.startswith("- **Security:**")]
+        parts = security + [block for block in blocks if block not in security]
+        if kept.strip():
+            parts.append(kept.strip("\n"))
+        return "\n\n".join(parts) + "\n"
     groups: dict[str, list[str]] = {}
     for kind, text in items:
         groups.setdefault(kind or "Changed", []).append(text)
@@ -105,27 +131,30 @@ def render(items: list[tuple[str | None, str]], typed: bool, added: int = 0) -> 
 def release(directory: Path, version: str, date: str) -> list[Path]:
     path = directory / "CHANGELOG.md"
     changelog = path.read_text(encoding="utf-8")
-    files = fragments(directory)
+    files = newest_first(fragments(directory))
     items: list[tuple[str | None, str]] = []
     bounds = section_bounds(changelog)
     intro = ""
+    body = ""
     if bounds is not None:
         start, end = bounds
         body = changelog[start:end].split("\n", 1)[1]
         intro, body = split_intro(body)
         items.extend(entries(body, f"{path} ## Unreleased"))
-    existing = len(items)
+    blocks: list[str] = []
     for fragment in files:
-        found = entries(fragment.read_text(encoding="utf-8"), str(fragment))
+        text = fragment.read_text(encoding="utf-8")
+        found = entries(text, str(fragment))
         if not found:
             raise ChangelogError(f"{fragment}: no '- ' entry")
         items.extend(found)
+        blocks.append(text.strip("\n"))
     if not items:
         raise ChangelogError(f"{path}: nothing to release (no ## Unreleased entry and no fragment)")
     # Keep a Changelog headings only when the release's own entries use them: the root
     # CHANGELOG is a flat list, the packages group by `### Security`, `### Fixed`...
     typed = any(kind is not None for kind, _ in items)
-    section = f"## {version} - {date}\n\n" + (intro.strip() + "\n\n" if intro.strip() else "") + render(items, typed, len(items) - existing) + "\n"
+    section = f"## {version} - {date}\n\n" + (intro.strip() + "\n\n" if intro.strip() else "") + render(items, typed, blocks, body) + "\n"
     if bounds is not None:
         changelog = changelog[:bounds[0]] + section + changelog[bounds[1]:]
     else:

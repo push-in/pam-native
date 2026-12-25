@@ -1,6 +1,8 @@
 """scripts/changelog-release.py: fragments become the release's CHANGELOG section."""
 
 import importlib.util
+import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -59,7 +61,7 @@ class ChangelogReleaseTest(unittest.TestCase):
         self.assertEqual(MODULE.main([version, "--dir", str(self.directory), "--date", "2026-12-10"]), 0)
         return (self.directory / "CHANGELOG.md").read_text(encoding="utf-8")
 
-    def test_flat_changelog_keeps_its_entries_and_adds_fragments_security_first(self) -> None:
+    def test_flat_changelog_puts_fragments_security_first_above_its_kept_entries(self) -> None:
         self.write("CHANGELOG.md", FLAT)
         self.write("changelog.d/064-help.md", "- `pam help` covers every command.\n")
         self.write("changelog.d/306-host.md", "- **Security:** HTTP/1.1 refuses a duplicated Host.\n")
@@ -69,10 +71,10 @@ class ChangelogReleaseTest(unittest.TestCase):
         self.assertEqual(
             section,
             "This release keeps the HTTP behaviour of 2.2.28.\n\n"
+            "- **Security:** HTTP/1.1 refuses a duplicated Host.\n\n"
+            "- `pam help` covers every command.\n\n"
             "- **Security:** an old security entry\n  that wraps.\n"
-            "- An old fix.\n"
-            "- **Security:** HTTP/1.1 refuses a duplicated Host.\n"
-            "- `pam help` covers every command.\n",
+            "- An old fix.\n",
         )
         self.assertNotIn("## Unreleased", result)
         self.assertIn("## 2.2.29 - 2026-12-08\n\n- Released before.\n", result)
@@ -93,6 +95,25 @@ class ChangelogReleaseTest(unittest.TestCase):
         self.write("changelog.d/a.md", "- New.\n")
         result = self.run_release()
         self.assertTrue(result.startswith("# Changelog\n\n## 2.2.30 - 2026-12-10\n\n- New.\n\n## 2.2.29"), result)
+
+    def test_released_sections_come_back_byte_for_byte_from_a_fragment_or_unreleased(self) -> None:
+        # The hand-written sections of CHANGELOG.md, as one fragment or left in ## Unreleased,
+        # give the same bytes: wrapping, blank lines and entries without one between them stay.
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        sections = re.findall(r"^## \d+\.\d+\.\d+ - [\d-]+\n\n(.*?)(?=^## |\Z)", changelog, re.MULTILINE | re.DOTALL)
+        flat = [
+            body for body in sections
+            if all(line.startswith(("- ", "  ")) for line in body.splitlines() if line)
+        ][:8]
+        self.assertGreaterEqual(len(flat), 5)
+        older = "## 0.0.1 - 2026-01-01\n\n- Older.\n"
+        for body in flat:
+            expected = "# Changelog\n\n## 9.9.9 - 2026-12-10\n\n" + body.rstrip("\n") + "\n\n" + older
+            self.write("CHANGELOG.md", "# Changelog\n\n" + older)
+            self.write("changelog.d/section.md", body)
+            self.assertEqual(self.run_release("9.9.9"), expected)
+            self.write("CHANGELOG.md", "# Changelog\n\n## Unreleased\n\n" + body.rstrip("\n") + "\n\n" + older)
+            self.assertEqual(self.run_release("9.9.9"), expected)
 
     def test_nothing_to_release_and_prose_in_a_fragment_fail(self) -> None:
         self.write("CHANGELOG.md", "# Changelog\n\n## 2.2.29 - 2026-12-08\n\n- Released before.\n")
@@ -164,6 +185,30 @@ class NoNewUnreleasedEntriesTest(unittest.TestCase):
         self.git("checkout", "--quiet", "--", "packages/nimbus/CHANGELOG.md")
         self.write("packages/nimbus-new/CHANGELOG.md", "# Changelog\n\n## Unreleased\n\n- First release.\n")
         self.assertEqual(self.check(), 0)
+
+    def test_fragments_go_newest_commit_first(self) -> None:
+        # CHANGELOG.md lists the newest change first; a fragment's age is the commit that added it.
+        for name, date in (("b-old.md", "2026-12-20T10:00:00Z"), ("a-new.md", "2026-12-21T10:00:00Z"),
+                           ("c-new.md", "2026-12-21T10:00:00Z")):
+            self.write(f"changelog.d/{name}", f"- {name}\n")
+            self.git("add", f"changelog.d/{name}")
+            subprocess.run(
+                ["git", "-C", str(self.directory), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                 "commit", "--quiet", "--message", name],
+                check=True, capture_output=True, env={**os.environ, "GIT_COMMITTER_DATE": date, "GIT_AUTHOR_DATE": date},
+            )
+        self.write("changelog.d/z-uncommitted.md", "- z-uncommitted.md\n")
+        self.assertEqual(
+            [p.name for p in MODULE.newest_first(MODULE.fragments(self.directory))],
+            ["z-uncommitted.md", "a-new.md", "c-new.md", "b-old.md"],
+        )
+        result = MODULE.main(["2.2.30", "--dir", str(self.directory), "--date", "2026-12-22"])
+        self.assertEqual(result, 0)
+        self.assertIn(
+            "## 2.2.30 - 2026-12-22\n\nThis release keeps the HTTP behaviour of 2.2.28.\n\n- z-uncommitted.md\n\n- a-new.md\n\n- c-new.md\n\n- b-old.md\n\n"
+            "- **Security:** an old",
+            (self.directory / "CHANGELOG.md").read_text(encoding="utf-8"),
+        )
 
     def test_an_unknown_base_fails(self) -> None:
         self.assertEqual(MODULE.main(["--no-new-entries", "no-such-ref", "--dir", str(self.directory)]), 1)
