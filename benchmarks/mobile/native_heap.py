@@ -41,6 +41,8 @@ from typing import Any, Callable, Iterable
 
 KIB = 1024
 TRACE_NAME = "heap.pftrace"
+# Written by scripts/ci-native-baseline-benchmark.sh when it records no trace.
+MISSING_NAME = "missing.txt"
 # Frames inside the allocator: the allocation is charged to the first frame
 # above them.
 ALLOCATOR_LIBRARIES = frozenset(
@@ -414,6 +416,14 @@ def summarize(directory: Path, query_for: Callable[[Path], Query], files: dict[s
     }
 
 
+def missing_reason(directory: Path) -> str | None:
+    """Why the recording script left no trace in ``directory``, if it said."""
+    note = directory / MISSING_NAME
+    if not note.is_file():
+        return None
+    return " ".join(note.read_text(encoding="utf-8").split()) or None
+
+
 def kib(size: int) -> str:
     return f"{size / KIB:,.0f}"
 
@@ -423,14 +433,19 @@ def signed_kib(size: int) -> str:
     return f"+{value:,}" if value > 0 else f"{value:,}".replace("-", "−")
 
 
-def markdown(pam: dict[str, Any] | None, native: dict[str, Any] | None) -> str:
+def markdown(pam: dict[str, Any] | None, native: dict[str, Any] | None,
+             reasons: dict[str, str | None] | None = None) -> str:
     lines = ["# Native heap at the idle point, PAM Native vs native", ""]
-    missing = [name for name, report in (("PAM Native", pam), ("native", native)) if report is None]
-    if missing:
-        lines += [
-            f"No heapprofd trace for {' and '.join(missing)} (`{TRACE_NAME}`): see the `measure` log.",
-            "",
-        ]
+    reasons = reasons or {}
+    for name, report in (("PAM Native", pam), ("native", native)):
+        if report is None:
+            reason = reasons.get(name)
+            lines.append(
+                f"No heapprofd trace for {name} (`{TRACE_NAME}`): "
+                + (f"{reason}." if reason else "see the `measure` log.")
+            )
+    if pam is None or native is None:
+        lines.append("")
         if pam is None and native is None:
             return "\n".join(lines)
     lines += [
@@ -512,7 +527,8 @@ def main() -> None:
     query_for = lambda trace: trace_query(options.trace_processor, trace)  # noqa: E731
     pam = summarize(options.pam, query_for, files, symbolizer)
     native = summarize(options.native, query_for, {}, None)
-    options.output.write_text(markdown(pam, native), encoding="utf-8")
+    reasons = {"PAM Native": missing_reason(options.pam), "native": missing_reason(options.native)}
+    options.output.write_text(markdown(pam, native, reasons), encoding="utf-8")
     if options.json:
         options.json.write_text(json.dumps({"pam": pam, "native": native}, indent=2) + "\n", encoding="utf-8")
 
