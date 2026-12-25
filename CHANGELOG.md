@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Android: a cold start reads the OPcache file cache into the page cache
+  from the process start, on four threads beside the bundle install and the
+  engine library load. When the app had not run for a while, PHP loaded each
+  compiled script from disk one at a time, and the showcase's entry script
+  took 160-500 ms in median on the 4-vCPU emulator; it now takes 55 ms, as
+  with a warm cache (board #1191). Only the page cache is filled (the app's
+  memory does not grow), at most 32 MiB, and the threads end once it is read.
+
 - Android: OPcache reserves 8 MiB for interned strings, PHP's default,
   instead of 16. The buffer's hash table, a quarter of it, is resident from
   the start, so an idle application keeps 2 MiB less memory (board #1173).
