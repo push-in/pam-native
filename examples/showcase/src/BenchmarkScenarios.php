@@ -68,7 +68,7 @@ final class BenchmarkScenarios
                     ->placeholder('Message')
                     ->accessibilityLabel('benchmark-keyboard-input')
                     ->style(new Style(height: 52, fontSize: 16, paddingHorizontal: 12, borderRadius: 10, backgroundColor: 0xFFF1F5F9)),
-            )->style(new Style(flexGrow: 1, padding: 16, gap: 8, backgroundColor: 0xFFFFFFFF)), KeyboardAvoidingBehavior::Resize)
+            )->style(new Style(flexGrow: 1, padding: 16, gap: 8)), KeyboardAvoidingBehavior::Resize)
                 ->style(new Style(flexGrow: 1)))
                 ->style(new Style(flexGrow: 1, backgroundColor: 0xFFFFFFFF)),
         );
@@ -101,7 +101,7 @@ final class BenchmarkScenarios
                         ->style(new Style(flexGrow: 1, fontSize: 20)),
                 )->key('animation-actions')->style(new Style(height: 52, gap: 12)),
                 ...$cards,
-            )->style(new Style(flexGrow: 1, padding: 16, gap: 8, backgroundColor: 0xFFFFFFFF)))
+            )->style(new Style(flexGrow: 1, padding: 16, gap: 8)))
                 ->style(new Style(flexGrow: 1, backgroundColor: 0xFFFFFFFF)),
         );
     }
@@ -132,7 +132,7 @@ final class BenchmarkScenarios
                     ->accessibilityLabel('benchmark-images-list')
                     ->rowHeight(64)
                     ->style(new Style(flexGrow: 1)),
-            )->style(new Style(flexGrow: 1, padding: 16, gap: 8, backgroundColor: 0xFFFFFFFF)))
+            )->style(new Style(flexGrow: 1, padding: 16, gap: 8)))
                 ->style(new Style(flexGrow: 1, backgroundColor: 0xFFFFFFFF)),
         );
     }

@@ -81,7 +81,7 @@ final class BenchmarkChat extends Component
                     ->inverted()
                     ->estimatedRowHeight(56)
                     ->style(new Style(flexGrow: 1)),
-            )->style(new Style(flexGrow: 1, padding: 16, gap: 8, backgroundColor: 0xFFFFFFFF)))
+            )->style(new Style(flexGrow: 1, padding: 16, gap: 8)))
                 ->style(new Style(flexGrow: 1, backgroundColor: 0xFFFFFFFF)),
         );
     }
