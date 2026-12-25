@@ -39,7 +39,9 @@ NEUTRAL_SUFFIXES = (".md",)
 #    CLI generates the host from ios-host/ and the SDK in ios/, builds the
 #    engine and bundles the PHP SDK; ios:prepare picks the PHP runtime from
 #    runtime/catalog.json; the audit scripts and the empty app count too.
-#    The SDK's own tests do not reach the IPA.
+#    The SDK's own tests do not reach the IPA. The native tree encoder lives
+#    under android/ but AppleHost stages it next to the iOS bridge, which
+#    compiles it into the app.
 #  - android: the Android half of the accessibility evidence on Linux: the
 #    renderer, the PHP SDK and CLI the instrumented jobs run, the runtime
 #    catalog they install and the scripts they call.
@@ -71,7 +73,11 @@ AREA_EXCLUDED_PREFIXES = {
 }
 AREA_FILES = {
     "ios": frozenset(),
-    "ios-app": frozenset({"scripts/build-ios-engine.sh"}),
+    "ios-app": frozenset({
+        "scripts/build-ios-engine.sh",
+        "android/app/src/main/cpp/pam_tree_encoder.cpp",
+        "android/app/src/main/cpp/pam_tree_encoder.h",
+    }),
     "android": frozenset({"scripts/prepare-android-runtime.sh"}),
 }
 

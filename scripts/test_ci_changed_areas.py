@@ -53,6 +53,16 @@ class ClassifyTests(unittest.TestCase):
                     expected_areas = expected()
                 self.assertEqual(expected_areas, self.areas(path))
 
+    def test_native_tree_encoder_runs_android_and_the_ipa(self):
+        # AppleHost stages the encoder next to the iOS bridge, which compiles it.
+        for path in (
+            "android/app/src/main/cpp/pam_tree_encoder.cpp",
+            "android/app/src/main/cpp/pam_tree_encoder.h",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(expected("ios-app", "android"), self.areas(path))
+        self.assertEqual(expected("android"), self.areas("android/app/src/main/cpp/pam_android_bridge.cpp"))
+
     def test_engine_and_classifier_run_every_area(self):
         for path in (
             "engine/src/pam_engine.c",

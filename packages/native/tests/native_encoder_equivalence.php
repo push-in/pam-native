@@ -22,6 +22,7 @@ use Pam\Native\PropKey;
 use Pam\Native\Style;
 use Pam\Native\UI\Column;
 use Pam\Native\UI\Image;
+use Pam\Native\UI\NativeList;
 use Pam\Native\UI\Pressable;
 use Pam\Native\UI\Row;
 use Pam\Native\UI\ScrollView;
@@ -382,6 +383,19 @@ foreach ([[2_000, 2_010], [2_003, 2_006], [4_990, 4_999], [100, 140]] as $step =
     }
     $check("lazy#grown{$step}", $lp, $ln, $lazyAll);
 }
+// The list shrinks below grown window ranges: the native encoder clips them
+// to the rows left, down to a range of a single row (#702).
+$lazyShrink = new TreeEncoder(false);
+$lazyShrinkNative = new TreeEncoder(true);
+$check('lazy#shrink-full', $lazyShrink, $lazyShrinkNative, $lazyAll);
+[$listId] = $listIds($lazyShrink);
+foreach ([[4_990, 4_999], [2_000, 2_010]] as [$from, $to]) {
+    $lazyShrink->extendWindowRows($listId, $from, $to);
+    $lazyShrinkNative->extendWindowRows($listId, $from, $to);
+}
+foreach ([4_999, 4_992, 4_927, 4_926, 2_075, 1_937, 1_936, 97] as $count) {
+    $check("lazy#shrink{$count}", $lazyShrink, $lazyShrinkNative, $lazy(range(0, $count - 1)));
+}
 $check('lazy#filtered', $lp, $ln, $lazy(array_values(array_filter(range(0, 4_999), static fn (int $i): bool => $i % 3 === 0))));
 $check('lazy#short', $lp, $ln, $lazy(range(0, 60)));
 $check('lazy#duplicate-keys', $lp, $ln, Column::make(VirtualizedList::of([1, 1], static fn (int $i) => Text::make((string) $i), static fn (int $i) => (string) $i))->toElement());
@@ -423,6 +437,94 @@ $check('scale#capped', $tp, $tn, Column::make(
 )->toElement());
 \Pam\Native\TextScalePolicy::reset();
 $check('scale#reset', $tp, $tn, Column::make(Text::make('Body'), Text::make('Title')->__pamWithProperties([\Pam\Native\PropKey::FontSize->value => 28.0]))->toElement());
+
+// Large values (kSharedValueBytes and up) are encoded once per PHP string
+// and shared between frames: the same string again, a new string with the
+// same bytes, a changed string, one string as text and as binary bytes in
+// the same frame, a small property changing next to a large one, a large
+// value leaving and coming back, invalid UTF-8, template-encoded values and
+// a reused packed NativeList.
+$large = str_repeat('Large é value ', 400);
+$sameBytes = substr($large.'.', 0, -1);
+$changed = str_replace('value', 'VALUE', $large);
+$invalid = $large."\xC3\x28";
+$bytes = new BinaryValue($large);
+$sharedFrame = static fn (string $text, float $opacity = 1.0, bool $withBinary = true): Element => Column::make(
+    Text::make($text)->key('large-text'),
+    Text::make($text)->key('large-text-twice'),
+    $withBinary
+        ? $with(View::make()->key('large-binary'), PropKey::AnimationKeyframes, $bytes)->style(new Style(opacity: $opacity))
+        : View::make()->key('large-binary')->style(new Style(opacity: $opacity)),
+    Text::make('small')->key('small'),
+)->toElement();
+$compare('shared-values', [
+    $sharedFrame($large),
+    $sharedFrame($large),
+    $sharedFrame($large, 0.5),
+    $sharedFrame($sameBytes, 0.5),
+    $sharedFrame($changed, 0.5),
+    $sharedFrame($large, 0.5, false),
+    $sharedFrame($large, 0.25),
+    $sharedFrame('short'),
+    $sharedFrame($large),
+]);
+$sp2 = new TreeEncoder(false);
+$sn2 = new TreeEncoder(true);
+foreach ([$large, $invalid, $large, $changed, $invalid, $changed] as $index => $text) {
+    $check("shared-values-errors#{$index}", $sp2, $sn2, $sharedFrame($text));
+}
+$largeTemplate = TemplateCompiler::compile('<Column class="card"><Text class="title">'.htmlspecialchars($large).'</Text></Column>');
+$largeStyled = new CompiledTemplateNode(
+    kind: $largeTemplate->kind,
+    name: $largeTemplate->name,
+    attributes: [
+        ...$largeTemplate->attributes,
+        '__pamStyles' => json_encode(
+            ScopedStyleCompiler::compile('.card { padding: 12px } .title { font-size: 20px }', 'equivalence.pam'),
+            JSON_THROW_ON_ERROR,
+        ),
+    ],
+    source: $largeTemplate->source,
+    line: $largeTemplate->line,
+    column: $largeTemplate->column,
+    value: $largeTemplate->value,
+);
+$largeStyled->children = $largeTemplate->children;
+$templateLarge = [];
+$largePrebuilt = 0;
+for ($i = 0; $i < 4; $i++) {
+    $element = TemplateRenderer::render($largeStyled, null, []);
+    $encodedLarge = null;
+    foreach ($element->children as $child) {
+        foreach ($child->encodedProperties[1] ?? [] as $value) {
+            if (strlen($value) >= 4096) {
+                $largePrebuilt++;
+                $encodedLarge = $value;
+            }
+        }
+    }
+    // The same PHP string as a pre-encoded value and as a text value.
+    $templateLarge[] = Column::make($element, Text::make("frame {$i}"), Text::make($encodedLarge ?? ''))->toElement();
+}
+$checks++;
+if ($largePrebuilt !== 4) {
+    $fail("shared-values-template: {$largePrebuilt} pre-encoded large values, expected 4");
+}
+$compare('shared-values-template', $templateLarge);
+$packedRows = array_map(static fn (int $i): string => "Packed row #{$i}", range(1, 2_000));
+$packedFrame = static fn (int $update, array $rows) => Column::make(
+    Text::make("Update {$update}")->key('status'),
+    NativeList::make($rows)->key('packed')->rowHeight(48),
+)->toElement();
+$movedRows = $packedRows;
+$movedRows[0] = 'Moved row';
+$compare('shared-values-packed-list', [
+    $packedFrame(0, $packedRows),
+    $packedFrame(1, $packedRows),
+    $packedFrame(2, $packedRows),
+    $packedFrame(3, $movedRows),
+    $packedFrame(4, $packedRows),
+]);
 
 // Removed nodes leave the native identity maps too (same ids when back).
 $pruneNative = new TreeEncoder(true);
