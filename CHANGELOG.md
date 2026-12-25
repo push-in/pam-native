@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Android benchmark builds no longer write a `PamNativePerf` log line for
+  every commit. At 120 state updates a second, each line woke logd and the
+  logcat reader, and they took the UI thread's CPU in the middle of the
+  frame: in the `phpStateStreamBare` macrobenchmark, the UI thread spent
+  0.51 ms per frame preempted inside the commit, against 0.005 ms in the
+  platform app, so the scoreboard of epic #702 counted a cost that release
+  builds never pay (board #1211). The `PamNative.mount` trace section still
+  measures each commit; debug builds keep the full line behind
+  `setprop log.tag.PamNativePerf DEBUG`.
 - `Timers::every()` keeps a fixed cadence. Each tick used to wait a whole
   interval after PHP handled the previous one, so the host's and the worker's
   delay added up: `every(16)` ran at about 54 Hz, and a clock ticking with
