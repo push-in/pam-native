@@ -68,6 +68,50 @@ internal object PamTrace {
      */
     const val BUNDLE_PREFETCH = "PamNative.bundle.prefetch"
 
+    /**
+     * Inside [START_ON_CREATE] (board #1198), one after the other on the main
+     * thread: the bundle resolution kicked off (`prepare`), the theme and
+     * `super.onCreate` (`theme`), the appearance exported to PHP
+     * (`appearance`), the root host, dev tools and renderer (`views`), the
+     * runtime created and PHP launched (`runtime`), the native modules
+     * (`modules`), the edge-to-edge window and bar colours (`window`), the
+     * content view and the splash hold (`content`) and the viewport and
+     * callbacks (`callbacks`).
+     */
+    const val CREATE_PREPARE = "PamNative.create.prepare"
+    const val CREATE_THEME = "PamNative.create.theme"
+    const val CREATE_APPEARANCE = "PamNative.create.appearance"
+    const val CREATE_VIEWS = "PamNative.create.views"
+    const val CREATE_RUNTIME = "PamNative.create.runtime"
+    const val CREATE_MODULES = "PamNative.create.modules"
+    const val CREATE_WINDOW = "PamNative.create.window"
+    const val CREATE_CONTENT = "PamNative.create.content"
+    const val CREATE_CALLBACKS = "PamNative.create.callbacks"
+
+    /**
+     * Consecutive sections on one thread: [next] ends the open one (if any)
+     * and begins [name]; [end] ends the open one. A no-op outside a trace
+     * capture or below API 29, like [section]. Not thread safe.
+     */
+    class Steps internal constructor(private val enabled: Boolean) {
+        private var open = false
+
+        fun next(name: String) {
+            if (!enabled) return
+            if (open) Trace.endSection()
+            Trace.beginSection(name)
+            open = true
+        }
+
+        fun end() {
+            if (!open) return
+            Trace.endSection()
+            open = false
+        }
+    }
+
+    fun steps(): Steps = Steps(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && Trace.isEnabled())
+
     inline fun <T> section(name: String, block: () -> T): T {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !Trace.isEnabled()) return block()
         Trace.beginSection(name)

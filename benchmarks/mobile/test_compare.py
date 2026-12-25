@@ -953,6 +953,32 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertIn("| `backpressure` | asset-install |", steps)
         self.assertNotIn("Inside `bundleInstall`", plain)
 
+    def test_report_lays_on_create_and_the_first_mount_out_step_by_step(self) -> None:
+        import tempfile
+
+        def with_steps(views: float) -> dict[str, float]:
+            iteration = self.pam_iteration()
+            for step, _ in startup.CREATE_STEPS:
+                iteration[f"PamNative.create.{step}Ms"] = {"views": views, "theme": 12}.get(step, 1)
+            for step, _ in startup.MOUNT_STEPS:
+                iteration[f"PamNative.mount.{step}Ms"] = {"mutations": 9, "slicedMount": 19}.get(step, 0)
+            return iteration
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            text = startup.report([self.report(root, "pam", [with_steps(v) for v in (20, 40, 30)])], [])
+            old = startup.report([self.report(root, "old", [self.pam_iteration()])], [])
+
+        onCreate, mount = self.pam_iteration()["PamNative.start.onCreateMs"], self.pam_iteration()["PamNative.start.mountMs"]
+        self.assertIn(f"Inside `onCreate` ({startup.fmt(onCreate)} ms in median), step by step on the main thread", text)
+        self.assertIn(f"| `views` | root host, dev tools overlay and renderer | 30.0 | 20.0–40.0 | {100 * 30 / onCreate:.0f}% |", text)
+        self.assertIn("| `theme` | content theme and `super.onCreate` | 12.0 | 12.0–12.0 |", text)
+        self.assertIn(f"Inside `mount` ({startup.fmt(mount)} ms in median)", text)
+        self.assertIn(f"| `slicedMount` | mounts the subtrees deferred by the mutations | 19.0 | 19.0–19.0 | {100 * 19 / mount:.0f}% |", text)
+        self.assertIn("| `lists` | binds the lists' rows | 0.0 | 0.0–0.0 | 0% |", text)
+        # Reports from before the steps existed print neither table.
+        self.assertNotIn("step by step on the main thread", old)
+
     def test_report_breaks_the_install_down_by_thread_role_and_cpu_load(self) -> None:
         import tempfile
 
