@@ -404,6 +404,9 @@ abstract class Component implements Renderable
     {
             if ($this->pamLastElement !== null) {
                 $reuse = $this->pamSkipRender ? 1 : $this->pamReuse();
+                if ($reuse !== 0) {
+                    DependencyTracker::reused($this);
+                }
                 if ($reuse === 1) {
                     $this->pamSkipRender = false;
                     ComponentLifecycle::retainSubtree($this);
