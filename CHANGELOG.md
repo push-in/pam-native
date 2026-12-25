@@ -19,6 +19,14 @@
   the fields it needs, so prepare fails when an application turns it on
   without them. Nothing changes for plugins that do not use them.
 
+- Benchmarks: the board #702 goals are read on a 4-vCPU emulator, with a
+  2-vCPU pass beside it as a stress reading (ADR 0047). Pull requests run the
+  4-vCPU pass; a weekly run and `workflow_dispatch` with `4,2` run both in one
+  run. Every native baseline report's title gives the emulator's vCPU count,
+  and `benchmarks/mobile/vcpus.py` puts the goal lines of both passes side by
+  side (cold start, frame overrun P95/P99, idle RAM, new state per frame).
+  Earlier baseline numbers came from 2 vCPUs and compare with the 2-vCPU
+  column only (board #1150).
 - Benchmarks: three Android scenarios for the board #702 goal lines that had
   no score, each measured on PAM Native and on the Compose reference:
   `keyboardOpen` (the keyboard opens over a message field under a 10,000-row

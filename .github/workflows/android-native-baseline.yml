@@ -6,14 +6,22 @@ name: Android native baseline
 # proportions (PAM ÷ native), not device values. A pull request that only
 # adds or edits this file does not run it (the scripts may not exist yet on
 # that head); run it with workflow_dispatch on the branch instead.
+#
+# The #702 goals are read on a 4-vCPU emulator; a 2-vCPU pass is the stress
+# reading beside it (ADR 0047). Pull requests run the 4-vCPU pass only; the
+# weekly schedule, and workflow_dispatch with "4,2", run both passes in one
+# run and put the goal lines side by side (benchmarks/mobile/vcpus.py).
 on:
   workflow_dispatch:
     inputs:
       emulator-cores:
-        description: vCPUs for the emulator (2 matches the reference runs)
+        description: vCPUs for the emulator ("4,2" runs both passes and the side-by-side summary)
         type: choice
-        options: ['2', '4']
-        default: '2'
+        options: ['4', '2', '4,2']
+        default: '4'
+  schedule:
+    # Tuesday, before Wednesday's release train.
+    - cron: '23 9 * * 2'
   pull_request:
     paths:
       - android/macrobenchmark/**
@@ -37,10 +45,27 @@ defaults:
     shell: bash --noprofile --norc -euo pipefail {0}
 
 jobs:
-  compare:
-    name: PAM Native vs platform native (API 34 emulator)
+  contracts:
+    name: Benchmark report contracts
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Report scripts
+        run: python3 -m unittest discover -s benchmarks/mobile -p 'test_*.py'
+
+  compare:
+    name: PAM Native vs platform native (API 34 emulator, ${{ matrix.cores }} vCPUs)
+    needs: contracts
+    runs-on: ubuntu-24.04
+    # The 2-vCPU pass took 53 min on 2026-12-24 (run 51601676720).
+    timeout-minutes: ${{ matrix.cores < 4 && 80 || 60 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        cores: ${{ fromJSON(format('[{0}]', github.event_name == 'schedule' && '4,2' || inputs.emulator-cores || '4')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,7 +99,7 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
-          cores: ${{ inputs.emulator-cores || '2' }}
+          cores: ${{ matrix.cores }}
           # Compose scales fling and animations by the animator duration
           # scale: at 0 its list would stop at once and measure nothing.
           disable-animations: false
@@ -84,10 +109,45 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: native-baseline-benchmark
+          name: native-baseline-benchmark-${{ matrix.cores }}vcpu
           path: ${{ runner.temp }}/native-baseline/
           if-no-files-found: warn
           retention-days: 14
       - name: Remove regenerable build artifacts
         if: always()
         run: scripts/cleanup-build-artifacts.sh
+
+  vcpus:
+    name: Board #702 goals, 4 vCPUs (goal) and 2 vCPUs (stress)
+    needs: compare
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.emulator-cores == '4,2') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-baseline-benchmark-*vcpu
+          path: ${{ runner.temp }}/passes
+      - name: Side by side
+        run: |
+          runs=()
+          for pass in "$RUNNER_TEMP"/passes/native-baseline-benchmark-*vcpu; do
+            if [[ -f $pass/device.txt ]]; then runs+=(--run "$pass"); fi
+          done
+          if [[ ${#runs[@]} -lt 2 ]]; then
+            echo "Fewer than two passes left a device.txt: nothing to put side by side." >&2
+            exit 1
+          fi
+          python3 benchmarks/mobile/vcpus.py "${runs[@]}" \
+            --output "$RUNNER_TEMP/vcpus.md" --json "$RUNNER_TEMP/vcpus.json"
+          cat "$RUNNER_TEMP/vcpus.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-baseline-vcpus
+          path: |
+            ${{ runner.temp }}/vcpus.md
+            ${{ runner.temp }}/vcpus.json
+          retention-days: 30
