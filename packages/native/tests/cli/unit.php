@@ -30,6 +30,7 @@ use Pam\Native\Cli\Json\Type;
 use Pam\Native\Cli\Json\ValueDeserializer;
 use Pam\Native\Cli\Json\Writer;
 use Pam\Native\Cli\Project\AndroidHost;
+use Pam\Native\Cli\Project\AndroidResources;
 use Pam\Native\Cli\Project\AppleHost;
 use Pam\Native\Cli\Project\ApplePlist;
 use Pam\Native\Cli\Project\Bundle;
@@ -2582,6 +2583,135 @@ function unit_zip(array $entries): string
 
     return $zip . $directory . pack('VvvvvVVv', 0x06054b50, 0, 0, count($entries), count($entries), strlen($directory), strlen($zip), 0);
 }
+
+// android_starting_window_follows_default_mode (#834): with defaultMode dark
+// the starting window theme carries the dark palette in every configuration;
+// light, system and no mode keep the DayNight theme of the host template.
+(static function () use ($assert, $temporary, $remove, $write): void {
+    $root = $temporary('starting-window');
+    $png = static fn (string $tag): string => "\x89PNG\r\n\x1a\n" . str_repeat($tag, 16);
+    $write($root . '/art/logo.png', $png('light'));
+    $write($root . '/art/logo-dark.png', $png('dark'));
+    $write($root . '/index.php', "<?php\n");
+    $write($root . '/vendor/autoload.php', "<?php\n");
+    // The host template's own resources, so a generated name that collides
+    // with a template file shows up as a changed or missing file.
+    $templateRes = dirname(__DIR__, 4) . '/android/app/src/main/res';
+    $res = $root . '/res';
+    $seed = static function () use ($templateRes, $res, $write): void {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($templateRes, FilesystemIterator::SKIP_DOTS)) as $file) {
+            $write($res . substr((string) $file, strlen($templateRes)), (string) file_get_contents((string) $file));
+        }
+    };
+    $seed();
+    $generate = static function (array $appearance) use ($root, $res, $write): Project {
+        $write($root . '/pam-native.json', (string) json_encode(['version' => 1, 'applicationId' => 'app.pam.starting', 'name' => 'Starting', 'entry' => 'index.php', 'appearance' => $appearance]));
+        $project = Project::load($root);
+        AndroidResources::writeAppearance($project->manifest['appearance'], $res);
+        AndroidResources::syncSplashLogos($project, $res);
+
+        return $project;
+    };
+    $read = static fn (string $path): ?string => is_file($res . '/' . $path) ? (string) file_get_contents($res . '/' . $path) : null;
+    $wellFormed = static function () use ($res): bool {
+        foreach (glob($res . '/*/pam_starting_*.xml') ?: [] as $file) {
+            if (!(new DOMDocument())->loadXML((string) file_get_contents($file))) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    $template = (string) file_get_contents(dirname(__DIR__, 4) . '/android/app/src/main/res/values/pam_starting_theme.xml');
+    $optional = ['values-v31/pam_starting_theme.xml', 'drawable/pam_starting_window_background.xml', 'drawable/pam_starting_splash_icon.xml', 'drawable-nodpi/pam_starting_splash_logo.png', 'values-night/pam_splash_logo.xml'];
+    $absent = static fn (): bool => array_filter($optional, static fn (string $path): bool => $read($path) !== null) === [];
+
+    $generate([]);
+    $assert($read('values/pam_starting_theme.xml') === $template && $absent(), 'no defaultMode: the starting window is the template DayNight theme');
+    $baseline = [$read('values/pam_appearance.xml'), $read('values-night/pam_appearance.xml'), $read('values/pam_splash.xml'), $read('values-v31/pam_splash.xml')];
+
+    $generate(['defaultMode' => 'dark', 'dark' => ['background' => '#101418', 'navigationBar' => '#EEEEEE', 'splashBackground' => '#1e1e1e']]);
+    $legacy = (string) $read('values/pam_starting_theme.xml');
+    $v31 = (string) $read('values-v31/pam_starting_theme.xml');
+    $assert(str_contains($legacy, '<style name="Theme.PamNative.Starting" parent="Theme.PamNative">')
+        && str_contains($legacy, '<color name="pam_starting_window_background">#FF101418</color>')
+        && str_contains($legacy, '<color name="pam_starting_status_bar">#FF101418</color>')
+        && str_contains($legacy, '<color name="pam_starting_navigation_bar">#FFEEEEEE</color>')
+        && str_contains($legacy, '<color name="pam_starting_splash_background">#FF1E1E1E</color>')
+        && str_contains($legacy, '<item name="android:windowBackground">@color/pam_starting_window_background</item>')
+        && str_contains($legacy, '<item name="android:windowLightStatusBar">false</item>')
+        && str_contains($legacy, '<item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>')
+        && str_contains($legacy, '<item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/pam_starting_splash_background</item>'),
+        'defaultMode dark: the starting window carries the dark palette and bar icon contrast');
+    $assert($v31 === $legacy && $read('drawable/pam_starting_window_background.xml') === null && $read('drawable/pam_starting_splash_icon.xml') === null,
+        'dark without a logo: one colour window, no starting drawables');
+    $assert(str_contains((string) $read('values-night/pam_appearance.xml'), '<color name="pam_window_background">#FF101418</color>')
+        && str_contains((string) $read('values/pam_appearance.xml'), '<color name="pam_window_background">#FFFFFFFF</color>')
+        && $read('values/pam_splash.xml') === $baseline[2],
+        'the DayNight palettes keep their qualifiers (PamAppearance.color resolves by scheme)');
+
+    $generate(['defaultMode' => 'dark', 'splash' => ['logo' => 'art/logo.png', 'darkLogo' => 'art/logo-dark.png', 'size' => 120]]);
+    $legacy = (string) $read('values/pam_starting_theme.xml');
+    $v31 = (string) $read('values-v31/pam_starting_theme.xml');
+    $assert(str_contains($legacy, '<item name="android:windowBackground">@drawable/pam_starting_window_background</item>') && !str_contains($legacy, 'windowSplashScreenAnimatedIcon')
+        && str_contains($v31, '<item name="android:windowBackground">@color/pam_starting_window_background</item>')
+        && str_contains($v31, '<item name="android:windowSplashScreenAnimatedIcon">@drawable/pam_starting_splash_icon</item>'),
+        'dark with a logo: API 26-30 draw the logo window, Android 12+ the animated icon');
+    $assert(str_contains((string) $read('drawable/pam_starting_window_background.xml'), '<item android:drawable="@color/pam_starting_splash_background" />')
+        && substr_count((string) $read('drawable/pam_starting_window_background.xml') . $read('drawable/pam_starting_splash_icon.xml'), 'android:width="120dp"') === 2
+        && substr_count((string) $read('drawable/pam_starting_window_background.xml') . $read('drawable/pam_starting_splash_icon.xml'), '@drawable/pam_starting_splash_logo') === 2,
+        'the starting drawables use the dark splash background and the starting logo');
+    $assert($read('drawable-nodpi/pam_starting_splash_logo.png') === $png('dark') && $read('drawable-nodpi/pam_splash_logo.png') === $png('light')
+        && $read('drawable-night-nodpi/pam_splash_logo.png') === null
+        && str_contains((string) $read('values-night/pam_splash_logo.xml'), '<drawable name="pam_splash_logo">@drawable/pam_starting_splash_logo</drawable>'),
+        'darkLogo is stored once, unqualified; the night logo is an alias of it');
+    $assert((new DOMDocument())->loadXML((string) $read('values-night/pam_splash_logo.xml')), 'the night logo alias is well-formed XML');
+    $assert($wellFormed(), 'generated starting window resources are well-formed XML');
+
+    $generate(['defaultMode' => 'dark', 'splash' => ['logo' => 'art/logo.png', 'android12Icon' => 'appIcon']]);
+    $assert($read('drawable-nodpi/pam_starting_splash_logo.png') === null && $read('values-night/pam_splash_logo.xml') === null && $read('drawable/pam_starting_splash_icon.xml') === null
+        && !str_contains((string) $read('values-v31/pam_starting_theme.xml'), 'windowSplashScreenAnimatedIcon')
+        && str_contains((string) $read('drawable/pam_starting_window_background.xml'), 'android:drawable="@drawable/pam_splash_logo"'),
+        'dark with android12Icon appIcon and no darkLogo: Android 12+ keeps the launcher icon, the legacy window draws splash.logo');
+
+    $tree = static function () use ($res): array {
+        $files = [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($res, FilesystemIterator::SKIP_DOTS)) as $file) {
+            $files[substr((string) $file, strlen($res) + 1)] = (string) file_get_contents((string) $file);
+        }
+        ksort($files);
+
+        return $files;
+    };
+    foreach (['light', 'system'] as $mode) {
+        $appearance = ['defaultMode' => $mode, 'splash' => ['logo' => 'art/logo.png', 'darkLogo' => 'art/logo-dark.png']];
+        $remove($res);
+        $seed();
+        $generate($appearance);
+        $fresh = $tree();
+        $generate(['defaultMode' => 'dark', 'splash' => ['logo' => 'art/logo.png', 'darkLogo' => 'art/logo-dark.png']]);
+        $generate($appearance);
+        $assert($read('values/pam_starting_theme.xml') === $template && $absent() && $read('drawable-night-nodpi/pam_splash_logo.png') === $png('dark'),
+            "defaultMode {$mode}: template theme, stale dark resources removed, darkLogo back in drawable-night-nodpi");
+        $assert($tree() === $fresh, "defaultMode {$mode} after dark: the same resources as a fresh build");
+    }
+    $remove($res);
+    $seed();
+    $before = $tree();
+    $generate([]);
+    $changed = array_keys(array_diff_assoc($before, $tree()) + array_diff_key($tree(), $before));
+    sort($changed);
+    $assert($changed === [], 'no defaultMode on the host template changes nothing: ' . implode(', ', $changed));
+    $generate(['defaultMode' => 'dark', 'legacyStartingWindow' => 'none', 'splash' => ['logo' => 'art/logo.png', 'darkLogo' => 'art/logo-dark.png']]);
+    $assert($read('values-v31/pam_starting_window.xml') === $before['values-v31/pam_starting_window.xml']
+        && str_contains((string) $read('values/pam_appearance.xml'), '<bool name="pam_disable_starting_window">true</bool>'),
+        'defaultMode dark keeps the Android 12+ starting window enabled with legacyStartingWindow none');
+    $remove($root);
+
+    $manifest = (string) file_get_contents(dirname(__DIR__, 4) . '/android/app/src/main/AndroidManifest.xml');
+    $assert(preg_match('~<activity\s+android:name="\.PamActivity"[^>]*android:theme="@style/Theme\.PamNative\.Starting"~', $manifest) === 1,
+        'PamActivity starts with Theme.PamNative.Starting');
+})();
 
 echo $failures === 0 ? "CLI unit tests passed ({$checks} checks)\n" : "CLI unit tests: {$failures} of {$checks} checks failed\n";
 exit($failures === 0 ? 0 : 1);
