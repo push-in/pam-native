@@ -27,9 +27,10 @@
 #            update active), and scroll_frames.py (what the slow frames of
 #            the two scrolls were spent on; #1138) into
 #            results-dir/scroll-frames-images.md and scroll-frames-list.md,
-#            appended to the summary. Fails, after writing every report,
-#            when the idle Pss Total of PAM is more than the #702 target
-#            (native + 15 MB) above the native app's (#1179).
+#            appended to the summary. Each report's title ends with the
+#            emulator's vCPU count (device.txt). Fails, after writing every
+#            report, when the idle Pss Total of PAM is more than the #702
+#            target (native + 15 MB) above the native app's (#1179).
 #
 # An emulator measures proportions, not absolute device numbers.
 set -euo pipefail
@@ -259,6 +260,15 @@ report() {
     --output "$results/scroll-frames-list.md" --json "$results/scroll-frames-list.json"
   local reports=(comparison idle-memory idle-cpu stages startup startup-installed startup-ota
     scroll-frames-images scroll-frames-list)
+  # Numbers from emulators with different vCPU counts do not compare (ADR
+  # 0047): every report's title says which one measured it.
+  local cpus
+  cpus=$(sed -n 's/^cpus=\([0-9][0-9]*\)$/\1/p' "$results/device.txt")
+  if [[ -n $cpus ]]; then
+    for report in "${reports[@]}"; do
+      sed -i "0,/^#/s/^\(#\{1,\} .*\)$/\1 ($cpus vCPUs)/" "$results/$report.md"
+    done
+  fi
   if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
     for report in "${reports[@]}"; do cat "$results/$report.md"; done >> "$GITHUB_STEP_SUMMARY"
   fi
