@@ -175,6 +175,47 @@ def main_thread_steps(flat: list[dict[str, float]]) -> list[str]:
     return lines
 
 
+RENDER = "PamNative.render."
+
+
+def render_thread(flat: list[dict[str, float]], native_flat: list[dict[str, float]]) -> list[str]:
+    """Markdown rows of the render thread's way to the first frame, both apps (empty without the metrics)."""
+    mine = [it for it in flat if f"{RENDER}drawAtMs" in it]
+    theirs = [it for it in native_flat if f"{RENDER}drawAtMs" in it]
+    if not mine:
+        return []
+
+    def rows(iterations: list[dict[str, float]]) -> list[float]:
+        surface_end = [it[f"{RENDER}setSurfaceAtMs"] + it[f"{RENDER}setSurfaceMs"] for it in iterations]
+        return [
+            median([it[f"{RENDER}setSurfaceAtMs"] for it in iterations]),
+            median([it[f"{RENDER}setSurfaceMs"] for it in iterations]),
+            median([it[f"{RENDER}drawAtMs"] - end for it, end in zip(iterations, surface_end)]),
+            median([it[f"{RENDER}drawMs"] for it in iterations]),
+        ]
+
+    what = (
+        ("setSurface", "starts (from the intent): the window's EGL surface and context"),
+        ("setSurface", "takes"),
+        ("recording", "`setSurface` end until the first `DrawFrames`: the main thread records the frame"),
+        ("DrawFrames", "takes: the first frame drawn (shader compilation included)"),
+    )
+    lines = [
+        "",
+        "The render thread's way to the first frame (median per iteration):",
+        "",
+    ]
+    if theirs:
+        lines += ["| Part | What | PAM Native | Native | Difference |", "| --- | --- | ---: | ---: | ---: |"]
+        for (name, text), value, other in zip(what, rows(mine), rows(theirs)):
+            lines.append(f"| `{name}` | {text} | {fmt(value)} | {fmt(other)} | {fmt(value - other)} |")
+    else:
+        lines += ["| Part | What | PAM Native |", "| --- | --- | ---: |"]
+        for (name, text), value in zip(what, rows(mine)):
+            lines.append(f"| `{name}` | {text} | {fmt(value)} |")
+    return lines
+
+
 BIND = "PamNative.bind."
 
 # Inside bindApplication (board #1096): (metric, what). PamStartupStagesMetric
@@ -583,6 +624,7 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native
                     f" | {fmt(mine - theirs)} |"
                 )
     lines += bind_breakdown(flat, native_flat)
+    lines += render_thread(flat, native_flat)
     lines += main_thread_steps(flat)
     lines += ["", "Where else the time went (median duration; off the path or inside a segment above):", ""]
     lines += ["| Stage | Thread | What | Median | Started at |", "| --- | --- | --- | ---: | ---: |"]
