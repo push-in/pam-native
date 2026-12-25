@@ -1,5 +1,6 @@
 package dev.pam.nativeapp
 
+import android.annotation.SuppressLint
 import android.os.Build
 import android.os.Trace
 import java.util.concurrent.atomic.AtomicInteger
@@ -96,6 +97,9 @@ internal object PamTrace {
     class Steps internal constructor(private val enabled: Boolean) {
         private var open = false
 
+        // The section stays open on purpose: the next [next] or [end] closes
+        // it, and callers call [end] from a finally block.
+        @SuppressLint("UnclosedTrace")
         fun next(name: String) {
             if (!enabled) return
             if (open) Trace.endSection()

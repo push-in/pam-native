@@ -346,8 +346,13 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
                 return
             }
         } finally {
-            steps.end()
-            Trace.endSection()
+            // The open step is nested in the onCreate section: end it first,
+            // and end onCreate even if that throws (lint UnclosedTrace).
+            try {
+                steps.end()
+            } finally {
+                Trace.endSection()
+            }
         }
     }
 
