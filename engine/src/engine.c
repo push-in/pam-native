@@ -116,6 +116,12 @@ typedef struct engine {
     pam_u64_map auto_safe_area; /* .f4 */
     bool automatic_safe_area;
     pam_u64_map layouts; /* .layout */
+    /* A layout input (viewport, text scale, insets, keyboard, surface
+     * policy, text measurer, fonts) changed since the last full layout:
+     * `layouts` may no longer be what a full layout computes, so the next
+     * structural patch lays out the whole tree. */
+    bool layout_inputs_changed;
+    uint64_t laid_out_switch_key; /* pam_layout_host_switch_key() of the last full layout */
     uint64_t commits;
     uint64_t created;
     uint64_t removed;
@@ -230,10 +236,17 @@ static bool valid_extent(float value) {
     return pam_finitef(value) && value > 0.0f;
 }
 
+/* After a full layout, `layouts` matches the current inputs again. */
+static void full_layout_done(engine *e) {
+    e->layout_inputs_changed = false;
+    e->laid_out_switch_key = pam_layout_host_switch_key();
+}
+
 static bool engine_set_viewport(engine *e, float width, float height, engine_error *error) {
     if (!pam_finitef(width) || !pam_finitef(height) || width <= 0.0f || height <= 0.0f) {
         return fail(error, ENGINE_INVALID_VIEWPORT, 0, 0);
     }
+    e->layout_inputs_changed |= width != e->viewport_width || height != e->viewport_height;
     e->viewport_width = width;
     e->viewport_height = height;
     return true;
@@ -243,6 +256,7 @@ static bool engine_set_text_scale(engine *e, float text_scale, engine_error *err
     if (!valid_extent(text_scale)) {
         return fail(error, ENGINE_INVALID_VIEWPORT, 0, 0);
     }
+    e->layout_inputs_changed |= text_scale != e->text_scale;
     e->text_scale = text_scale;
     return true;
 }
@@ -696,6 +710,7 @@ static bool commit_tree(engine *e, const uint8_t *frame, size_t length, pam_byte
     e->current = next;
     e->has_current = true;
     pam_u64_map_swap(&e->layouts, &next_layouts);
+    full_layout_done(e);
     pam_u64_map_free(&next_layouts);
     bool ok = encode_mutations(e, output, &list, error);
     free(list.items);
@@ -860,10 +875,11 @@ static bool commit_patch(engine *e, const uint8_t *frame, size_t length, pam_byt
     return true;
 }
 
-#if PAM_ENGINE_DESKTOP
-/* The nodes a structural patch touched (desktop lib.rs): `dirty` (and their
- * ancestors) are laid out again, `touched` measured again; `full` when the
- * engine has no layout yet or the root changed. */
+/* The nodes a structural patch touched (desktop lib.rs; the mobile profile
+ * too, #702): `dirty` (and their ancestors) are laid out again, `touched`
+ * measured again; `full` when the engine has no layout yet or the root
+ * changed. Everything else keeps its layout and text measurement, which is
+ * what a full layout would compute again for it. */
 typedef struct structural_dirty {
     uint64_t *dirty;
     size_t dirty_count;
@@ -871,15 +887,15 @@ typedef struct structural_dirty {
     size_t touched_count;
     bool full;
 } structural_dirty;
-#endif
 
 static bool commit_structural_patch_with(engine *e, const pam_patch *patch, pam_bytes *output, engine_error *error,
-                                         void *dirty_state);
+                                         structural_dirty *d);
 
 static bool commit_structural_patch(engine *e, const pam_patch *patch, pam_bytes *output, engine_error *error) {
-#if PAM_ENGINE_DESKTOP
     structural_dirty d = {malloc(sizeof(uint64_t) * (3 * patch->count + 1)), 0,
-                          malloc(sizeof(uint64_t) * (patch->count + 1)), 0, e->layouts.count == 0};
+                          malloc(sizeof(uint64_t) * (patch->count + 1)), 0,
+                          e->layouts.count == 0 || e->layout_inputs_changed ||
+                              e->laid_out_switch_key != pam_layout_host_switch_key()};
     if (d.dirty == NULL || d.touched == NULL) {
         free(d.dirty);
         free(d.touched);
@@ -889,12 +905,8 @@ static bool commit_structural_patch(engine *e, const pam_patch *patch, pam_bytes
     free(d.dirty);
     free(d.touched);
     return ok;
-#else
-    return commit_structural_patch_with(e, patch, output, error, NULL);
-#endif
 }
 
-#if PAM_ENGINE_DESKTOP
 /* dirty.retain(|id| next.nodes.contains_key(id)) as a sorted set. */
 static void retain_existing(structural_dirty *d, const pam_tree *next) {
     size_t kept = 0;
@@ -928,15 +940,9 @@ static bool retain_layouts_of(pam_u64_map *layouts, const pam_tree *next) {
     free(keys);
     return true;
 }
-#endif
 
 static bool commit_structural_patch_with(engine *e, const pam_patch *patch, pam_bytes *output, engine_error *error,
-                                         void *dirty_state) {
-#if PAM_ENGINE_DESKTOP
-    structural_dirty *d = dirty_state;
-#else
-    (void)dirty_state;
-#endif
+                                         structural_dirty *d) {
     if (!e->has_current) {
         return fail(error, ENGINE_PATCH_WITHOUT_TREE, 0, 0);
     }
@@ -948,7 +954,6 @@ static bool commit_structural_patch_with(engine *e, const pam_patch *patch, pam_
     pam_protocol_error protocol;
     for (size_t i = 0; i < patch->count; i++) {
         const pam_patch_operation *op = &patch->operations[i];
-#if PAM_ENGINE_DESKTOP
         switch (op->kind) {
         case PAM_PATCH_CREATE:
             d->dirty[d->dirty_count++] = op->node.id;
@@ -981,7 +986,6 @@ static bool commit_structural_patch_with(engine *e, const pam_patch *patch, pam_
         case PAM_PATCH_SET_ROOT: d->full = true; break;
         default: break;
         }
-#endif
         switch (op->kind) {
         case PAM_PATCH_CREATE:
             if (op->node.id == 0 || !pam_tree_insert(&next, &op->node, &protocol)) {
@@ -1039,9 +1043,7 @@ static bool commit_structural_patch_with(engine *e, const pam_patch *patch, pam_
         pam_tree_free(&next);
         return fail_protocol(error, &protocol);
     }
-#if PAM_ENGINE_DESKTOP
     retain_existing(d, &next);
-#endif
     performance_record(&e->performance, STAGE_RECONCILE, now_nanos() - started);
 
     started = now_nanos();
@@ -1051,10 +1053,9 @@ static bool commit_structural_patch_with(engine *e, const pam_patch *patch, pam_
     pam_u64_map_init(&next_layouts);
     pam_layout_error layout_error;
     bool laid_out;
-#if PAM_ENGINE_DESKTOP
     if (!d->full) {
-        /* A structural patch (rows joining a list) lays out only what it
-         * touched. */
+        /* A structural patch (a row joining a list, a toast) lays out only
+         * what it touched. */
         const pam_text_metrics *metrics =
             pam_font_metrics_measure_nodes(e->font_metrics, &next, d->touched, d->touched_count);
         size_t visited = 0;
@@ -1065,9 +1066,7 @@ static bool commit_structural_patch_with(engine *e, const pam_patch *patch, pam_
             laid_out = false;
             layout_error.code = PAM_LAYOUT_OUT_OF_MEMORY;
         }
-    } else
-#endif
-    {
+    } else {
         const pam_text_metrics *metrics = pam_font_metrics_measure_tree(e->font_metrics, &next);
         laid_out = pam_layout_calculate(&next, e->viewport_width, e->viewport_height, e->text_scale, metrics,
                                         &next_layouts, &layout_error);
@@ -1101,6 +1100,9 @@ static bool commit_structural_patch_with(engine *e, const pam_patch *patch, pam_
     pam_tree_free(&e->current);
     e->current = next;
     pam_u64_map_swap(&e->layouts, &next_layouts);
+    if (d->full) {
+        full_layout_done(e);
+    }
     pam_u64_map_free(&next_layouts);
     e->commits = saturating_add(e->commits, 1);
     e->patch_commits = saturating_add(e->patch_commits, 1);
@@ -1166,6 +1168,7 @@ static bool engine_relayout(engine *e, float width, float height, float text_sca
         list.failed = true;
     }
     pam_u64_map_swap(&e->layouts, &next_layouts);
+    full_layout_done(e);
     pam_u64_map_free(&next_layouts);
     if (list.count == 0 && !list.failed) {
         free(list.items);
@@ -1378,9 +1381,11 @@ PamStatus pam_native_engine_set_asset_root(PamNativeEngineHandle *handle, const 
         }
         i += need + 1;
     }
-    return pam_font_metrics_set_asset_root(handle->engine.font_metrics, (const char *)data, length)
-               ? PAM_STATUS_SUCCESS
-               : PAM_STATUS_INVALID_ARGUMENT;
+    if (!pam_font_metrics_set_asset_root(handle->engine.font_metrics, (const char *)data, length)) {
+        return PAM_STATUS_INVALID_ARGUMENT;
+    }
+    handle->engine.layout_inputs_changed = true;
+    return PAM_STATUS_SUCCESS;
 }
 
 PamStatus pam_native_engine_set_text_measurer(PamNativeEngineHandle *handle, PamTextMeasureCallback callback,
@@ -1399,6 +1404,7 @@ PamStatus pam_native_engine_set_text_measurer(PamNativeEngineHandle *handle, Pam
         pam_host_text_measurer_free(handle->engine.text_measurer);
     }
     handle->engine.text_measurer = measurer;
+    handle->engine.layout_inputs_changed = true;
     return PAM_STATUS_SUCCESS;
 }
 
@@ -1413,6 +1419,8 @@ PamStatus pam_native_engine_set_safe_area_insets(PamNativeEngineHandle *handle, 
             return PAM_STATUS_INVALID_ARGUMENT;
         }
     }
+    handle->engine.layout_inputs_changed |=
+        !handle->engine.has_safe_area || memcmp(handle->engine.safe_area, values, sizeof(values)) != 0;
     memcpy(handle->engine.safe_area, values, sizeof(values));
     handle->engine.has_safe_area = true;
     return PAM_STATUS_SUCCESS;
@@ -1424,6 +1432,7 @@ PamStatus pam_native_engine_set_surface_policy(PamNativeEngineHandle *handle, ui
     }
     bool value = handle->engine.surface_policy != policy;
     handle->engine.surface_policy = policy;
+    handle->engine.layout_inputs_changed |= value;
     if (changed != NULL) {
         *changed = value ? 1 : 0;
     }
@@ -1435,6 +1444,7 @@ PamStatus pam_native_engine_set_keyboard_inset(PamNativeEngineHandle *handle, fl
         return PAM_STATUS_INVALID_ARGUMENT;
     }
     bool value = fabsf(handle->engine.keyboard_inset - bottom) > FLT_EPSILON;
+    handle->engine.layout_inputs_changed |= handle->engine.keyboard_inset != bottom;
     handle->engine.keyboard_inset = bottom;
     if (changed != NULL) {
         *changed = value ? 1 : 0;
@@ -1458,6 +1468,7 @@ PamStatus pam_native_engine_set_surface_keyboard_inset(PamNativeEngineHandle *ha
     } else {
         pam_u64_map_remove(&e->surface_keyboard_insets, surface);
     }
+    e->layout_inputs_changed |= previous != bottom;
     bool value = false;
     if (fabsf(previous - bottom) > FLT_EPSILON) {
         value = e->has_current && pam_layout_surface_avoids_keyboard(&e->current, surface, e->surface_policy);
@@ -1569,6 +1580,7 @@ PamStatus pam_native_engine_invalidate_text_measurements(PamNativeEngineHandle *
     if (handle->engine.text_measurer != NULL) {
         pam_host_text_measurer_clear(handle->engine.text_measurer);
     }
+    handle->engine.layout_inputs_changed = true;
     return PAM_STATUS_SUCCESS;
 }
 

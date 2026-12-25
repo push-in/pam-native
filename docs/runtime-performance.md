@@ -162,6 +162,14 @@ ancestor renders again), e.g. to compare.
 ## Incremental layout
 
 Property patches mark only their changed node IDs and ancestor paths as dirty.
+Structural patches do the same with the nodes they create, remove or move and
+their old and new parents, on Android and iOS as on the desktop: a toast or a
+row joining a screen no longer lays out the whole tree, and the host text
+measurer is only asked about the new text (500 toggles of a toast over a
+300-row `ScrollView`: 90,768 measurer calls before, 1,268 after; engine
+instructions per toggle down 76%). A structural patch after a layout input
+changed (viewport, text scale, safe area, keyboard, surface policy, text
+measurer, fonts) still lays out the whole tree.
 The C layout engine re-evaluates the affected container so flex, grid and
 sibling displacement remain correct, then stops descending whenever a clean
 subtree receives the same retained frame. Dirty subtrees are removed from the
@@ -170,6 +178,10 @@ changes. Fixed-size text boxes additionally bypass intrinsic measurement for
 text/font changes because their resolved geometry cannot change. Tests compare
 incremental output byte-for-byte with a complete layout and require a deep
 two-branch fixture to visit less than one quarter of its retained nodes.
+`scripts/engine-check.sh` also runs the whole golden corpus against an engine
+built with `-DPAM_LAYOUT_FULL_ORACLE=1`, where every incremental layout is a
+full one (`engine/tests/golden/incremental.py`): every batch must be the same,
+apart from the scripts listed in `incremental-known.txt`.
 Packaged-font advances include a bounded half-point platform guard so Android
 hinting cannot create a native wrap that the retained engine height did not
 reserve; this remains deterministic and requires no measurement bridge call.
