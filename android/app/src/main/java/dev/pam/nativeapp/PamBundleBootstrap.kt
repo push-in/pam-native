@@ -37,6 +37,11 @@ internal object PamBundleBootstrap {
     fun start(context: Context): FutureTask<File> = synchronized(this) {
         pending ?: run {
             val application = context.applicationContext ?: context
+            // The opcodes of the last launches, read while the platform binds
+            // the application, so PHP does not wait on the disk for each one.
+            runCatching {
+                OpcachePrefetch.start(OpcacheStamp.cacheDirectory(OpcacheStamp.stateDirectory(application.filesDir)))
+            }
             FutureTask {
                 val started = SystemClock.elapsedRealtime()
                 PamTrace.section(PamTrace.START_BUNDLE_INSTALL) {

@@ -16,8 +16,11 @@ final class Timers
 
     private static int $nextTimer = 1;
 
-    /** @var array<int, array{callback: Closure, interval: ?int, failure: ?Closure}> */
+    /** @var array<int, array{callback: Closure, interval: ?int, failure: ?Closure, deadline: float}> */
     private static array $timers = [];
+
+    /** @var (Closure(): float)|null Milliseconds on a monotonic clock; null = hrtime. */
+    private static ?Closure $clock = null;
 
     private function __construct()
     {
@@ -66,6 +69,11 @@ final class Timers
     /**
      * Runs $callback every $milliseconds (minimum 16 ms) until cancelled.
      *
+     * The ticks keep a fixed cadence: tick n is due $milliseconds × n after the
+     * call, however long the host and the callbacks take, so the delay does
+     * not add up. Ticks that were due while the worker was busy (or the app was
+     * in the background) are skipped, not run in a burst.
+     *
      * @param Closure(TimerHandle): void $callback
      */
     public static function every(int $milliseconds, Closure $callback, ?Closure $failure = null): TimerHandle
@@ -92,6 +100,17 @@ final class Timers
         return isset(self::$timers[$timer]);
     }
 
+    /**
+     * @internal Tests drive the cadence of repeating timers with their own
+     *     clock (milliseconds); null restores hrtime.
+     *
+     * @param (Closure(): float)|null $clock
+     */
+    public static function useClock(?Closure $clock): void
+    {
+        self::$clock = $clock;
+    }
+
     private static function start(int $milliseconds, Closure $callback, ?int $interval, ?Closure $failure): TimerHandle
     {
         if ($milliseconds < 0 || $milliseconds > self::MAX_DELAY_MS) {
@@ -100,7 +119,12 @@ final class Timers
             );
         }
         $id = self::$nextTimer++;
-        self::$timers[$id] = ['callback' => $callback, 'interval' => $interval, 'failure' => $failure];
+        self::$timers[$id] = [
+            'callback' => $callback,
+            'interval' => $interval,
+            'failure' => $failure,
+            'deadline' => self::now() + $milliseconds,
+        ];
         self::arm($id, $milliseconds);
 
         return new TimerHandle($id);
@@ -132,9 +156,31 @@ final class Timers
 
                     return;
                 }
-                self::arm($id, $timer['interval']);
+                self::arm($id, self::nextDelay($id, $timer['deadline'], $timer['interval']));
                 ($timer['callback'])(new TimerHandle($id));
             },
         );
+    }
+
+    /**
+     * Moves a repeating timer to its next due time and returns how long the
+     * host waits for it: the next multiple of the interval after the previous
+     * due time that is not in the past yet.
+     */
+    private static function nextDelay(int $id, float $deadline, int $interval): int
+    {
+        $now = self::now();
+        $next = $deadline + $interval;
+        if ($next < $now) {
+            $next += ceil(($now - $next) / $interval) * $interval;
+        }
+        self::$timers[$id]['deadline'] = $next;
+
+        return max(0, min($interval, (int) round($next - $now)));
+    }
+
+    private static function now(): float
+    {
+        return self::$clock !== null ? (self::$clock)() : hrtime(true) / 1_000_000;
     }
 }

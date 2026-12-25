@@ -17,6 +17,20 @@
   previous `TextScalePolicy`: after `TextScalePolicy::set()` or `reset()`,
   memoized `Text` and `Input` elements get the new font scale cap.
 
+- `Timers::every()` keeps a fixed cadence. Each tick used to wait a whole
+  interval after PHP handled the previous one, so the host's and the worker's
+  delay added up: `every(16)` ran at about 54 Hz, and a clock ticking with
+  `every(1_000)` fell behind by a few milliseconds a second. Now tick n is due
+  n intervals after the call, and ticks that came due while PHP was busy are
+  skipped instead of run in a burst (board #1193).
+- Android: a cold start reads the OPcache file cache into the page cache
+  from the process start, on four threads beside the bundle install and the
+  engine library load. When the app had not run for a while, PHP loaded each
+  compiled script from disk one at a time, and the showcase's entry script
+  took 160-500 ms in median on the 4-vCPU emulator; it now takes 55 ms, as
+  with a warm cache (board #1191). Only the page cache is filled (the app's
+  memory does not grow), at most 32 MiB, and the threads end once it is read.
+
 - Performance (epic #702): the native tree encoder keeps the encoded bytes of
   large property values (4 KB and up, such as the packed rows of a
   `NativeList`) between frames while the component passes the same PHP
@@ -38,6 +52,9 @@
   the start, so an idle application keeps 2 MiB less memory (board #1173).
   The showcase interns under 1 MiB of strings; an application that fills the
   buffer keeps working, with the extra strings stored per script.
+- Benchmarks: the Android baseline run fails when the idle memory of PAM
+  Native, by `dumpsys meminfo` Pss Total (OPcache's shared memory included),
+  is more than native + 15 MB, the board #702 target (board #1179).
 
 - Benchmarks: the board #702 goals are read on a 4-vCPU emulator, with a
   2-vCPU pass beside it as a stress reading (ADR 0047). Pull requests run the

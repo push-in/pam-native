@@ -403,6 +403,42 @@ $assert($ticks === 1 && $secondTick['requestId'] !== $firstTick['requestId'] && 
 $interval->cancel();
 $assert($lastCall()['method'] === 'cancel' && !$interval->active(), 'Cancelling a timer must notify the native host.');
 Runtime::dispatchModuleResult($secondTick['requestId'], ModuleResultStatus::Success->value, '');
+
+// Repeating timers keep a fixed cadence (board #1193): the next tick is due one
+// interval after the previous due time, not one interval after PHP handled it.
+$clockMs = 1_000.0;
+\Pam\Native\System\Timers::useClock(static function () use (&$clockMs): float { return $clockMs; });
+$cadenceTicks = 0;
+$cadence = \Pam\Native\System\Timers::every(16, static function () use (&$cadenceTicks): void { $cadenceTicks++; });
+$armed = [$lastCall()];
+$assert($armed[0]['values']['milliseconds'] === 16, 'The first tick of a repeating timer waits the whole interval.');
+// The host fires 3 ms late and the result waits 2 ms for the worker: tick 1 is handled at +21 ms.
+$fire = static function (float $at) use (&$clockMs, &$armed, $lastCall): int {
+    $clockMs = $at;
+    Runtime::dispatchModuleResult(end($armed)['requestId'], ModuleResultStatus::Success->value, '');
+    $armed[] = $lastCall();
+
+    return end($armed)['values']['milliseconds'];
+};
+$assert($fire(1_021.0) === 11, 'A late tick must ask the host only for what is left until the next due time (32 − 21 ms).');
+$assert($fire(1_036.0) === 12, 'Tick 2, handled 4 ms late, must still aim at its own due time (48 − 36 ms).');
+$delays = [];
+for ($tick = 3; $tick <= 62; $tick++) {
+    $delays[] = $fire(1_000.0 + 16 * $tick + 5);
+}
+$assert(
+    $delays === array_fill(0, 60, 11) && $cadenceTicks === 62,
+    'Lateness must not add up: 62 ticks handled 5 ms late each still land on the 16 ms grid: '.json_encode(array_unique($delays)),
+);
+// Tick 63, due at +1 008 ms, is handled at +1 042 ms (the worker was busy): the
+// ticks due at +1 024 and +1 040 ms are skipped, not run in a burst.
+$handledBefore = $cadenceTicks;
+$assert($fire(1_000.0 + 16 * 62 + 50.0) === 14, 'Ticks missed while the worker was busy must be skipped, keeping the phase (next due at +1 056 ms).');
+$assert($cadenceTicks === $handledBefore + 1, 'A late timer must run its callback once.');
+$assert($fire(1_000.0 + 16 * 66) === 16, 'A tick handled exactly on its due time waits a whole interval.');
+$cadence->cancel();
+$assert($lastCall()['method'] === 'cancel' && !$cadence->active(), 'Cancelling a fixed-cadence timer must notify the native host.');
+\Pam\Native\System\Timers::useClock(null);
 $assert($ticks === 1, 'Cancelled timers must never fire again.');
 $fired = false;
 $timeout = \Pam\Native\System\Timers::timeout(10, static function () use (&$fired): void { $fired = true; });

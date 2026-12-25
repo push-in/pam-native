@@ -350,6 +350,7 @@ class PamStartupStagesMetric : TraceMetric() {
             "syncFiles",
             "syncDirectories",
             "seal",
+            "prefetch",
         )
         const val NS_PER_MS = 1_000_000.0
         const val ACTIVITY_START = "activityStart"

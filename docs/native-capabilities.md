@@ -456,7 +456,10 @@ priority first.
 
 `Timers::timeout()` and `Timers::every()` return a `TimerHandle` with
 `cancel()`; `Timers::cancel($id)` also cancels ids returned by
-`Timers::after()`. `App::onStateChange(fn (AppState $state) => ...)` subscribes
+`Timers::after()`. `Timers::every()` (and `$this->timers()->every()`) keeps a
+fixed cadence: tick n is due n intervals after the call, so the time the host
+and the callbacks take does not add up. Ticks that came due while PHP was busy
+are skipped, not run in a burst. `App::onStateChange(fn (AppState $state) => ...)` subscribes
 any number of listeners to Active/Inactive/Background transitions
 (`offStateChange()` unsubscribes, `App::state()` returns the latest).
 

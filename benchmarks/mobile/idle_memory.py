@@ -14,6 +14,13 @@ Reads what ``PamNativeBenchmark.idleMemory`` saves with
 
 and writes a Markdown table (and ``--json``) of the anonymous memory by
 mapping group, median of the iterations, PAM minus native.
+
+With ``--fail-above-target`` it exits with an error, after writing the
+report, when the ``dumpsys meminfo`` Pss Total of PAM Native is more than
+the #702 target above the native app's (``TARGET_PSS_TOTAL_DIFFERENCE_KB``).
+Pss Total is what the system charges the app, shared memory included (the
+OPcache, which ``RssAnon`` leaves out), and on the emulator it repeats
+within about 100 KiB between runs of the same code.
 """
 
 from __future__ import annotations
@@ -29,6 +36,8 @@ from pathlib import Path
 from typing import Any, BinaryIO, Iterable
 
 KIB = 1024
+# Board #702: idle memory at most native + 15 MB (15,000,000 bytes).
+TARGET_PSS_TOTAL_DIFFERENCE_KB = 15_000_000 // KIB
 ZEND_CHUNK = 2 * 1024 * 1024
 
 # Groups of smaps mappings, in table order.
@@ -527,6 +536,28 @@ def signed(value: float) -> str:
     return f"{value:+,.0f}"
 
 
+def pss_total_difference(pam: dict[str, Any], native: dict[str, Any]) -> float | None:
+    """Median ``dumpsys meminfo`` Pss Total of PAM Native minus the native app's, in KiB."""
+    total_pam = pam["meminfo"].get("TOTAL", {}).get("Pss Total", 0)
+    total_native = native["meminfo"].get("TOTAL", {}).get("Pss Total", 0)
+    if not total_pam or not total_native:
+        return None
+    return total_pam - total_native
+
+
+def target_failure(pam: dict[str, Any], native: dict[str, Any]) -> str | None:
+    """Why the idle memory misses the #702 target, or None when it meets it."""
+    difference = pss_total_difference(pam, native)
+    if difference is None:
+        return "idle memory target: no Pss Total in the dumpsys meminfo snapshots of both apps"
+    if difference > TARGET_PSS_TOTAL_DIFFERENCE_KB:
+        return (
+            f"idle memory target missed: Pss Total PAM − native {signed(difference)} KiB"
+            f" exceeds {signed(TARGET_PSS_TOTAL_DIFFERENCE_KB)} KiB (native + 15 MB, board #702)"
+        )
+    return None
+
+
 def markdown(pam: dict[str, Any], native: dict[str, Any], top: int = 12) -> str:
     difference = pam["rssAnonKb"] - native["rssAnonKb"]
     lines = [
@@ -575,14 +606,13 @@ def markdown(pam: dict[str, Any], native: dict[str, Any], top: int = 12) -> str:
         b = native["meminfo"].get(label, {}).get("Pss Total", 0)
         if a or b:
             lines.append(f"| {label} | {number(a)} | {number(b)} | {signed(a - b)} |")
-    total_pam = pam["meminfo"].get("TOTAL", {}).get("Pss Total", 0)
-    total_native = native["meminfo"].get("TOTAL", {}).get("Pss Total", 0)
-    if total_pam and total_native:
+    pss_difference = pss_total_difference(pam, native)
+    if pss_difference is not None:
         lines += [
             "",
             f"Pss Total, which counts the shared memory RssAnon leaves out: PAM − native"
-            f" {signed(total_pam - total_native)} KiB ({(total_pam - total_native) / KIB:+.2f} MiB)."
-            " The #702 target for idle memory is native + 15 MB.",
+            f" {signed(pss_difference)} KiB ({pss_difference / KIB:+.2f} MiB)."
+            f" The #702 target for idle memory is native + 15 MB ({signed(TARGET_PSS_TOTAL_DIFFERENCE_KB)} KiB).",
         ]
     for title, report in (("PAM Native", pam), ("Native", native)):
         classes = report.get("javaClasses")
@@ -607,6 +637,11 @@ def main() -> None:
     parser.add_argument("--native", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--json", type=Path)
+    parser.add_argument(
+        "--fail-above-target",
+        action="store_true",
+        help="exit with an error when the Pss Total difference misses the #702 target",
+    )
     options = parser.parse_args()
     pam = summarize(options.pam, engine_in_apk=True)
     native = summarize(options.native)
@@ -614,6 +649,11 @@ def main() -> None:
     if options.json:
         options.json.write_text(json.dumps({"pam": pam, "native": native}, indent=2) + "\n", encoding="utf-8")
     print(options.output.read_text(encoding="utf-8"))
+    if options.fail_above_target:
+        failure = target_failure(pam, native)
+        if failure:
+            raise SystemExit(failure)
+        print(f"Idle memory target met: Pss Total PAM − native {signed(pss_total_difference(pam, native))} KiB.")
 
 
 if __name__ == "__main__":
