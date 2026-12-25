@@ -3267,6 +3267,14 @@ class PamRenderer(
                 isAllCaps = false
                 minHeight = 0
                 minWidth = 0
+                // Theme.Material's button lifts itself: its state list animator
+                // sets a 2 dp elevation (4 dp more while pressed), so every
+                // button cast a shadow the render thread drew again on each
+                // frame that crossed it, which neither iOS nor a Compose
+                // Material 3 button has. It also animated `elevation` on each
+                // state change, over the authored one. A button now has the
+                // elevation its style gives it and nothing else.
+                stateListAnimator = null
             }
             NodeKind.INPUT -> PamEditText(context).apply {
                 isSingleLine = true

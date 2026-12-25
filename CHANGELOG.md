@@ -15,6 +15,13 @@
   next to holes and under nested builders); a child used twice by one render
   (also through `toElement()`), passed only as an element, or built in a
   lazy list row still renders its parent.
+- Android: a `Button` no longer lifts itself with the Material theme's
+  state list animator (2 dp of elevation, 4 dp more while pressed). Every
+  button cast a shadow that iOS and Compose Material 3 buttons do not have,
+  and the render thread drew it again on each frame that crossed it: on the
+  120 Hz stream benchmark, two shadow ops per frame. The animator also reset
+  an authored `elevation` on each press or enabled change. A button now has
+  only the elevation its style gives it; the press ripple stays (board #1211).
 
 - Android benchmark builds no longer write a `PamNativePerf` log line for
   every commit. At 120 state updates a second, each line woke logd and the
