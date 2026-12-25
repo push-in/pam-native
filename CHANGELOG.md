@@ -18,6 +18,55 @@
   Host build, a status change next to a 10,000-message chat: 0.21 ms to
   0.17 ms per frame (50,000 messages: 0.51 ms to 0.28 ms).
 
+- Android: OPcache reserves 8 MiB for interned strings, PHP's default,
+  instead of 16. The buffer's hash table, a quarter of it, is resident from
+  the start, so an idle application keeps 2 MiB less memory (board #1173).
+  The showcase interns under 1 MiB of strings; an application that fills the
+  buffer keeps working, with the extra strings stored per script.
+
+- Benchmarks: the board #702 goals are read on a 4-vCPU emulator, with a
+  2-vCPU pass beside it as a stress reading (ADR 0047). Pull requests run the
+  4-vCPU pass; a weekly run and `workflow_dispatch` with `4,2` run both in one
+  run. Every native baseline report's title gives the emulator's vCPU count,
+  and `benchmarks/mobile/vcpus.py` puts the goal lines of both passes side by
+  side (cold start, frame overrun P95/P99, idle RAM, new state per frame).
+  Earlier baseline numbers came from 2 vCPUs and compare with the 2-vCPU
+  column only (board #1150).
+
+- Performance: a data-driven list (`VirtualizedList::of`) with a `static`
+  row builder reuses its rows when its component renders again. A row whose
+  key and item (`===`) are unchanged is neither built nor diffed again, so a
+  chat receiving a message from PHP builds that row instead of every row on
+  screen: on the showcase chat, the encode of each message fell from
+  1.18-1.61 ms to 0.29-0.37 ms with the native encoder, with byte-identical
+  frames. A row is still built again when its item, the
+  builder's captured variables or (for a builder that takes it) its index
+  change, when it read tracked state or mounted a component, and after a
+  global invalidation. Only a closure written `static fn`/`static function`
+  is reused; any other builder (a plain `fn`, a callable such as
+  `self::row(...)`) is built on every render. Items and captured variables
+  are compared with `===`, so an object mutated in place keeps its row:
+  replace it (board #1095).
+
+## 1.61.0 - 2026-12-24
+
+- SQLite: deleted text no longer stays in the free space of database files.
+  Databases open with `secure_delete=ON`, the new `SQLite::compact()` empties
+  the log and rebuilds the file off the screen thread (call it at sign-out),
+  and databases of older versions are cleaned once, in an idle moment and
+  giving way to any SQLite call. Without room or on failure nothing is lost.
+
+- Android: closing the SQLite module waits for the statements already queued
+  instead of closing the database under them.
+
+- Plugins: an option flag can add iOS app extensions
+  (`options.flags.<flag>.ios.extensions`), so only the applications that turn
+  the flag on get the extra target, bundle identifier and provisioning
+  profile. Option fields with `ios.plistKey` are also written to the
+  `Info.plist` of the plugin's app extensions. A flag can list in `requires`
+  the fields it needs, so prepare fails when an application turns it on
+  without them. Nothing changes for plugins that do not use them.
+
 - Benchmarks: three Android scenarios for the board #702 goal lines that had
   no score, each measured on PAM Native and on the Compose reference:
   `keyboardOpen` (the keyboard opens over a message field under a 10,000-row

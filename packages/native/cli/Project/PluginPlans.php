@@ -305,7 +305,7 @@ final class PluginPlans
                 'iosResourceDirectories' => ($manifest['ios']['resource_dirs']),
                 'iosSwiftPackages' => array_map(static fn (array $package): string => $package['url'], $manifest['ios']['swift_packages']),
                 'iosFrameworks' => $manifest['ios']['frameworks'],
-                'iosExtensions' => array_map(static fn (array $extension): string => $extension['name'], $manifest['ios']['extensions']),
+                'iosExtensions' => array_map(static fn (array $extension): string => $extension['name'], $plugin->iosExtensions($project->manifest)),
             ];
             if ($manifest['options'] !== null) {
                 $entries[count($entries) - 1]['enabledOptions'] = $plugin->enabledOptions($project->manifest);
@@ -329,7 +329,7 @@ final class PluginPlans
     {
         $plugins = [];
         foreach ($project->plugins as $plugin) {
-            if (!self::hasIosPayload($plugin->manifest)) {
+            if (!self::hasIosPayload($plugin->manifest) && $plugin->iosExtensions($project->manifest) === []) {
                 continue;
             }
             $ios = $plugin->manifest['ios'];
@@ -338,7 +338,7 @@ final class PluginPlans
             $entitlements = $ios['entitlements'] === null ? null : self::canonicalPath($plugin, $ios['entitlements']);
             $infoPlist = $ios['info_plist'] === null ? null : self::canonicalPath($plugin, $ios['info_plist']);
             $extensions = [];
-            foreach ($ios['extensions'] as $extension) {
+            foreach ($plugin->iosExtensions($project->manifest) as $extension) {
                 $extensionSources = self::canonicalPaths($plugin, $extension['source_dirs']);
                 $extensionResources = self::canonicalPaths($plugin, $extension['resource_dirs']);
                 $extensions[] = JsonObject::sorted([
