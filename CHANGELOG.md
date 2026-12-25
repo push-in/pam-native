@@ -2,6 +2,67 @@
 
 ## Unreleased
 
+- Android: OPcache reserves 8 MiB for interned strings, PHP's default,
+  instead of 16. The buffer's hash table, a quarter of it, is resident from
+  the start, so an idle application keeps 2 MiB less memory (board #1173).
+  The showcase interns under 1 MiB of strings; an application that fills the
+  buffer keeps working, with the extra strings stored per script.
+
+- Scroll-driven motion: `->scrollDriven(ScrollDriver)` binds opacity,
+  translation, scale or rotation of a view to the scroll offset of the
+  `Scroll` or list whose `nativeRef` it names, on the UI thread, with no PHP
+  event while the user scrolls (a header that fades and lifts, parallax, a bar
+  that appears after the first screen). Each track is a worklet whose input is
+  the offset in dp/pt; `ScrollAxis::Horizontal` reads a pager's x offset. A
+  driven view follows the closest scroll view of that name, so the same screen
+  pushed twice keeps its headers apart. New extension property
+  `ScrollDriver` (1043); a renderer that predates it leaves the view static.
+  Android and iOS; see "Scroll-driven motion" in docs/animations.md
+  (board #1067).
+
+## 1.61.0 - 2026-12-24
+
+- SQLite: deleted text no longer stays in the free space of database files.
+  Databases open with `secure_delete=ON`, the new `SQLite::compact()` empties
+  the log and rebuilds the file off the screen thread (call it at sign-out),
+  and databases of older versions are cleaned once, in an idle moment and
+  giving way to any SQLite call. Without room or on failure nothing is lost.
+
+- Android: closing the SQLite module waits for the statements already queued
+  instead of closing the database under them.
+
+- Plugins: an option flag can add iOS app extensions
+  (`options.flags.<flag>.ios.extensions`), so only the applications that turn
+  the flag on get the extra target, bundle identifier and provisioning
+  profile. Option fields with `ios.plistKey` are also written to the
+  `Info.plist` of the plugin's app extensions. A flag can list in `requires`
+  the fields it needs, so prepare fails when an application turns it on
+  without them. Nothing changes for plugins that do not use them.
+
+- Benchmarks: the board #702 goals are read on a 4-vCPU emulator, with a
+  2-vCPU pass beside it as a stress reading (ADR 0047). Pull requests run the
+  4-vCPU pass; a weekly run and `workflow_dispatch` with `4,2` run both in one
+  run. Every native baseline report's title gives the emulator's vCPU count,
+  and `benchmarks/mobile/vcpus.py` puts the goal lines of both passes side by
+  side (cold start, frame overrun P95/P99, idle RAM, new state per frame).
+  Earlier baseline numbers came from 2 vCPUs and compare with the 2-vCPU
+  column only (board #1150).
+- Benchmarks: three Android scenarios for the board #702 goal lines that had
+  no score, each measured on PAM Native and on the Compose reference:
+  `keyboardOpen` (the keyboard opens over a message field under a 10,000-row
+  list and 24 characters are typed), `animation` (12 cards scale, fade and
+  lift on the UI thread for 5 s) and `chatStream` (PHP adds a message every
+  8 ms to an inverted, keyed chat list that rests on the newest message)
+  (boards #1074 and #1095).
+- Benchmarks: the two scroll scenarios (`listWithImages`,
+  `virtualizedListScroll`) save, for every frame, its overrun, the jank types
+  SurfaceFlinger gave it, the self time of the main thread's and the
+  RenderThread's sections and the two threads' scheduler states, and the
+  native baseline report compares the slowest tenth of the frames with the
+  others, PAM Native next to the platform-native app, so a worse
+  `frameOverrunMs` P95 shows whether it is the app's own work, the emulator's
+  GPU or frames queued faster than they are shown (board #1138).
+
 - Tests: a failure in the Android split-screen contract still ends the split
   screen, and the contract then checks that a new task takes the window focus
   (closing system dialogs and going home once if it does not), naming the
@@ -65,18 +126,6 @@
   deliveries keep their order. The state stream benchmark reports how many
   of its frames showed a new state, the same way for PAM Native and for the
   Compose baseline (`streamNewStatePerFrame`, `benchmarks/mobile/README.md`).
-
-- Scroll-driven motion: `->scrollDriven(ScrollDriver)` binds opacity,
-  translation, scale or rotation of a view to the scroll offset of the
-  `Scroll` or list whose `nativeRef` it names, on the UI thread, with no PHP
-  event while the user scrolls (a header that fades and lifts, parallax, a bar
-  that appears after the first screen). Each track is a worklet whose input is
-  the offset in dp/pt; `ScrollAxis::Horizontal` reads a pager's x offset. A
-  driven view follows the closest scroll view of that name, so the same screen
-  pushed twice keeps its headers apart. New extension property
-  `ScrollDriver` (1043); a renderer that predates it leaves the view static.
-  Android and iOS; see "Scroll-driven motion" in docs/animations.md
-  (board #1067).
 
 - Android: an inverted list (a chat) resting on its newest row shows each
   row that becomes the newest, as on iOS and in a React Native inverted
@@ -279,6 +328,42 @@
   HTTP, app modules) is handed to the PHP worker under the runtime's state
   lock, as on Android. Closing or reloading the runtime while such a result
   was in flight could free the native state under it (use-after-free).
+- CLI: `pam mobile doctor`, and so `pam release --check`, find Java the way
+  Gradle does: `$JAVA_HOME/bin/java` first, then `java` on the PATH
+  (push-in/pam-team#113). A JDK reachable only through `JAVA_HOME` (Android
+  Studio's, SDKMAN's) was reported as `[missing] Java 17+`, and the release
+  check of a new app failed although the app built. The row says where Java
+  came from (`(JAVA_HOME)` or `(PATH)`), and a `JAVA_HOME` without
+  `bin/java` is a `[warn]` row before the PATH is tried.
+- CLI: a plugin whose iOS `minimumVersion` is above the app's
+  `ios.minimumVersion` no longer stops every command. It blocks only iOS work
+  (`ios:prepare`, iOS builds and releases, the app plugin harness), with the
+  same message and a pointer to the fix; `pam mobile build` for Android and
+  `release --platform android` go on. `pam mobile doctor` and `ios:doctor`
+  report it as an `iOS minimum version` row with their other checks (exit
+  code 1), and `pam mobile doctor --fix` raises `ios.minimumVersion` to the
+  highest minimum of the installed plugins (never lower), replacing only that
+  value in `pam-native.json` and printing
+  `ios.minimumVersion 15.0 → 18.0 (<plugin>)`. Before, installing
+  `pushinbr/pam-native-intents` (iOS 18) in a new app failed `doctor`,
+  `doctor --fix` and the Android build with that one line.
+- `pam mobile build` and `ios:build`/`tvos:build` end with
+  `Built <path>`, naming the copy in `dist/` (relative to the working directory
+  when the project is below it; for an APK, with the SHA-256 of its
+  `.sha256`). They used to print Gradle's or Xcode's own output under
+  `.pam-native/`, which the mandatory cleanup deletes right after, and never
+  named the file that stays. The iOS `Preserved dist/…` line is now that
+  `Built` line.
+- Tooling: `MobileRuntimeAudit::auditDirectory()` starts from an empty state
+  on every call. A second call on the same instance used to repeat the
+  findings of the directories audited before, with paths relative to their
+  roots, and a function those directories declared hid an unguarded call to
+  it in the new one. The CLI creates one instance per build and was not
+  affected.
+- The `extra.pam-native` paths of the published `pushinbr/pam-native` package
+  (`manifest-schema`, `plugin-schema` and `template-custom-data`) name the files
+  under `packages/native/resources/`, where the package ships them. They named a
+  `resources/` directory the package root never had.
 - CI: pull requests run the macOS work only when they change what it builds
   or tests (`scripts/ci-changed-areas.py`). The Swift package contracts run
   for `ios/`, the C engine and the Swift fixtures; the App Store audit of the

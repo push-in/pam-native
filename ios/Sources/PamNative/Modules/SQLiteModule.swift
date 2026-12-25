@@ -8,7 +8,28 @@ final class SQLiteModule: NativeModule, ClosableNativeModule {
     /// SQLiteDatabase statement cache (LRU, finalized on close/eviction).
     private var statements: [String: SQLiteStatementCache] = [:]
 
+    private enum Compaction { case done, skipped, interrupted, failed }
+    private static let clean = "clean"
+    private static let maxAttempts = 3
+    static let maxRebuildBytes: Int64 = 64 * 1_024 * 1_024
+    private static let spareBytes: Int64 = 16 * 1_024 * 1_024
+    private let cleaningIdle: TimeInterval
+    /// Databases an older version wrote, waiting for an idle moment; queue only.
+    private var uncleaned: [String] = []
+    private var cleaningScheduled = false
+    /// Guards `lastRequest` and `cleaning`, used by the callers' threads.
+    private let lock = NSLock()
+    private var lastRequest = DispatchTime.now()
+    private var cleaning: OpaquePointer?
+
+    init(cleaningIdle: TimeInterval = 5) { self.cleaningIdle = cleaningIdle }
+
     func invoke(method: String, payload: Data, completion: @escaping ModuleCompletion) {
+        // The one-time cleaning always gives way to the app.
+        lock.lock()
+        lastRequest = .now()
+        if let cleaning { sqlite3_interrupt(cleaning) }
+        lock.unlock()
         queue.async {
             do {
                 let values = try WireMap.decode(payload)
@@ -19,6 +40,8 @@ final class SQLiteModule: NativeModule, ClosableNativeModule {
                 }
                 let database = try self.open(name)
                 switch method {
+                case "compact":
+                    completion(.success, try WireMap.encode(["compacted": .flag(self.compactNow(name, database))]))
                 case "execute":
                     let arguments = try self.decodeArguments(argumentsJSON)
                     let statement = try self.prepare(database, sql, cache: name)
@@ -58,9 +81,10 @@ final class SQLiteModule: NativeModule, ClosableNativeModule {
             in: .userDomainMask
         )[0].appendingPathComponent("pam-databases", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let path = root.appendingPathComponent(name).path
+        let existed = ((try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? Int64 ?? 0) > 0
         var database: OpaquePointer?
-        guard sqlite3_open(root.appendingPathComponent(name).path, &database) == SQLITE_OK,
-              let database else {
+        guard sqlite3_open(path, &database) == SQLITE_OK, let database else {
             throw SQLiteError("Unable to open SQLite database")
         }
         try execute(database, "PRAGMA journal_mode=WAL")
@@ -68,8 +92,141 @@ final class SQLiteModule: NativeModule, ClosableNativeModule {
         try execute(database, "PRAGMA foreign_keys=ON")
         try execute(database, "PRAGMA busy_timeout=5000")
         try execute(database, "PRAGMA temp_store=MEMORY")
+        // Deleted text is overwritten with zeros. The system default (FAST)
+        // leaves it in the pages a deletion frees.
+        try? execute(database, "PRAGMA secure_delete=ON")
         databases[name] = database
+        if !existed {
+            writeState(name, Self.clean)
+        } else {
+            let state = readState(name)
+            if state != Self.clean, (Int(state) ?? 0) < Self.maxAttempts {
+                uncleaned.append(name)
+                scheduleCleaning(after: cleaningIdle)
+            }
+        }
         return database
+    }
+
+    /// `compact`: true only when nothing deleted is left in the file or its
+    /// log. Never fails and never loses data.
+    private func compactNow(_ name: String, _ database: OpaquePointer) -> Bool {
+        // Until it finishes the database counts as uncleaned, so the next
+        // launch retries a killed or refused one.
+        writeState(name, "0")
+        guard compact(database) == .done else { return false }
+        uncleaned.removeAll { $0 == name }
+        writeState(name, Self.clean)
+        return true
+    }
+
+    private func compact(_ database: OpaquePointer) -> Compaction {
+        // sqlite3_interrupt stops whatever is running, the checkpoints and the checks included.
+        var interrupted: Bool { sqlite3_errcode(database) == SQLITE_INTERRUPT }
+        // A rebuild that stopped halfway leaves its pages in the log.
+        defer { _ = checkpoint(database) }
+        if !checkpoint(database), interrupted { return .interrupted }
+        guard canRebuild(database) else { return interrupted ? .interrupted : .skipped }
+        // On any error, a full disk included, SQLite rolls the rebuild back.
+        switch sqlite3_exec(database, "VACUUM", nil, nil, nil) {
+        case SQLITE_OK:
+            if checkpoint(database) { return .done }
+            // Rebuilt already: what is left is short, so it ends now instead of starting over later.
+            if interrupted, checkpoint(database) { return .done }
+            if interrupted { return .interrupted }
+            NSLog("PamNative: SQLite compaction could not empty the log")
+            return .failed
+        case SQLITE_INTERRUPT: return .interrupted
+        default:
+            NSLog("PamNative: SQLite compaction failed: %@", String(cString: sqlite3_errmsg(database)))
+            return .failed
+        }
+    }
+
+    /// Moves the log into the database and empties it; false when a reader is in the way.
+    private func checkpoint(_ database: OpaquePointer) -> Bool {
+        first(database, "PRAGMA wal_checkpoint(TRUNCATE)") == 0
+    }
+
+    /// VACUUM rebuilds the live data in memory and writes it to the log first.
+    private func canRebuild(_ database: OpaquePointer) -> Bool {
+        guard let pages = first(database, "PRAGMA page_count"), let free = first(database, "PRAGMA freelist_count"),
+              let size = first(database, "PRAGMA page_size") else { return false }
+        let live = (pages - free) * size
+        return live <= Self.maxRebuildBytes && hasRoom(for: live * 2 + Self.spareBytes) && keepsRowIds(database)
+    }
+
+    /// The host's privacy manifest declares this reading (E174.1). Unknown counts as room: a full disk rolls back.
+    private func hasRoom(for bytes: Int64) -> Bool {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        guard let free = try? home.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity else { return true }
+        return Int64(free) > bytes
+    }
+
+    /// VACUUM renumbers the rowids of a table without an INTEGER PRIMARY KEY
+    /// or an index, and the app may have stored them.
+    private func keepsRowIds(_ database: OpaquePointer) -> Bool {
+        first(database, """
+            SELECT COUNT(*) FROM sqlite_master AS t WHERE t.type = 'table' AND t.rootpage > 0
+            AND t.name NOT LIKE 'sqlite~_%' ESCAPE '~'
+            AND NOT EXISTS (SELECT 1 FROM pragma_index_list(t.name))
+            AND NOT EXISTS (SELECT 1 FROM pragma_table_info(t.name) WHERE pk > 0 AND upper(type) = 'INTEGER')
+            """) == 0
+    }
+
+    /// First column of the first row, or nil.
+    private func first(_ database: OpaquePointer, _ sql: String) -> Int64? {
+        guard let statement = try? prepare(database, sql) else { return nil }
+        defer { sqlite3_finalize(statement) }
+        return sqlite3_step(statement) == SQLITE_ROW ? sqlite3_column_int64(statement, 0) : nil
+    }
+
+    private func scheduleCleaning(after delay: TimeInterval) {
+        guard !cleaningScheduled else { return }
+        cleaningScheduled = true
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.cleanWhenIdle() }
+    }
+
+    /// Once per database after the update that brought secure_delete: what was
+    /// deleted before it is still in the file.
+    private func cleanWhenIdle() {
+        cleaningScheduled = false
+        guard let name = uncleaned.first, let database = databases[name] else { return }
+        let attempts = Int(readState(name)) ?? 0
+        lock.lock()
+        let idle = TimeInterval(DispatchTime.now().uptimeNanoseconds - lastRequest.uptimeNanoseconds) / 1_000_000_000
+        if idle >= cleaningIdle { cleaning = database }
+        lock.unlock()
+        guard idle >= cleaningIdle else { return scheduleCleaning(after: cleaningIdle - idle) }
+        // Counted before it starts: one that kills the process does not run forever.
+        writeState(name, "\(attempts + 1)")
+        let outcome = compact(database)
+        lock.lock()
+        cleaning = nil
+        lock.unlock()
+        switch outcome {
+        case .done: writeState(name, Self.clean)
+        case .skipped, .interrupted: writeState(name, "\(attempts)")
+        case .failed: break
+        }
+        if outcome != .interrupted { uncleaned.removeFirst() }
+        if !uncleaned.isEmpty { scheduleCleaning(after: cleaningIdle) }
+    }
+
+    /// `clean`, or how many cleanings were tried; nothing for a database of an older version.
+    private func stateFile(_ name: String) -> URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("pam-database-state", isDirectory: true).appendingPathComponent(name)
+    }
+
+    private func readState(_ name: String) -> String {
+        (try? String(contentsOf: stateFile(name), encoding: .utf8)) ?? ""
+    }
+
+    private func writeState(_ name: String, _ state: String) {
+        let file = stateFile(name)
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(state.utf8).write(to: file, options: .atomic)
     }
 
     private func execute(_ database: OpaquePointer, _ sql: String) throws {
@@ -255,7 +412,11 @@ final class SQLiteModule: NativeModule, ClosableNativeModule {
     }
 
     func close() {
+        lock.lock()
+        if let cleaning { sqlite3_interrupt(cleaning) }
+        lock.unlock()
         queue.sync {
+            uncleaned.removeAll()
             statements.values.forEach { $0.finalizeAll() }
             statements.removeAll()
             databases.values.forEach { database in

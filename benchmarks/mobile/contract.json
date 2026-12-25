@@ -91,6 +91,51 @@
             ]
         },
         {
+            "id": "keyboardOpen",
+            "kind": 8,
+            "iterations": 5,
+            "items": 10000,
+            "operationsPerIteration": 3,
+            "typedCharacters": 24,
+            "platforms": [
+                "android"
+            ],
+            "metrics": [
+                "frameOverrunMs",
+                "frameDurationCpuMs"
+            ]
+        },
+        {
+            "id": "animation",
+            "kind": 9,
+            "iterations": 5,
+            "items": 12,
+            "halfCycleMs": 600,
+            "durationMs": 5000,
+            "platforms": [
+                "android"
+            ],
+            "metrics": [
+                "frameOverrunMs",
+                "frameDurationCpuMs"
+            ]
+        },
+        {
+            "id": "chatStream",
+            "kind": 10,
+            "iterations": 5,
+            "items": 40,
+            "updateIntervalMs": 8,
+            "durationMs": 5000,
+            "platforms": [
+                "android"
+            ],
+            "metrics": [
+                "frameOverrunMs",
+                "frameDurationCpuMs"
+            ]
+        },
+        {
             "id": "idleMemory",
             "kind": 6,
             "iterations": 5,
@@ -126,6 +171,16 @@
         "streamDone": "benchmark-stream-done",
         "streamList": "benchmark-stream-list",
         "imagesRoute": "benchmark-images-route",
-        "imagesList": "benchmark-images-list"
+        "imagesList": "benchmark-images-list",
+        "keyboardRoute": "benchmark-keyboard-route",
+        "keyboardList": "benchmark-keyboard-list",
+        "keyboardInput": "benchmark-keyboard-input",
+        "animationRoute": "benchmark-animation-route",
+        "animationRunning": "benchmark-animation-running",
+        "chatRoute": "benchmark-chat-route",
+        "chatStart": "benchmark-chat-start",
+        "chatStatus": "benchmark-chat-status",
+        "chatDone": "benchmark-chat-done",
+        "chatList": "benchmark-chat-list"
     }
 }

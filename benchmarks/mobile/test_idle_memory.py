@@ -292,6 +292,10 @@ class ReportTest(unittest.TestCase):
         self.assertIn("| Dex, OAT, ART files | 24 | 12 | +12 |", report)
         self.assertIn("| **RssAnon (/proc status)** | 47,448 | 42,128 | +5,320 |", report)
         self.assertIn("OPcache shared memory resident 8,728 KiB", report)
+        # Pss counts the OPcache shared memory (Other dev) that RssAnon leaves out.
+        self.assertIn("| Other dev | 8,746 | 14 | +8,732 |", report)
+        self.assertIn("| TOTAL | 53,148 | 32,419 | +20,729 |", report)
+        self.assertIn("PAM − native +20,729 KiB (+20.24 MiB)", report)
         for summary in (pam, native):
             # The trimmed smaps keeps every anonymous page: its total is the
             # one of the full file, within 2% of RssAnon (which /proc samples

@@ -17,6 +17,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import java.io.File
 import org.junit.Assume.assumeTrue
@@ -142,7 +143,7 @@ class PamNativeBenchmark {
     @Test
     fun virtualizedListScroll() = benchmarkRule.measureRepeated(
         packageName = BuildConfig.TARGET_PACKAGE,
-        metrics = listOf(FrameTimingMetric()),
+        metrics = listOf(FrameTimingMetric(), ScrollFramesMetric("virtualizedListScroll")),
         compilationMode = CompilationMode.Full(),
         iterations = INTERACTION_ITERATIONS,
         setupBlock = {
@@ -228,7 +229,7 @@ class PamNativeBenchmark {
         assumeContractScenarios()
         benchmarkRule.measureRepeated(
             packageName = BuildConfig.TARGET_PACKAGE,
-            metrics = listOf(FrameTimingMetric()),
+            metrics = listOf(FrameTimingMetric(), ScrollFramesMetric("listWithImages")),
             compilationMode = CompilationMode.Full(),
             iterations = INTERACTION_ITERATIONS,
             setupBlock = {
@@ -247,6 +248,116 @@ class PamNativeBenchmark {
                 device.waitForIdle()
             },
         )
+    }
+
+    /**
+     * The keyboard opens over a 10,000-row list that resizes with it, 24
+     * characters are typed one key event at a time, and the keyboard closes;
+     * [KEYBOARD_ROUNDS] times per iteration.
+     */
+    @Test
+    fun keyboardOpen() {
+        assumeContractScenarios()
+        benchmarkRule.measureRepeated(
+            packageName = BuildConfig.TARGET_PACKAGE,
+            metrics = listOf(FrameTimingMetric()),
+            compilationMode = CompilationMode.Full(),
+            iterations = INTERACTION_ITERATIONS,
+            setupBlock = {
+                pressHome()
+                startActivityAndWait()
+                if (!device.hasObject(By.desc("benchmark-keyboard-input"))) {
+                    device.ensureHome()
+                    device.requireObject("benchmark-keyboard-route").click()
+                }
+                device.requireObject("benchmark-keyboard-list")
+            },
+            measureBlock = {
+                repeat(KEYBOARD_ROUNDS) {
+                    device.requireObject("benchmark-keyboard-input").click()
+                    device.wait(Until.hasObject(By.pkg(BuildConfig.TARGET_PACKAGE).focused(true)), UI_TIMEOUT_MS)
+                    SystemClock.sleep(UI_SETTLE_MS)
+                    device.executeShellCommand("input text $TYPED_TEXT")
+                    device.pressBack()
+                    SystemClock.sleep(UI_SETTLE_MS)
+                }
+                device.waitForIdle()
+            },
+        )
+    }
+
+    /**
+     * 12 cards scale, fade and lift forever on the UI thread; the measure is
+     * [ANIMATION_MS] of it, with nothing else on the screen moving.
+     */
+    @Test
+    fun animation() {
+        assumeContractScenarios()
+        benchmarkRule.measureRepeated(
+            packageName = BuildConfig.TARGET_PACKAGE,
+            metrics = listOf(FrameTimingMetric()),
+            compilationMode = CompilationMode.Full(),
+            iterations = INTERACTION_ITERATIONS,
+            setupBlock = {
+                pressHome()
+                startActivityAndWait()
+                // The cards never stop moving: a UiAutomator query on that
+                // screen would first wait for an idle that never comes.
+                withoutIdleWait {
+                    if (!device.hasObject(By.desc("benchmark-animation-running"))) {
+                        device.ensureHome()
+                        device.requireObject("benchmark-animation-route").click()
+                    }
+                    device.requireObject("benchmark-animation-running")
+                }
+            },
+            measureBlock = {
+                SystemClock.sleep(ANIMATION_MS)
+            },
+        )
+    }
+
+    /**
+     * A chat receiving messages: PHP adds one message every 8 ms for 5 s
+     * to an inverted list of keyed bubbles resting on the newest one, and
+     * nothing scrolls by hand. The messages received per iteration go to
+     * `chatStream-messages.json`; the newest one has to be on screen when
+     * the stream ends (a list that stopped following its end fails here,
+     * not only in its frame times).
+     */
+    @Test
+    fun chatStream() {
+        assumeContractScenarios()
+        val received = mutableListOf<Int>()
+        benchmarkRule.measureRepeated(
+            packageName = BuildConfig.TARGET_PACKAGE,
+            metrics = listOf(FrameTimingMetric(), PamUpdateStagesMetric()),
+            compilationMode = CompilationMode.Full(),
+            iterations = INTERACTION_ITERATIONS,
+            setupBlock = {
+                pressHome()
+                startActivityAndWait()
+                if (!device.hasObject(By.desc("benchmark-chat-list"))) {
+                    device.ensureHome()
+                    device.requireObject("benchmark-chat-route").click()
+                }
+                device.requireObject("benchmark-chat-list")
+            },
+            measureBlock = {
+                // Never idle while messages arrive (see stateStream).
+                withoutIdleWait {
+                    device.requireObject("benchmark-chat-start").click()
+                    device.requireObject("benchmark-chat-status")
+                    val done = device.requireObject("benchmark-chat-done", STREAM_DURATION_MS + UI_TIMEOUT_MS)
+                    val messages = CHAT_DONE.find(done.text.orEmpty())?.groupValues?.get(1)?.toInt()
+                        ?: error("Unexpected chat status: ${done.text}")
+                    received += messages
+                    val newest = "#${CHAT_HISTORY + messages} "
+                    requireNewestMessage(newest)
+                }
+            },
+        )
+        writeOutput("chatStream-messages.json", received.joinToString(",", "{\"messages\":[", "]}"))
     }
 
     /**
@@ -390,6 +501,40 @@ class PamNativeBenchmark {
         )
     }
 
+    /**
+     * The newest bubble on screen, by its text or (when the renderer exposes
+     * the row's text as its description) by its description. When it is
+     * missing, the failure names what the chat list does expose and the
+     * window hierarchy goes to `chatStream-hierarchy.xml`.
+     */
+    private fun MacrobenchmarkScope.requireNewestMessage(newest: String) {
+        val found = device.wait(Until.findObject(By.textStartsWith(newest)), UI_TIMEOUT_MS)
+            ?: device.findObject(By.descStartsWith(newest))
+        if (found != null) return
+        val list = device.findObject(By.desc("benchmark-chat-list"))
+        val nodes = mutableListOf<UiObject2>()
+        fun collect(node: UiObject2) {
+            nodes += node
+            node.children.forEach(::collect)
+        }
+        list?.children?.forEach(::collect)
+        val shown = nodes
+            .mapNotNull { node ->
+                val text = node.text?.take(24)
+                val desc = node.contentDescription?.take(24)
+                if (text == null && desc == null) null else "${node.className?.substringAfterLast('.')}(text=$text, desc=$desc)"
+            }
+            .take(12)
+        java.io.ByteArrayOutputStream().use { dump ->
+            device.dumpWindowHierarchy(dump)
+            writeOutput("chatStream-hierarchy.xml", dump.toByteArray())
+        }
+        error(
+            "The newest message ($newest…) is not on screen after the stream; " +
+                "list ${if (list == null) "missing" else "scrollable=${list.isScrollable}"}, shown: $shown",
+        )
+    }
+
     private fun writeOutput(name: String, json: String) = writeOutput(name, json.toByteArray())
 
     private fun writeOutput(name: String, bytes: ByteArray) {
@@ -459,7 +604,14 @@ class PamNativeBenchmark {
         const val IDLE_CPU_WINDOW_MS = 10_000L
         const val UI_SETTLE_MS = 1_000L
         const val MAX_BACK_PRESSES = 4
+        const val KEYBOARD_ROUNDS = 3
+        const val TYPED_TEXT = "pamnativekeyboardbench24"
+        const val ANIMATION_MS = 5_000L
         const val LAUNCH_SCREEN = "Open the technical lab"
         val DONE = Regex("""Done: (\d+) updates""")
+        val CHAT_DONE = Regex("""Done: (\d+) messages""")
+
+        /** contract.json chatStream.items: messages the chat opens with. */
+        const val CHAT_HISTORY = 40
     }
 }

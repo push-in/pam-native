@@ -41,7 +41,29 @@ keep the three above):
    progress bar only, same swipes): the fixed cost of an update, apart from
    the cost of a large tree. Both report the stages of every update (below);
 5. `listWithImages`: 10,000 rows with a local photo each (the 32 photos of
-   `benchmarks/mount-scenarios/generate-photos.py`, cycled);
+   `benchmarks/mount-scenarios/generate-photos.py`, cycled). Here and in
+   `virtualizedListScroll`, `ScrollFramesMetric` saves
+   `<scenario>-<n>-frames.tsv` per iteration: every frame of the app in
+   Perfetto's FrameTimeline with its overrun and jank types, the self time
+   of every section under its `Choreographer#doFrame` and `DrawFrames`, and
+   the scheduler states of the main thread and the RenderThread inside it.
+   It reports `frameBufferStuffingPercent` and
+   `frameAppDeadlineMissedPercent`, and
+   `scroll_frames.py --scenario <id> --pam <dir> --native <dir> --output
+   scroll-frames.md` compares the slow frames (at or above the iteration's
+   P90 overrun) with the others in both apps (board #1138);
+   `keyboardOpen`: the keyboard opens over a message field under a
+   10,000-row list that resizes with it, 24 characters are typed one key
+   event at a time (`input text`) and the keyboard closes, 3 times per
+   iteration (no PHP per keystroke: the field has no change handler);
+   `animation`: 12 cards scale to 1.15, fade to 0.6 and lift 12 dp and back
+   (600 ms each way, CSS ease-in-out), forever, on the UI thread; 5 s are
+   measured; `chatStream`: a chat receiving messages from PHP, one new
+   message every 8 ms for 5 s at the bottom of an inverted, keyed list of
+   bubbles of 1 to 3 lines (40 messages of history), resting on the newest
+   one; nothing scrolls by hand, and the newest message has to be on screen
+   when the stream ends. All three are `"platforms": ["android"]`: a reader
+   for another platform skips them until it implements them;
 6. `idleMemory`: memory of the launch screen 5 s after its first frame,
    without interaction.
 7. `idleCpu`: CPU of the same untouched launch screen. After 8 s (past the
@@ -228,6 +250,38 @@ PAM ÷ native for every contract metric, plus `jankyFrames` (the percentage of
 frames with a positive overrun). CI runs it on an x86_64 API 34 emulator in
 `.github/workflows/android-native-baseline.yml`. An emulator gives the
 proportion between the two apps, not device values.
+
+### Emulator vCPUs
+
+The board #702 goals are read on a 4-vCPU emulator, with a 2-vCPU pass kept
+beside it as a stress reading (ADR 0047). With 2 vCPUs, the emulator's
+software composition (graphics and SystemUI, ~470–500 ms of CPU in the first
+~400 ms of a launch) competes with the app for half of the machine, which no
+device does on its CPU: the cold-start ratio was 1.23–1.40× there and
+1.13–1.17× with 4 vCPUs on the same build (board #1107). Every report's title
+ends with the vCPU count the emulator had (`cpus=` in `device.txt`).
+
+Numbers measured before board #1150 came from 2 vCPUs, the workflow's default
+until then: compare them with the 2-vCPU column, not with the 4-vCPU one.
+
+Pull requests run the 4-vCPU pass only. The weekly schedule (Tuesday) and
+`workflow_dispatch` with `emulator-cores: 4,2` run both passes in one run, and
+`vcpus.py` puts the goal lines side by side in the job summary:
+
+```bash
+python3 benchmarks/mobile/vcpus.py --run results-4 --run results-2 --output vcpus.md
+```
+
+| Goal line | Goal | 4 vCPUs (goal) | 2 vCPUs (stress) |
+| --- | --- | ---: | ---: |
+| Cold start, `coldStartup` (launch, PAM ÷ native, 95% interval) | ≤ 1.20× | … | … |
+| `<scenario>` frame overrun P95 / P99 (ms, PAM vs native) | ≤ 1.05× native | … | … |
+| Idle RAM, `idleMemory` `memoryRssAnonLastKb` (PAM − native) | ≤ +15 MB | … | … |
+| New state per frame, `phpStateStream` (PAM ÷ native) | 1.00× ± 5% | … | … |
+
+A change of more than 5% in the 2-vCPU column without an explanation is a
+regression to look into. A pass that fails before its reports leaves its
+column `missing` and says so under the table.
 
 ### Where the idle memory goes
 
