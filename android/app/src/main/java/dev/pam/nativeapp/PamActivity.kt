@@ -160,6 +160,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
     override fun onCreate(savedInstanceState: Bundle?) {
         // Not [PamTrace.section]: every super.onCreate call stays in this
         // method (lint MissingSuperCall). Outside a capture it does nothing.
+        val steps = PamTrace.steps()
         Trace.beginSection(PamTrace.START_ON_CREATE)
         try {
             if (PamWebActivity.required(this)) {
@@ -177,18 +178,22 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
             }
             // Library load and bundle resolution start before anything else so
             // they overlap the native view setup below.
+            steps.next(PamTrace.CREATE_PREPARE)
             val retainedAtCreate = PamRuntimeHost.runtime?.takeIf(PamRuntime::isRunning)
             if (retainedAtCreate == null) PamStartup.prepare(applicationContext)
+            steps.next(PamTrace.CREATE_THEME)
             // The manifest theme colours the starting window's bars; the running
             // Activity is edge to edge with transparent bars (theme attributes,
             // not the deprecated Window bar-colour setters).
             setTheme(R.style.Theme_PamNative_Content)
             super.onCreate(savedInstanceState)
+            steps.next(PamTrace.CREATE_APPEARANCE)
             dev.pam.nativeapp.text.PamTextProcessors.addListener(textProcessorChanged)
             appliedConfiguration = Configuration(resources.configuration)
             PamAppearance.applyPlatformNightMode(this)
             // Export the effective scheme to PHP before its first frame.
             PamAppearance.exportEnvironment(this)
+            steps.next(PamTrace.CREATE_VIEWS)
             val host = PamRootHost(this).also { rootHost = it }
             devTools = PamDevToolsOverlay(this)
             val renderer = PamRenderer(this, host) { nodeId, kind, payload ->
@@ -235,6 +240,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
             // Activity finished (Back at the root, system recreation) while the
             // process survived, re-attach to that runtime and remount its tree
             // instead of booting PHP a second time in the same process.
+            steps.next(PamTrace.CREATE_RUNTIME)
             val retained = retainedAtCreate?.takeIf(PamRuntime::isRunning)
             retainedRuntime = retained != null
             if (retained != null) {
@@ -268,6 +274,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
                 // call that arrives first is queued until they exist. With
                 // appearance.firstFrame "window" they are built right after the
                 // window's first draw instead, off the path to that frame.
+                steps.next(PamTrace.CREATE_MODULES)
                 if (firstFrameWaitsForPhp) {
                     runtime.installModules()
                 } else {
@@ -280,6 +287,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
             // this nor the bar colours change the metrics PHP booted with.
             // Bars are transparent from Theme.PamNative.Content: this is
             // WindowCompat.enableEdgeToEdge without its deprecated colour setters.
+            steps.next(PamTrace.CREATE_WINDOW)
             WindowCompat.setDecorFitsSystemWindows(window, false)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 window.attributes = window.attributes.apply {
@@ -297,6 +305,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
             // While PHP boots (or the retained tree is replayed) the UI thread is
             // idle: build the first frame's views ahead of its batch.
             renderer.prewarmViews()
+            steps.next(PamTrace.CREATE_CONTENT)
             val root = FrameLayout(this)
             root.addView(
                 host,
@@ -317,6 +326,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
             setContentView(root)
             dev.pam.nativeapp.render.PamSafeAreaInspector.attach(window, "Activity")
             holdSplash(root)
+            steps.next(PamTrace.CREATE_CALLBACKS)
             val (windowWidth, windowHeight) = resolvedViewportSize()
             viewportWidth = windowWidth
             viewportHeight = windowHeight
@@ -336,7 +346,13 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
                 return
             }
         } finally {
-            Trace.endSection()
+            // The open step is nested in the onCreate section: end it first,
+            // and end onCreate even if that throws (lint UnclosedTrace).
+            try {
+                steps.end()
+            } finally {
+                Trace.endSection()
+            }
         }
     }
 

@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -28,6 +29,8 @@ FAKE_GRADLE = textwrap.dedent(
     history = json.loads(calls.read_text()) if calls.exists() else []
     history.append(arguments)
     calls.write_text(json.dumps(history))
+    with open(workspace / "events.log", "a") as events:
+        events.write("gradle\\n")
     attempt = plan["attempts"][len(history) - 1]
     print("> Task :app:connectedDebugAndroidTest")
     if attempt.get("output"):
@@ -61,26 +64,79 @@ FAKE_GRADLE = textwrap.dedent(
     """
 )
 
+# Stands in for adb on the PATH: logs each call to events.log (as the fake
+# Gradle does, so the order shows) and answers from adb.json: "dead" never
+# lets wait-for-device return, "boot_completed" is the getprop answer and
+# "fail" lists shell commands that print an error (adb shell exits 0 anyway).
+FAKE_ADB = textwrap.dedent(
+    """
+    import json, sys, time
+    from pathlib import Path
+    workspace = Path(__file__).resolve().parent.parent
+    plan_file = workspace / "adb.json"
+    plan = json.loads(plan_file.read_text()) if plan_file.exists() else {}
+    arguments = sys.argv[1:]
+    with open(workspace / "events.log", "a") as events:
+        events.write("adb " + " ".join(arguments) + "\\n")
+    if arguments == ["wait-for-device"]:
+        if plan.get("dead"):
+            time.sleep(30)
+        sys.exit(0)
+    command = " ".join(arguments[1:])
+    if command == "getprop sys.boot_completed":
+        print(plan.get("boot_completed", "1"))
+    elif command in plan.get("fail", []):
+        print("cmd: Can't find service: device_state")
+    else:
+        print({
+            "wm size": "Physical size: 1080x2400",
+            "wm density": "Physical density: 420",
+            "settings get system font_scale": "null",
+        }.get(command, ""))
+    """
+)
+
+STATE = ["adb shell wm size", "adb shell wm density", "adb shell settings get system font_scale"]
+RESTORE = [
+    "adb wait-for-device",
+    "adb shell getprop sys.boot_completed",
+    "adb shell wm size reset",
+    "adb shell wm density reset",
+    "adb shell settings put system font_scale 1.0",
+    "adb shell cmd device_state state reset",
+    "adb shell input keyevent KEYCODE_WAKEUP",
+    "adb shell wm dismiss-keyguard",
+    "adb shell input keyevent KEYCODE_HOME",
+]
+
 
 class AndroidRetryTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.workspace = Path(self.temporary.name)
         (self.workspace / "gradle.py").write_text(FAKE_GRADLE, encoding="utf-8")
+        bin_directory = self.workspace / "bin"
+        bin_directory.mkdir()
+        fake_adb = bin_directory / "adb"
+        fake_adb.write_text(f"#!{sys.executable}\n{FAKE_ADB}", encoding="utf-8")
+        fake_adb.chmod(0o755)
+        self.path = f"{bin_directory}{os.pathsep}{os.environ.get('PATH', '')}"
         self.summary = self.workspace / "summary.md"
 
     def tearDown(self):
         self.temporary.cleanup()
 
-    def run_retry(self, attempts, *extra):
+    def run_retry(self, attempts, *extra, adb=None, options=()):
         (self.workspace / "plan.json").write_text(json.dumps({"attempts": attempts}), encoding="utf-8")
-        environment = {**os.environ, "GITHUB_STEP_SUMMARY": str(self.summary)}
+        if adb is not None:
+            (self.workspace / "adb.json").write_text(json.dumps(adb), encoding="utf-8")
+        environment = {**os.environ, "GITHUB_STEP_SUMMARY": str(self.summary), "PATH": self.path}
         result = subprocess.run(
             [
                 sys.executable, str(SCRIPT),
                 "--report-dir", str(self.workspace / "report"),
                 "--label", "API 36",
-                "android", "--results", str(self.workspace / "results"),
+                "android", "--results", str(self.workspace / "results"), *options,
                 "--", sys.executable, str(self.workspace / "gradle.py"), str(self.workspace),
                 ":app:connectedDebugAndroidTest", *extra,
             ],
@@ -89,6 +145,10 @@ class AndroidRetryTests(unittest.TestCase):
         calls_file = self.workspace / "calls.json"
         calls = json.loads(calls_file.read_text()) if calls_file.exists() else []
         return result, calls
+
+    def events(self):
+        path = self.workspace / "events.log"
+        return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
     def results(self):
         files = sorted((self.workspace / "results").rglob("*.xml"))
@@ -212,6 +272,87 @@ class AndroidRetryTests(unittest.TestCase):
         )
         self.assertEqual(0, result.returncode, result.stdout)
         self.assertEqual(["flaky-retried android API 36 instrumentation: stopped before the last test"], self.flaky_lines())
+
+    def test_a_green_run_prints_the_device_and_does_not_reset_it(self):
+        result, _ = self.run_retry([{"tests": {f"{RENDER}.A#one": "pass"}}])
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertEqual([*STATE, "gradle"], self.events())
+        self.assertIn(
+            "device before attempt 1: wm size: Physical size: 1080x2400 | wm density: Physical density: 420"
+            " | settings get system font_scale: null",
+            result.stdout,
+        )
+
+    def test_the_device_is_restored_before_the_failed_tests_run_again(self):
+        result, _ = self.run_retry(
+            [{"tests": {f"{RENDER}.A#one": "fail"}}, {"tests": {f"{RENDER}.A#one": "pass"}}]
+        )
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertEqual([*STATE, "gradle", *RESTORE, *STATE, "gradle"], self.events())
+        self.assertIn("device before attempt 2:", result.stdout)
+
+    def test_the_device_is_restored_before_a_stopped_run_runs_again(self):
+        # A test that changed wm size and crashed before its @After must not
+        # leave the whole second run on a tablet-sized screen.
+        result, calls = self.run_retry(
+            [
+                {"tests": {f"{RENDER}.A#one": "pass", f"{RENDER}.B#two": "missing"}, "status": 1,
+                 "output": "Test run failed to complete. Instrumentation run failed due to Process crashed."},
+                {"tests": {f"{RENDER}.A#one": "pass", f"{RENDER}.B#two": "pass"}},
+            ]
+        )
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertEqual(2, len(calls))
+        self.assertEqual([*STATE, "gradle", *RESTORE, *STATE, "gradle"], self.events())
+
+    def test_an_emulator_that_does_not_come_back_gets_no_second_attempt(self):
+        started = time.monotonic()
+        result, calls = self.run_retry(
+            [{"tests": {f"{RENDER}.A#one": "fail"}}, {"tests": {f"{RENDER}.A#one": "pass"}}],
+            adb={"dead": True}, options=("--device-timeout", "1"),
+        )
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(1, len(calls))
+        self.assertIn(
+            f"::error::the emulator did not come back after {RENDER}.A#one within 1 s: no second attempt", result.stdout
+        )
+        self.assertEqual([*STATE, "gradle", "adb wait-for-device"], self.events())
+        self.assertEqual([], self.flaky_lines())
+        # The job fails with the first attempt's results still where the upload and report steps read them.
+        _, cases = self.results()
+        self.assertEqual({f"{RENDER}.A#one": "fail"}, cases)
+
+    def test_an_emulator_that_does_not_finish_booting_gets_no_second_attempt(self):
+        result, calls = self.run_retry(
+            [
+                {"tests": {f"{RENDER}.A#one": "pass", f"{RENDER}.B#two": "missing"}, "status": 1,
+                 "output": "Test run failed to complete. Expected 2 tests, received 1"},
+                {"tests": {f"{RENDER}.A#one": "pass", f"{RENDER}.B#two": "pass"}},
+            ],
+            adb={"boot_completed": "0"}, options=("--device-timeout", "1"),
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(1, len(calls))
+        self.assertIn("the emulator did not come back after the instrumentation stopped within 1 s", result.stdout)
+        self.assertNotIn("adb shell wm size reset", self.events())
+        _, cases = self.results()
+        self.assertEqual({f"{RENDER}.A#one": "pass"}, cases)
+
+    def test_a_reset_command_that_fails_is_logged_and_the_retry_goes_on(self):
+        result, calls = self.run_retry(
+            [{"tests": {f"{RENDER}.A#one": "fail"}}, {"tests": {f"{RENDER}.A#one": "pass"}}],
+            adb={"fail": ["cmd device_state state reset"]},
+        )
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertEqual(2, len(calls))
+        self.assertIn(
+            "::warning::device reset `cmd device_state state reset` failed (cmd: Can't find service: device_state):"
+            " continuing",
+            result.stdout,
+        )
+        self.assertEqual(1, result.stdout.count("::warning::device reset"))
+        self.assertEqual([*STATE, "gradle", *RESTORE, *STATE, "gradle"], self.events())
 
     def test_a_parameterised_method_is_retried_by_method(self):
         first = {f"{RENDER}.P#case[0]": "pass", f"{RENDER}.P#case[1]": "fail"}

@@ -953,6 +953,58 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertIn("| `backpressure` | asset-install |", steps)
         self.assertNotIn("Inside `bundleInstall`", plain)
 
+    def test_report_lays_on_create_and_the_first_mount_out_step_by_step(self) -> None:
+        import tempfile
+
+        def with_steps(views: float) -> dict[str, float]:
+            iteration = self.pam_iteration()
+            for step, _ in startup.CREATE_STEPS:
+                iteration[f"PamNative.create.{step}Ms"] = {"views": views, "theme": 12}.get(step, 1)
+            for step, _ in startup.MOUNT_STEPS:
+                iteration[f"PamNative.mount.{step}Ms"] = {"mutations": 9, "slicedMount": 19}.get(step, 0)
+            return iteration
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            text = startup.report([self.report(root, "pam", [with_steps(v) for v in (20, 40, 30)])], [])
+            old = startup.report([self.report(root, "old", [self.pam_iteration()])], [])
+
+        onCreate, mount = self.pam_iteration()["PamNative.start.onCreateMs"], self.pam_iteration()["PamNative.start.mountMs"]
+        self.assertIn(f"Inside `onCreate` ({startup.fmt(onCreate)} ms in median), step by step on the main thread", text)
+        self.assertIn(f"| `views` | root host, dev tools overlay and renderer | 30.0 | 20.0–40.0 | {100 * 30 / onCreate:.0f}% |", text)
+        self.assertIn("| `theme` | content theme and `super.onCreate` | 12.0 | 12.0–12.0 |", text)
+        self.assertIn(f"Inside `mount` ({startup.fmt(mount)} ms in median)", text)
+        self.assertIn(f"| `slicedMount` | mounts the subtrees deferred by the mutations | 19.0 | 19.0–19.0 | {100 * 19 / mount:.0f}% |", text)
+        self.assertIn("| `lists` | binds the lists' rows | 0.0 | 0.0–0.0 | 0% |", text)
+        # Reports from before the steps existed print neither table.
+        self.assertNotIn("step by step on the main thread", old)
+
+    def test_report_compares_the_render_threads_way_to_the_first_frame(self) -> None:
+        import tempfile
+
+        def with_render(iteration: dict[str, float], surface_at: float, recording: float) -> dict[str, float]:
+            iteration["PamNative.render.setSurfaceAtMs"] = surface_at
+            iteration["PamNative.render.setSurfaceMs"] = 240
+            iteration["PamNative.render.drawAtMs"] = surface_at + 240 + recording
+            iteration["PamNative.render.drawMs"] = 520
+            return iteration
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pam = [self.report(root, "pam", [with_render(self.pam_iteration(), 600, r) for r in (80, 96, 120)])]
+            native = [self.report(root, "native", [with_render(self.native_iteration(900), 590, r) for r in (6, 8, 30)])]
+            text = startup.report(pam, native)
+            alone = startup.report(pam, [])
+            old = startup.report([self.report(root, "old", [self.pam_iteration()])], [])
+
+        self.assertIn("The render thread's way to the first frame (median per iteration):", text)
+        self.assertIn("| `recording` | `setSurface` end until the first `DrawFrames`: the main thread records the frame"
+                      " | 96.0 | 8.0 | 88.0 |", text)
+        self.assertIn("| `setSurface` | starts (from the intent): the window's EGL surface and context | 600 | 590 | 10.0 |", text)
+        self.assertIn("| `recording` | `setSurface` end until the first `DrawFrames`: the main thread records the frame"
+                      " | 96.0 |\n", alone)
+        self.assertNotIn("The render thread's way", old)
+
     def test_report_breaks_the_install_down_by_thread_role_and_cpu_load(self) -> None:
         import tempfile
 
