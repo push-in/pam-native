@@ -123,6 +123,99 @@ BUNDLE_STEPS = (
 )
 
 
+CREATE = "PamNative.create."
+
+# Inside onCreate (board #1198): (step, what), in the order PamActivity.onCreate
+# runs them. PamStartupStagesMetric reports each one's duration.
+CREATE_STEPS = (
+    ("prepare", "starts the library load and the bundle resolution (`PamStartup.prepare`)"),
+    ("theme", "content theme and `super.onCreate`"),
+    ("appearance", "text processors, night mode, the scheme exported to PHP"),
+    ("views", "root host, dev tools overlay and renderer"),
+    ("runtime", "creates the runtime, captures the launch intent, launches PHP (API 30+)"),
+    ("modules", "native modules (`installModules`)"),
+    ("window", "edge to edge, cutout mode, bar colours, view prewarm posted"),
+    ("content", "content view and the splash hold"),
+    ("callbacks", "viewport, back and dev tools callbacks"),
+)
+
+MOUNT = "PamNative.mount."
+
+# Inside the first mount (board #1198): the renderer's commit sections.
+MOUNT_STEPS = (
+    ("mutations", "applies the batch's mutations (views created, attached, props)"),
+    ("slicedMount", "mounts the subtrees deferred by the mutations"),
+    ("lists", "binds the lists' rows"),
+    ("layout", "lays the new views out"),
+)
+
+
+def main_thread_steps(flat: list[dict[str, float]]) -> list[str]:
+    """Markdown rows of onCreate and the first mount, step by step (empty without the metrics)."""
+    lines: list[str] = []
+    for stage, prefix, steps in (("onCreate", CREATE, CREATE_STEPS), ("mount", MOUNT, MOUNT_STEPS)):
+        with_steps = [it for it in flat if f"{prefix}{steps[0][0]}Ms" in it]
+        if not with_steps:
+            continue
+        whole = [it[f"{PREFIX}{stage}Ms"] for it in with_steps if f"{PREFIX}{stage}Ms" in it]
+        total = median(whole) if whole else 0.0
+        lines += [
+            "",
+            f"Inside `{stage}` ({fmt(total)} ms in median), step by step on the main thread (median per iteration;"
+            " the range is the lowest and highest iteration):",
+            "",
+            "| Step | What | Median | Range | Of the stage |",
+            "| --- | --- | ---: | ---: | ---: |",
+        ]
+        for step, what in steps:
+            values = [it.get(f"{prefix}{step}Ms", 0.0) for it in with_steps]
+            value = median(values)
+            share = f"{100 * value / total:.0f}%" if total else "—"
+            lines.append(f"| `{step}` | {what} | {fmt(value)} | {fmt(min(values))}–{fmt(max(values))} | {share} |")
+    return lines
+
+
+RENDER = "PamNative.render."
+
+
+def render_thread(flat: list[dict[str, float]], native_flat: list[dict[str, float]]) -> list[str]:
+    """Markdown rows of the render thread's way to the first frame, both apps (empty without the metrics)."""
+    mine = [it for it in flat if f"{RENDER}drawAtMs" in it]
+    theirs = [it for it in native_flat if f"{RENDER}drawAtMs" in it]
+    if not mine:
+        return []
+
+    def rows(iterations: list[dict[str, float]]) -> list[float]:
+        surface_end = [it[f"{RENDER}setSurfaceAtMs"] + it[f"{RENDER}setSurfaceMs"] for it in iterations]
+        return [
+            median([it[f"{RENDER}setSurfaceAtMs"] for it in iterations]),
+            median([it[f"{RENDER}setSurfaceMs"] for it in iterations]),
+            median([it[f"{RENDER}drawAtMs"] - end for it, end in zip(iterations, surface_end)]),
+            median([it[f"{RENDER}drawMs"] for it in iterations]),
+        ]
+
+    what = (
+        ("setSurface", "starts (from the intent): the window's EGL surface and context"),
+        ("setSurface", "takes"),
+        ("recording", "`setSurface` end until the first `DrawFrames`: the main thread records the frame"),
+        ("DrawFrames", "takes: the first frame drawn (shader compilation included)"),
+    )
+    lines = [
+        "",
+        "The render thread's way to the first frame (median per iteration):",
+        "",
+    ]
+    if theirs:
+        lines += ["| Part | What | PAM Native | Native | Difference |", "| --- | --- | ---: | ---: | ---: |"]
+        for (name, text), value, other in zip(what, rows(mine), rows(theirs)):
+            lines.append(f"| `{name}` | {text} | {fmt(value)} | {fmt(other)} | {fmt(value - other)} |")
+    else:
+        lines += ["| Part | What | PAM Native |", "| --- | --- | ---: |"]
+        for (name, text), value in zip(what, rows(mine)):
+            lines.append(f"| `{name}` | {text} | {fmt(value)} |")
+    return lines
+
+
 BIND = "PamNative.bind."
 
 # Inside bindApplication (board #1096): (metric, what). PamStartupStagesMetric
@@ -531,6 +624,8 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native
                     f" | {fmt(mine - theirs)} |"
                 )
     lines += bind_breakdown(flat, native_flat)
+    lines += render_thread(flat, native_flat)
+    lines += main_thread_steps(flat)
     lines += ["", "Where else the time went (median duration; off the path or inside a segment above):", ""]
     lines += ["| Stage | Thread | What | Median | Started at |", "| --- | --- | --- | ---: | ---: |"]
     for stage, thread, what in DETAILS:

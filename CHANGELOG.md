@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Benchmarks: the cold-start reports break `PamActivity.onCreate` and the
+  first mount down step by step (theme, appearance, views, runtime, modules,
+  window, content; the renderer's mutations, sliced mount, lists and layout),
+  and compare the render thread's way to the first frame in both apps (the
+  window's `setSurface`, the wait until the first `DrawFrames`, and that
+  draw), so a gap after the bind shows whether it is the host's own work or
+  the main thread waiting for the EGL context (board #1198).
+
 - `Timers::every()` keeps a fixed cadence. Each tick used to wait a whole
   interval after PHP handled the previous one, so the host's and the worker's
   delay added up: `every(16)` ran at about 54 Hz, and a clock ticking with
