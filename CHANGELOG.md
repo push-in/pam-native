@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `Timers::every()` keeps a fixed cadence. Each tick used to wait a whole
+  interval after PHP handled the previous one, so the host's and the worker's
+  delay added up: `every(16)` ran at about 54 Hz, and a clock ticking with
+  `every(1_000)` fell behind by a few milliseconds a second. Now tick n is due
+  n intervals after the call, and ticks that came due while PHP was busy are
+  skipped instead of run in a burst (board #1193).
+
 - Android: OPcache reserves 8 MiB for interned strings, PHP's default,
   instead of 16. The buffer's hash table, a quarter of it, is resident from
   the start, so an idle application keeps 2 MiB less memory (board #1173).
