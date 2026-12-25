@@ -267,6 +267,14 @@ libraries' written data and `.bss`, stacks, and the rest. It also lists the
 `meminfo` rows and the largest Java classes by shallow size. OPcache's shared
 memory is resident but counts as `RssShmem`, not `RssAnon`.
 
+`report` fails when the median `dumpsys meminfo` Pss Total of PAM Native is
+more than the board #702 target, native + 15 MB (14,648 KiB), above the native
+app's (`idle_memory.py --fail-above-target`). Pss Total is what the system
+charges each app, OPcache's shared memory included, and on the emulator it
+repeats within about 100 KiB between runs of the same code, unlike the
+startup and frame proportions. Every report is still written first. Where
+the difference goes is in `idle-memory.md` of the run's artifact.
+
 While a trace records the app, the Android bridge writes Perfetto counters of
 the PHP heap (`PamNative.php.heapBytes`, `heapUsedBytes`, `heapPeakBytes`, from
 `memory_get_usage()`) after every event drain, and of OPcache
