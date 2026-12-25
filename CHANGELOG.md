@@ -94,6 +94,13 @@
   125 asked on the Android baseline). The showcase stream screens now use
   `every(8)` (board #1197).
 
+- Benchmarks: the Compose reference app's `phpStateStream` and `chatStream`
+  tick on the fixed cadence of `Timers::every(8)`, overdue ticks skipped,
+  instead of a `delay(8)` loop that fell behind by each wake-up's delay. The
+  native side made about 90 changes a second for the 125 asked, fewer than
+  PAM Native with `every(8)`, so the two apps no longer did the same work
+  (board #1224).
+
 - Android: OPcache reserves 8 MiB for interned strings, PHP's default,
   instead of 16. The buffer's hash table, a quarter of it, is resident from
   the start, so an idle application keeps 2 MiB less memory (board #1173).
