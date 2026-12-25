@@ -330,6 +330,22 @@ repeats within about 100 KiB between runs of the same code, unlike the
 startup and frame proportions. Every report is still written first. Where
 the difference goes is in `idle-memory.md` of the run's artifact.
 
+Still under the rooted adb, `measure` then records one heapprofd profile per
+app (`perfetto` on the emulator, `sampling_interval_bytes` 4096): a cold
+launch, stopped 5 s after the first frame, so the allocations still
+unreleased are the `malloc` memory the app holds at the idle point, the
+`Native Heap` row of `dumpsys meminfo` (board #1225). `native_heap.py` (run by
+`report`) charges each one to the library of the first frame above the
+allocator and writes `native-heap.md`: both apps by library, and, inside the
+PAM engine, the unreleased memory by function, inclusive. The APK holds a
+stripped engine; the frames it leaves unnamed are named with the build's
+unstripped copy (found under `app/build/intermediates` by GNU build ID) and
+the NDK's `llvm-symbolizer`. The engine's exported JNI functions, which the
+emulator names itself, check the address convention, and the report says how
+many agree. The report downloads Perfetto's `trace_processor_shell` (see
+"Evaluated packages"). It is a diagnostic: a missing trace or tool leaves a
+note in the report, not a failed job.
+
 While a trace records the app, the Android bridge writes Perfetto counters of
 the PHP heap (`PamNative.php.heapBytes`, `heapUsedBytes`, `heapPeakBytes`, from
 `memory_get_usage()`) after every event drain, and of OPcache
@@ -343,6 +359,7 @@ reports their last values as `php*Kb` metrics of `idleMemory`.
 | Package | Use | Evaluation |
 | --- | --- | --- |
 | `io.coil-kt.coil3:coil-compose` 3.3.0 | Photo rows of the native app only | Apache-2.0, coil-kt (Instacart origin), the image loader the Compose docs point to; no open advisories. 3.3.0 is the newest release built with Kotlin 2.2, the compiler of this Gradle build (3.4.0 needs 2.3, 3.7.0 needs 2.5). Never part of PAM Native. |
+| Perfetto `trace_processor_shell` v59.1 (CI only) | Reads the heapprofd traces for `native_heap.py` | Apache-2.0, google/perfetto, the same release AndroidX Macrobenchmark reads its traces with; the job downloads the release's `linux-amd64.zip` and checks its sha256 before unzipping one binary. It only reads traces the job recorded. |
 | `pillow` 13.0.0 (CI only) | Generates the photos | MIT-CMU, python-pillow, latest release (2026); 13.0.0 fixes every OSV advisory against 12.x. It only writes JPEGs from drawn shapes and never opens input files. Pinned so the JPEG bytes stay identical between runs. |
 
 Run Pam Native:
