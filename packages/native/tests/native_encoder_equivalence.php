@@ -539,12 +539,138 @@ if ($back !== $prunePhp->encode($windowList(90))['frame']) {
     $fail('prune#back');
 }
 
+// Subtree reuse (#702): a memoized element (reusable, as a component that
+// did not render again) under the same path is written from its cached
+// subtree, and a subtree the last frame emitted is skipped by the patch.
+// Covers a sibling changing next to it, a move to another index and parent
+// path, leaving and coming back, callbacks inside it, a DOM identity
+// colliding with a node inside a skipped subtree, a recovered full frame, a
+// window that moves inside it and a changed TextScalePolicy.
+$memoRows = static function (int $count, string $prefix): Element {
+    $rows = [];
+    for ($i = 0; $i < $count; $i++) {
+        $rows[] = Row::make(Text::make("{$prefix} {$i}"), Text::make("00:0{$i}"))->key("{$prefix}{$i}");
+    }
+    $element = Column::make(...$rows)->toElement();
+    $element->__pamMarkReusable();
+
+    return $element;
+};
+$laps = $memoRows(600, 'Lap');
+$pressed = Pressable::make(Text::make('Reset'))->onPress(static fn () => null)->toElement();
+$pressed->__pamMarkReusable();
+$domTarget = Column::make(Text::make('Inside')->domWithIdentity('n4242'), Text::make('Other'))->toElement();
+$domTarget->__pamMarkReusable();
+$clock = static fn (int $tick): Element => Text::make(sprintf('%.2f', $tick / 100))->key('clock')->toElement();
+$memoFrames = [];
+for ($tick = 0; $tick < 30; $tick++) {
+    $memoFrames[] = Column::make($clock($tick), $laps, $pressed)->toElement();
+}
+$memoFrames[] = Column::make($laps, $clock(30), $pressed)->toElement();
+$memoFrames[] = Column::make($clock(31), View::make($laps), $pressed)->toElement();
+$memoFrames[] = Column::make($clock(32), $pressed)->toElement();
+$memoFrames[] = Column::make($clock(33), $laps, $pressed)->toElement();
+$memoFrames[] = Column::make($clock(34), $laps, $laps)->toElement();
+$memoFrames[] = Column::make($clock(35), $laps)->toElement();
+$memoFrames[] = Column::make($clock(36), $domTarget)->toElement();
+$memoFrames[] = Column::make($clock(37), $domTarget, Text::make('Outside')->domWithIdentity('n4242'))->toElement();
+$memoFrames[] = Column::make($clock(38), $domTarget)->toElement();
+$memoFrames[] = Column::make($clock(39), $domTarget, $laps)->toElement();
+$memoTiming = $compare('memo', $memoFrames);
+
+// A keyed memoized subtree keeps its path when its index changes: only its
+// root moves.
+$keyedLaps = Column::make(Text::make('Keyed'), Text::make('Laps'))->key('laps')->toElement();
+$keyedLaps->__pamMarkReusable();
+$compare('memo-keyed', [
+    Column::make($clock(0), $keyedLaps)->toElement(),
+    Column::make($keyedLaps, $clock(1))->toElement(),
+    Column::make($clock(2), Text::make('Between'), $keyedLaps)->toElement(),
+]);
+
+// After a recovered full frame no subtree counts as emitted: a cached one
+// reserves its ids again, so a later DOM identity collides at its own path.
+$fp = new TreeEncoder(false);
+$fn = new TreeEncoder(true);
+$check('memo-forced#0', $fp, $fn, Column::make($clock(0), $domTarget)->toElement());
+$fp->forceFullFrame();
+$fn->forceFullFrame();
+$check('memo-forced#collision', $fp, $fn, Column::make($clock(1), $domTarget, Text::make('Outside')->domWithIdentity('n4242'))->toElement());
+$check('memo-forced#1', $fp, $fn, Column::make($clock(2), $domTarget)->toElement());
+
+// Cost follows what changed: one changed Text next to 1,800 unchanged
+// nodes costs about what it costs next to none (a full walk is ~1,000x).
+$tickCost = static function (Element $still) use ($clock): float {
+    $encoder = new TreeEncoder(true);
+    $encoder->encode(Column::make($clock(0), $still)->toElement());
+    $best = INF;
+    for ($tick = 1; $tick <= 200; $tick++) {
+        $root = Column::make($clock($tick), $still)->toElement();
+        $started = hrtime(true);
+        $encoder->encode($root);
+        $best = min($best, (float) (hrtime(true) - $started));
+    }
+
+    return $best;
+};
+$small = Text::make('Still')->toElement();
+$small->__pamMarkReusable();
+$smallCost = $tickCost($small);
+$largeCost = $tickCost($laps);
+$checks++;
+if ($largeCost > 25 * max($smallCost, 1_000.0)) {
+    $fail(sprintf('memo-cost: %.0f us per tick next to 1,800 unchanged nodes, %.0f us next to one', $largeCost / 1e3, $smallCost / 1e3));
+}
+
+// A failed frame, then a full frame from the cache.
+$mp = new TreeEncoder(false);
+$mn = new TreeEncoder(true);
+$check('memo-full#0', $mp, $mn, Column::make($clock(0), $laps)->toElement());
+$check('memo-full#collision', $mp, $mn, Column::make($clock(1), $laps, Text::make('x')->domWithIdentity('n4242'), Text::make('y')->domWithIdentity('n4242'))->toElement());
+$check('memo-full#1', $mp, $mn, Column::make($clock(2), $laps)->toElement());
+$mp->forceFullFrame();
+$mn->forceFullFrame();
+$check('memo-full#forced', $mp, $mn, Column::make($clock(3), $laps)->toElement());
+$check('memo-full#after', $mp, $mn, Column::make($clock(4), $laps)->toElement());
+
+// A windowed list inside a memoized subtree follows its window.
+$memoList = Column::make(VirtualizedList::make(...array_map(
+    static fn (int $i): Element => Row::make(Text::make("Row {$i}"))->key("row{$i}")->toElement(),
+    range(0, 999),
+)))->toElement();
+$memoList->__pamMarkReusable();
+$lwp = new TreeEncoder(false);
+$lwn = new TreeEncoder(true);
+$check('memo-window#full', $lwp, $lwn, Column::make($clock(0), $memoList)->toElement());
+$check('memo-window#tick', $lwp, $lwn, Column::make($clock(1), $memoList)->toElement());
+[$memoListId] = $listIds($lwp);
+$checks++;
+if ($lwp->extendWindowRows($memoListId, 500, 510) !== $lwn->extendWindowRows($memoListId, 500, 510)) {
+    $fail('memo-window#extend');
+}
+$check('memo-window#grown', $lwp, $lwn, Column::make($clock(2), $memoList)->toElement());
+$check('memo-window#steady', $lwp, $lwn, Column::make($clock(3), $memoList)->toElement());
+
+// The same elements under a changed TextScalePolicy get the new caps.
+$scaled = Column::make(Text::make('Body'), Text::make('Title')->__pamWithProperties([\Pam\Native\PropKey::FontSize->value => 28.0]))->toElement();
+$scaled->__pamMarkReusable();
+$sp2 = new TreeEncoder(false);
+$sn2 = new TreeEncoder(true);
+$check('memo-scale#plain', $sp2, $sn2, Column::make($clock(0), $scaled)->toElement());
+\Pam\Native\TextScalePolicy::set(1.6, 1.3, 20.0);
+$check('memo-scale#capped', $sp2, $sn2, Column::make($clock(1), $scaled)->toElement());
+$check('memo-scale#steady', $sp2, $sn2, Column::make($clock(2), $scaled)->toElement());
+\Pam\Native\TextScalePolicy::reset();
+$check('memo-scale#reset', $sp2, $sn2, Column::make($clock(3), $scaled)->toElement());
+
 printf(
-    "NATIVE_ENCODER_EQUIVALENCE %s checks=%d failures=%d prebuilt=%d list: php=%.1fms native=%.1fms (%.1fx) fuzz: php=%.1fms native=%.1fms\n",
+    "NATIVE_ENCODER_EQUIVALENCE %s checks=%d failures=%d prebuilt=%d memo: php=%.1fms native=%.1fms list: php=%.1fms native=%.1fms (%.1fx) fuzz: php=%.1fms native=%.1fms\n",
     $failures === 0 ? 'OK' : 'FAILED',
     $checks,
     $failures,
     $prebuilt,
+    $memoTiming['php'] / 1e6,
+    $memoTiming['native'] / 1e6,
     $timing['php'] / 1e6,
     $timing['native'] / 1e6,
     $timing['php'] / max(1, $timing['native']),
