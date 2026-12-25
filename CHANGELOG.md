@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `Timers::every()` keeps a fixed cadence. Each tick used to wait a whole
+  interval after PHP handled the previous one, so the host's and the worker's
+  delay added up: `every(16)` ran at about 54 Hz, and a clock ticking with
+  `every(1_000)` fell behind by a few milliseconds a second. Now tick n is due
+  n intervals after the call, and ticks that came due while PHP was busy are
+  skipped instead of run in a burst (board #1193).
 - Android: a cold start reads the OPcache file cache into the page cache
   from the process start, on four threads beside the bundle install and the
   engine library load. When the app had not run for a while, PHP loaded each
