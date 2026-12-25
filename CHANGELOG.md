@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Android benchmark builds no longer write a `PamNativePerf` log line for
+  every commit. At 120 state updates a second, each line woke logd and the
+  logcat reader, and they took the UI thread's CPU in the middle of the
+  frame: in the `phpStateStreamBare` macrobenchmark, the UI thread spent
+  0.51 ms per frame preempted inside the commit, against 0.005 ms in the
+  platform app, so the scoreboard of epic #702 counted a cost that release
+  builds never pay (board #1211). The `PamNative.mount` trace section still
+  measures each commit; debug builds keep the full line behind
+  `setprop log.tag.PamNativePerf DEBUG`.
+
 - Benchmarks: the cold-start reports break `PamActivity.onCreate` and the
   first mount down step by step (theme, appearance, views, runtime, modules,
   window, content; the renderer's mutations, sliced mount, lists and layout),

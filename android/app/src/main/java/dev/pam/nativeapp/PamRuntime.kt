@@ -1180,6 +1180,10 @@ class PamRuntime(
      * engine totals) only with `setprop log.tag.PamNativePerf DEBUG` set
      * before the app starts: the line and the engine statistics behind it
      * ran on the UI thread for each commit and skewed debug frame timings.
+     * Benchmark builds log nothing per commit: at 120 commits a second the
+     * line woke logd and the logcat reader, which preempted the UI thread
+     * inside the frame the macrobenchmark compares with the platform app
+     * (the `PamNative.mount` trace section measures the commit instead).
      */
     private val commitLogEnabled =
         BuildConfig.DEBUG && Log.isLoggable(PERFORMANCE_LOG_TAG, Log.DEBUG)
@@ -1275,11 +1279,6 @@ class PamRuntime(
                     "totalFull=${runtimeStats.fullCommits} totalPatch=${runtimeStats.patchCommits} " +
                     "totalInBytes=${runtimeStats.inputBytes} totalOutBytes=${runtimeStats.outputBytes} " +
                     "buffers=${ownedBatchHandles.size}",
-            )
-        } else if (BuildConfig.BUILD_TYPE == "benchmark") {
-            Log.d(
-                PERFORMANCE_LOG_TAG,
-                "batches=${metrics.batches} decodeNs=${metrics.decodeNanos} mountNs=${metrics.mountNanos}",
             )
         }
         if (committed) {
