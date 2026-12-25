@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Performance (epic #702): the native tree encoder keeps the encoded bytes of
+  large property values (4 KB and up, such as the packed rows of a
+  `NativeList`) between frames while the component passes the same PHP
+  string again. A render that only changes a status text next to a list of
+  10,000 rows no longer copies the ~320 KB of rows into a new buffer, checks
+  them again, or compares them byte by byte against the last frame. Host
+  build: 37.5 µs to 11.6 µs per frame for that screen. The frames are
+  byte-for-byte the same; `native_encoder_equivalence.php` covers the shared
+  values (same string, same bytes in a new string, changed string, one string
+  as text and as binary, invalid UTF-8, template-encoded values).
+  The encoder also stops testing every row of a `VirtualizedList::of()`
+  list against the window on each frame: rows outside the window only grow
+  the placeholder run, so it walks the window ranges and builds those rows.
+  Host build, a status change next to a 10,000-message chat: 0.21 ms to
+  0.17 ms per frame (50,000 messages: 0.51 ms to 0.28 ms).
+
 - Android: OPcache reserves 8 MiB for interned strings, PHP's default,
   instead of 16. The buffer's hash table, a quarter of it, is resident from
   the start, so an idle application keeps 2 MiB less memory (board #1173).
@@ -16,6 +32,21 @@
   side (cold start, frame overrun P95/P99, idle RAM, new state per frame).
   Earlier baseline numbers came from 2 vCPUs and compare with the 2-vCPU
   column only (board #1150).
+
+- Performance: a data-driven list (`VirtualizedList::of`) with a `static`
+  row builder reuses its rows when its component renders again. A row whose
+  key and item (`===`) are unchanged is neither built nor diffed again, so a
+  chat receiving a message from PHP builds that row instead of every row on
+  screen: on the showcase chat, the encode of each message fell from
+  1.18-1.61 ms to 0.29-0.37 ms with the native encoder, with byte-identical
+  frames. A row is still built again when its item, the
+  builder's captured variables or (for a builder that takes it) its index
+  change, when it read tracked state or mounted a component, and after a
+  global invalidation. Only a closure written `static fn`/`static function`
+  is reused; any other builder (a plain `fn`, a callable such as
+  `self::row(...)`) is built on every render. Items and captured variables
+  are compared with `===`, so an object mutated in place keeps its row:
+  replace it (board #1095).
 
 ## 1.61.0 - 2026-12-24
 
@@ -51,21 +82,6 @@
   others, PAM Native next to the platform-native app, so a worse
   `frameOverrunMs` P95 shows whether it is the app's own work, the emulator's
   GPU or frames queued faster than they are shown (board #1138).
-
-- Performance: a data-driven list (`VirtualizedList::of`) with a `static`
-  row builder reuses its rows when its component renders again. A row whose
-  key and item (`===`) are unchanged is neither built nor diffed again, so a
-  chat receiving a message from PHP builds that row instead of every row on
-  screen: on the showcase chat, the encode of each message fell from
-  1.18-1.61 ms to 0.29-0.37 ms with the native encoder, with byte-identical
-  frames. A row is still built again when its item, the
-  builder's captured variables or (for a builder that takes it) its index
-  change, when it read tracked state or mounted a component, and after a
-  global invalidation. Only a closure written `static fn`/`static function`
-  is reused; any other builder (a plain `fn`, a callable such as
-  `self::row(...)`) is built on every render. Items and captured variables
-  are compared with `===`, so an object mutated in place keeps its row:
-  replace it (board #1095).
 
 - Tests: a failure in the Android split-screen contract still ends the split
   screen, and the contract then checks that a new task takes the window focus
