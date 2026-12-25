@@ -289,7 +289,8 @@ ota_active() {
 }
 
 # The Perfetto release the AndroidX traces are read with (v59.1), for
-# native_heap.py; pinned by the sha256 of its linux-amd64.zip.
+# native_heap.py; pinned by the sha256 of its linux-amd64.zip. The zip stores
+# trace_processor_shell without the executable bit (mode 0644).
 perfetto_version=v59.1
 perfetto_sha256=7deb8c2572c6ae7ec80cd719d388041079827b0c44a1659694d5d88faa4f501e
 
@@ -303,7 +304,8 @@ native_heap_report() {
     if ! curl -fsSL --retry 3 -o "$tools/linux-amd64.zip" \
         "https://github.com/google/perfetto/releases/download/$perfetto_version/linux-amd64.zip" \
       || ! echo "$perfetto_sha256  $tools/linux-amd64.zip" | sha256sum -c --quiet \
-      || ! unzip -q -o "$tools/linux-amd64.zip" linux-amd64/trace_processor_shell -d "$tools"; then
+      || ! unzip -q -o "$tools/linux-amd64.zip" linux-amd64/trace_processor_shell -d "$tools" \
+      || ! chmod +x "$tools/linux-amd64/trace_processor_shell"; then
       printf '# Native heap at the idle point, PAM Native vs native\n\nNo Perfetto %s trace_processor (download or sha256 failed).\n' \
         "$perfetto_version" > "$results/native-heap.md"
       return 0
