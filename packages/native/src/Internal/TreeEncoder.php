@@ -93,6 +93,9 @@ final class TreeEncoder
     /** @var WeakMap<Element, array<string, EncodedSubtree>> */
     private WeakMap $subtreeCache;
 
+    /** @var array{0: float, 1: float, 2: float}|null the TextScalePolicy the cached subtrees were encoded with */
+    private ?array $cachedScale = null;
+
     /** @var list<EncodedNode|SubtreeReference> items of the subtree being encoded */
     private array $items = [];
 
@@ -578,6 +581,15 @@ final class TreeEncoder
             );
         }
         $root = $this->refreshHosted($root);
+        $scale = TextScalePolicy::$active
+            ? [TextScalePolicy::$maximum, TextScalePolicy::$display, TextScalePolicy::$displayFontSize]
+            : null;
+        if ($scale !== $this->cachedScale) {
+            // Capped values follow the policy: no subtree encoded under the
+            // previous one is reused.
+            $this->cachedScale = $scale;
+            $this->subtreeCache = new WeakMap();
+        }
         $cachedRoot = ($this->subtreeCache[$root] ?? [])['root'] ?? null;
 
         if (
