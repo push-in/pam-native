@@ -192,7 +192,15 @@ class NativeHeapTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             report = native_heap.markdown(None, None)
             self.assertIsNone(native_heap.summarize(Path(directory), lambda _: fake_query(NATIVE_TABLES), {}, None))
-        self.assertIn("No heapprofd trace for PAM Native and native", report)
+            self.assertIsNone(native_heap.missing_reason(Path(directory)))
+            (Path(directory) / native_heap.MISSING_NAME).write_text("adb install of app-benchmark.apk failed\n")
+            reason = native_heap.missing_reason(Path(directory))
+        self.assertIn("No heapprofd trace for PAM Native (`heap.pftrace`): see the `measure` log.", report)
+        self.assertIn("No heapprofd trace for native (`heap.pftrace`): see the `measure` log.", report)
+        self.assertEqual("adb install of app-benchmark.apk failed", reason)
+        named = native_heap.markdown(None, None, {"PAM Native": reason, "native": None})
+        self.assertIn("No heapprofd trace for PAM Native (`heap.pftrace`): adb install of app-benchmark.apk failed.", named)
+        self.assertIn("No heapprofd trace for native (`heap.pftrace`): see the `measure` log.", named)
 
 
 if __name__ == "__main__":

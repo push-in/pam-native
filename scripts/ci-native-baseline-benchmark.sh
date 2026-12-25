@@ -150,33 +150,45 @@ idle_memory_detail() {
 # heapprofd recording per app, from a cold launch to 5 s after its first frame
 # (the idle point of idleMemory), stopped there so the unreleased allocations
 # are what the app holds. Runs under the rooted adb of idle_memory_detail. A
-# diagnostic: a failure leaves a warning and the report says the trace is
-# missing, but does not fail the job.
+# diagnostic: a failure leaves a warning and a missing.txt with the cause,
+# which the report quotes, but does not fail the job.
 native_heap_profiles() {
-  local app package config trace pid activity
-  for app in pam:dev.pam.showcase native:dev.pam.bench.contract; do
-    package=${app#*:}
-    trace=/data/misc/perfetto-traces/native-heap-${app%%:*}.pftrace
-    mkdir -p "$results/${app%%:*}-native-heap"
+  local app name package module out config trace pid activity apks
+  # connectedBenchmarkAndroidTest uninstalls the app when it ends: install the
+  # benchmark APK again and launch it once, so the profiled launch is a later
+  # cold start (release already extracted), like the idleMemory iterations.
+  for app in "pam:dev.pam.showcase:$pam_android/app" "native:dev.pam.bench.contract:$baseline/contract"; do
+    IFS=: read -r name package module <<< "$app"
+    out=$results/$name-native-heap
+    trace=/data/misc/perfetto-traces/native-heap-$name.pftrace
+    rm -rf "$out"
+    mkdir -p "$out"
+    apks=("$module"/build/outputs/apk/benchmark/*.apk)
+    if [[ ${#apks[@]} != 1 || ! -f ${apks[0]} ]]; then
+      native_heap_missing "$out" "expected one benchmark APK in $module, found: ${apks[*]}"
+      continue
+    fi
+    if ! adb install -r "${apks[0]}" > /dev/null; then
+      native_heap_missing "$out" "adb install of $(basename "${apks[0]}") failed"
+      continue
+    fi
+    activity=$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$package" | tail -1 | tr -d '\r')
+    adb shell am start -W -n "$activity" > /dev/null
+    sleep 2
     config="buffers { size_kb: 65536 fill_policy: DISCARD }
 data_sources { config { name: \"android.heapprofd\" heapprofd_config {
   process_cmdline: \"$package\" sampling_interval_bytes: 4096
   shmem_size_bytes: 8388608 block_client: true } } }
 duration_ms: 60000"
-    if ! adb shell pm path "$package" > /dev/null; then
-      echo "::warning::native heap profile: $package is not installed"
-      continue
-    fi
     adb shell am force-stop "$package"
     adb shell rm -f "$trace"
     # --background-wait returns once heapprofd is set up, so the launch below
     # is profiled from the start of the process.
     pid=$(adb shell "echo '$config' | perfetto --txt -c - -o $trace --background-wait" | tr -d '\r' | tail -1) || true
     if [[ ! $pid =~ ^[0-9]+$ ]]; then
-      echo "::warning::native heap profile: perfetto did not start for $package ($pid)"
+      native_heap_missing "$out" "perfetto did not start for $package ($pid)"
       continue
     fi
-    activity=$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$package" | tail -1 | tr -d '\r')
     adb shell am start -W -n "$activity" > /dev/null
     sleep 5
     adb shell kill -TERM "$pid" || true
@@ -185,11 +197,16 @@ duration_ms: 60000"
       sleep 1
     done
     adb shell am force-stop "$package"
-    if ! adb pull "$trace" "$results/${app%%:*}-native-heap/heap.pftrace" > /dev/null; then
-      echo "::warning::native heap profile: no trace for $package"
+    if ! adb pull "$trace" "$out/heap.pftrace" > /dev/null; then
+      native_heap_missing "$out" "no trace to pull for $package"
     fi
     adb shell rm -f "$trace"
   done
+}
+
+native_heap_missing() {
+  echo "::warning::native heap profile: $2"
+  echo "$2" > "$1/missing.txt"
 }
 
 # coldStartupOtaActive (board #875): a later cold start with an OTA update
