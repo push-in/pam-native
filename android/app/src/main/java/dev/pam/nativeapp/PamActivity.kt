@@ -163,6 +163,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
         val steps = PamTrace.steps()
         Trace.beginSection(PamTrace.START_ON_CREATE)
         try {
+            if (BuildConfig.BUILD_TYPE == "benchmark") PamStallProbe.start()
             if (PamWebActivity.required(this)) {
                 webFallback = true
                 super.onCreate(savedInstanceState)
