@@ -102,6 +102,10 @@ class PamStartupStagesMetric : TraceMetric() {
         measurements += renderMeasurements(traceSession, packageName, launch)
         if (pam) {
             measurements += installMeasurements(traceSession, packageName, launch.startNs)
+            slices.firstOrNull { it.name == "${RENDER}warmup" }?.let { warmup ->
+                measurements += Measurement("${RENDER}warmupAtMs", (warmup.startNs - launch.startNs) / NS_PER_MS)
+                measurements += Measurement("${RENDER}warmupMs", warmup.durationNs / NS_PER_MS)
+            }
             for (step in CREATE_STEPS) {
                 val section = slices.firstOrNull { it.name == "$CREATE$step" }
                 measurements += Measurement("$CREATE${step}Ms", (section?.durationNs ?: 0L) / NS_PER_MS)

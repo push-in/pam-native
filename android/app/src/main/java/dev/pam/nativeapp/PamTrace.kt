@@ -68,6 +68,9 @@ internal object PamTrace {
      */
     const val BUNDLE_PREFETCH = "PamNative.bundle.prefetch"
 
+    /** On `pam-render-warmup`, from `onCreate`: the offscreen frame of [PamRenderWarmup] (board #1198). */
+    const val RENDER_WARMUP = "PamNative.render.warmup"
+
     /**
      * Inside [START_ON_CREATE] (board #1198), one after the other on the main
      * thread: the bundle resolution kicked off (`prepare`), the theme and

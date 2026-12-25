@@ -179,6 +179,9 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
             // Library load and bundle resolution start before anything else so
             // they overlap the native view setup below.
             steps.next(PamTrace.CREATE_PREPARE)
+            // The render thread's EGL context and the first screen's shaders,
+            // beside PHP's boot instead of after the window's first traversal.
+            PamRenderWarmup.start()
             val retainedAtCreate = PamRuntimeHost.runtime?.takeIf(PamRuntime::isRunning)
             if (retainedAtCreate == null) PamStartup.prepare(applicationContext)
             steps.next(PamTrace.CREATE_THEME)
