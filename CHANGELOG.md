@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Android: OPcache reserves 8 MiB for interned strings, PHP's default,
+  instead of 16. The buffer's hash table, a quarter of it, is resident from
+  the start, so an idle application keeps 2 MiB less memory (board #1173).
+  The showcase interns under 1 MiB of strings; an application that fills the
+  buffer keeps working, with the extra strings stored per script.
+
 ## 1.61.0 - 2026-12-24
 
 - SQLite: deleted text no longer stays in the free space of database files.
