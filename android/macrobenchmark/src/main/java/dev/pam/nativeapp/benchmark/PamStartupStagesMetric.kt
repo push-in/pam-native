@@ -49,6 +49,10 @@ import androidx.benchmark.traceprocessor.TraceProcessor
  * renderer's commit sections right under it (`PamNative.mount.<step>Ms`:
  * `PamCommit.mutations`, `slicedMount`, `lists`, `layout`).
  *
+ * For any app (board #1198), the render thread's way to the first frame:
+ * the window's `setSurface` (`PamNative.render.setSurfaceAtMs`/`…Ms`) and the
+ * first `DrawFrames` after it (`PamNative.render.drawAtMs`/`…Ms`).
+ *
  * Inside `bindApplication` (board #1096), for any app, the main thread's
  * time by scheduler state (`PamNative.bind.<state>Ms`: running, waiting for
  * a CPU, in uninterruptible sleep, the disk reads of page faults on the APK
@@ -95,6 +99,7 @@ class PamStartupStagesMetric : TraceMetric() {
             measurements += Measurement("${START}${stage}Ms", section.durationNs / NS_PER_MS)
         }
         measurements += bindMeasurements(traceSession, packageName, launch.startNs)
+        measurements += renderMeasurements(traceSession, packageName, launch)
         if (pam) {
             measurements += installMeasurements(traceSession, packageName, launch.startNs)
             for (step in CREATE_STEPS) {
@@ -126,6 +131,32 @@ class PamStartupStagesMetric : TraceMetric() {
             }
         }
         return measurements
+    }
+
+    /**
+     * The render thread's way to the launch's first frame (board #1198), for
+     * any app: the last `setSurface` that ends before the first `DrawFrames`
+     * (the window's EGL surface and context) and that `DrawFrames`. The gap
+     * between them is the main thread recording the frame after the surface
+     * was ready. Nothing when the trace has no `DrawFrames` in the launch.
+     */
+    private fun renderMeasurements(
+        traceSession: TraceProcessor.Session,
+        packageName: String,
+        launch: Section,
+    ): List<Measurement> {
+        val sections = traceSession.query(renderQuery(packageName, launch.startNs, launch.startNs + launch.durationNs))
+            .map { row -> Section(row.string("name"), row.long("ts"), row.long("dur")) }
+            .toList()
+        val draw = sections.firstOrNull { it.name.startsWith("DrawFrame") } ?: return emptyList()
+        val surface = sections.lastOrNull { it.name == "setSurface" && it.startNs + it.durationNs <= draw.startNs }
+            ?: return emptyList()
+        return listOf(
+            Measurement("${RENDER}setSurfaceAtMs", (surface.startNs - launch.startNs) / NS_PER_MS),
+            Measurement("${RENDER}setSurfaceMs", surface.durationNs / NS_PER_MS),
+            Measurement("${RENDER}drawAtMs", (draw.startNs - launch.startNs) / NS_PER_MS),
+            Measurement("${RENDER}drawMs", draw.durationNs / NS_PER_MS),
+        )
     }
 
     private fun bindMeasurements(
@@ -229,6 +260,22 @@ class PamStartupStagesMetric : TraceMetric() {
         const val OPEN_DEX_GLOB = "OpenDexFilesFromOat*"
         const val INSTALL = "PamNative.install."
         const val CREATE = "PamNative.create."
+        const val RENDER = "PamNative.render."
+
+        // setSurface and DrawFrames (DrawFrame on older releases) of the
+        // target process's RenderThread in [start, end).
+        fun renderQuery(packageName: String, startNs: Long, endNs: Long) = """
+            SELECT s.name AS name, s.ts AS ts, s.dur AS dur
+            FROM slice s
+            JOIN thread_track tt ON s.track_id = tt.id
+            JOIN thread t ON tt.utid = t.utid
+            JOIN process p ON t.upid = p.upid
+            WHERE (p.name = '$packageName' OR p.name GLOB '$packageName:*')
+              AND t.name = 'RenderThread' AND s.depth = 0 AND s.dur > 0
+              AND s.ts >= $startNs AND s.ts < $endNs
+              AND (s.name = 'setSurface' OR s.name GLOB 'DrawFrame*')
+            ORDER BY s.ts
+        """.trimIndent()
         const val MOUNT = "PamNative.mount."
         const val COMMIT = "PamCommit."
 
