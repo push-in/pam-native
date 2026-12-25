@@ -7,7 +7,8 @@ frames never round-trip through PHP. Three layers are available:
 2. **`Animation` programs** (Reanimated `withTiming`/`withSpring`/
    `withSequence`/`withDelay`/`withRepeat`) attached to any element.
 3. **Gesture-driven motion** (`Drag`, `TapEffect`) described in
-   [Gestures](gestures.md).
+   [Gestures](gestures.md), and **scroll-driven motion** (`ScrollDriver`,
+   below).
 
 Animatable properties are composited only: `opacity`, `translateX`,
 `translateY` (dp or `%` of the element's own size), `scale`, `scaleX`,
@@ -99,6 +100,54 @@ and `revealCharMs` in [components](components.md#native-clocks-timed-progress-an
 `new AnimationKeyframe(0.4, scaleX: 1.1, easing: 'ease-out-quad')` sets the
 curve used from that keyframe to the next, so one timeline can mix curves.
 `replayKey` restarts keyframes.
+
+## Scroll-driven motion
+
+A header that fades and lifts as the list scrolls, a parallax image or a bar
+that appears after the first screen follow the scroll offset on the UI thread,
+on every scroll step. PHP gets no event while the user scrolls.
+
+Name the `Scroll` (or `FlatList`, `VirtualizedList`, `SectionList`) with
+`nativeRef`, then drive the view with a `ScrollDriver`. Each track is a
+[worklet](platform-runtime.md#worklet-bytecode) whose input is the offset in dp
+on Android and pt on iOS:
+
+```php
+use Pam\Native\Animation\ScrollDriver;
+use Pam\Native\Worklets\Worklet;
+use Pam\Native\Worklets\WorkletTarget;
+
+$collapse = ScrollDriver::of('feed')
+    ->drive(WorkletTarget::Opacity, Worklet::input()->interpolate(0, 120, 1, 0)->clamp(0, 1))
+    ->drive(WorkletTarget::TranslationY, Worklet::input()->interpolate(0, 120, 0, -40)->clamp(-40, 0));
+
+return Column::make(
+    View::make(Text::make('Inbox'))->scrollDriven($collapse),
+    FlatList::make($rows)->nativeRef('feed'),
+);
+```
+
+In templates: `<View :scrollDriven="$collapse">` and `<FlatList nativeRef="feed">`.
+
+- `ScrollDriver::of($ref, ScrollAxis::Horizontal)` reads the x offset (a
+  pager); the default is the vertical offset.
+- Up to five tracks, one per target: `Opacity` (0 to 1), `TranslationX` and
+  `TranslationY` (dp/pt), `Scale` and `RotationDegrees`. Clamp the worklet
+  where the effect should stop.
+- Lists report the offset of their rows from the top (the exact sum of the
+  row extents when they are known). On iOS, a bounce gives negative offsets;
+  a `clamp()` keeps the effect at its resting value, or leave it out for a
+  stretch effect.
+- When two mounted scroll views share the ref (the same screen pushed twice),
+  each driven view follows the closest one in the view tree. With no scroll
+  view of that name mounted, the tracks are evaluated at offset 0.
+- The driven view owns those properties: give the effect a dedicated wrapper
+  instead of also animating it with `Animated` or a `Drag`. Removing the
+  driver restores the view's own values.
+- The driver follows the finger, so reduced motion does not turn it off, like
+  scrolling itself.
+- A renderer that predates scroll drivers (extension property 1043) leaves the
+  view static; nothing fails.
 
 ## Modal presentation
 

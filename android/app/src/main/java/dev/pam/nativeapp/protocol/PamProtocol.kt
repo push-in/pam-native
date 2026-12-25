@@ -752,7 +752,8 @@ enum class PropKey(val value: Int) {
     MEDIA_AUDIO_TRACK(1039),
     MEDIA_TEXT_TRACK(1040),
     ON_MEDIA_TRACKS(1041),
-    SENSITIVE(1042);
+    SENSITIVE(1042),
+    SCROLL_DRIVER(1043);
 
     companion object {
         private val byValue: Array<PropKey?> = lookupTable(entries) { it.value }

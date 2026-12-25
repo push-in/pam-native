@@ -24,7 +24,7 @@
                         <Text height="48" textColor="#FF9DBDFF" textAlign="center" fontSize="14" fontWeight="700">DB</Text>
                     </Column>
                 </Row>
-                <Text height="22" textColor="#FF8FA8CF" fontSize="13">Available balance</Text>
+                <Text height="22" textColor="#FF8FA8CF" fontSize="13" :scrollDriven="$fadeOnScroll">Available balance</Text>
                 <Text height="46" textColor="#FFFFFFFF" fontSize="32" fontWeight="700">{{ $balance }}</Text>
                 <Button
                     width="142"
@@ -34,10 +34,12 @@
                     textColor="#FFCCE0FF"
                     on:press="toggleBalance"
                     accessibilityLabel="Toggle balance visibility"
+                    :scrollDriven="$fadeOnScroll"
                 >{{ $visibilityAction }}</Button>
             </Column>
             <ScrollView
                 class="flex-1"
+                nativeRef="activity"
                 :refreshing="$refreshing"
                 on:refresh="refresh"
                 tintColor="#FF16A34A"
