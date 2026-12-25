@@ -158,6 +158,29 @@ the bind is uninterruptible sleep in `OpenDexFilesFromOat` (page faults on the
 APK and its oat files) in both apps, so read the running time for the app's
 own cost.
 
+Inside `onCreate` and the first `mount` (board #1198), PAM Native only, the
+metric reports each step's duration: `PamNative.create.<step>Ms` for the
+steps of `PamActivity.onCreate` (`prepare`, `theme`, `appearance`, `views`,
+`runtime`, `modules`, `window`, `content`, `callbacks`, traced by the host as
+`PamNative.create.<step>`) and `PamNative.mount.<step>Ms` for the renderer's
+commit sections right under the first mount (`PamCommit.mutations`,
+`slicedMount`, `lists`, `layout`). The startup reports print them under
+"step by step on the main thread". On the CI emulator most of `onCreate`
+is uninterruptible sleep on the framework's resources (cold page cache), as
+in the platform-native app's own Activity start.
+
+For both apps the metric also reports the render thread's way to the first
+frame: the window's `setSurface` (`PamNative.render.setSurfaceAtMs` and
+`setSurfaceMs`: its EGL surface and, in a new process, the EGL context) and
+the first `DrawFrames` after it (`drawAtMs`, `drawMs`). The reports print
+them side by side; `recording` is the time from the end of `setSurface` to
+`DrawFrames`. The platform-native app records its first frame before the
+surface is ready (a few ms), PAM Native after it: the first traversal of a
+PAM window cancels its draw until PHP's first frame, and `ViewRootImpl`
+then makes a synchronous call to the render thread (it loads the
+renderer's system properties), which waits for `setSurface`, so PHP's first
+batch cannot mount before the EGL context exists (`batchWait`).
+
 Inside `bundleInstall` (board #1107), PAM Native only, the metric reports
 every install thread's time by scheduler state, summed per role
 (`PamNative.install.<role><State>Ms` and `<role>Threads`; roles `installer`,

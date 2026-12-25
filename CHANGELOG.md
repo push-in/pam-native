@@ -11,6 +11,15 @@
   builds never pay (board #1211). The `PamNative.mount` trace section still
   measures each commit; debug builds keep the full line behind
   `setprop log.tag.PamNativePerf DEBUG`.
+
+- Benchmarks: the cold-start reports break `PamActivity.onCreate` and the
+  first mount down step by step (theme, appearance, views, runtime, modules,
+  window, content; the renderer's mutations, sliced mount, lists and layout),
+  and compare the render thread's way to the first frame in both apps (the
+  window's `setSurface`, the wait until the first `DrawFrames`, and that
+  draw), so a gap after the bind shows whether it is the host's own work or
+  the main thread waiting for the EGL context (board #1198).
+
 - `Timers::every()` keeps a fixed cadence. Each tick used to wait a whole
   interval after PHP handled the previous one, so the host's and the worker's
   delay added up: `every(16)` ran at about 54 Hz, and a clock ticking with
@@ -107,6 +116,16 @@
   others, PAM Native next to the platform-native app, so a worse
   `frameOverrunMs` P95 shows whether it is the app's own work, the emulator's
   GPU or frames queued faster than they are shown (board #1138).
+- CI: before the one retry of the Android instrumented tests, the emulator is
+  restored. A test that changed `wm size`, `wm density`, `font_scale` or the
+  fold state and crashed before its `@After` left the whole second attempt on
+  a tablet-sized screen, where 4 text-measure tests failed and turned the job
+  red (pam-native#423, API 26). `scripts/ci-flaky-retry.py` now waits for the
+  emulator (60 s; a device that does not come back gets no second attempt and
+  a clear error), resets size, density, font scale, fold state, lock screen
+  and foreground app (a reset command that fails is logged and the retry goes
+  on), and prints size, density and font scale before each attempt
+  (board #1124).
 
 - Tests: a failure in the Android split-screen contract still ends the split
   screen, and the contract then checks that a new task takes the window focus
