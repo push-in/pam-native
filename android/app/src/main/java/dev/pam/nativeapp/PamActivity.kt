@@ -160,8 +160,8 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
     override fun onCreate(savedInstanceState: Bundle?) {
         // Not [PamTrace.section]: every super.onCreate call stays in this
         // method (lint MissingSuperCall). Outside a capture it does nothing.
-        Trace.beginSection(PamTrace.START_ON_CREATE)
         val steps = PamTrace.steps()
+        Trace.beginSection(PamTrace.START_ON_CREATE)
         try {
             if (PamWebActivity.required(this)) {
                 webFallback = true
