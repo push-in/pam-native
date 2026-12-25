@@ -16,10 +16,16 @@ use WeakMap;
  * a copy of the path from its root (React/Vue-like updates: the ancestors of
  * a changed component no longer run their templates).
  *
+ * Children reach the owner's tree through its template (a component tag) or
+ * through an element builder its render() called (Column::make($child)): the
+ * builder puts the child's element in the tree as it is, so a new element of
+ * the child takes its place as it is (with the same positional slot next to
+ * holes).
+ *
  * Whenever a child cannot be placed safely (no placement from the owner's
- * template: a component given as slot content, a lazy list row, a portal, a
- * component built in PHP code; or not found exactly once in the owner's
- * tree), the caller falls back to the full render.
+ * render: a component given as slot content, a lazy list row, a portal, an
+ * element built outside a builder; placed twice in one render; or not found
+ * exactly once in the owner's tree), the caller falls back to the full render.
  *
  * @internal
  */
@@ -36,6 +42,15 @@ final class GranularRender
 
     private static bool $enabled = true;
 
+    /**
+     * Children placed more than once by one render of their owner (two
+     * builders, or a builder and a tag): [owner (weakly), pass]. Such a child
+     * keeps no placement for that render, so its owner renders completely.
+     *
+     * @var WeakMap<Component, array{0: \WeakReference<object>, 1: int}>|null
+     */
+    private static ?WeakMap $ambiguous = null;
+
     private function __construct()
     {
     }
@@ -48,6 +63,40 @@ final class GranularRender
         }
 
         return self::$enabled;
+    }
+
+    /**
+     * Gives $child its placement from its owner's render, unless the same
+     * render placed it already (then it keeps none for that render).
+     */
+    public static function place(Component $child, ComponentPlacement $placement): void
+    {
+        if (self::ambiguous($child, $placement->owner, $placement->pass)) {
+            return;
+        }
+        $previous = $child->__pamPlacement();
+        if ($previous !== null && $previous->owner === $placement->owner && $previous->pass === $placement->pass) {
+            self::markAmbiguous($child, $placement->owner, $placement->pass);
+
+            return;
+        }
+        $child->__pamPlace($placement);
+    }
+
+    /** @internal True when one render of $owner placed $child more than once. */
+    public static function ambiguous(Component $child, object $owner, int $pass): bool
+    {
+        $marked = self::$ambiguous === null ? null : (self::$ambiguous[$child] ?? null);
+
+        return $marked !== null && $marked[1] === $pass && $marked[0]->get() === $owner;
+    }
+
+    /** @internal Drops $child's placement for this render of $owner (placed twice). */
+    public static function markAmbiguous(Component $child, object $owner, int $pass): void
+    {
+        $ambiguous = self::$ambiguous ??= new WeakMap();
+        $ambiguous[$child] = [\WeakReference::create($owner), $pass];
+        $child->__pamPlace(null);
     }
 
     /**
@@ -108,7 +157,9 @@ final class GranularRender
             if ($placement === null || $element === $placement->element) {
                 continue;
             }
-            $placed = TemplateRenderer::replacePlacement($child, $placement, $element);
+            $placed = $placement->built
+                ? $placement->placeBuilt($element)
+                : TemplateRenderer::replacePlacement($child, $placement, $element);
             if ($placed === null) {
                 return null;
             }
@@ -141,7 +192,7 @@ final class GranularRender
                 $placement === null
                 || $placement->owner !== $owner
                 || $placement->pass !== $pass
-                || $placement->styleRevision !== $revision
+                || (!$placement->built && $placement->styleRevision !== $revision)
             ) {
                 // Not placed by the owner's last real render (or placed
                 // through a path that cannot be replayed).
@@ -246,5 +297,6 @@ final class GranularRender
     public static function reset(): void
     {
         self::$indexes = null;
+        self::$ambiguous = null;
     }
 }

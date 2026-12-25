@@ -32,6 +32,12 @@ final class ComponentLifecycleState
     /** Render pass in which the component really rendered (not reused). */
     public int $rendered = -1;
 
+    /** Identifies the component's current or last real render (0 before the first). */
+    public int $render = 0;
+
+    /** ComponentLifecycleState::$render of the parent render that last listed this component. */
+    public int $listedIn = 0;
+
     /**
      * Lifecycle states of every component under this one, collected the
      * first time it was reused after rendering (a reused component's subtree

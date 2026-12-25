@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Performance (epic #702): a component passed as a child to an element
+  builder (`Column::make($this->clock)`) now updates without its parent
+  rendering, as one placed by a `.pam` component tag already did. Before, a
+  change in the child ran the parent's `render()` again and the encoder walked
+  the parent's whole new tree, so the cost of a one-`Text` change grew with
+  the parent: a clock ticking at 120 Hz next to 500 inline rows took 2.9 ms
+  per tick on the host build (100 rows: 0.59 ms). Now 0.30 ms (100 rows:
+  0.13 ms). Recording where builders place their component children costs
+  about 4% of a full render of 1,000 trivial child components. The result
+  is the tree a full render produces (checked in `granular_render.php`, also
+  next to holes and under nested builders); a child used twice by one render
+  (also through `toElement()`), passed only as an element, or built in a
+  lazy list row still renders its parent.
+
 - Android benchmark builds no longer write a `PamNativePerf` log line for
   every commit. At 120 state updates a second, each line woke logd and the
   logcat reader, and they took the UI thread's CPU in the middle of the
