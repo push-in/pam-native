@@ -43,7 +43,11 @@ class OpcachePrefetchTest {
         val cache = File(root, "opcache")
         populate(cache, files = 20, bytes = 200_000)
 
-        assertEquals(1_000_000L, OpcachePrefetch.read(cache, threads = 4, maxBytes = 1_000_000L))
+        assertEquals(1_000_000L, OpcachePrefetch.read(cache, threads = 1, maxBytes = 1_000_000L))
+        repeat(20) {
+            val read = OpcachePrefetch.read(cache, threads = 8, maxBytes = 1_000_000L)
+            assertTrue("read $read", read in 1..1_000_000L)
+        }
         assertEquals(0L, OpcachePrefetch.read(cache, threads = 4, maxBytes = 0L))
     }
 

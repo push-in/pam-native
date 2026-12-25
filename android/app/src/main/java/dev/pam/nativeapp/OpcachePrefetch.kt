@@ -111,11 +111,16 @@ internal object OpcachePrefetch {
         try {
             FileInputStream(file).use { input ->
                 while (true) {
-                    val allowed = budget.get()
-                    if (allowed <= 0L) break
-                    val count = input.read(buffer, 0, minOf(buffer.size.toLong(), allowed).toInt())
+                    // Reserve before reading, so readers never pass the cap together.
+                    var granted: Int
+                    do {
+                        val allowed = budget.get()
+                        if (allowed <= 0L) return read
+                        granted = minOf(buffer.size.toLong(), allowed).toInt()
+                    } while (!budget.compareAndSet(allowed, allowed - granted))
+                    val count = input.read(buffer, 0, granted)
+                    if (count < granted) budget.addAndGet((granted - maxOf(count, 0)).toLong())
                     if (count < 0) break
-                    budget.addAndGet(-count.toLong())
                     read += count
                 }
             }
