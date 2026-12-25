@@ -43,6 +43,12 @@ import androidx.benchmark.traceprocessor.TraceProcessor
  * not run), so a launch that reuses an extracted release reports only
  * `manifest` and `reuse`.
  *
+ * Inside `onCreate` (board #1198), each `PamNative.create.<step>` section
+ * (`PamNative.create.<step>Ms`, zero when absent): the steps of
+ * `PamActivity.onCreate`, one after the other. Inside the first `mount`, the
+ * renderer's commit sections right under it (`PamNative.mount.<step>Ms`:
+ * `PamCommit.mutations`, `slicedMount`, `lists`, `layout`).
+ *
  * Inside `bindApplication` (board #1096), for any app, the main thread's
  * time by scheduler state (`PamNative.bind.<state>Ms`: running, waiting for
  * a CPU, in uninterruptible sleep, the disk reads of page faults on the APK
@@ -89,7 +95,22 @@ class PamStartupStagesMetric : TraceMetric() {
             measurements += Measurement("${START}${stage}Ms", section.durationNs / NS_PER_MS)
         }
         measurements += bindMeasurements(traceSession, packageName, launch.startNs)
-        if (pam) measurements += installMeasurements(traceSession, packageName, launch.startNs)
+        if (pam) {
+            measurements += installMeasurements(traceSession, packageName, launch.startNs)
+            for (step in CREATE_STEPS) {
+                val section = slices.firstOrNull { it.name == "$CREATE$step" }
+                measurements += Measurement("$CREATE${step}Ms", (section?.durationNs ?: 0L) / NS_PER_MS)
+            }
+            first["mount"]?.let { mount ->
+                val steps = traceSession.query(mountStepsQuery(packageName, mount.startNs))
+                    .map { row -> row.string("name") to row.long("dur") }
+                    .toList()
+                for (step in MOUNT_STEPS) {
+                    val ns = steps.filter { (name, _) -> name == "$COMMIT$step" }.sumOf { it.second }
+                    measurements += Measurement("$MOUNT$step" + "Ms", ns / NS_PER_MS)
+                }
+            }
+        }
         val bundle = slices.filter { it.name.startsWith(BUNDLE) }
         if (bundle.isNotEmpty()) {
             for (step in BUNDLE_STEPS) {
@@ -207,6 +228,39 @@ class PamStartupStagesMetric : TraceMetric() {
         const val BIND = "PamNative.bind."
         const val OPEN_DEX_GLOB = "OpenDexFilesFromOat*"
         const val INSTALL = "PamNative.install."
+        const val CREATE = "PamNative.create."
+        const val MOUNT = "PamNative.mount."
+        const val COMMIT = "PamCommit."
+
+        /** `PamTrace.CREATE_*`, in the order `PamActivity.onCreate` runs them (board #1198). */
+        val CREATE_STEPS = listOf(
+            "prepare",
+            "theme",
+            "appearance",
+            "views",
+            "runtime",
+            "modules",
+            "window",
+            "content",
+            "callbacks",
+        )
+
+        /** `PamCommit.*` sections of the renderer's commit, in the order it runs them. */
+        val MOUNT_STEPS = listOf("mutations", "slicedMount", "lists", "layout")
+
+        // The renderer's commit sections right under the first mount (the
+        // `PamNative.mount` slice of the target process that starts at mountStartNs).
+        fun mountStepsQuery(packageName: String, mountStartNs: Long) = """
+            SELECT d.name AS name, d.dur AS dur
+            FROM slice m
+            JOIN thread_track tt ON m.track_id = tt.id
+            JOIN thread t ON tt.utid = t.utid
+            JOIN process p ON t.upid = p.upid
+            JOIN descendant_slice(m.id) d
+            WHERE m.name = 'PamNative.mount' AND m.ts = $mountStartNs
+              AND (p.name = '$packageName' OR p.name GLOB '$packageName:*')
+              AND d.depth = m.depth + 1 AND d.name GLOB '$COMMIT*'
+        """.trimIndent()
 
         /** Install roles (metric name to the section that marks the thread). */
         val INSTALL_ROLES = listOf(
