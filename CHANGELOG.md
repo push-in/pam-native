@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Performance (epic #702): a component passed as a child to an element
+  builder (`Column::make($this->clock)`) now updates without its parent
+  rendering, as one placed by a `.pam` component tag already did. Before, a
+  change in the child ran the parent's `render()` again and the encoder walked
+  the parent's whole new tree, so the cost of a one-`Text` change grew with
+  the parent: a clock ticking at 120 Hz next to 500 inline rows took 2.9 ms
+  per tick on the host build (100 rows: 0.59 ms). Now 0.30 ms (100 rows:
+  0.13 ms). Recording where builders place their component children costs
+  about 4% of a full render of 1,000 trivial child components. The result is the tree a full render produces (checked in
+  `granular_render.php`, also next to holes and under nested builders); a
+  child placed twice by one render, passed as an element, or built in a lazy
+  list row still renders its parent.
+
 - `Timers::every()` keeps a fixed cadence. Each tick used to wait a whole
   interval after PHP handled the previous one, so the host's and the worker's
   delay added up: `every(16)` ran at about 54 Hz, and a clock ticking with

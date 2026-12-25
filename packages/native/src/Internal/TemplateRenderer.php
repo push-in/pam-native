@@ -1047,7 +1047,7 @@ final class TemplateRenderer
                             } else {
                                 $placing->slot = $slot;
                                 $placing->placed = $placed;
-                                $placingComponent->__pamPlace($placing);
+                                GranularRender::place($placingComponent, $placing);
                             }
                         }
                     }

@@ -105,9 +105,9 @@ $memoResult(static function () use ($memoParent): void {
     $memoParent->child->label = 'label-beta';
 });
 $assert(
-    MemoTestChild::$renders === 2 && MemoTestParent::$renders === 2
+    MemoTestChild::$renders === 2 && MemoTestParent::$renders === 1
         && str_contains((string) Runtime::lastFrame(), 'label-beta'),
-    'A direct write to a nested component must re-render it and its ancestors.',
+    'A direct write to a nested component must re-render it; its builder parent keeps its render (granular update).',
 );
 
 $volatileBefore = MemoTestVolatile::$renders;
@@ -115,7 +115,7 @@ $memoResult(static function () use ($memoParent): void {
     $memoParent->count = 7;
 });
 $assert(
-    MemoTestParent::$renders === 3 && MemoTestChild::$renders === 2
+    MemoTestParent::$renders === 2 && MemoTestChild::$renders === 2
         && MemoTestVolatile::$renders === $volatileBefore + 1
         && str_contains((string) Runtime::lastFrame(), 'count-7'),
     'Unchanged children must be reused while #[AlwaysRender] components re-render.',
@@ -123,7 +123,7 @@ $assert(
 
 Runtime::requestRender();
 $assert(
-    MemoTestParent::$renders === 4 && MemoTestChild::$renders === 3,
+    MemoTestParent::$renders === 3 && MemoTestChild::$renders === 3,
     'requestRender() must invalidate every memoized component.',
 );
 
@@ -135,10 +135,10 @@ $memoResult(static function () use ($memoParent): void {
     $memoParent->count = 9;
 });
 $assert(
-    MemoTestParent::$renders === 4 && Runtime::hasPendingRender(),
+    MemoTestParent::$renders === 3 && Runtime::hasPendingRender(),
     'Deferred rendering must coalesce dispatched results until the host flushes.',
 );
-$assert(Runtime::flush() && MemoTestParent::$renders === 5
+$assert(Runtime::flush() && MemoTestParent::$renders === 4
     && str_contains((string) Runtime::lastFrame(), 'count-9')
     && !Runtime::flush(),
     'flush() must render a coalesced burst exactly once.');

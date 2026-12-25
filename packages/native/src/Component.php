@@ -693,6 +693,42 @@ abstract class Component implements Renderable
         $this->pamPlacement = $placement;
     }
 
+    /**
+     * @internal Element::withChildren() put $placed in the tree for this
+     * component's $element during the render of the component rendering now
+     * (see Internal\GranularRender). Runs for every component child of a
+     * builder on every render, so the owner's next renders update the
+     * placement in place.
+     */
+    final public function __pamPlaceBuilt(Element $element, Element $placed, ?string $holeSlot): void
+    {
+        $owner = ComponentLifecycle::current();
+        if ($owner === null || $owner === $this) {
+            return;
+        }
+        $pass = ComponentLifecycle::renderedPass($owner);
+        $previous = $this->pamPlacement;
+        if ($previous !== null && $previous->owner === $owner) {
+            if ($previous->pass === $pass) {
+                Internal\GranularRender::markAmbiguous($this, $owner, $pass);
+
+                return;
+            }
+            if ($previous->built) {
+                // A child marked for this render has no placement.
+                $previous->pass = $pass;
+                $previous->element = $element;
+                $previous->placed = $placed;
+                $previous->holeSlot = $holeSlot;
+
+                return;
+            }
+        }
+        if (!Internal\GranularRender::ambiguous($this, $owner, $pass)) {
+            $this->pamPlacement = Internal\ComponentPlacement::built($owner, $pass, $element, $placed, $holeSlot);
+        }
+    }
+
     /** @param class-string $class */
     private static function pamAlwaysRenders(string $class): bool
     {

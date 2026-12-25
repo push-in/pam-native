@@ -12,6 +12,16 @@ use Pam\Native\Internal\Runtime;
 use Pam\Native\Internal\TreeEncoder;
 use Pam\Native\ModuleResultStatus;
 use Pam\Native\PropKey;
+use Pam\Native\Element;
+use Pam\Native\UI\Column;
+use Pam\Native\UI\Row;
+use Pam\Native\UI\Screen;
+use Pam\Native\UI\Text;
+use Pam\Native\UI\View;
+use Pam\Native\UI\VirtualizedList;
+use Pam\Native\Signals\Signal;
+
+use function Pam\Native\signal;
 
 // Granular re-render: a component dirty only through a descendant keeps its
 // last element and renders again just the path to that descendant (its
@@ -528,4 +538,247 @@ $granularResult(static function () use ($child): void {
 $assert($frameHas('row-2=4'), 'Lazy rows keep updating after the fallback.');
 Runtime::shutdown();
 
-echo "GRANULAR_RENDER_OK patch decoration events lifecycle multi add-remove slot-fallback error-boundary lazy-fallback\n";
+// Builder placement: a component given as a child to an element builder
+// (Column::make($child)) in its owner's render() updates without the owner
+// rendering, like a template tag; anything else falls back.
+final class GranularBuiltLabel extends Component
+{
+    /** @var array<string, int> */
+    public static array $renders = [];
+
+    public int $count = 0;
+    public bool $nudgeOwner = false;
+
+    public function __construct(public string $ident, private readonly ?GranularBuiltOwner $owner = null)
+    {
+    }
+
+    public function rendering(): void
+    {
+        self::$renders[$this->ident] = (self::$renders[$this->ident] ?? 0) + 1;
+    }
+
+    public function render(): Element
+    {
+        if ($this->nudgeOwner && $this->owner !== null) {
+            $this->owner->extra->set($this->owner->extra->peek() + 1);
+        }
+
+        return Text::make($this->ident.'='.$this->count)->toElement();
+    }
+}
+
+final class GranularBuiltOwner extends Component
+{
+    public static int $renders = 0;
+
+    public bool $hole = false;
+    public bool $twice = false;
+    public bool $asElement = false;
+    /** @var Signal<int> read by render(): a child writing it while rendering dirties the owner */
+    public Signal $extra;
+    public GranularBuiltLabel $first;
+    public GranularBuiltLabel $second;
+    public GranularBuiltLabel $keyed;
+
+    public function __construct()
+    {
+        $this->extra = signal(0);
+        $this->first = new GranularBuiltLabel('first', $this);
+        $this->second = new GranularBuiltLabel('second', $this);
+        $this->keyed = new GranularBuiltLabel('keyed', $this);
+    }
+
+    public function rendering(): void
+    {
+        self::$renders++;
+    }
+
+    public function render(): Element
+    {
+        $rows = [];
+        for ($i = 0; $i < 20; $i++) {
+            $rows[] = Row::make(Text::make('row '.$i), Text::make('extra '.$this->extra->get()))->key('row-'.$i);
+        }
+
+        return Column::make(
+            Text::make('owner'),
+            $this->hole ? null : Text::make('before'),
+            $this->asElement ? $this->first->toElement() : $this->first,
+            View::make(Text::make('wrapped'), $this->second),
+            Row::make($this->keyed)->key('keyed-row'),
+            $this->twice ? Row::make($this->first) : false,
+            ...$rows,
+        )->toElement();
+    }
+}
+
+final class GranularBuiltShell extends Component
+{
+    public static int $renders = 0;
+
+    public function __construct(public GranularBuiltOwner $owner)
+    {
+    }
+
+    public function rendering(): void
+    {
+        self::$renders++;
+    }
+
+    public function render(): Element
+    {
+        return Screen::make(Text::make('shell'), $this->owner)->toElement();
+    }
+}
+
+$builtOwner = new GranularBuiltOwner();
+$builtShell = new GranularBuiltShell($builtOwner);
+App::run($builtShell);
+$assert(GranularBuiltOwner::$renders === 1 && $frameHas('first=0') && $frameHas('keyed=0'), 'The builder fixture must render once at boot.');
+// Applies a change, checks who rendered (and $then, before the full render
+// the comparison runs), then compares the tree with a full render.
+$builtStep = static function (string $message, Closure $change, bool $ownerRenders, ?Closure $then = null, bool $shellRenders = false) use ($granularResult, $granularEncoding, $granularReference, $builtShell, $assert): void {
+    $owner = GranularBuiltOwner::$renders;
+    $shell = GranularBuiltShell::$renders;
+    $granularResult($change);
+    $assert(
+        GranularBuiltOwner::$renders === $owner + ($ownerRenders ? 1 : 0) && GranularBuiltShell::$renders === $shell + ($shellRenders ? 1 : 0),
+        $message.($ownerRenders ? ': the owner must render completely.' : ': the owner and its parent must not render.'),
+    );
+    if ($then !== null) {
+        $then();
+    }
+    $patched = $granularEncoding($builtShell);
+    $assert($patched === $granularReference($builtShell), $message.': the result must equal a full render.');
+};
+
+// One builder child, a nested one and a keyed one, through two builder levels.
+Profiler::reset();
+$builtStep('A builder child changing alone', static function () use ($builtOwner): void {
+    $builtOwner->first->count = 1;
+}, false, static function () use ($assert, $frameHas, $spanCount, $granularEncoding, $builtShell): void {
+    $assert(
+        $frameHas('first=1') && GranularBuiltLabel::$renders['first'] === 2 && GranularBuiltLabel::$renders['second'] === 1
+            && $spanCount('component.patch', GranularBuiltOwner::class) === 1
+            && $spanCount('component.patch', GranularBuiltShell::class) === 1
+            && $spanCount('component.render', GranularBuiltOwner::class) === 0,
+        'A dirty builder child must render alone and show as component.patch of its owner and of its parent.',
+    );
+    $assert(
+        strlen((string) Runtime::lastFrame()) * 4 < strlen((string) $granularEncoding($builtShell)[0]),
+        'A builder child update must send a small patch frame.',
+    );
+});
+$builtStep('A builder child nested in a builder element', static function () use ($builtOwner): void {
+    $builtOwner->second->count = 2;
+}, false);
+$builtStep('A builder child under a keyed element', static function () use ($builtOwner): void {
+    $builtOwner->keyed->count = 3;
+}, false);
+$builtStep('Two builder children in one pass', static function () use ($builtOwner): void {
+    $builtOwner->first->count = 4;
+    $builtOwner->keyed->count = 5;
+}, false, static function () use ($assert, $frameHas): void {
+    $assert($frameHas('first=4') && $frameHas('keyed=5'), 'Both builder children must show their change.');
+});
+
+// Next to a hole the builder gives the child a positional slot: kept.
+$builtStep('The owner adds a hole', static function () use ($builtOwner): void {
+    $builtOwner->hole = true;
+}, true);
+$builtStep('A builder child next to a hole', static function () use ($builtOwner): void {
+    $builtOwner->first->count = 6;
+}, false);
+$assert(
+    $builtOwner->first->__pamPlacement()?->placed->identitySlot() === '2',
+    'The child next to a hole keeps the positional slot its builder gave it.',
+);
+
+// Fallbacks: placed twice in one render, given as an element, changing its owner.
+$builtStep('The owner places a child twice', static function () use ($builtOwner): void {
+    $builtOwner->twice = true;
+}, true);
+$builtStep('A child placed twice by one render', static function () use ($builtOwner): void {
+    $builtOwner->first->count = 7;
+}, true);
+$builtStep('The owner places the child once again', static function () use ($builtOwner): void {
+    $builtOwner->twice = false;
+}, true);
+$builtStep('A child placed once after being placed twice', static function () use ($builtOwner): void {
+    $builtOwner->first->count = 8;
+}, false);
+$builtStep('The owner passes the child as an element', static function () use ($builtOwner): void {
+    $builtOwner->asElement = true;
+}, true);
+$builtStep('A child passed to the builder as an element', static function () use ($builtOwner): void {
+    $builtOwner->first->count = 9;
+}, true);
+$builtStep('The owner passes the child itself again', static function () use ($builtOwner): void {
+    $builtOwner->asElement = false;
+}, true);
+$builtStep('A builder child that changes its owner while rendering', static function () use ($builtOwner): void {
+    $builtOwner->second->nudgeOwner = true;
+    $builtOwner->second->count = 10;
+}, true, static function () use ($assert, $frameHas, $builtOwner): void {
+    $builtOwner->second->nudgeOwner = false;
+    $assert($frameHas('extra 1') && $frameHas('second=10'), 'The owner changed by its child must show both changes.');
+});
+
+// Disabled granular updates render the owner (the comparison baseline).
+GranularRender::enabled(false);
+$builtStep('A builder child with granular updates disabled', static function () use ($builtOwner): void {
+    $builtOwner->first->count = 11;
+}, true, null, true);
+GranularRender::enabled(true);
+Runtime::shutdown();
+
+// A builder child inside a lazy row (built when the encoder reaches it, on
+// behalf of the owner) is not in the owner's tree: the owner renders.
+final class GranularBuiltList extends Component
+{
+    public static int $renders = 0;
+
+    /** @var array<int, GranularBuiltLabel> */
+    public array $labels = [];
+
+    public function __construct()
+    {
+        foreach ([1, 2, 3] as $n) {
+            $this->labels[$n] = new GranularBuiltLabel('lazy-'.$n);
+        }
+    }
+
+    public function rendering(): void
+    {
+        self::$renders++;
+    }
+
+    public function render(): Element
+    {
+        $labels = $this->labels;
+
+        return Screen::make(
+            VirtualizedList::of([1, 2, 3], static fn (int $n): Row => Row::make($labels[$n])->key('lazy-row-'.$n)),
+            VirtualizedList::make(static fn (): Row => Row::make($labels[3])),
+        )->toElement();
+    }
+}
+
+$builtList = new GranularBuiltList();
+App::run($builtList);
+$assert($frameHas('lazy-1=0') && $frameHas('lazy-3=0'), 'The lazy builder fixture must show its rows.');
+foreach ([1, 3] as $n) {
+    $listRenders = GranularBuiltList::$renders;
+    $granularResult(static function () use ($builtList, $n): void {
+        $builtList->labels[$n]->count = 5;
+    });
+    $assert(
+        $frameHas('lazy-'.$n.'=5') && GranularBuiltList::$renders === $listRenders + 1,
+        'A builder child in a lazy row must fall back to its owner\'s full render and show its change.',
+    );
+    $assert($granularEncoding($builtList) === $granularReference($builtList), 'The lazy builder fallback must equal a full render.');
+}
+Runtime::shutdown();
+
+echo "GRANULAR_RENDER_OK patch decoration events lifecycle multi add-remove slot-fallback error-boundary lazy-fallback builder builder-holes builder-fallbacks builder-lazy-fallback\n";

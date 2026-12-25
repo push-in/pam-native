@@ -122,6 +122,14 @@ child component therefore saves the parents' templates, as in React or Vue:
 typing in a composer component inside a sheet of a screen renders the
 composer alone.
 
+The same holds for a component passed as a child to an element builder in
+the owner's `render()` (`Column::make(Text::make('Lap times'), $this->clock)`):
+the builder puts the child's element in the tree as it is, so its new element
+takes that place as it is (with the same positional slot when holes, `null` or
+`false`, sit next to it). A clock component ticking at 120 Hz next to 500
+inline rows of its parent costs 0.30 ms per tick instead of 2.9 ms on the host
+build: the parent's `render()` and the encoding of its rows no longer run.
+
 The result is always the tree a full render would produce. The owner falls
 back to its full render whenever a child cannot be placed again exactly:
 
@@ -129,9 +137,11 @@ back to its full render whenever a child cannot be placed again exactly:
   component's tree);
 - the child is a lazy row of a `VirtualizedList`/`VirtualGrid` (built by the
   list window), or portal content;
-- the child was built in PHP code (`render()` returning elements) or by a
-  component tag with native events, bindings or `p-ripple` (not a compiled
-  `.pam` tag);
+- the child's element was built without a builder or a compiled tag (the
+  owner called `toElement()` and passed the element) or by a component tag
+  with native events, bindings or `p-ripple` (not a compiled `.pam` tag);
+- one render of the owner placed the child twice (two builders, or a builder
+  and a tag);
 - the owner's tree no longer holds the child's element exactly once.
 
 `#[AlwaysRender]` children of an updated owner render with it, as on a full

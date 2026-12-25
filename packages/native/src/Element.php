@@ -1157,15 +1157,23 @@ abstract class Element implements Renderable
             foreach ($children as $child) {
                 if ($child !== null && $child !== false) {
                     $element = $child->toElement();
-                    $validated[] = $element->identitySlot === null
+                    $placed = $element->identitySlot === null
                         ? $element->withIdentitySlot((string) $position)
                         : $element;
+                    $validated[] = $placed;
+                    if ($child instanceof Component) {
+                        $child->__pamPlaceBuilt($element, $placed, (string) $position);
+                    }
                 }
                 $position++;
             }
         } else {
             foreach ($children as $child) {
-                $validated[] = $child->toElement();
+                $element = $child->toElement();
+                $validated[] = $element;
+                if ($child instanceof Component) {
+                    $child->__pamPlaceBuilt($element, $element, null);
+                }
             }
         }
 
