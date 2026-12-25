@@ -543,7 +543,7 @@ class StreamStagesTest(unittest.TestCase):
         report = stages.render(stages.collect([self.FIXTURE]))
 
         self.assertIn(
-            "| `timer` | timers | timer armed by PHP until it fires (8 ms asked) | 12.00 | 30.00 | 15.20 | 5 |",
+            "| `timer` | timers | timer armed by PHP until it fires (up to 8 ms asked) | 12.00 | 30.00 | 15.20 | 5 |",
             report,
         )
         self.assertIn("| `queue.result` | worker | timer result waiting for the PHP worker | 24.00 | 40.00 | 26.20 | 5 |", report)

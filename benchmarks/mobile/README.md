@@ -23,8 +23,9 @@ The contract adds five more, which run when the instrumentation receives
 keep the three above):
 
 4. `phpStateStream`: PHP changes a text and a progress bar every 8 ms for 5 s
-   while the 10,000-row list below keeps scrolling. `Timers::every()` stops at
-   16 ms, so the showcase re-arms `Timers::timeout(8, …)`. The state changes
+   while the 10,000-row list below keeps scrolling, on `Timers::every(8, …)`
+   (fixed cadence: each tick is due 8 ms after the previous one, however
+   late the timer and the worker were). The state changes
    the stream produced per iteration (its own tick counter, not what a frame
    showed) are written to `phpStateStream-updates.json`. A frame shows at most
    one state, so `frameCount`, and on PAM Native `PamNative.mountCount`, bound

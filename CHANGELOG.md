@@ -31,6 +31,14 @@
   Host build, a status change next to a 10,000-message chat: 0.21 ms to
   0.17 ms per frame (50,000 messages: 0.51 ms to 0.28 ms).
 
+- `Timers::every()` and `$this->timers()->every()` accept intervals down to
+  8 ms (one frame at 120 Hz), and `Timers::MIN_INTERVAL_MS` holds the limit.
+  They stopped at 16 ms, so state that changes at 120 Hz had to re-arm
+  `Timers::timeout()` from each callback, and that chain fell behind by the
+  host's and the worker's delay on every tick (about 92 updates a second for
+  125 asked on the Android baseline). The showcase stream screens now use
+  `every(8)` (board #1197).
+
 - Android: OPcache reserves 8 MiB for interned strings, PHP's default,
   instead of 16. The buffer's hash table, a quarter of it, is resident from
   the start, so an idle application keeps 2 MiB less memory (board #1173).
