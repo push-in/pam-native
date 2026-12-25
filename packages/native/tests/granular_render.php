@@ -781,4 +781,52 @@ foreach ([1, 3] as $n) {
 }
 Runtime::shutdown();
 
-echo "GRANULAR_RENDER_OK patch decoration events lifecycle multi add-remove slot-fallback error-boundary lazy-fallback builder builder-holes builder-fallbacks builder-lazy-fallback\n";
+// A builder child whose element the same render also uses another way (a
+// direct toElement() copied next to a hole or keyed, or a third placement)
+// sits in the tree more than once: the owner renders completely.
+final class GranularBuiltMirror extends Component
+{
+    public static int $renders = 0;
+
+    public string $variant = 'hole';
+    public GranularBuiltLabel $clock;
+
+    public function __construct()
+    {
+        $this->clock = new GranularBuiltLabel('mirror');
+    }
+
+    public function rendering(): void
+    {
+        self::$renders++;
+    }
+
+    public function render(): Element
+    {
+        return Screen::make(...match ($this->variant) {
+            'hole' => [View::make(Text::make('a'), $this->clock), false, $this->clock->toElement()],
+            'element-first' => [false, $this->clock->toElement(), View::make($this->clock)],
+            'key' => [View::make($this->clock), Row::make($this->clock->toElement()->key('mirror-copy'))],
+            'thrice' => [false, $this->clock, Row::make($this->clock), View::make(null, $this->clock)],
+            default => [View::make(Text::make('a'), $this->clock)],
+        })->toElement();
+    }
+}
+
+foreach (['hole', 'element-first', 'key', 'thrice', 'once'] as $variant) {
+    $mirror = new GranularBuiltMirror();
+    $mirror->variant = $variant;
+    App::run($mirror);
+    $mirrorRenders = GranularBuiltMirror::$renders;
+    $granularResult(static function () use ($mirror): void {
+        $mirror->clock->count++;
+    });
+    $assert(
+        GranularBuiltMirror::$renders === $mirrorRenders + ($variant === 'once' ? 0 : 1),
+        "A builder child also used another way ({$variant}) must render its owner completely; placed once it must not.",
+    );
+    $assert($granularEncoding($mirror) === $granularReference($mirror), "A mirrored builder child ({$variant}) must equal a full render.");
+    Runtime::shutdown();
+}
+
+echo "GRANULAR_RENDER_OK patch decoration events lifecycle multi add-remove slot-fallback error-boundary lazy-fallback builder builder-holes builder-fallbacks builder-lazy-fallback builder-mirrors\n";

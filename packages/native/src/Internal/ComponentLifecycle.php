@@ -23,6 +23,9 @@ final class ComponentLifecycle
 
     private static int $sequence = 0;
 
+    /** Last ComponentLifecycleState::$render handed out. */
+    private static int $renders = 0;
+
     /** @var array<int, \WeakReference<Component>> components commit() visits, by creation order */
     private static array $commitQueue = [];
 
@@ -104,7 +107,7 @@ final class ComponentLifecycle
         $state->seen = self::$pass;
         $parent = self::$renderStack === [] ? null : self::$renderStack[count(self::$renderStack) - 1];
         if ($parent !== null && $parent !== $component) {
-            self::addChild($parent, $component);
+            self::addChild($parent, $component, $state);
         }
         $hotKey = $created && ComponentStatePreserver::restoring()
             ? self::hotKey($parent === $component ? null : $parent, $component)
@@ -371,7 +374,7 @@ final class ComponentLifecycle
             PamPhpRegistry::retainScope($component);
             self::retainSubtree($component);
             if ($parent !== null && $parent !== $component) {
-                self::addChild($parent, $component);
+                self::addChild($parent, $component, self::$states[$component] ?? null);
             }
             if (self::$captures !== []) {
                 $capture = count(self::$captures) - 1;
@@ -391,6 +394,7 @@ final class ComponentLifecycle
             $children[$component] = $holder = new ComponentLifecycleState();
         }
         $holder->children = [];
+        $holder->render = ++self::$renders;
         $holder->walked = -1;
         $holder->retained = null;
         $state = self::$states[$component] ?? null;
@@ -416,7 +420,7 @@ final class ComponentLifecycle
         return $state !== null && $state->seen === self::$pass && $state->rendered !== self::$pass;
     }
 
-    private static function addChild(Component $parent, Component $component): void
+    private static function addChild(Component $parent, Component $component, ?ComponentLifecycleState $state): void
     {
         $children = self::$children ??= new WeakMap();
         $holder = $children[$parent] ?? null;
@@ -424,6 +428,16 @@ final class ComponentLifecycle
             $children[$parent] = $holder = new ComponentLifecycleState();
         } elseif ($holder->patching) {
             return;
+        }
+        if ($state !== null && $holder->render !== 0) {
+            if ($state->listedIn === $holder->render) {
+                // Listed twice by one render (two builders, a builder and a
+                // direct toElement(), ...): its element may sit in the tree
+                // more than once, possibly as a copy (a positional slot next
+                // to holes, a key), so it keeps no placement for that render.
+                GranularRender::markAmbiguous($component, $parent, self::renderedPass($parent));
+            }
+            $state->listedIn = $holder->render;
         }
         $holder->children[] = $component;
         // A child joined after the subtree was walked (a lazy list row).

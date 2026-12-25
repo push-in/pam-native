@@ -707,22 +707,17 @@ abstract class Component implements Renderable
             return;
         }
         $pass = ComponentLifecycle::renderedPass($owner);
+        // A second placement in this render was already caught when the
+        // builder asked for the element (ComponentLifecycle::enter()), and a
+        // child marked for this render has no placement.
         $previous = $this->pamPlacement;
-        if ($previous !== null && $previous->owner === $owner) {
-            if ($previous->pass === $pass) {
-                Internal\GranularRender::markAmbiguous($this, $owner, $pass);
+        if ($previous !== null && $previous->owner === $owner && $previous->built) {
+            $previous->pass = $pass;
+            $previous->element = $element;
+            $previous->placed = $placed;
+            $previous->holeSlot = $holeSlot;
 
-                return;
-            }
-            if ($previous->built) {
-                // A child marked for this render has no placement.
-                $previous->pass = $pass;
-                $previous->element = $element;
-                $previous->placed = $placed;
-                $previous->holeSlot = $holeSlot;
-
-                return;
-            }
+            return;
         }
         if (!Internal\GranularRender::ambiguous($this, $owner, $pass)) {
             $this->pamPlacement = Internal\ComponentPlacement::built($owner, $pass, $element, $placed, $holeSlot);

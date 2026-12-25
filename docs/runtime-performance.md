@@ -140,8 +140,8 @@ back to its full render whenever a child cannot be placed again exactly:
 - the child's element was built without a builder or a compiled tag (the
   owner called `toElement()` and passed the element) or by a component tag
   with native events, bindings or `p-ripple` (not a compiled `.pam` tag);
-- one render of the owner placed the child twice (two builders, or a builder
-  and a tag);
+- one render of the owner used the child twice (two builders, a builder and
+  a tag, or a builder and a `toElement()` call);
 - the owner's tree no longer holds the child's element exactly once.
 
 `#[AlwaysRender]` children of an updated owner render with it, as on a full
