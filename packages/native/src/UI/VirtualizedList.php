@@ -97,7 +97,8 @@ final class VirtualizedList extends Element
      * removed at its start or end) keep their keys, and only new items'
      * keys are computed. That holds for the default key and a `static`
      * $key taking the item only; an object item's key is read again only
-     * when the object is replaced.
+     * when the object is replaced. A $key that uses the position must
+     * declare it as a parameter (not read it with func_get_args()).
      *
      * @param iterable<mixed> $items
      * @param Closure(mixed, int): (Renderable|false|null) $row

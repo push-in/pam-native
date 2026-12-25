@@ -38,7 +38,7 @@ final class KeyedFeed extends Component
     /** @var list<mixed> a second list in the same component */
     public array $other = [];
 
-    /** default | static | captured | indexed | bound | tracked | shared */
+    /** default | static | captured | indexed | variadic | bound | tracked | shared */
     public string $mode = 'default';
 
     public string $prefix = 'b';
@@ -85,6 +85,12 @@ final class KeyedFeed extends Component
 
                 return KeyedFeed::uid($item).'@'.$index;
             },
+            // The position through a variadic parameter.
+            'variadic' => static function (mixed ...$arguments): string {
+                KeyedFeed::$keyCalls++;
+
+                return KeyedFeed::uid($arguments[0]).'@'.$arguments[1];
+            },
             'bound' => function (mixed $item): string {
                 KeyedFeed::$keyCalls++;
 
@@ -125,7 +131,7 @@ $keysReference = static function (array $items, string $mode, string $prefix, st
     foreach ($items as $index => $item) {
         $keys[] = match ($mode) {
             'static', 'shared' => KeyedFeed::uid($item),
-            'indexed' => KeyedFeed::uid($item).'@'.$index,
+            'indexed', 'variadic' => KeyedFeed::uid($item).'@'.$index,
             'bound', 'captured' => $prefix.KeyedFeed::uid($item),
             'tracked' => $salt.KeyedFeed::uid($item),
             default => (static function () use ($item, $index): string {
@@ -386,6 +392,15 @@ $keysChange(static fn () => $feed->items[] = ['id' => 'd']);
 $keysChange(static fn () => array_unshift($feed->items, ['id' => 'z']));
 $assert(KeyedFeed::$keys === ['z', '1', '2', 'c', 'd'], 'Position keys must follow their items after an append and a prepend.');
 
+// A variadic $key receives the position too: its keys are positional.
+$keysChange(static function () use ($feed, $keysArrays): void {
+    $feed->mode = 'variadic';
+    $feed->items = $keysArrays(300);
+});
+$keysChange(static fn () => array_unshift($feed->items, ...$keysArrays(3)));
+$keysChange(static fn () => $feed->items = array_slice($feed->items, 5));
+$assert($keysMatch($feed), 'A variadic $key must get the new position of shifted items.');
+
 // A list keeps only the items of its last render alive, even when no key is
 // reused (a new list on every render).
 $keysChange(static fn () => $feed->items = [(object) ['id' => 2, 'uid' => 2]]);
@@ -396,4 +411,4 @@ $keysChange(static fn () => $feed->items = [(object) ['id' => 5, 'uid' => 5]]);
 $assert($keysGone->get() === null, 'Kept keys must not keep the items of older renders alive.');
 Runtime::shutdown();
 
-echo 'LIST_KEYS_OK random='.array_sum($keysOperations)." unchanged prepend batch append truncate edit equal captured bound tracked memo-off object shared-site positional released\n";
+echo 'LIST_KEYS_OK random='.array_sum($keysOperations)." unchanged prepend batch append truncate edit equal captured bound tracked memo-off object shared-site positional variadic released\n";

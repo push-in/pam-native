@@ -34,8 +34,9 @@ use function str_contains;
  * Keys are only reused when they are a function of the item: the default
  * key, or a `static` closure taking the item only, with the same captured
  * variables. A key that fell back to the item's position is only reused at
- * the same position. Like a reused row, the key of an object item mutated
- * in place is not computed again.
+ * the same position, and so is a key from a closure that may take the
+ * position (a second or variadic parameter). Like a reused row, the key of
+ * an object item mutated in place is not computed again.
  */
 final class ListKeys
 {
@@ -252,7 +253,7 @@ final class ListKeys
         return [
             self::site($function),
             $function->getStaticVariables(),
-            $function->getNumberOfParameters() >= 2,
+            $function->getNumberOfParameters() >= 2 || $function->isVariadic(),
         ];
     }
 
