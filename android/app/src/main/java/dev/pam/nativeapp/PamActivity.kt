@@ -162,6 +162,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
         // method (lint MissingSuperCall). Outside a capture it does nothing.
         Trace.beginSection(PamTrace.START_ON_CREATE)
         try {
+            if (BuildConfig.BUILD_TYPE == "benchmark") PamStallProbe.start()
             if (PamWebActivity.required(this)) {
                 webFallback = true
                 super.onCreate(savedInstanceState)
