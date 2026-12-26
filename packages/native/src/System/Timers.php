@@ -12,6 +12,9 @@ use RuntimeException;
 
 final class Timers
 {
+    /** Shortest interval every() accepts: one frame at 120 Hz. */
+    public const MIN_INTERVAL_MS = 8;
+
     private const MAX_DELAY_MS = 86_400_000;
 
     private static int $nextTimer = 1;
@@ -67,7 +70,8 @@ final class Timers
     }
 
     /**
-     * Runs $callback every $milliseconds (minimum 16 ms) until cancelled.
+     * Runs $callback every $milliseconds (minimum 8 ms, one frame at 120 Hz)
+     * until cancelled.
      *
      * The ticks keep a fixed cadence: tick n is due $milliseconds × n after the
      * call, however long the host and the callbacks take, so the delay does
@@ -78,8 +82,8 @@ final class Timers
      */
     public static function every(int $milliseconds, Closure $callback, ?Closure $failure = null): TimerHandle
     {
-        if ($milliseconds < 16) {
-            throw new InvalidArgumentException('Repeating timers need an interval of at least 16 milliseconds.');
+        if ($milliseconds < self::MIN_INTERVAL_MS) {
+            throw new InvalidArgumentException('Repeating timers need an interval of at least 8 milliseconds.');
         }
 
         return self::start($milliseconds, $callback, $milliseconds, $failure);

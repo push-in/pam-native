@@ -8,6 +8,7 @@ use Pam\Native\Align;
 use Pam\Native\Component;
 use Pam\Native\Element;
 use Pam\Native\Style;
+use Pam\Native\System\TimerHandle;
 use Pam\Native\System\Timers;
 use Pam\Native\UI\Button;
 use Pam\Native\UI\Column;
@@ -87,7 +88,7 @@ final class BenchmarkChat extends Component
     }
 
     /**
-     * One message every 8 ms for 5 s, on a re-armed one-shot timer (as in
+     * One message every 8 ms for 5 s, on `Timers::every()` (as in
      * {@see BenchmarkStream}). Each run starts again from the same history.
      */
     private function start(): void
@@ -100,7 +101,7 @@ final class BenchmarkChat extends Component
         $this->received = 0;
         $this->messages = self::history();
         $started = hrtime(true);
-        $tick = function () use (&$tick, $started): void {
+        Timers::every(self::UPDATE_INTERVAL_MS, function (TimerHandle $timer) use ($started): void {
             $elapsedMs = (hrtime(true) - $started) / 1_000_000;
             $this->received++;
             $id = self::HISTORY + $this->received;
@@ -108,12 +109,9 @@ final class BenchmarkChat extends Component
             if ($elapsedMs >= self::STREAM_DURATION_MS) {
                 $this->streaming = false;
                 $this->streamed = true;
-
-                return;
+                $timer->cancel();
             }
-            Timers::timeout(self::UPDATE_INTERVAL_MS, $tick);
-        };
-        Timers::timeout(self::UPDATE_INTERVAL_MS, $tick);
+        });
     }
 
     /** @return list<array{id: int, text: string}> */

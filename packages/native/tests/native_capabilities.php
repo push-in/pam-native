@@ -438,6 +438,28 @@ $assert($cadenceTicks === $handledBefore + 1, 'A late timer must run its callbac
 $assert($fire(1_000.0 + 16 * 66) === 16, 'A tick handled exactly on its due time waits a whole interval.');
 $cadence->cancel();
 $assert($lastCall()['method'] === 'cancel' && !$cadence->active(), 'Cancelling a fixed-cadence timer must notify the native host.');
+// 120 Hz state (board #1197): every() accepts one frame at 120 Hz. With the
+// lateness the Android baseline measured on 8 ms timers (2.88 ms per tick),
+// 625 ticks still take 5 s instead of the 6.8 s a re-armed timeout() needs.
+$assert(
+    \Pam\Native\System\Timers::MIN_INTERVAL_MS === 8
+        && $rejects(static fn () => \Pam\Native\System\Timers::every(7, static function (): void {})),
+    'Repeating timers must stop at one frame at 120 Hz (8 ms).',
+);
+$clockMs = 2_000.0;
+$fastTicks = 0;
+$fast = \Pam\Native\System\Timers::every(8, static function () use (&$fastTicks): void { $fastTicks++; });
+$armed = [$lastCall()];
+$assert($armed[0]['values']['milliseconds'] === 8, 'An 8 ms repeating timer must ask the host for 8 ms.');
+$fastDelays = [];
+for ($tick = 1; $tick <= 625; $tick++) {
+    $fastDelays[] = $fire(2_000.0 + 8 * $tick + 2.88);
+}
+$assert(
+    $fastTicks === 625 && array_unique($fastDelays) === [5] && $clockMs - 2_000.0 < 5_003.0,
+    '625 ticks of an 8 ms timer handled 2.88 ms late each must stay on the 8 ms grid (5 s): '.json_encode(array_unique($fastDelays)),
+);
+$fast->cancel();
 \Pam\Native\System\Timers::useClock(null);
 $assert($ticks === 1, 'Cancelled timers must never fire again.');
 $fired = false;
