@@ -14,7 +14,7 @@ public let PAM_EXTENSION_BASE = 1001
 /// Highest IDs this renderer implements, exported in the renderer contract.
 /// `scripts/protocol-parity.py` pins them to the PHP tables.
 public let PAM_PROPERTY_CEILING = 543
-public let PAM_EXTENSION_PROPERTY_CEILING = 1042
+public let PAM_EXTENSION_PROPERTY_CEILING = 1043
 public let PAM_EVENT_CEILING = 80
 public let PAM_EXTENSION_EVENT_CEILING = 1002
 private let MAX_FRAME_BYTES = 16 * 1024 * 1024
@@ -640,6 +640,7 @@ public enum PamConstants {
     public static let mediaTextTrack = 1040
     public static let onMediaTracks = 1041
     public static let sensitive = 1042
+    public static let scrollDriver = 1043
     public static let sectionItems = 80
     public static let hostProperties = 100
     public static let zIndex = 97

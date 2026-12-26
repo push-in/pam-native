@@ -42,7 +42,7 @@ extern "C" {
 #define PAM_NODE_KIND_LIMIT 32
 #define PAM_PRODUCT_NAME "Pam Desktop"
 #else
-#define PAM_EXTENSION_LIMIT 1042
+#define PAM_EXTENSION_LIMIT 1043
 #define PAM_NODE_KIND_LIMIT 31
 #define PAM_PRODUCT_NAME "Pam Native"
 #endif

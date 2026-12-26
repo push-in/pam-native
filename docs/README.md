@@ -42,7 +42,7 @@ short end-to-end recipes.
 | Installed-app Simulator scripts for native UI checks | [iOS UI driver](ios-ui-driver.md) |
 | Gestures, press events, drags, swipeable rows and paging | [Gestures](gestures.md) |
 | Android press feedback and native gesture drivers (Portuguese) | [Android gesture drivers](android-gesture-drivers.md) |
-| UI-thread animations, transitions and presets | [Animations](animations.md) |
+| UI-thread animations, transitions, presets and scroll-driven motion | [Animations](animations.md) |
 | Bottom sheets | [Bottom Sheet](bottom-sheet.md) |
 | Edge-to-edge, safe areas, keyboard avoidance and IME | [Android safe area](android-safe-area.md) |
 | Activity recreation, `configChanges` and `SurfaceRetirableModule` | [Android Activity lifecycle](android-activity-lifecycle.md) |

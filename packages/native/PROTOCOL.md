@@ -44,6 +44,18 @@ belong to the extension table, which starts at `1001` and uses the same `u16`
 field. Hosts export `PAM_RENDERER_CONTRACT`, and `RendererContract` refuses
 an incompatible renderer at boot. It also refuses, before encoding, any
 extension ID that the renderer did not declare.
+A few optional extensions are left out by the SDK instead of refused, so an
+older renderer shows the element without them: `PressNavigationIntent`
+(`1035`) and `ScrollDriver` (`1043`).
+
+`ScrollDriver` (`1043`) is a text property. Its first line is
+`<nativeRef>|<x or y>` (the source scroll view and the offset it reads; the
+ref follows the `nativeRef` rules, 1–64 of `A-Z a-z 0-9 _ . : -`), followed by
+one to five `<target>|<base64 PNW1 worklet>` lines with distinct
+`WorkletTarget` values (`1` opacity, `2` translation x, `3` translation y,
+`4` scale, `5` rotation in degrees). Renderers evaluate each worklet with the
+source's offset (dp on Android, pt on iOS) on every scroll step and ignore a
+malformed value.
 
 ## Compatibility gates
 

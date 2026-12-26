@@ -431,6 +431,19 @@ abstract class Element implements Renderable
         return $this->withProperty(PropKey::KeyboardProgress, $driver->encode());
     }
 
+    /**
+     * Drives opacity, translation, scale or rotation of this view from the
+     * scroll offset of the `Scroll` or list whose `nativeRef` is the driver's
+     * source, on the UI thread (see {@see \Pam\Native\Animation\ScrollDriver}).
+     * A renderer that predates scroll drivers leaves the view static.
+     */
+    final public function scrollDriven(\Pam\Native\Animation\ScrollDriver $driver): static
+    {
+        return RendererContract::current()->supportsProperty(PropKey::ScrollDriver->value)
+            ? $this->withProperty(PropKey::ScrollDriver, $driver->encode())
+            : $this->withoutProperty(PropKey::ScrollDriver);
+    }
+
     final public function animation(\Pam\Native\Animation\Animation $animation): static
     {
         return $this->withProperty(PropKey::AnimationProgram, $animation->encode());
