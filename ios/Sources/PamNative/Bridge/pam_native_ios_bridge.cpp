@@ -899,9 +899,16 @@ void apply_php_ini_defaults(HashTable* configuration) {
     set_ini(configuration, "opcache.enable_cli", enabled ? "1" : "0");
     set_ini(configuration, "opcache.jit", "disable");
     set_ini(configuration, "opcache.jit_buffer_size", "0");
+    // Untouched shared memory is never resident, so memory_consumption costs
+    // only what the scripts use. The interned strings buffer is different:
+    // its hash table takes the first quarter (4 MiB of 16, 2 MiB of PHP's
+    // default 8) and is filled at start-up, so it is resident in full and
+    // counts in the app's memory footprint. The showcase interns about
+    // 600 KiB of strings. A full buffer only logs "Interned string buffer
+    // overflow"; further strings stay per script.
     const std::string shared_memory = environment_value("PAM_NATIVE_OPCACHE_MEMORY");
     set_ini(configuration, "opcache.memory_consumption", shared_memory.empty() ? "128" : shared_memory);
-    set_ini(configuration, "opcache.interned_strings_buffer", "16");
+    set_ini(configuration, "opcache.interned_strings_buffer", "8");
     set_ini(configuration, "opcache.max_accelerated_files", "16000");
     // Bundles are read-only (app bundle) or activated by rename (OTA):
     // fresh mtimes never mean a half-written file, so cache on first launch.
