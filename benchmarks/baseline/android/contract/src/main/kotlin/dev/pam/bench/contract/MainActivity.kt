@@ -165,17 +165,26 @@ private class ChatState {
 
 private data class Tick(val updates: Int, val progress: Float, val done: Boolean)
 
-/** The data source the screen subscribes to, producing off the main thread. */
+/**
+ * The data source the screen subscribes to, producing off the main thread.
+ * Same cadence as `Timers::every(8, …)` on the PAM side: tick n is due n
+ * intervals after the start, so a late wake-up does not push the later ticks
+ * back, and ticks already overdue when the producer gets the CPU are skipped,
+ * not emitted in a burst.
+ */
 private fun ticks(): Flow<Tick> = flow {
     val started = SystemClock.uptimeMillis()
+    var deadline = started + UPDATE_INTERVAL_MS
     var updates = 0
     while (true) {
-        delay(UPDATE_INTERVAL_MS)
-        val elapsed = SystemClock.uptimeMillis() - started
+        delay(deadline - SystemClock.uptimeMillis())
+        val now = SystemClock.uptimeMillis()
+        val elapsed = now - started
         updates++
         val done = elapsed >= STREAM_DURATION_MS
         emit(Tick(updates, (elapsed.toFloat() / STREAM_DURATION_MS).coerceAtMost(1f), done))
         if (done) break
+        deadline = nextDeadline(deadline, SystemClock.uptimeMillis(), UPDATE_INTERVAL_MS)
     }
 }.flowOn(Dispatchers.Default)
 
