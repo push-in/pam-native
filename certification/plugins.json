@@ -221,7 +221,7 @@
             "commit": "ce4cd64cd0da9ee7d1eb42fd37d64e8c16cb47a1",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-intents",
