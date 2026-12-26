@@ -2,3 +2,5 @@ build/
 build-asan/
 build-desktop/
 build-asan-desktop/
+build-oracle/
+build-oracle-desktop/

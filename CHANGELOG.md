@@ -41,6 +41,22 @@
   draw), so a gap after the bind shows whether it is the host's own work or
   the main thread waiting for the EGL context (board #1198).
 
+- Performance (epic #702): on Android and iOS, a structural patch (a row, a
+  toast or a badge joining or leaving the screen) lays out only what it
+  touched, as property patches and the PAM Desktop engine already did. It
+  used to lay out the whole tree and ask the host to measure every text
+  again: with a toast shown and hidden 500 times over a 300-row
+  `ScrollView`, the host text measurer went from 90,768 calls to 1,268, and
+  the engine's instructions per patch dropped by 76%. The batches are
+  byte-for-byte the same as with a full layout. A patch that follows a
+  change of viewport, text scale, insets, keyboard, surface policy, text
+  measurer or fonts still lays out the whole tree (board #1213).
+- Fix: two cases where the incremental layout of a patch differed from a
+  full layout. A modal (laid out on its own surface) inside a container that
+  was laid out again kept the frames of its place in the container's flow,
+  and a list row whose margins took its whole height reused a wrong row
+  extent. `scripts/engine-check.sh` now checks the golden corpus against a
+  full-layout build of the engine (board #1213).
 - `Timers::every()` keeps a fixed cadence. Each tick used to wait a whole
   interval after PHP handled the previous one, so the host's and the worker's
   delay added up: `every(16)` ran at about 54 Hz, and a clock ticking with

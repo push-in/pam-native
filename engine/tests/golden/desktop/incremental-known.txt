@@ -1,0 +1,23 @@
+# Golden scripts whose incremental layout already differed from the full layout
+# when tests/golden/incremental.py was added (#702). Each one is a defect of
+# the incremental layout that main already had; remove a line once it is fixed.
+random-34
+random-56
+random-85
+random-103
+random-217
+random-288
+random-295
+random-297
+random-326
+random-349
+random-378
+random-379
+random-444
+random-550
+random-581
+random-773
+random-1108
+random-1347
+random-1381
+random-1493

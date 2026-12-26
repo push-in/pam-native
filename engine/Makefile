@@ -68,6 +68,6 @@ asan:
 		SANITIZE="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined" test
 
 clean:
-	rm -rf build build-asan build-desktop build-asan-desktop
+	rm -rf build build-asan build-desktop build-asan-desktop build-oracle build-oracle-desktop
 
 .PHONY: all test asan tools driver clean
