@@ -1733,7 +1733,9 @@ public final class PamRuntime {
     /// mutations) is committed after this frame's Core Animation commit (a
     /// one-shot beforeWaiting observer ordered after CA's), in the idle time
     /// before the next tick, instead of lengthening the frame that is running.
-    /// Small batches (a keystroke echo, a toggle) stay in this frame.
+    /// Small batches (a keystroke echo, a toggle) stay in this frame, and so
+    /// do the small batches of a state stream that piled up during a long
+    /// frame (`isHeavyCommit` counts a repeated property once).
     private var commitAfterFrameScheduled = false
     private var commitAfterFrameObserver: CFRunLoopObserver?
     private static let heavyCommitMutations = 32
@@ -1773,8 +1775,8 @@ public final class PamRuntime {
             stateLock.unlock()
             return true
         }
-        let mutations = pendingBatches.reduce(0) { $0 + $1.mutations.count }
-        let heavy = !closed && !surfaceAwaitingFirstFrame && mutations >= Self.heavyCommitMutations
+        let heavy = !closed && !surfaceAwaitingFirstFrame
+            && isHeavyCommit(pendingBatches, threshold: Self.heavyCommitMutations) { $0.mutations }
         if heavy { commitAfterFrameScheduled = true }
         stateLock.unlock()
         guard heavy else { return false }
