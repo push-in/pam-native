@@ -76,6 +76,11 @@ requireFragments($ci, 'ci.yml', [
     "          scripts/engine-check.sh\n",
     "          scripts/build-performance.sh release --check\n",
     "          php packages/native/tests/cli/unit.php\n",
+    "python3 -m unittest scripts/test_changelog_release.py\n",
+    "python3 -m unittest scripts/test_composer_package_tag.py\n",
+    // Pull requests write changelog.d/ fragments, never on top of ## Unreleased.
+    "        run: python3 scripts/changelog-release.py --check\n",
+    "        if: github.event_name == 'pull_request'\n        run: python3 scripts/changelog-release.py --no-new-entries HEAD^1\n",
     "            runtime/catalog.json \\\n",
     "if [ \"\${{ matrix.api-level }}\" = \"36\" ]; then PAM_HOME=\"\$GITHUB_WORKSPACE\" PAM_NATIVE_HOME=\"\$GITHUB_WORKSPACE\" php packages/native/bin/pam-native prepare examples/showcase; fi\n",
     "if [ \"\${{ matrix.api-level }}\" = \"36\" ]; then ./examples/showcase/.pam-native/android/gradlew -p examples/showcase/.pam-native/android -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR :macrobenchmark:connectedBenchmarkAndroidTest; fi\n",

@@ -147,6 +147,30 @@ class ReleaseRefTest(unittest.TestCase):
         self.run_git(self.clone, "checkout", "--quiet", "--detach", commit)
         self.assertRefused("no '## 1.60.0 - YYYY-MM-DD' section", version="1.60.0", commit=commit)
 
+    def commit_fragments(self, *names: str) -> str:
+        fragments = self.origin / "changelog.d"
+        fragments.mkdir(exist_ok=True)
+        for name in names:
+            (fragments / name).write_text("- iOS: a change.\n")
+        self.run_git(self.origin, "add", "-A")
+        self.run_git(self.origin, "commit", "--quiet", "-m", "fragments")
+        commit = self.run_git(self.origin, "rev-parse", "HEAD")
+        self.run_git(self.clone, "fetch", "--quiet", "origin")
+        self.run_git(self.clone, "checkout", "--quiet", "--detach", commit)
+        return commit
+
+    def test_a_fragment_left_in_changelog_d_is_refused(self) -> None:
+        commit = self.commit_fragments("README.md", "ios-timers.md", "android-ime.md")
+        self.assertRefused(
+            "changelog.d/android-ime.md, changelog.d/ios-timers.md at "
+            f"{commit} not folded into CHANGELOG.md: run scripts/changelog-release.py 1.59.0",
+            commit=commit,
+        )
+
+    def test_changelog_d_with_only_its_readme_is_released(self) -> None:
+        commit = self.commit_fragments("README.md")
+        self.assertIn("- iOS: something else.", self.resolve(commit=commit))
+
     def test_an_unreleased_heading_is_not_a_release_section(self) -> None:
         self.assertIsNone(REF.changelog_section("# Changelog\n\n## Unreleased\n\n- x\n", "1.59.0"))
         self.assertIsNone(REF.changelog_section("## 1.59.0\n\n- no date\n", "1.59.0"))

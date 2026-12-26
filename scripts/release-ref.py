@@ -16,7 +16,10 @@ The release-ref job refuses the run, before anything is built, unless:
 - the tag ``vX.Y.Z`` exists neither in the clone nor on the remote (a
   published version is never rebuilt);
 - ``Protocol::SDK_VERSION`` and a ``## X.Y.Z - YYYY-MM-DD`` section of the
-  CHANGELOG, at that commit, both name the version.
+  CHANGELOG, at that commit, both name the version;
+- no fragment is left in ``changelog.d/`` at that commit: the version pull
+  request folds them into the section (``scripts/changelog-release.py``), and
+  one left behind would be missing from the notes of this release.
 
 It writes that CHANGELOG section, the body of the draft, to ``--notes``.
 
@@ -34,6 +37,7 @@ from pathlib import Path
 
 PROTOCOL = "packages/native/src/Protocol.php"
 CHANGELOG = "CHANGELOG.md"
+FRAGMENTS = "changelog.d"
 
 
 class ReleaseRefError(Exception):
@@ -59,6 +63,14 @@ def show(repository: Path, commit: str, path: str) -> str:
 def sdk_version(protocol: str) -> str | None:
     match = re.search(r"SDK_VERSION = '([^']*)'", protocol)
     return match.group(1) if match else None
+
+
+def unfolded_fragments(repository: Path, commit: str) -> list[str]:
+    """The ``changelog.d/*.md`` fragments at ``commit``, besides its README."""
+    listing = git(repository, "ls-tree", "--name-only", f"{commit}:{FRAGMENTS}", check=False)
+    if listing.returncode != 0:
+        return []
+    return sorted(name for name in listing.stdout.splitlines() if name.endswith(".md") and name != "README.md")
 
 
 def changelog_section(changelog: str, version: str) -> str | None:
@@ -107,6 +119,13 @@ def resolve(repository: Path, version: str, commit: str, main_ref: str, remote: 
     notes = changelog_section(show(repository, commit, CHANGELOG), version)
     if notes is None or not notes.strip():
         raise ReleaseRefError(f"{CHANGELOG} at {commit} has no '## {version} - YYYY-MM-DD' section with content")
+    left = unfolded_fragments(repository, commit)
+    if left:
+        paths = ", ".join(f"{FRAGMENTS}/{name}" for name in left)
+        raise ReleaseRefError(
+            f"{paths} at {commit} not folded into {CHANGELOG}: "
+            f"run scripts/changelog-release.py {version} in the version pull request"
+        )
     return notes
 
 
