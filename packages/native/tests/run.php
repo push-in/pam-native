@@ -149,6 +149,7 @@ use Pam\Native\System\Haptics;
 use Pam\Native\System\Caches;
 use Pam\Native\System\Clipboard;
 use Pam\Native\System\DeviceInfo;
+use Pam\Native\Licenses;
 use Pam\Native\System\Files;
 use Pam\Native\Storage\Storage;
 use Pam\Native\Modules\NativeModuleException;
@@ -3972,6 +3973,66 @@ try {
     $unsafeAssetRejected = true;
 }
 $assert($unsafeAssetRejected, 'Files copyAsset must reject traversal before crossing the bridge.');
+
+$copyFailure = null;
+$failingCopy = Files::copyAsset(
+    'assets/missing.webp',
+    'drafts/missing.webp',
+    static function (FileReference $_): void {},
+    static function (string $error) use (&$copyFailure): void {
+        $copyFailure = $error;
+    },
+);
+Runtime::dispatchModuleResult($failingCopy, ModuleResultStatus::Failure->value, 'assets/missing.webp not found');
+$assert($copyFailure === 'assets/missing.webp not found', 'Files copyAsset must hand a native failure to its failure callback.');
+
+// Licenses::notices (ADR 0043): the NOTICES asset, copied into the cache, then read.
+$noticesText = null;
+$noticesFailure = null;
+$noticesRequest = Licenses::notices(
+    static function (string $text) use (&$noticesText): void {
+        $noticesText = $text;
+    },
+    static function (string $error) use (&$noticesFailure): void {
+        $noticesFailure = $error;
+    },
+);
+$noticesCopy = TestDiagnostics::$moduleCall;
+$assert(
+    $noticesCopy !== null
+        && $noticesCopy['requestId'] === $noticesRequest
+        && $noticesCopy['module'] === 'files'
+        && $noticesCopy['method'] === 'copyAsset'
+        && Wire::decodeMap($noticesCopy['payload']) == ['assetPath' => 'NOTICES', 'path' => 'cache/pam-notices/NOTICES'],
+    'Licenses notices must copy the NOTICES asset into the cache folder.',
+);
+Runtime::dispatchModuleResult($noticesRequest, ModuleResultStatus::Success->value, Wire::map([
+    'path' => 'cache/pam-notices/NOTICES',
+    'name' => 'NOTICES',
+    'mimeType' => 'application/octet-stream',
+    'size' => 21,
+]));
+$noticesRead = TestDiagnostics::$moduleCall;
+$assert(
+    $noticesRead !== null && $noticesRead['method'] === 'read'
+        && Wire::decodeMap($noticesRead['payload']) == ['path' => 'cache/pam-notices/NOTICES']
+        && $noticesText === null,
+    'Licenses notices must read the copy it made, and answer only after the read.',
+);
+Runtime::dispatchModuleResult($noticesRead['requestId'], ModuleResultStatus::Success->value, Wire::map(['data' => base64_encode("THIRD-PARTY NOTICES\n")]));
+$assert($noticesText === "THIRD-PARTY NOTICES\n" && $noticesFailure === null, 'Licenses notices must hand the asset text to the callback.');
+
+$noticesText = null;
+$missingNotices = Licenses::notices(
+    static function (string $text) use (&$noticesText): void {
+        $noticesText = $text;
+    },
+    static function (string $error) use (&$noticesFailure): void {
+        $noticesFailure = $error;
+    },
+);
+Runtime::dispatchModuleResult($missingNotices, ModuleResultStatus::Failure->value, 'NOTICES not found');
+$assert($noticesText === null && $noticesFailure === 'NOTICES not found', 'Licenses notices must report a missing asset (iOS, old builds) to the failure callback.');
 
 $downloadedFile = null;
 $downloadRequest = Files::download(

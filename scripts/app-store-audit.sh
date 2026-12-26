@@ -35,10 +35,25 @@ case "${platform}" in
 android)
     "${cli[@]}" prepare "${project}"
     host="${project}/.pam-native/android"
-    "${host}/gradlew" -p "${host}" --quiet :app:processReleaseMainManifest
+    "${host}/gradlew" -p "${host}" --quiet :app:processReleaseMainManifest :app:pamThirdPartyNoticesRelease
     manifest=$(find "${host}/app/build/intermediates/merged_manifest/release" -name AndroidManifest.xml | head -1)
     [ -n "${manifest}" ] || die "Gradle wrote no merged release manifest"
     cp "${manifest}" "${out}/${name}-AndroidManifest.xml"
+    # Third-party notices (ADR 0043): the pam/NOTICES asset names PHP, the
+    # app's Composer packages and the Android libraries, each with a license.
+    notices="${host}/app/build/generated/assets/pamThirdPartyNoticesRelease/pam/NOTICES"
+    [ -s "${notices}" ] || die "Gradle wrote no pam/NOTICES asset"
+    cp "${notices}" "${out}/${name}-NOTICES"
+    rule='=============================================================================='
+    for section in '^PHP 8\.[0-9]' '^pushinbr/pam-native ' '^Android libraries under Apache-2\.0$'; do
+        grep -A1 -B1 -E "${section}" "${notices}" | grep -q -- "${rule}" \
+            || die "pam/NOTICES has no section matching ${section}"
+    done
+    grep -qxE 'androidx\.core:core [0-9.]+( .*)?' "${notices}" || die "pam/NOTICES does not list androidx.core:core"
+    # A runtime from a PAM release that ships its notices names the PCRE2 it links.
+    if ! grep -q 'does not include its license texts' "${notices}"; then
+        grep -q '^PCRE2 ' "${notices}" || die "pam/NOTICES has the runtime's notices but no PCRE2 section"
+    fi
     python3 "${root}/scripts/app-store-audit.py" android "${out}/${name}-AndroidManifest.xml" \
         --report "${out}/${name}-android.app-store-audit.json" "$@"
     ;;

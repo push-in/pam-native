@@ -12,6 +12,7 @@ use Pam\Native\Cli\Json\Type;
 use Pam\Native\Cli\Json\Writer;
 use Pam\Native\Cli\Project\AndroidHost;
 use Pam\Native\Cli\Project\Bundle;
+use Pam\Native\Cli\Project\Notices;
 use Pam\Native\Cli\Project\Project;
 use Pam\Native\Cli\Project\Runtime;
 use Pam\Native\Cli\Project\RuntimeInstall;
@@ -107,7 +108,11 @@ final class Android
         $workspace = AndroidHost::sync($project, $nativeHome);
         AndroidHost::configure($project, $nativeHome, $runtime, $workspace, self::names($abis));
         AndroidHost::generateBindings($project, $workspace);
-        Bundle::stageAndroid($project, $workspace, true);
+        $notices = [];
+        foreach (self::names($abis) as $abi) {
+            $notices[] = Fs::join(Fs::join($runtime->root, $abi), Notices::RUNTIME_FILE);
+        }
+        Bundle::stageAndroid($project, $workspace, true, $notices);
 
         return $workspace;
     }
