@@ -500,7 +500,8 @@ Levers, largest first, with the #702 phase that owns them:
    segment.
 2. **Native malloc, about 2.7 MiB (phase 7).** Allocations outside the Zend
    heap, not attributed yet (engine start-up, the bridge and ICU are the
-   candidates). The next step is heapprofd on the same scenario.
+   candidates). Since board #1225 the baseline's `native-heap.md` splits it
+   by library and engine function (heapprofd on the same idle point).
 3. **Zend MM chunks, about 2.4 MiB (phase 7).** Two 2 MiB chunks are
    resident for 1.4 MiB in use. Releasing the cached chunk after boot
    (`gc_mem_caches()`) or a smaller first chunk saves up to about 1 MiB.
