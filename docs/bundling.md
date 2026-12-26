@@ -34,8 +34,13 @@ out what only development needs:
   `autoload` path, `vendor/` or the entry script stays;
 - `composer.lock` and the whole `vendor/bin` directory (command-line proxies;
   the device runs none);
+- `AGENTS.md` and `CLAUDE.md` at the root (the guides `pam init` writes for
+  coding agents);
 - the JSON schemas and editor data of the SDK
-  (`vendor/pushinbr/pam-native/packages/native/resources`).
+  (`vendor/pushinbr/pam-native/packages/native/resources`) and its CLI
+  launchers (`vendor/pushinbr/pam-native/packages/native/bin`). The launchers
+  are removed after the autoloader dump below, because `pam composer` resolves
+  its command through them.
 
 `vendor/composer/installed.json` stays, because PAM Native finds the app root
 and its plugins through it, but keeps only the runtime packages with their
