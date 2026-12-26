@@ -25,7 +25,8 @@ keep the three above):
 4. `phpStateStream`: PHP changes a text and a progress bar every 8 ms for 5 s
    while the 10,000-row list below keeps scrolling, on `Timers::every(8, …)`
    (fixed cadence: each tick is due 8 ms after the previous one, however
-   late the timer and the worker were). The state changes
+   late the timer and the worker were). The Compose app's stream and chat
+   keep the same cadence and skip overdue ticks the same way. The state changes
    the stream produced per iteration (its own tick counter, not what a frame
    showed) are written to `phpStateStream-updates.json`. A frame shows at most
    one state, so `frameCount`, and on PAM Native `PamNative.mountCount`, bound
