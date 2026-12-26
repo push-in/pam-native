@@ -1,0 +1,2 @@
+Use of this library is subject to the Android Software Development Kit License
+Agreement: https://developer.android.com/studio/terms.html

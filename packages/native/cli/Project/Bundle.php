@@ -43,11 +43,19 @@ final class Bundle
      * `stage_android_bundle`: the bundle tree under `assets/pam`, then its
      * PHP code moved into the `PNB1` pack the Android host installs from.
      */
-    public static function stageAndroid(Project $project, string $workspace, bool $precompile): void
+    /**
+     * @param ?list<string> $runtimeNotices the runtime's THIRD-PARTY-NOTICES of each
+     *        ABI the app builds (null: the app gets no third-party notices input)
+     */
+    public static function stageAndroid(Project $project, string $workspace, bool $precompile, ?array $runtimeNotices = null): void
     {
         $assets = Fs::join($workspace, 'app/src/main/assets');
         $destination = Fs::join($assets, 'pam');
         self::stageAt($project, $destination, $precompile);
+        if ($runtimeNotices !== null) {
+            // Before the pack: it removes the directories that only held PHP.
+            Notices::writeAndroidInput($project, $destination, $runtimeNotices, Fs::join($workspace, Notices::ANDROID_INPUT));
+        }
         // 1.14 hosts installed from a per-file listing; the pack replaces it.
         $legacy = Fs::join($assets, 'pam-files.txt');
         if (file_exists($legacy)) {

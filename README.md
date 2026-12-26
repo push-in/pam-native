@@ -219,6 +219,15 @@ Bug reports, focused feature proposals, documentation fixes, components and plug
 
 PAM Native is open source under Apache-2.0. You may build and sell proprietary or open applications with it without a revenue limit or runtime royalty. See [LICENSING.md](LICENSING.md) for the plain-language grant and the full [LICENSE](LICENSE) for controlling terms.
 
+Every Android app carries its third-party notices: the build writes the license texts of the PHP runtime, the Composer packages in the bundle and the Android libraries in the APK to a `NOTICES` asset, and `Licenses::notices()` hands them to your licenses screen. See [Third-party notices](docs/third-party-notices.md).
+
+### Evaluated packages
+
+| Package | Use | Evaluation |
+| --- | --- | --- |
+| `com.google.android.gms:oss-licenses-plugin` 0.13.0 | Not used | Apache-2.0, Google, release 2026-07; reads only Maven POMs (often just a URL for androidx), never the PHP runtime or Composer packages, and its screen and reader are `play-services-oss-licenses`, a Google Play services library the core cannot require (stores without GMS). |
+| `com.mikepenz.aboutlibraries.plugin` 15.3.0 | Not used | Apache-2.0, 4.5k stars, a release every ~6 weeks; complete Maven coverage with SPDX texts. Rejected for now (ADR 0043): a third-party Gradle plugin from the Plugin Portal in every PAM app build, to cover only the Maven part, while the PHP runtime and Composer texts come from PAM anyway. It replaces the Maven part if that part outgrows ~200 lines. |
+
 <a id="docs"></a>
 ## <picture><img src=".github/assets/icons/book.svg" width="22" height="22" alt=""></picture> Docs
 

@@ -39,16 +39,19 @@ final class Files
     {
     }
 
-    /** @param Closure(string): void $callback */
-    public static function read(string $path, Closure $callback): int
+    /**
+     * @param Closure(string): void $callback
+     * @param null|Closure(string): void $failure the native error (missing file, over the 1 MiB bridge limit)
+     */
+    public static function read(string $path, Closure $callback, ?Closure $failure = null): int
     {
-        return self::invoke('read', ['path' => $path], static function (array $values) use ($callback): void {
+        return self::invokeOptionalFailure('read', ['path' => $path], static function (array $values) use ($callback): void {
             $decoded = base64_decode((string) ($values['data'] ?? ''), true);
             if ($decoded === false) {
                 throw new RuntimeException('Native file payload is invalid.');
             }
             $callback($decoded);
-        });
+        }, $failure);
     }
 
     /**
@@ -82,15 +85,19 @@ final class Files
         );
     }
 
-    /** @param Closure(FileReference): void $callback */
-    public static function copyAsset(string $assetPath, string $destination, Closure $callback): int
+    /**
+     * @param Closure(FileReference): void $callback
+     * @param null|Closure(string): void $failure the native error (no such asset, destination outside the sandbox)
+     */
+    public static function copyAsset(string $assetPath, string $destination, Closure $callback, ?Closure $failure = null): int
     {
         $assetPath = self::assetPath($assetPath);
 
-        return self::invoke(
+        return self::invokeOptionalFailure(
             'copyAsset',
             ['assetPath' => $assetPath, 'path' => $destination],
             static fn (array $values): mixed => $callback(self::reference($values)),
+            $failure,
         );
     }
 

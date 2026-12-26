@@ -26,6 +26,56 @@ final class Notices
 
     private const int MAX_LICENSE_FILE_BYTES = 1024 * 1024;
 
+    /** What PAM's runtime builder writes next to each ABI's libphp. */
+    public const string RUNTIME_FILE = 'THIRD-PARTY-NOTICES';
+
+    /**
+     * The runtime and Composer part of an Android app's notices, outside the
+     * assets: the host's Gradle build appends the Maven modules and writes the
+     * `pam/NOTICES` asset (ADR 0043).
+     */
+    public const string ANDROID_INPUT = 'app/pam-notices/bundle.txt';
+
+    /** The asset the notices become, relative to the staged bundle. */
+    public const string ASSET = 'NOTICES';
+
+    /**
+     * Writes the Android notices input for a staged bundle. A runtime built
+     * before PAM shipped THIRD-PARTY-NOTICES gets a warning and a section that
+     * says so, never a failed build.
+     *
+     * @param list<string> $runtimeFiles
+     */
+    public static function writeAndroidInput(Project $project, string $staged, array $runtimeFiles, string $target): void
+    {
+        if (file_exists(Fs::join($staged, self::ASSET))) {
+            throw new Failure('the app ships a file named ' . self::ASSET . ' at its root; the third-party notices asset uses that name, so rename the file');
+        }
+        $present = array_values(array_filter($runtimeFiles, is_file(...)));
+        $missing = array_values(array_diff($runtimeFiles, $present));
+        if ($missing !== []) {
+            // One runtime directory per build, one subdirectory per ABI.
+            $abis = array_map(static fn (string $file): string => basename(dirname($file)), $missing);
+            fwrite(STDERR, 'PAM Native warning: the PHP runtime in ' . Fs::display(dirname($missing[0], 2)) . ' ships no ' . self::RUNTIME_FILE
+                . ' for ' . implode(', ', $abis) . "; the app's notices name PHP without the license texts of the libraries the runtime bundles."
+                . " A runtime from a newer PAM release ships them.\n");
+        }
+        $runtime = self::runtimeSections($present);
+        if ($runtime === []) {
+            $runtime[] = [
+                'title' => 'PHP ' . $project->manifest['runtime']['php'],
+                'license' => 'PHP-3.01, with the licenses of the libraries PHP bundles',
+                'text' => "The PHP runtime this app was built with does not include its license texts.\nSee https://www.php.net/license/ and the PHP source distribution.",
+            ];
+        }
+        $directory = dirname($target);
+        $error = Fs::makeDirAll($directory);
+        if ($error !== null) {
+            throw new Failure('cannot create ' . Fs::display($directory) . ': ' . $error);
+        }
+        Fs::writeAtomic($target, self::render($runtime, self::composerSections($project->root, $staged)));
+    }
+
     /**
      * The sections of the runtime's THIRD-PARTY-NOTICES files (one per ABI
      * the app builds), each section once: the ABIs build the same sources,
@@ -55,7 +105,7 @@ final class Notices
      * holds (a `require-dev` package left out of a release bundle, or a
      * directory a `.pamignore` excludes, ships nothing and needs no notice),
      * in `installed.json` order, with the license files at the top of the
-     * staged copy.
+     * installed package.
      *
      * @return list<array{title: string, license: string, text: string}>
      */
@@ -85,7 +135,8 @@ final class Notices
             $sections[] = [
                 'title' => $package['name'] . (is_string($version) && $version !== '' ? ' ' . $version : ''),
                 'license' => $licenses === [] ? 'not declared by the package' : implode(' OR ', $licenses),
-                'text' => self::licenseTexts(Fs::join($staged, $path)) ?? 'The package ships no license file.',
+                // From the installed package: staging keeps only what runs (pushinbr/pam-native ships bin/, composer.json and resources/).
+                'text' => self::licenseTexts(Fs::join($root, $path)) ?? 'The package ships no license file.',
             ];
         }
 
