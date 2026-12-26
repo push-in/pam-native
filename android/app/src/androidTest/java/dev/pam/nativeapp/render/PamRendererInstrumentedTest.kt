@@ -1445,6 +1445,63 @@ class PamRendererInstrumentedTest {
     }
 
     @Test
+    fun buttonHasOnlyTheElevationItsStyleGives() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val activity = launchActivity(instrumentation)
+        try {
+            onMain(instrumentation) {
+                val renderer = PamRenderer(activity, activity.host) { _, _, _ -> }
+                renderer.commit(
+                    listOf(
+                        listOf(
+                            Mutation.Create(node(1, 0, NodeKind.SCREEN, emptyMap())),
+                            Mutation.Create(node(2, 1, NodeKind.BUTTON, mapOf(
+                                PropKey.TEXT to PropValue.Text("Start"),
+                            ))),
+                            Mutation.Create(node(3, 1, NodeKind.BUTTON, mapOf(
+                                PropKey.TEXT to PropValue.Text("Raised"),
+                                PropKey.ELEVATION to PropValue.Decimal(6.0),
+                            ))),
+                            Mutation.Layout(1, Frame(0f, 0f, 360f, 720f)),
+                            Mutation.Layout(2, Frame(24f, 48f, 312f, 52f)),
+                            Mutation.Layout(3, Frame(24f, 124f, 312f, 52f)),
+                            Mutation.SetRoot(1),
+                        ),
+                    ),
+                )
+                activity.host.measure(
+                    View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY),
+                )
+                activity.host.layout(0, 0, 360, 720)
+                val screen = activity.host.getChildAt(0) as ViewGroup
+                val plain = screen.getChildAt(0) as Button
+                val raised = screen.getChildAt(1) as Button
+                // The renderer rounds dp to whole pixels (6 dp is 16 px at 2.625x).
+                val authored = roundedDp(raised, 6f).toFloat()
+
+                // Theme.Material's state list animator would give the plain
+                // button 2 dp (and 4 dp more while pressed) and reset the
+                // authored elevation on every state change.
+                for (button in listOf(plain, raised)) {
+                    assertNull(button.stateListAnimator)
+                    button.isPressed = true
+                    button.jumpDrawablesToCurrentState()
+                    button.isPressed = false
+                    button.isEnabled = false
+                    button.isEnabled = true
+                }
+                assertEquals(0f, plain.elevation, 0f)
+                assertEquals(0f, plain.translationZ, 0f)
+                assertEquals(authored, raised.elevation, 0f)
+                assertEquals(0f, raised.translationZ, 0f)
+            }
+        } finally {
+            activity.finish()
+        }
+    }
+
+    @Test
     fun themedStarterPaintsAVisibleNonUniformFirstFrame() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val activity = launchActivity(instrumentation)
