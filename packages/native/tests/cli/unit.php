@@ -2194,6 +2194,10 @@ try {
     $write($app . '/tests/MainTest.php', "<?php\nnamespace App\\Tests;\nfinal class MainTest {}\n");
     // A suite only PHPUnit names (no autoload-dev), as in the pam init native template.
     $write($app . '/integration/FlowTest.php', "<?php\nfinal class FlowTest {}\n");
+    // The agent guides pam init writes at the root, and a docs/ guide of the app that stays.
+    $write($app . '/AGENTS.md', "# Agent guide\n");
+    $write($app . '/CLAUDE.md', "@AGENTS.md\n");
+    $write($app . '/docs/AGENTS.md', "# App notes\n");
     $write($app . '/phpunit.xml', '<phpunit><testsuites><testsuite name="app"><directory>tests</directory>'
         . '<directory>./integration/</directory><directory>src</directory><directory>../outside</directory></testsuite></testsuites></phpunit>');
     $composer = Tools::commandExists('composer') ? ['composer'] : (Tools::commandExists('pam') ? ['pam', 'composer'] : null);
@@ -2201,10 +2205,13 @@ try {
     if ($composer !== null) {
         $installed = Process::status($composer[0], [...array_slice($composer, 1), 'install', '--no-interaction', '--no-progress', '--quiet'], true, $app);
         $assert($installed === 0, 'composer installs the fixture app (' . (is_int($installed) ? 'exit ' . $installed : $installed) . ')');
+        // The SDK as the Packagist package lays it out: CLI launchers beside the PHP SDK.
+        $write($app . '/vendor/pushinbr/pam-native/packages/native/bin/pam-native', "#!/usr/bin/env php\n<?php\n");
+        $write($app . '/vendor/pushinbr/pam-native/packages/native/src/Sdk.php', "<?php\n");
         $vendorDigest = Bundle::directoryDigest($app . '/vendor');
-        $assert(DevPackages::exclusions($app) === ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'composer.lock', 'vendor/bin',
+        $assert(DevPackages::exclusions($app) === ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'composer.lock', 'AGENTS.md', 'CLAUDE.md', 'vendor/bin',
             'vendor/pushinbr/pam-native/packages/native/resources', 'vendor/pushinbr/pam-native/resources', 'tests', 'integration', 'vendor/acme/devtool'],
-            'the dev package, the bin proxies, the lock file, the PHPUnit configuration and its test suites are excluded ('
+            'the dev package, the bin proxies, the lock file, the agent guides, the PHPUnit configuration and its test suites are excluded ('
             . implode(', ', DevPackages::exclusions($app)) . ')');
         $loaded = Project::load($app);
         $classes = static function (string $bundle): string {
@@ -2212,11 +2219,22 @@ try {
                 . '{ echo class_exists($class) ? 1 : 0; }';
             return (string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n -r ' . escapeshellarg($probe) . ' ' . escapeshellarg($bundle));
         };
+        // `pam composer` resolves its command through the SDK launchers of a PAM Native
+        // project (PAM-E005 without them): the staged copy must still have them while
+        // the release autoloader is written.
+        $guard = $devRoot . '/composer-needs-launchers';
+        $write($guard, "#!/bin/sh\n[ -f vendor/pushinbr/pam-native/packages/native/bin/pam-native ] "
+            . "|| { echo 'SDK launcher missing during the dump' >&2; exit 70; }\nexec "
+            . implode(' ', array_map('escapeshellarg', $composer)) . " \"\$@\"\n");
+        chmod($guard, 0755);
+        $previousComposer = getenv('PAM_NATIVE_COMPOSER');
+        putenv('PAM_NATIVE_COMPOSER=' . $guard);
         try {
             Bundle::$releaseStaging = true;
             Bundle::stageAt($loaded, $devRoot . '/release', false);
         } finally {
             Bundle::$releaseStaging = false;
+            putenv($previousComposer === false ? 'PAM_NATIVE_COMPOSER' : 'PAM_NATIVE_COMPOSER=' . $previousComposer);
         }
         Bundle::stageAt($loaded, $devRoot . '/debug', false);
         $release = $devRoot . '/release';
@@ -2232,6 +2250,10 @@ try {
         $assert(!file_exists($release . '/tests') && !file_exists($release . '/integration') && !file_exists($release . '/composer.lock')
             && !file_exists($release . '/vendor/bin') && is_file($release . '/vendor/acme/lib/bin/lib-tool'),
             'the release bundle leaves the test suites, composer.lock and vendor/bin out (#708)');
+        $assert(!file_exists($release . '/AGENTS.md') && !file_exists($release . '/CLAUDE.md') && is_file($release . '/docs/AGENTS.md')
+            && !file_exists($release . '/vendor/pushinbr/pam-native/packages/native/bin')
+            && is_file($release . '/vendor/pushinbr/pam-native/packages/native/src/Sdk.php'),
+            'the release bundle leaves the root agent guides and the SDK launchers out, and keeps the SDK and docs/');
         $slim = json_decode((string) file_get_contents($release . '/vendor/composer/installed.json'), true);
         $assert(is_array($slim) && array_column($slim['packages'], 'name') === ['acme/lib'] && $slim['dev-package-names'] === []
             && $slim['packages'][0]['extra'] === ['acme' => ['channel' => 'stable']]
@@ -2250,6 +2272,9 @@ try {
             && is_file($devRoot . '/debug/composer.lock') && is_file($devRoot . '/debug/vendor/bin/lib-tool')
             && (string) file_get_contents($devRoot . '/debug/vendor/composer/installed.json') === (string) file_get_contents($app . '/vendor/composer/installed.json'),
             'the debug bundle keeps tests, composer.lock, vendor/bin and the full installed.json');
+        $assert(is_file($devRoot . '/debug/AGENTS.md') && is_file($devRoot . '/debug/CLAUDE.md')
+            && is_file($devRoot . '/debug/vendor/pushinbr/pam-native/packages/native/bin/pam-native'),
+            'the debug bundle keeps the agent guides and the SDK launchers (pam dev)');
         // A .pamignore that leaves composer.json, installed.json or installed.php out of the bundle:
         // the dump still writes an autoloader without the dev packages (otherwise a `files` autoload
         // of a dev package would be required at boot and be gone), and the ignored files stay out.
@@ -2302,7 +2327,7 @@ try {
         ['name' => 'acme/composer', 'install-path' => '../composer'],
         ['name' => 'acme/default'],
     ], 'dev-package-names' => ['acme/escape', 'acme/local', 'acme/composer', 'acme/default']]));
-    $common = ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'composer.lock', 'vendor/bin',
+    $common = ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'composer.lock', 'AGENTS.md', 'CLAUDE.md', 'vendor/bin',
         'vendor/pushinbr/pam-native/packages/native/resources', 'vendor/pushinbr/pam-native/resources', 'tests', 'integration'];
     $assert(DevPackages::exclusions($app) === [...$common, 'vendor/acme/default'],
         'only dev package directories inside vendor/ are excluded');
