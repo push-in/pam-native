@@ -484,6 +484,7 @@ final class TemplateRenderer
         'rippleColor' => PropKey::RippleColor,
         'pressedBackgroundColor' => PropKey::PressBackgroundColor,
         'keyboardProgress' => PropKey::KeyboardProgress,
+        'scrollDriven' => PropKey::ScrollDriver,
         'pressedOpacity' => PropKey::PressOpacity,
         'pressedScale' => PropKey::PressScale,
         'collapsable' => PropKey::Collapsable,
@@ -5491,6 +5492,10 @@ final class TemplateRenderer
             PropKey::KeyboardProgress => $value instanceof \Pam\Native\Animation\KeyboardProgress
                 ? $value->encode()
                 : (is_string($value) && $value !== '' ? $value : null),
+            PropKey::ScrollDriver => $value instanceof \Pam\Native\Animation\ScrollDriver
+                && \Pam\Native\RendererContract::current()->supportsProperty(PropKey::ScrollDriver->value)
+                ? $value->encode()
+                : null,
             PropKey::AnimationProgram => $value instanceof Animation
                 ? $value->encode()
                 : (is_string($value) && $value !== '' ? $value : null),

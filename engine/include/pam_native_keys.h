@@ -632,6 +632,7 @@ enum pam_prop_key {
     PAM_PROP_MEDIA_TEXT_TRACK = 1040,
     PAM_PROP_ON_MEDIA_TRACKS = 1041,
     PAM_PROP_SENSITIVE = 1042,
+    PAM_PROP_SCROLL_DRIVER = 1043,
 #else
     /* Desktop table (pam-desktop-wire, from DESKTOP_BASE). */
     PAM_PROP_CURSOR = 2001,
@@ -1276,6 +1277,7 @@ enum pam_prop_key {
     X(1040, "MediaTextTrack") \
     X(1041, "OnMediaTracks") \
     X(1042, "Sensitive") \
+    X(1043, "ScrollDriver") \
 
 #define PAM_NATIVE_KIND_NAMES(X) \
     X(1, "Screen") \

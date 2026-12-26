@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App;
 
+use Pam\Native\Animation\ScrollDriver;
 use Pam\Native\Component;
 use Pam\Native\System\Timers;
 use Pam\Native\View;
+use Pam\Native\Worklets\Worklet;
+use Pam\Native\Worklets\WorkletTarget;
 
 final class FinanceDemo extends Component
 {
@@ -17,7 +20,12 @@ final class FinanceDemo extends Component
 
     public function render(): View
     {
-        return View::make('screens.finance');
+        // The balance label and its button fade out over the first 80 dp of
+        // the activity scroll, on the UI thread.
+        return View::make('screens.finance', [
+            'fadeOnScroll' => ScrollDriver::of('activity')
+                ->drive(WorkletTarget::Opacity, Worklet::input()->interpolate(0, 80, 1, 0)->clamp(0, 1)),
+        ]);
     }
 
     public function toggleBalance(): void
