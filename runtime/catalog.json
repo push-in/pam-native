@@ -2,15 +2,15 @@
     "schemaVersion": 1,
     "default": "8.5",
     "channels": {
-        "8.4": "8.4.27-r1",
-        "8.5": "8.5.12-r1"
+        "8.4": "8.4.28-r1",
+        "8.5": "8.5.13-r1"
     },
     "releases": {
-        "8.4.27-r1": {
-            "phpVersion": "8.4.27",
+        "8.4.28-r1": {
+            "phpVersion": "8.4.28",
             "runtimeRevision": 1,
-            "sourceUrl": "https://www.php.net/distributions/php-8.4.27.tar.xz",
-            "sourceSha256": "dcf93923b0e38e0d5252b25b796520b5a47761a08b3488b6d0b5d1115764d3f0",
+            "sourceUrl": "https://www.php.net/distributions/php-8.4.28.tar.xz",
+            "sourceSha256": "0c8ec360e5dd8154f270b2fd50cd44ecc824e6ee39c85f911312b80d4daecd72",
             "androidApi": 26,
             "ndkVersion": "27.1.12297006",
             "iosMinimumVersion": "15.0",
@@ -22,11 +22,11 @@
                 "tokenizer"
             ]
         },
-        "8.5.12-r1": {
-            "phpVersion": "8.5.12",
+        "8.5.13-r1": {
+            "phpVersion": "8.5.13",
             "runtimeRevision": 1,
-            "sourceUrl": "https://www.php.net/distributions/php-8.5.12.tar.xz",
-            "sourceSha256": "08bc2eba2a588654ade1357174aa646b761556c862dda0678345ee29ed481209",
+            "sourceUrl": "https://www.php.net/distributions/php-8.5.13.tar.xz",
+            "sourceSha256": "607602acaf0c3061818e9916ec44a058e8b3d43959a83862b9cd3ec7bf5b785f",
             "androidApi": 26,
             "ndkVersion": "27.1.12297006",
             "iosMinimumVersion": "15.0",
