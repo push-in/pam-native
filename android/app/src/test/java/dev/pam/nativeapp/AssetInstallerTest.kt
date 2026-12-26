@@ -473,6 +473,57 @@ class AssetInstallerTest {
         }
     }
 
+    /**
+     * Board #534: Gradle writes the third-party notices to `pam/NOTICES`
+     * after the CLI hashed the bundle. A tree without a pack or a listing
+     * (the oldest install path) verifies every file but the manifest, so it
+     * must leave that root asset out, and only that one.
+     */
+    @Test
+    fun aPlainTreeBundleInstallsBesideTheGeneratedNoticesAndNothingElseUnhashed() {
+        val bundle = mapOf("index.php" to "<?php echo 1;", "src/App.php" to "<?php final class App {}")
+        val notices = "THIRD-PARTY NOTICES\n"
+
+        fun install(extra: Map<String, String>): Result<File> {
+            val root = Files.createTempDirectory("pam-plain-tree").toFile()
+            try {
+                val assets = bundle + extra + ("manifest.sha256" to "${cliDigest(bundle)}\n")
+                fun children(path: String): Array<String> {
+                    val prefix = if (path == "pam") "" else path.removePrefix("pam/") + "/"
+                    return assets.keys.filter { it.startsWith(prefix) && it != prefix.removeSuffix("/") }
+                        .map { it.removePrefix(prefix).substringBefore('/') }.distinct().toTypedArray()
+                }
+                val open = { path: String ->
+                    assets[path.removePrefix("pam/")]?.byteInputStream() ?: throw java.io.FileNotFoundException(path)
+                }
+                return runCatching {
+                    AssetInstaller(root, open, { path -> if (path.startsWith("pam")) children(path) else emptyArray() })
+                        .install()
+                }
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+
+        assertTrue(install(mapOf("NOTICES" to notices)).isSuccess)
+        assertTrue(install(emptyMap()).isSuccess)
+        for (unhashed in listOf("src/NOTICES", "src/Extra.php")) {
+            val failure = install(mapOf("NOTICES" to notices, unhashed to "x")).exceptionOrNull()
+            assertEquals(unhashed, "Pam Native application bundle failed integrity verification", failure?.message)
+        }
+    }
+
+    /** The CLI's `manifest.sha256` of flat [files]: each path, a NUL and its bytes, in path order. */
+    private fun cliDigest(files: Map<String, String>): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        files.keys.sorted().forEach { path ->
+            digest.update(path.toByteArray())
+            digest.update(0)
+            digest.update(files.getValue(path).toByteArray())
+        }
+        return hexDigest(digest.digest())
+    }
+
     /** A `PNB1` bundle of [files] (plus its `manifest.sha256`) in one chunk, served like the APK assets. */
     private class PackedTestBundle(
         files: Map<String, String>,
