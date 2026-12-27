@@ -82,6 +82,18 @@ public struct PamPhpRuntimeConfiguration: Equatable {
         set(PAM_RENDERER_CONTRACT_VARIABLE, pamRendererContractJSON())
     }
 
+    /// The `[PamNativePerf] php …` boot line: what the host asks PHP for. `opcache` is `on`
+    /// unless `PAM_NATIVE_OPCACHE=0`. Whether compiled scripts then live in shared memory
+    /// or only in the file cache depends on the runtime build, so that mode is logged by
+    /// the bridge on the first batch (`[PamNativePerf] phpEmbedMs=… opcache=shm|file-only|off`).
+    static func perfLine(environment: (String) -> String?) -> String {
+        let opcache = environment("PAM_NATIVE_OPCACHE") == "0" ? "off" : "on"
+        return "[PamNativePerf] php memory_limit=\(environment(memoryLimitVariable) ?? "?")"
+            + " opcache=\(opcache)"
+            + " opcacheMemory=\(environment(opcacheMemoryVariable) ?? "?")"
+            + " immutableSources=\(environment(immutableSourcesVariable) ?? "?")"
+    }
+
     /// File cache entries are keyed by absolute script path and release
     /// builds never stat a source (`validate_timestamps=0`), so the stamp
     /// must change whenever any byte of the PHP bundle does, not only when
