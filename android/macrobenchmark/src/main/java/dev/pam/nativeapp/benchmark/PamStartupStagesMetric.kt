@@ -23,6 +23,8 @@ import androidx.benchmark.traceprocessor.TraceProcessor
  *   `reportFullyDrawn`;
  * - `pam-asset-install`: `bundleInstall` (embedded bundle extracted and
  *   verified);
+ * - `pam-font-warm`: `fonts` (the default typeface loaded and shaped off the
+ *   main thread, board #1363; absent from builds before it);
  * - `pam-startup`: `library` (`System.loadLibrary` of the engine) and
  *   `bundleResolve` (embedded or OTA entry), and inside it, only with an
  *   active OTA update, `otaDigest` (SHA-256 of `active.bundle`) and
@@ -470,6 +472,7 @@ class PamStartupStagesMetric : TraceMetric() {
         /** PAM Native's, in the order a cold start reaches them. */
         val PAM_STAGES = listOf(
             "bundleInstall",
+            "fonts",
             "onCreate",
             "library",
             "bundleResolve",
@@ -493,7 +496,7 @@ class PamStartupStagesMetric : TraceMetric() {
          * `queue.batch`, an async slice (API 29+), and the OTA stages inside
          * `bundleResolve`, only when an OTA update is active.
          */
-        val OPTIONAL = setOf("ActivityThreadMain", ACTIVITY_START, ACTIVITY_RESUME, "queue.batch", "otaDigest", "otaSlot")
+        val OPTIONAL = setOf("ActivityThreadMain", ACTIVITY_START, ACTIVITY_RESUME, "queue.batch", "otaDigest", "otaSlot", "fonts")
 
         // system_server's async slice for the launch: from the intent to the
         // first frame drawn (the end of a cold launch).

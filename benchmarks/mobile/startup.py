@@ -88,6 +88,7 @@ NATIVE_PATH = (
 # Off the path or inside a segment above, reported for where the time went.
 DETAILS = (
     ("bundleInstall", "asset-install", "embedded bundle extracted and verified (starts with the process)"),
+    ("fonts", "font-warm", "default typeface loaded and shaped off the main thread (starts with the process, #1363)"),
     ("library", "startup", "System.loadLibrary of the engine"),
     ("bundleResolve", "startup", "embedded or OTA entry resolved (waits for the install)"),
     ("otaDigest", "startup", "↳ SHA-256 of the active OTA bundle"),

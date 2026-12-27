@@ -604,6 +604,7 @@ class ColdStartStagesTest(unittest.TestCase):
         ("ActivityThreadMain", 60, 30),
         ("bindApplication", 100, 40),
         ("bundleInstall", 105, 300),
+        ("fonts", 102, 12),
         ("activityStart", 160, 200),
         ("activityResume", 400, 20),
         ("onCreate", 170, 120),
@@ -739,6 +740,7 @@ class ColdStartStagesTest(unittest.TestCase):
         self.assertIn("| `process` | launch intent until the new process binds | 100 | 70.0 | 30.0 |", text)
         self.assertIn("| ↳ `ActivityThreadMain` | in `process`: the new process before it binds | 30.0 | 10.0 | 20.0 |", text)
         self.assertIn("| `bundleInstall` | asset-install |", text)
+        self.assertIn("| `fonts` | font-warm | default typeface loaded and shaped off the main thread (starts with the process, #1363) | 12.0 |", text)
 
     def test_report_gives_the_absolute_time_to_initial_display_against_the_aep_criterion(self) -> None:
         import tempfile

@@ -140,6 +140,7 @@ bundle and compiles PHP like on the first launch after an install.
 | --- | --- | --- | --- |
 | `ActivityThreadMain`, `bindApplication`, `activityStart`, `activityResume` | main | platform | the new process before it binds, the bind (providers, `Application.onCreate`), the Activity's create and resume |
 | `bundleInstall` | `pam-asset-install` | host | the embedded bundle extracted and verified (starts with the process) |
+| `fonts` | `pam-font-warm` | host | the default typeface loaded and shaped off the main thread (starts with the process; board #1363) |
 | `onCreate` | main | host | all of `PamActivity.onCreate` |
 | `library` | `pam-startup` | host | `System.loadLibrary` of the engine |
 | `bundleResolve` | `pam-startup` | host | the embedded or OTA entry (waits for the install) |

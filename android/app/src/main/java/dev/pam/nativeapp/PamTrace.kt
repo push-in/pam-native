@@ -22,6 +22,9 @@ internal object PamTrace {
 
     /** Cold-start stages, in the order a launch reaches them. */
     const val START_BUNDLE_INSTALL = "PamNative.start.bundleInstall"
+
+    /** On `pam-font-warm`, from the start of the process: the default typeface loaded (board #1363). */
+    const val START_FONTS = "PamNative.start.fonts"
     const val START_ON_CREATE = "PamNative.start.onCreate"
     const val START_LIBRARY = "PamNative.start.library"
     const val START_BUNDLE_RESOLVE = "PamNative.start.bundleResolve"
@@ -69,11 +72,6 @@ internal object PamTrace {
      */
     const val BUNDLE_PREFETCH = "PamNative.bundle.prefetch"
 
-    /**
-     * On `pam-font-warm`, from the start of the process: the default
-     * typeface loaded and shaped before the first traversal (board #1363).
-     */
-    const val START_FONTS = "PamNative.fonts.warm"
 
     /**
      * Inside [START_ON_CREATE] (board #1198), one after the other on the main
