@@ -487,6 +487,7 @@ final class TemplateRenderer
         'pressedOpacity' => PropKey::PressOpacity,
         'pressedScale' => PropKey::PressScale,
         'collapsable' => PropKey::Collapsable,
+        'sensitive' => PropKey::Sensitive,
         'needsOffscreenAlphaCompositing' => PropKey::NeedsOffscreenAlphaCompositing,
         'accessibilityRole' => PropKey::AccessibilityRole,
         'accessibilityHint' => PropKey::AccessibilityHint,
@@ -1046,7 +1047,7 @@ final class TemplateRenderer
                             } else {
                                 $placing->slot = $slot;
                                 $placing->placed = $placed;
-                                $placingComponent->__pamPlace($placing);
+                                GranularRender::place($placingComponent, $placing);
                             }
                         }
                     }

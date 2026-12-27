@@ -12,7 +12,8 @@ use Pam\Native\Cli\Support\Process;
  * What a release bundle leaves out of the app's Composer install: the
  * packages of `require-dev` (Composer's own `dev-package-names` list), the
  * `vendor/bin` proxies, `composer.lock`, the root PHPUnit configuration and
- * the test directories it and `autoload-dev` name, and PAM Native's editor
+ * the test directories it and `autoload-dev` name, the root agent guides
+ * (`AGENTS.md`, `CLAUDE.md`), and PAM Native's CLI launchers and editor
  * schemas. The autoloader of the staged copy is then regenerated without
  * them and without `autoload-dev`, as `composer install --no-dev` would have
  * left it, and `installed.json` keeps only what the device reads. The
@@ -24,16 +25,30 @@ final class DevPackages
     private const array TEST_CONFIGURATION = ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml'];
 
     /**
-     * Files the device never reads: the lock file, the command-line proxies
+     * Files the device never reads: the lock file, the guides for coding
+     * agents that `pam init` writes at the root, the command-line proxies
      * (the device runs no `vendor/bin` script) and the JSON schemas and
      * editor data of the SDK (`resources/`, under the repository layout of
      * the Packagist package and under a path repository of packages/native).
      */
     private const array BUILD_ONLY = [
         'composer.lock',
+        'AGENTS.md',
+        'CLAUDE.md',
         'vendor/bin',
         'vendor/pushinbr/pam-native/packages/native/resources',
         'vendor/pushinbr/pam-native/resources',
+    ];
+
+    /**
+     * The SDK's CLI launchers, in both layouts. The device runs no SDK CLI,
+     * but `pam composer` resolves its command through them in a PAM Native
+     * project, so they are staged and only removed once the release
+     * autoloader is written (pruneLaunchers()).
+     */
+    private const array SDK_LAUNCHERS = [
+        'vendor/pushinbr/pam-native/packages/native/bin',
+        'vendor/pushinbr/pam-native/bin',
     ];
 
     /**
@@ -278,6 +293,21 @@ final class DevPackages
         if ($status !== 0) {
             throw new Failure('writing the release autoloader without the dev packages failed (' . $program . ' '
                 . implode(' ', $arguments) . ': exit ' . $status . ')');
+        }
+    }
+
+    /** Removes the SDK_LAUNCHERS of a staged release once its autoloader is written. */
+    public static function pruneLaunchers(string $destination): void
+    {
+        foreach (self::SDK_LAUNCHERS as $launchers) {
+            $directory = Fs::join($destination, $launchers);
+            if (Fs::entryType($directory) !== 'dir') {
+                continue;
+            }
+            $error = Fs::removeDirAll($directory);
+            if ($error !== null) {
+                throw new Failure('cannot remove ' . Fs::display($directory) . ': ' . $error);
+            }
         }
     }
 

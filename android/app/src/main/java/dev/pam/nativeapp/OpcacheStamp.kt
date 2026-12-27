@@ -19,6 +19,12 @@ internal object OpcacheStamp {
     private const val STAMP_FILE = "opcache.stamp"
     private val DIGEST = Regex("[a-f0-9]{64}")
 
+    /** The runtime's state directory, passed to `nativeStart`. */
+    fun stateDirectory(filesDirectory: File): File = File(filesDirectory, "pam/state")
+
+    /** The OPcache file cache in [stateDirectory] (the bridge sets `opcache.file_cache` to it). */
+    fun cacheDirectory(stateDirectory: File): File = File(stateDirectory, "opcache")
+
     fun stamp(entry: File): String {
         val release = entry.absoluteFile.parentFile ?: return entry.absolutePath
         val digest = runCatching {
@@ -30,7 +36,7 @@ internal object OpcacheStamp {
 
     /** Returns true when the cache was dropped (first run, new bundle). */
     fun prepare(stateDirectory: File, stamp: String): Boolean {
-        val cache = File(stateDirectory, "opcache")
+        val cache = cacheDirectory(stateDirectory)
         val stampFile = File(stateDirectory, STAMP_FILE)
         val previous = runCatching { stampFile.readText() }.getOrNull()
         if (previous == stamp) return false

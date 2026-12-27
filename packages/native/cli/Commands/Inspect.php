@@ -25,7 +25,11 @@ use Pam\Native\Protocol;
 final class Inspect
 {
 
-    public static function doctor(string $path): int
+    /**
+     * The Android doctor. `$iosMinimumBlocks`: an `ios.minimumVersion` below
+     * what a plugin requires fails it too (off for Android-only releases).
+     */
+    public static function doctor(string $path, bool $iosMinimumBlocks = true): int
     {
         $project = Project::load($path);
         $nativeHome = Runtime::nativeHome();
@@ -36,11 +40,8 @@ final class Inspect
         $debugId = $project->isolatedDebugApplicationId($error);
         $healthy = $debugId !== null;
         Tools::check('Debug application ID', $debugId !== null, $debugId ?? (string) $error);
-        $javaVersion = Tools::version('java', ['-version']);
-        $major = Tools::javaMajorVersion($javaVersion);
-        $javaReady = Tools::commandExists('java') && $major !== null && $major >= 17;
-        $healthy = $healthy && $javaReady;
-        Tools::check('Java 17+', $javaReady, $javaVersion);
+        $iosReady = self::iosMinimumCheck($project);
+        $healthy = self::javaCheck() && $healthy;
         $sdk = self::androidSdk($sdkError);
         $healthy = $healthy && $sdk !== null;
         Tools::check('Android SDK', $sdk !== null, $sdk === null ? (string) $sdkError : Fs::display($sdk));
@@ -62,7 +63,11 @@ final class Inspect
         $installLater = self::androidRuntimeRows($runtime->root, $phpVersion);
         $engine = self::engineCheck($nativeHome, 'compiled by CMake with the app');
         $healthy = $healthy && $engine;
-        if ($installLater !== []) {
+        $other = $installLater === [] ? null : self::otherBuildOfSeries($runtime, $installLater);
+        if ($other !== null) {
+            echo "\nPHP " . $phpVersion . ' (' . $runtime->id . ') is the Android runtime this PAM pins, but ' . Fs::display(dirname($runtime->root))
+                . ' holds ' . $other . " instead (a newer PAM release installed it): run `pam self-update`, then `pam mobile runtime:install`.\n";
+        } elseif ($installLater !== []) {
             echo "\nThe PHP " . $phpVersion . ' runtime for ' . implode(', ', $installLater)
                 . " is not installed yet: `pam mobile build` installs it, or run `pam mobile doctor --fix` to install it now.\n";
         }
@@ -70,6 +75,9 @@ final class Inspect
             throw new Failure('Pam Native doctor found blocking Android requirements');
         }
         echo "\nPam Native is ready to build Android applications.\n";
+        if (!$iosReady && $iosMinimumBlocks) {
+            throw new Failure('Pam Native doctor found an iOS minimum below what the installed plugins require');
+        }
 
         return 0;
     }
@@ -95,6 +103,52 @@ final class Inspect
         }
 
         return $missing;
+    }
+
+    /**
+     * The newest runtime build of the pinned PHP series that is newer than
+     * the pinned one (8.5.14-r1 beside a pinned 8.5.13-r1) and ready for
+     * every ABI in `$abis`: what an older PAM is left with after an earlier
+     * Pam Native downloaded the runtime of a newer PAM release.
+     *
+     * @param list<string> $abis
+     */
+    private static function otherBuildOfSeries(Runtime $runtime, array $abis): ?string
+    {
+        $pinned = self::runtimeBuild($runtime->id);
+        $parent = dirname($runtime->root);
+        $found = null;
+        foreach (is_dir($parent) ? (scandir($parent) ?: []) : [] as $id) {
+            $build = self::runtimeBuild($id);
+            if ($pinned === null || $build === null || $build[0] !== $pinned[0] || self::compareBuilds($build, $pinned) <= 0
+                || ($found !== null && self::compareBuilds($build, $found) <= 0)) {
+                continue;
+            }
+            if (array_filter($abis, static fn (string $abi): bool => !Runtime::readyAt(Fs::join($parent, $id), $abi)) === []) {
+                $found = $build;
+            }
+        }
+
+        return $found === null ? null : $found[0] . '.' . $found[1] . '-r' . $found[2];
+    }
+
+    /** `8.5.13-r1` as [series, patch, revision]. @return array{0: string, 1: int, 2: int}|null */
+    private static function runtimeBuild(string $id): ?array
+    {
+        if (preg_match('/^([0-9]+\.[0-9]+)\.([0-9]+)-r([0-9]+)$/D', $id, $match) !== 1) {
+            return null;
+        }
+
+        return [$match[1], (int) $match[2], (int) $match[3]];
+    }
+
+    /**
+     * @param array{0: string, 1: int, 2: int} $left
+     * @param array{0: string, 1: int, 2: int} $right
+     */
+    private static function compareBuilds(array $left, array $right): int
+    {
+        return [$left[1], $left[2]] <=> [$right[1], $right[2]];
     }
 
     /** `android_sdk`: ANDROID_HOME, ANDROID_SDK_ROOT, then ~/Android/Sdk. */
@@ -124,6 +178,26 @@ final class Inspect
         $error = 'Android SDK not found; set ANDROID_HOME';
 
         return null;
+    }
+
+    /**
+     * The `ios.minimumVersion` row: it must meet the highest iOS minimum of
+     * the installed plugins. Only iOS work needs it, so the other checks go
+     * on, and `doctor --fix` raises it (#785).
+     */
+    private static function iosMinimumCheck(Project $project): bool
+    {
+        $minimum = $project->manifest['ios']['minimum_version'];
+        $requirement = $project->iosPluginRequirement();
+        Tools::check(
+            'iOS minimum version',
+            $requirement === null,
+            $requirement === null
+                ? $minimum . ', meets every installed plugin'
+                : Project::iosRequirementText($requirement, $minimum) . '; run `pam mobile doctor --fix` to raise it',
+        );
+
+        return $requirement === null;
     }
 
     /** The C engine sources the build compiles; their fingerprint, or what is missing. */
@@ -169,6 +243,7 @@ final class Inspect
         Tools::check('PHP ' . $runtime->release['php_version'] . ' iOS runtime', true, $detail);
         $engine = self::engineCheck(Runtime::nativeHome(), 'prebuilt for this fingerprint or built with scripts/build-ios-engine.sh');
         $healthy = $healthy && $engine;
+        $healthy = self::iosMinimumCheck($project) && $healthy;
         if (!$healthy) {
             throw new Failure('Pam Native doctor found blocking iOS requirements');
         }
@@ -353,6 +428,7 @@ final class Inspect
         $nativeHome = Runtime::nativeHome();
         if (is_file(Fs::join($path, Project::MANIFEST_NAME))) {
             $project = Project::load($path);
+            $project->requireIosPluginMinimum();
             [$root, $plugins, $iosMinimum, $subject, $ownTests] = [$project->root, $project->plugins, $project->manifest['ios']['minimum_version'], $project->manifest['name'], false];
         } else {
             $plugin = Plugin::fromPackage($path);
@@ -480,5 +556,26 @@ final class Inspect
         }
 
         return $errors;
+    }
+
+    /**
+     * The Java row: the JDK Gradle will use (JAVA_HOME first, then the PATH)
+     * and where it came from. A JAVA_HOME without bin/java is a warning, and
+     * the PATH is checked instead.
+     */
+    public static function javaCheck(): bool
+    {
+        $java = Tools::java();
+        if ($java['invalid'] !== null) {
+            Tools::warn('JAVA_HOME', Fs::display($java['invalid']) . ' has no bin/java; Gradle will refuse it');
+        }
+        $version = Tools::version($java['command'], ['-version']);
+        $major = Tools::javaMajorVersion($version);
+        $found = Tools::commandExists($java['command']);
+        $ready = $found && $major !== null && $major >= 17;
+        $firstLine = (string) (preg_split('/\r?\n/', $version)[0] ?? '');
+        Tools::check('Java 17+', $ready, $found ? $firstLine . ' (' . $java['source'] . ')' : $version);
+
+        return $ready;
     }
 }

@@ -375,7 +375,7 @@ final class Plugin
             if (!isset($fields[$name])) {
                 throw new Failure($label . '.' . $name . ' is not an option of plugin ' . $plugin->package . '; it declares ' . implode(', ', $declared));
             }
-            $error = self::fieldValueError($fields[$name]['type'], $value);
+            $error = self::fieldValueError($fields[$name], $value);
             if ($error !== null) {
                 throw new Failure($label . '.' . $name . ' ' . $error);
             }
@@ -384,6 +384,17 @@ final class Plugin
             if ($field['required'] && !($config?->has((string) $name) ?? false)) {
                 throw new Failure($label . '.' . $name . ' is required by plugin ' . $plugin->package
                     . ($field['description'] === null ? '' : ' (' . $field['description'] . ')'));
+            }
+        }
+        foreach ($options['flags'] as [$flag, $option]) {
+            if (($config?->has($flag) ?? false) !== true || $config->get($flag) !== true) {
+                continue;
+            }
+            foreach ($option['requires'] as $name) {
+                if (!$config->has($name) && $fields[$name]['default'] === null) {
+                    throw new Failure($label . '.' . $name . ' is required by plugin ' . $plugin->package . ' when ' . $flag . ' is true'
+                        . ($fields[$name]['description'] === null ? '' : ' (' . $fields[$name]['description'] . ')'));
+                }
             }
         }
     }
@@ -574,11 +585,8 @@ final class Plugin
         if ($pluginIos === null) {
             throw new Failure('plugin ' . $package . ' has invalid iOS minimumVersion ' . Rust::debug($ios['minimum_version']) . '; expected major.minor');
         }
-        $appIos = Validate::iosVersion($app['ios']['minimum_version']);
-        if ($pluginIos > $appIos) {
-            throw new Failure('plugin ' . $package . ' requires iOS ' . $ios['minimum_version'] . ', but the app minimum is '
-                . $app['ios']['minimum_version'] . '; raise ios.minimumVersion in ' . Project::MANIFEST_NAME);
-        }
+        // An iOS minimum above the app's only blocks iOS work (Project::requireIosPluginMinimum):
+        // Android builds and the doctors go on, and `doctor --fix` raises it (#785).
         $directories = [...$ios['source_dirs'], ...$ios['resource_dirs']];
         foreach ($ios['extensions'] as $extension) {
             array_push($directories, ...$extension['source_dirs'], ...$extension['resource_dirs']);
@@ -594,6 +602,7 @@ final class Plugin
             }
         }
         self::validateIosIntegration($package, $ios);
+        self::validateIosExtensions($package, self::declaredIosExtensions($manifest));
         if ($manifest['idl'] !== null) {
             self::validatePath($package, $root, $manifest['idl']);
             if (!is_file(Fs::join($root, $manifest['idl']))) {
@@ -618,8 +627,9 @@ final class Plugin
 
     /**
      * `options`: capabilities an app turns on in `plugins.<configKey>`, each
-     * one an Android manifest fragment and/or an Info.plist fragment that only
-     * the apps enabling it receive (ADR 0022).
+     * one an Android manifest fragment, an Info.plist fragment, an
+     * entitlements fragment and/or iOS app extensions that only the apps
+     * enabling it receive (ADR 0022, entitlements: ADR 0034).
      */
     private static function validateOptions(string $package, string $root, ?array $options): void
     {
@@ -642,12 +652,35 @@ final class Plugin
             if ($description !== null && ($description === '' || strlen($description) > 512 || strpbrk($description, "\n\r\0") !== false)) {
                 throw new Failure($label . ' description must be one line of at most 512 bytes');
             }
+            $fields = array_map(static fn (array $field): string => $field[0], $options['fields']);
+            if (array_diff($option['requires'], $fields) !== [] || array_unique($option['requires']) !== $option['requires']) {
+                throw new Failure($label . ' requires must name fields of the same options, each once');
+            }
             $manifest = $option['android']['manifest'];
             $infoPlist = $option['ios']['info_plist'];
-            if ($manifest === null && $infoPlist === null) {
-                throw new Failure($label . ' must declare android.manifest or ios.infoPlist');
+            $entitlements = $option['ios']['entitlements'];
+            $extensions = $option['ios']['extensions'];
+            if ($manifest === null && $infoPlist === null && $entitlements === null && $extensions === []) {
+                throw new Failure($label . ' must declare android.manifest, ios.infoPlist, ios.entitlements or ios.extensions');
             }
-            foreach ([$manifest, $infoPlist] as $path) {
+            foreach ($extensions as $extension) {
+                foreach ([...$extension['source_dirs'], ...$extension['resource_dirs']] as $path) {
+                    self::validatePath($package, $root, $path);
+                    if (!is_dir(Fs::join($root, $path))) {
+                        throw new Failure($label . ' iOS path ' . Fs::display($path) . ' must be a directory');
+                    }
+                }
+                foreach ([$extension['entitlements'], $extension['info_plist']] as $path) {
+                    if ($path === null) {
+                        continue;
+                    }
+                    self::validatePath($package, $root, $path);
+                    if (!is_file(Fs::join($root, $path))) {
+                        throw new Failure($label . ' path ' . Fs::display($path) . ' must be a file');
+                    }
+                }
+            }
+            foreach ([$manifest, $infoPlist, $entitlements] as $path) {
                 if ($path === null) {
                     continue;
                 }
@@ -693,7 +726,7 @@ final class Plugin
             throw new Failure($label . ' is required, so it cannot have a default');
         }
         if ($field['default'] !== null) {
-            $error = self::fieldValueError($field['type'], $field['default']);
+            $error = self::fieldValueError($field, $field['default']);
             if ($error !== null) {
                 throw new Failure($label . ' default ' . $error);
             }
@@ -720,8 +753,40 @@ final class Plugin
         }
     }
 
+    /**
+     * Why `$value` cannot be a value of `$field`, or null: not of its type, or
+     * text its targets would not keep as is (push-in/pam-team#922). The
+     * Android manifest merger expands `${name}` again in the value a library
+     * placeholder put in the manifest, and aapt2 reads an attribute starting
+     * with `@` or `?`, after any white space, as a resource reference; Xcode
+     * expands `$(NAME)` and `${NAME}` in Info.plist strings. An Android
+     * resource keeps any text (`androidStringResource` escapes it).
+     */
+    private static function fieldValueError(array $field, mixed $value): ?string
+    {
+        $error = self::fieldTypeError($field['type'], $value);
+        if ($error !== null || !is_string($value)) {
+            return $error;
+        }
+        if ($field['android']['manifest_placeholder'] !== null) {
+            if (str_contains($value, '${')) {
+                return 'cannot contain "${": the Android manifest merger reads it as a placeholder of android.manifestPlaceholder; text like this needs a field with android.resource';
+            }
+            // aapt2 trims white space before it looks for a reference
+            $start = ltrim($value, " \t\n\r\v\f");
+            if (str_starts_with($start, '@') || str_starts_with($start, '?')) {
+                return 'cannot start with "@" or "?", spaces before them included: Android reads it as a resource reference in android.manifestPlaceholder; text like this needs a field with android.resource';
+            }
+        }
+        if ($field['ios']['plist_key'] !== null && (str_contains($value, '${') || str_contains($value, '$('))) {
+            return 'cannot contain "$(" or "${": Xcode expands them as build settings in ios.plistKey';
+        }
+
+        return null;
+    }
+
     /** Why `$value` is not a value of field type `$type`, or null. */
-    private static function fieldValueError(string $type, mixed $value): ?string
+    private static function fieldTypeError(string $type, mixed $value): ?string
     {
         return match ($type) {
             'bool' => is_bool($value) ? null : 'must be true or false',
@@ -729,7 +794,7 @@ final class Plugin
             'string' => is_string($value) && $value !== '' && strlen($value) <= self::FIELD_MAX_BYTES && preg_match('/[\x00-\x1f\x7f]/', $value) !== 1
                 ? null : 'must be a non-empty string of at most ' . self::FIELD_MAX_BYTES . ' bytes without control characters',
             'url' => is_string($value) && strlen($value) <= self::FIELD_MAX_BYTES && preg_match('~^https://[^\s/?#@]+(?:[/?#][^\s]*)?$~D', $value) === 1
-                && preg_match('/[\x00-\x1f\x7f]/', $value) !== 1 ? null : 'must be an https:// URL of at most ' . self::FIELD_MAX_BYTES . ' bytes',
+                && preg_match('/[\x00-\x1f\x7f]/', $value) !== 1 ? null : 'must be an https:// URL without user or password, of at most ' . self::FIELD_MAX_BYTES . ' bytes',
         };
     }
 
@@ -761,12 +826,62 @@ final class Plugin
         return $enabled;
     }
 
+    /**
+     * The iOS app extensions this plugin adds: its own (`ios.extensions`) and
+     * those of the options the app turned on (`options.flags.<flag>.ios.extensions`),
+     * so an application gets a new target, bundle identifier and provisioning
+     * profile only when it asked for the feature. Without an application (the
+     * plugin harness) every option counts.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function iosExtensions(?array $app): array
+    {
+        return self::declaredIosExtensions($this->manifest, $app === null ? null : $this->enabledOptions($app));
+    }
+
+    /** @param list<string>|null $enabled null for every option @return list<array<string, mixed>> */
+    private static function declaredIosExtensions(array $manifest, ?array $enabled = null): array
+    {
+        $extensions = $manifest['ios']['extensions'];
+        foreach ($manifest['options']['flags'] ?? [] as [$flag, $option]) {
+            if ($enabled === null || in_array($flag, $enabled, true)) {
+                array_push($extensions, ...$option['ios']['extensions']);
+            }
+        }
+
+        return $extensions;
+    }
+
+    /** @param list<array<string, mixed>> $extensions names and bundle suffixes are unique in the plugin */
+    private static function validateIosExtensions(string $package, array $extensions): void
+    {
+        $names = [];
+        $suffixes = [];
+        foreach ($extensions as $extension) {
+            if (!Validate::appleIdentifier($extension['name'])
+                || !Validate::bundleSuffix($extension['bundle_suffix'])
+                || isset($names["\0" . $extension['name']])
+                || isset($suffixes["\0" . $extension['bundle_suffix']])
+                || $extension['source_dirs'] === []) {
+                throw new Failure('plugin ' . $package . ' contains an invalid iOS extension declaration');
+            }
+            $names["\0" . $extension['name']] = true;
+            $suffixes["\0" . $extension['bundle_suffix']] = true;
+        }
+    }
+
     /** @return array{manifest: ?string, info_plist: ?string, description: ?string} one declared option */
     public function option(string $name): array
     {
         foreach ($this->manifest['options']['flags'] ?? [] as [$flag, $option]) {
             if ($flag === $name) {
-                return ['manifest' => $option['android']['manifest'], 'info_plist' => $option['ios']['info_plist'], 'description' => $option['description']];
+                return [
+                    'manifest' => $option['android']['manifest'],
+                    'info_plist' => $option['ios']['info_plist'],
+                    'entitlements' => $option['ios']['entitlements'],
+                    'description' => $option['description'],
+                ];
             }
         }
         throw new Failure('plugin ' . $this->package . ' has no option ' . Rust::debug($name));
@@ -871,19 +986,6 @@ final class Plugin
             if (!Project::validUsageDescription($key, $value)) {
                 throw new Failure('plugin ' . $package . ' contains an invalid iOS usage description');
             }
-        }
-        $names = [];
-        $suffixes = [];
-        foreach ($ios['extensions'] as $extension) {
-            if (!Validate::appleIdentifier($extension['name'])
-                || !Validate::bundleSuffix($extension['bundle_suffix'])
-                || isset($names["\0" . $extension['name']])
-                || isset($suffixes["\0" . $extension['bundle_suffix']])
-                || $extension['source_dirs'] === []) {
-                throw new Failure('plugin ' . $package . ' contains an invalid iOS extension declaration');
-            }
-            $names["\0" . $extension['name']] = true;
-            $suffixes["\0" . $extension['bundle_suffix']] = true;
         }
     }
 }

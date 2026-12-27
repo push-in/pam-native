@@ -3,21 +3,11 @@ package dev.pam.nativeapp.protocol
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
 
 private const val MAX_WIRE_BYTES = 1024 * 1024
 
 private fun strictWireUtf8(bytes: ByteArray, label: String): String =
-    try {
-        Charsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes))
-            .toString()
-    } catch (error: CharacterCodingException) {
-        throw IllegalArgumentException("$label is not valid UTF-8", error)
-    }
+    requireNotNull(StrictUtf8.decode(bytes)) { "$label is not valid UTF-8" }
 
 object WireMap {
     fun decode(bytes: ByteArray): Map<String, WireValue> =

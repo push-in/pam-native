@@ -45,6 +45,30 @@ the same patch operations in the same order, the same callbacks and the same
 errors. Apps change nothing. The PHP encoder remains the reference and the
 fallback (`PAM_NATIVE_ENCODER=php` forces it).
 
+Like the PHP encoder, the native one caches the encoded subtree of each
+keyed, DOM or reusable element (a component that did not render again) by
+its path, and writes it again without walking it while the same element
+object comes back under the same path. The patch skips every subtree the
+last frame emitted, so a frame costs what changed rather than the size of
+the tree. A cached subtree is encoded again when a windowed list inside it
+moved its window or when the `TextScalePolicy` changed. The encoder holds a
+reference to each cached element while a committed frame contains its
+subtree. On a host build, a timer `Text` that changes every tick next to a
+memoized component of 600 unchanged nodes went from 208 µs to 4.3 µs of
+encode per tick, and next to 6,000 nodes from 3.4 ms to 43 µs (the PHP
+encoder takes 40 µs and 375 µs); the first frame of a tree made of 2,000
+keyed rows costs about 7% more, for building the cache.
+
+The native encoder also keeps the encoded bytes of large values: a text or `BinaryValue` of 4 KB or more (a packed
+`NativeList` of 10,000 rows is ~320 KB) is validated and encoded once per PHP
+string and shared by every frame that passes the same string again, which
+`PackedLists` does while the rows array is unchanged. The patch then compares
+the two frames' values by identity instead of byte by byte. The encoder holds
+a reference to each such string until a committed frame stops using it, so
+the bytes cannot change behind it. On a host build, re-encoding a screen with
+that list next to a changing status text went from 37.5 µs to 11.6 µs per
+frame (median of 1,500; the same screen without the list takes 9.5 µs).
+
 `scripts/native-encoder-test.sh` builds the encoder as a host PHP extension
 and runs `packages/native/tests/native_encoder_equivalence.php` (full frames,
 patches, random trees with reused subtrees, DOM ids, holes, events, binary
@@ -111,6 +135,14 @@ child component therefore saves the parents' templates, as in React or Vue:
 typing in a composer component inside a sheet of a screen renders the
 composer alone.
 
+The same holds for a component passed as a child to an element builder in
+the owner's `render()` (`Column::make(Text::make('Lap times'), $this->clock)`):
+the builder puts the child's element in the tree as it is, so its new element
+takes that place as it is (with the same positional slot when holes, `null` or
+`false`, sit next to it). A clock component ticking at 120 Hz next to 500
+inline rows of its parent costs 0.30 ms per tick instead of 2.9 ms on the host
+build: the parent's `render()` and the encoding of its rows no longer run.
+
 The result is always the tree a full render would produce. The owner falls
 back to its full render whenever a child cannot be placed again exactly:
 
@@ -118,9 +150,11 @@ back to its full render whenever a child cannot be placed again exactly:
   component's tree);
 - the child is a lazy row of a `VirtualizedList`/`VirtualGrid` (built by the
   list window), or portal content;
-- the child was built in PHP code (`render()` returning elements) or by a
-  component tag with native events, bindings or `p-ripple` (not a compiled
-  `.pam` tag);
+- the child's element was built without a builder or a compiled tag (the
+  owner called `toElement()` and passed the element) or by a component tag
+  with native events, bindings or `p-ripple` (not a compiled `.pam` tag);
+- one render of the owner used the child twice (two builders, a builder and
+  a tag, or a builder and a `toElement()` call);
 - the owner's tree no longer holds the child's element exactly once.
 
 `#[AlwaysRender]` children of an updated owner render with it, as on a full
@@ -151,6 +185,14 @@ ancestor renders again), e.g. to compare.
 ## Incremental layout
 
 Property patches mark only their changed node IDs and ancestor paths as dirty.
+Structural patches do the same with the nodes they create, remove or move and
+their old and new parents, on Android and iOS as on the desktop: a toast or a
+row joining a screen no longer lays out the whole tree, and the host text
+measurer is only asked about the new text (500 toggles of a toast over a
+300-row `ScrollView`: 90,768 measurer calls before, 1,268 after; engine
+instructions per toggle down 76%). A structural patch after a layout input
+changed (viewport, text scale, safe area, keyboard, surface policy, text
+measurer, fonts) still lays out the whole tree.
 The C layout engine re-evaluates the affected container so flex, grid and
 sibling displacement remain correct, then stops descending whenever a clean
 subtree receives the same retained frame. Dirty subtrees are removed from the
@@ -159,6 +201,10 @@ changes. Fixed-size text boxes additionally bypass intrinsic measurement for
 text/font changes because their resolved geometry cannot change. Tests compare
 incremental output byte-for-byte with a complete layout and require a deep
 two-branch fixture to visit less than one quarter of its retained nodes.
+`scripts/engine-check.sh` also runs the whole golden corpus against an engine
+built with `-DPAM_LAYOUT_FULL_ORACLE=1`, where every incremental layout is a
+full one (`engine/tests/golden/incremental.py`): every batch must be the same,
+apart from the scripts listed in `incremental-known.txt`.
 Packaged-font advances include a bounded half-point platform guard so Android
 hinting cannot create a native wrap that the retained engine height did not
 reserve; this remains deterministic and requires no measurement bridge call.

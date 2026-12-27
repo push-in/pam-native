@@ -3267,6 +3267,14 @@ class PamRenderer(
                 isAllCaps = false
                 minHeight = 0
                 minWidth = 0
+                // Theme.Material's button lifts itself: its state list animator
+                // sets a 2 dp elevation (4 dp more while pressed), so every
+                // button cast a shadow the render thread drew again on each
+                // frame that crossed it, which neither iOS nor a Compose
+                // Material 3 button has. It also animated `elevation` on each
+                // state change, over the authored one. A button now has the
+                // elevation its style gives it and nothing else.
+                stateListAnimator = null
             }
             NodeKind.INPUT -> PamEditText(context).apply {
                 isSingleLine = true
@@ -5446,6 +5454,7 @@ class PamRenderer(
                 configureAccessibilityDelegate(view, state)
             }
             PropKey.TEST_ID -> view.transitionName = value.text(key)
+            PropKey.SENSITIVE -> applySensitivity(view, state, value.flag())
             PropKey.SHARED_TRANSITION_TAG ->
                 view.setTag(dev.pam.nativeapp.R.id.pam_shared_transition_tag, value.text(key))
             PropKey.SHARED_TRANSITION_CONFIG ->
@@ -6611,6 +6620,7 @@ class PamRenderer(
             PropKey.SAFE_AREA_MODE,
             -> applySafeAreaLayout(view, state)
             PropKey.TEST_ID -> view.transitionName = null
+            PropKey.SENSITIVE -> applySensitivity(view, state, sensitive = false)
             PropKey.SHARED_TRANSITION_TAG ->
                 view.setTag(dev.pam.nativeapp.R.id.pam_shared_transition_tag, null)
             PropKey.SHARED_TRANSITION_CONFIG ->
@@ -11281,6 +11291,11 @@ class PamRenderer(
         if (view is PamEditText && view.showSoftInputOnFocus) {
             modalAncestor(id)?.prepareAutoFocusKeyboard()
         }
+        Log.i(
+            AUTO_FOCUS_LOG,
+            "requested for ${view.transitionName}: attached=${view.isAttachedToWindow} " +
+                "shown=${view.isShown} focused=${view.hasFocus()} touchMode=${view.isInTouchMode}",
+        )
         attemptAutoFocus(view, attempt = 0)
     }
 
@@ -11323,7 +11338,20 @@ class PamRenderer(
         val shown = hiddenAutoFocusInputs.filter { it.isAttachedToWindow && it.isShown }
         shown.forEach { view ->
             hiddenAutoFocusInputs.remove(view)
+            Log.i(AUTO_FOCUS_LOG, "${view.transitionName} shown: focusing it")
             attemptAutoFocus(view, attempt = 0)
+        }
+    }
+
+    /** For the autoFocus log: the first ancestor that hides [view], or where its chain ends. */
+    private fun hiddenAncestor(view: View): String {
+        var current: View = view
+        while (true) {
+            if (current.visibility != View.VISIBLE) {
+                return "${current.javaClass.simpleName} visibility=${current.visibility}"
+            }
+            current = current.parent as? View
+                ?: return "root ${current.javaClass.simpleName} parent=${current.parent?.javaClass?.simpleName}"
         }
     }
 
@@ -11349,6 +11377,7 @@ class PamRenderer(
                 // (React Native focuses it on mount, the keyboard rising with
                 // the push), never while it stays hidden.
                 hiddenAutoFocusInputs.add(view)
+                Log.i(AUTO_FOCUS_LOG, "waits until shown: ${view.transitionName} (${hiddenAncestor(view)})")
                 return@postDelayed
             }
             hiddenAutoFocusInputs.remove(view)
@@ -11361,7 +11390,10 @@ class PamRenderer(
                 return@postDelayed
             }
             val input = view as? PamEditText ?: return@postDelayed
-            if (!input.showSoftInputOnFocus) return@postDelayed
+            if (!input.showSoftInputOnFocus) {
+                Log.i(AUTO_FOCUS_LOG, "focused ${view.transitionName} without the IME (showSoftInputOnFocus=false)")
+                return@postDelayed
+            }
             showAutoFocusKeyboard(input, SystemClock.uptimeMillis() + AUTO_FOCUS_DEADLINE_MS, retry = false)
         }, if (retry) AUTO_FOCUS_RETRY_MS else 0L)
     }
@@ -11376,7 +11408,7 @@ class PamRenderer(
      * keep asking (insets controller + IMM) until the IME is reported visible
      * or the deadline passes.
      */
-    private fun showAutoFocusKeyboard(input: PamEditText, deadline: Long, retry: Boolean) {
+    private fun showAutoFocusKeyboard(input: PamEditText, deadline: Long, retry: Boolean, attempt: Int = 0) {
         input.onInputConnectionCreated = {
             if (input.isShown && input.hasFocus() && input.hasWindowFocus() && !autoFocusImeVisible(input)) {
                 Log.i(AUTO_FOCUS_LOG, "input connection created; showing the IME")
@@ -11405,13 +11437,25 @@ class PamRenderer(
                 input.onInputConnectionCreated = null
                 return@postDelayed
             }
-            Log.i(AUTO_FOCUS_LOG, "showing the IME (retry=$retry)")
-            requestAutoFocusIme(input)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && attempt == AUTO_FOCUS_IME_RESET_ATTEMPT) {
+                // API 36 (#1027): after a sheet is closed and remounted, the
+                // window's insets controller can keep the IME as requested
+                // visible while the window never receives the IME inset (the
+                // previous show animation was cancelled). Every new show() is
+                // then dropped as "nothing changed" and the server reports the
+                // IME as shown. Hiding first clears the requested visibility,
+                // so the next show() starts a fresh IME control.
+                Log.i(AUTO_FOCUS_LOG, "IME still hidden after $attempt requests; resetting the insets request")
+                input.windowInsetsController?.hide(WindowInsets.Type.ime())
+            } else {
+                Log.i(AUTO_FOCUS_LOG, "showing the IME (retry=$retry)")
+                requestAutoFocusIme(input)
+            }
             if (
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 SystemClock.uptimeMillis() < deadline
             ) {
-                showAutoFocusKeyboard(input, deadline, retry = true)
+                showAutoFocusKeyboard(input, deadline, retry = true, attempt = attempt + 1)
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 input.onInputConnectionCreated = null
             } else {
@@ -12068,6 +12112,23 @@ class PamRenderer(
             else -> InputType.TYPE_CLASS_TEXT
         }
 
+    /**
+     * The `sensitive` property, on by default for a password field (a
+     * single-line `secure` input): touches through another app's window are
+     * dropped and, on API 34+, accessibility services that are not tools
+     * cannot read the view. See [PamSecureContent].
+     */
+    private fun applySensitivity(
+        view: View,
+        state: NodeState,
+        sensitive: Boolean = state.flag(PropKey.SENSITIVE, false),
+    ) {
+        val password = view is PamEditText &&
+            state.flag(PropKey.SECURE, false) &&
+            !state.flag(PropKey.MULTILINE, false)
+        PamSecureContent.setSensitive(view, sensitive || password)
+    }
+
     private fun applyInputConfiguration(
         input: PamEditText,
         state: NodeState,
@@ -12132,6 +12193,7 @@ class PamRenderer(
         applyTypeface(input, state)
         input.transformationMethod =
             if (secure) PasswordTransformationMethod.getInstance() else null
+        applySensitivity(input, state)
         input.setHorizontallyScrolling(!multiline)
         input.minLines = if (multiline) {
             state.integer(PropKey.INPUT_MIN_LINES, 1L).toInt().coerceAtLeast(1)
@@ -13053,6 +13115,9 @@ class PamRenderer(
         const val AUTO_FOCUS_LOG = "PamAutoFocus"
         const val AUTO_FOCUS_RETRY_MS = 50L
         const val AUTO_FOCUS_KEYBOARD_RETRY_MS = 120L
+
+        /** The request (about 0.7 s in) that resets a stuck IME request once instead of asking again. */
+        const val AUTO_FOCUS_IME_RESET_ATTEMPT = 6
         const val LOCAL_MODAL_PREFIX = "pam:local-modal:"
         const val LOCAL_MODAL_TRIGGER_PREFIX = "pam:local-modal-trigger:"
         const val MODAL_CLOSE_MARKER = "pam:modal-close"
@@ -13303,6 +13368,8 @@ class PamRenderer(
             PropKey.REFRESH_PROGRESS_VIEW_OFFSET,
             PropKey.REFRESH_INDICATOR_SIZE,
             PropKey.TEST_ID,
+            // The sensitive layers live on the node's own view.
+            PropKey.SENSITIVE,
             PropKey.RIPPLE_COLOR,
             PropKey.RIPPLE_BORDERLESS,
             PropKey.RIPPLE_RADIUS,

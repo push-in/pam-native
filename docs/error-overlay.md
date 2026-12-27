@@ -37,8 +37,20 @@ build type. The Android host follows React Native's LogBox/RedBox model.
 
 Stacks are never shown to end users.
 
-- Non-fatal errors are logged (`PamNativeErrors` logcat tag) and delivered to
+- Non-fatal errors are logged (`PamNativeErrors` logcat tag on Android,
+  `[PamNativeErrors]` in the iOS unified log) and delivered to
   `App::onError()` listeners; nothing is shown and the UI keeps working.
+- The log line of a release build holds only the error class, the phase and
+  the fingerprint, for example
+  `Pam\Native\Http\HttpError (Event handler error) fingerprint=…`. The
+  message, file, snippet and frames stay out of the system log, which ends up
+  in bug reports, sysdiagnoses and crash SDKs, because a message may carry a
+  token or a URL with its query string. The full report reaches
+  `App::onError()` listeners, which decide what to send where. Debug builds
+  log the whole report.
+- What the app writes itself with `error_log()` (or PHP's `log_errors`) still
+  goes to the system log in release builds (`PamPHP` logcat tag on Android):
+  it is an explicit request of the app, so keep secrets out of it.
 - Fatal errors retry with a fresh runtime (up to three times with backoff);
   after that a friendly "Something went wrong" / "Algo deu errado" screen
   with a **Try again** button is shown. A frame committed afterwards hides

@@ -37,7 +37,7 @@ register_shutdown_function(static function () use ($stateDirectory): void {
 
 /** @var list<string> $committed */
 $committed = [];
-/** @var list<array{int, string}> $nativeCalls */
+/** @var list<array{int, string, string}> $nativeCalls */
 $nativeCalls = [];
 
 function pam_native_commit(string $frame): bool
@@ -49,7 +49,7 @@ function pam_native_commit(string $frame): bool
 
 function pam_native_call(int $requestId, string $module, string $method, string $payload): void
 {
-    $GLOBALS['nativeCalls'][] = [$requestId, $module];
+    $GLOBALS['nativeCalls'][] = [$requestId, $module, $method];
 }
 
 /** Trace sections the SDK opened (`+name`) and closed (`-`); see Runtime::phase(). */
@@ -140,7 +140,7 @@ $stream = static function (string $start) use ($handler, $assert): array {
     while (!$done && ($call = array_shift($GLOBALS['nativeCalls'])) !== null) {
         $assert($call[1] === 'timers', "The stream may only call the timers module, not {$call[1]}.");
         // A bare tick takes well under 1 ms here: the cap only stops a stream that never ends.
-        $assert(++$ticks <= 200_000, 'The 5 s stream must finish (it re-arms an 8 ms timer).');
+        $assert(++$ticks <= 200_000, 'The 5 s stream must finish (it runs an 8 ms timer).');
         $before = count($GLOBALS['committed']);
         Runtime::dispatchModuleResult($call[0], ModuleResultStatus::Success->value, '');
         $frames = array_slice($GLOBALS['committed'], $before);
@@ -148,7 +148,11 @@ $stream = static function (string $start) use ($handler, $assert): array {
         $done = str_contains($frames[0], 'benchmark-stream-done');
     }
     $assert($done, 'The stream must end on the benchmark-stream-done label the benchmark waits for.');
-    $assert($GLOBALS['nativeCalls'] === [], 'A finished stream must not arm another timer.');
+    // The last tick re-arms before its callback runs, and the callback cancels it.
+    $assert(
+        array_column($GLOBALS['nativeCalls'], 2) === ['after', 'cancel'],
+        'A finished stream must cancel its timer and arm no other.',
+    );
 
     return [$ticks, $frames[0]];
 };
@@ -186,4 +190,33 @@ $assert(
     'A traced tick must open and close detect, render, theme and encode in order: '.implode(' ', $traced),
 );
 
-echo "Showcase benchmark screens: 30 counter patches, {$ticks} stream patches, {$bareTicks} bare stream patches.\n";
+// chatStream: one patch per 8 ms timer, each carrying the message it adds,
+// until the 5 s stream is done; the newest message is in the last one.
+Navigation::push('chat-stream');
+Runtime::render();
+[$chatNode, $chatEvent] = $handler('App\BenchmarkChat', '$this->start()');
+$nativeCalls = [];
+Runtime::dispatchEvent($chatNode, $chatEvent, '');
+$messages = 0;
+$largestPatch = 0;
+$chatDone = false;
+while (!$chatDone && ($call = array_shift($nativeCalls)) !== null) {
+    $assert($call[1] === 'timers', "The chat may only call the timers module, not {$call[1]}.");
+    $assert(++$messages <= 200_000, 'The 5 s chat stream must finish (it runs an 8 ms timer).');
+    $before = count($committed);
+    Runtime::dispatchModuleResult($call[0], ModuleResultStatus::Success->value, '');
+    $frames = array_slice($committed, $before);
+    $assert(count($frames) === 1, "Chat tick {$messages} must commit one patch (".count($frames).' committed).');
+    $id = 40 + $messages;
+    $assert(str_contains($frames[0], "#{$id} "), "Chat tick {$messages} must mount message #{$id}.");
+    $largestPatch = max($largestPatch, strlen($frames[0]));
+    $chatDone = str_contains($frames[0], 'benchmark-chat-done');
+}
+$assert($chatDone, 'The chat stream must end on the benchmark-chat-done label the benchmark waits for.');
+$assert(array_column($nativeCalls, 2) === ['after', 'cancel'], 'A finished chat stream must cancel its timer and arm no other.');
+$assert(str_contains($frames[0], "Done: {$messages} messages"), 'The chat must report the messages it received.');
+// A message joins a windowed list as one keyed row: the patch must not grow
+// with the history (the whole list re-sent every 8 ms is what this guards).
+$assert($largestPatch < 4_096, "A chat tick must patch one row, not the list ({$largestPatch} bytes).");
+
+echo "Showcase benchmark screens: 30 counter patches, {$ticks} stream patches, {$bareTicks} bare stream patches, {$messages} chat patches (largest {$largestPatch} bytes).\n";

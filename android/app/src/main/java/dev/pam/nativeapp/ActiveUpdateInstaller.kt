@@ -7,28 +7,40 @@ import java.security.MessageDigest
 
 /** Resolves an already verified PHP OTA slot without granting the host network authority. */
 internal class ActiveUpdateInstaller(private val context: Context) {
-    fun resolve(embeddedEntry: File): File {
+    /** [resolve] with an embedded release that is already installed. */
+    fun resolve(embeddedEntry: File): File = resolve({ embeddedEntry.parentFile?.name.orEmpty() }) { embeddedEntry }
+
+    /**
+     * The entry to run: the active OTA slot when it is valid for
+     * [embeddedRelease] (the embedded bundle's name, `releases/<name>`, read
+     * only when a slot exists), otherwise [embeddedEntry]. A valid slot never
+     * calls [embeddedEntry], so
+     * a launch with an update active does not wait for the embedded install
+     * it does not run (board #886); that install keeps going in the
+     * background as the fallback of a later launch.
+     */
+    fun resolve(embeddedRelease: () -> String, embeddedEntry: () -> File): File {
         val updates = File(context.filesDir, "pam/updates")
         val bundle = File(updates, "active.bundle")
         val metadata = File(updates, "active.json")
-        if (!bundle.isFile || !metadata.isFile) return embeddedEntry
+        if (!bundle.isFile || !metadata.isFile) return embeddedEntry()
         // An OTA slot patches the APK bundle it was activated over. Once a
         // newer APK ships a different embedded bundle, that bundle wins: the
         // slot is discarded instead of masking the install until `pm clear`.
-        val embeddedRelease = embeddedEntry.parentFile?.name.orEmpty()
+        val release = embeddedRelease()
         val base = File(updates, BASE_STAMP)
         val recordedBase = if (base.isFile) base.readText(Charsets.UTF_8).trim() else ""
         if (recordedBase.isEmpty()) {
-            runCatching { base.writeText(embeddedRelease, Charsets.UTF_8) }
-        } else if (recordedBase != embeddedRelease) {
+            runCatching { base.writeText(release, Charsets.UTF_8) }
+        } else if (recordedBase != release) {
             discardSupersededUpdates(updates)
-            return embeddedEntry
+            return embeddedEntry()
         }
 
         return runCatching {
             require(bundle.length() in 1..MAX_BUNDLE_BYTES.toLong()) { "OTA bundle size is invalid" }
             val manifest = JSONObject(metadata.readText(Charsets.UTF_8))
-            require(manifest.optInt("version") == 1) { "OTA manifest version is invalid" }
+            require(manifest.optInt("version") in 1..2) { "OTA manifest version is invalid" }
             val expected = manifest.getString("bundleSha256")
             // The digest names the slot directory: lowercase hex, whole string.
             require(expected.matches(Regex("[a-f0-9]{64}"))) { "OTA bundle digest is invalid" }
@@ -65,7 +77,7 @@ internal class ActiveUpdateInstaller(private val context: Context) {
             entry
         }.getOrElse {
             quarantine(updates)
-            embeddedEntry
+            embeddedEntry()
         }
     }
 

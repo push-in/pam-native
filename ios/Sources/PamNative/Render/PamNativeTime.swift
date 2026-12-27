@@ -158,6 +158,8 @@ final class PamTimeBinding: NSObject {
     private(set) var ticks = 0
     var isTicking: Bool { timer != nil || link != nil }
     var isWaiting: Bool { waiting }
+    /// Ticking on the display link, once per frame (tests, diagnostics).
+    var ticksEveryFrame: Bool { link != nil }
 
     private init(view: UIView) {
         self.view = view
@@ -223,6 +225,15 @@ final class PamTimeBinding: NSObject {
             // Only something that still moves waits for the screen.
             waiting = apply(onScreen: false) >= 0
         }
+    }
+
+    /// The renderer gave the view another width. A fill's leading-edge
+    /// shift and its tick step both read the width, and a fill mounted
+    /// under a shown parent is bound before its first layout (width 0): its
+    /// first step was half its duration and its shift centred it.
+    func widthDidChange() {
+        guard progress != nil else { return }
+        refresh()
     }
 
     /// A screen change: a waiting binding checks whether it is seen again.

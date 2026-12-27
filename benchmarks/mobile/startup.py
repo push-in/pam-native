@@ -30,8 +30,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 SCENARIO = "coldStartup"
 SCENARIOS = {
@@ -41,7 +42,21 @@ SCENARIOS = {
 }
 PREFIX = "PamNative.start."
 TTFD = "timeToFullDisplayMs"
+TTID = "timeToInitialDisplayMs"
 LAUNCH = "launch"
+
+# The Google Play Apps Experience Program's criterion for an alternative UI
+# toolkit: time to initial display below 400 ms (board ADR 0046 tracks it).
+AEP_TTID_MS = 400.0
+
+# The cold-start goal of board #702: PAM Native's launch at most 1.2× the
+# platform-native app's.
+STARTUP_GOAL = 1.2
+# The ratio interval: a percentile bootstrap with a fixed seed, so the same
+# reports always give the same interval.
+CONFIDENCE = 0.95
+RESAMPLES = 2000
+MIN_ITERATIONS = 3
 
 # (segment, ends at boundary, thread, kind, what it is). A boundary is
 # "<stage>@start" or "<stage>@end" of the first section of that stage, or
@@ -100,11 +115,155 @@ BUNDLE_STEPS = (
     ("plain", "plain", "copies the plain APK assets (not deferred), each verified"),
     ("drain", "asset-install", "waits for the workers and the plain copy after the last chunk"),
     ("activate", "asset-install", "renames staging to the release: PHP can start (end of `bundleInstall`)"),
-    ("inventory", "seal", "after `bundleInstall`: lists the release with sizes"),
+    ("inventory", "seal", "after `bundleInstall`: lists the release with sizes (bundles without a pack index; 0 with a pack, #898)"),
     ("syncFiles", "seal + sync", "after `bundleInstall`: fsyncs every file (16 threads)"),
     ("syncDirectories", "seal", "after `bundleInstall`: fsyncs every directory, deepest first"),
     ("seal", "seal", "after `bundleInstall`: writes the completion marker"),
+    ("prefetch", "opcache-prefetch", "beside the install, from the process start: reads the OPcache file cache into the page cache (#1191)"),
 )
+
+
+CREATE = "PamNative.create."
+
+# Inside onCreate (board #1198): (step, what), in the order PamActivity.onCreate
+# runs them. PamStartupStagesMetric reports each one's duration.
+CREATE_STEPS = (
+    ("prepare", "starts the library load and the bundle resolution (`PamStartup.prepare`)"),
+    ("theme", "content theme and `super.onCreate`"),
+    ("appearance", "text processors, night mode, the scheme exported to PHP"),
+    ("views", "root host, dev tools overlay and renderer"),
+    ("runtime", "creates the runtime, captures the launch intent, launches PHP (API 30+)"),
+    ("modules", "native modules (`installModules`)"),
+    ("window", "edge to edge, cutout mode, bar colours, view prewarm posted"),
+    ("content", "content view and the splash hold"),
+    ("callbacks", "viewport, back and dev tools callbacks"),
+)
+
+MOUNT = "PamNative.mount."
+
+# Inside the first mount (board #1198): the renderer's commit sections.
+MOUNT_STEPS = (
+    ("mutations", "applies the batch's mutations (views created, attached, props)"),
+    ("slicedMount", "mounts the subtrees deferred by the mutations"),
+    ("lists", "binds the lists' rows"),
+    ("layout", "lays the new views out"),
+)
+
+
+def main_thread_steps(flat: list[dict[str, float]]) -> list[str]:
+    """Markdown rows of onCreate and the first mount, step by step (empty without the metrics)."""
+    lines: list[str] = []
+    for stage, prefix, steps in (("onCreate", CREATE, CREATE_STEPS), ("mount", MOUNT, MOUNT_STEPS)):
+        with_steps = [it for it in flat if f"{prefix}{steps[0][0]}Ms" in it]
+        if not with_steps:
+            continue
+        whole = [it[f"{PREFIX}{stage}Ms"] for it in with_steps if f"{PREFIX}{stage}Ms" in it]
+        total = median(whole) if whole else 0.0
+        lines += [
+            "",
+            f"Inside `{stage}` ({fmt(total)} ms in median), step by step on the main thread (median per iteration;"
+            " the range is the lowest and highest iteration):",
+            "",
+            "| Step | What | Median | Range | Of the stage |",
+            "| --- | --- | ---: | ---: | ---: |",
+        ]
+        for step, what in steps:
+            values = [it.get(f"{prefix}{step}Ms", 0.0) for it in with_steps]
+            value = median(values)
+            share = f"{100 * value / total:.0f}%" if total else "—"
+            lines.append(f"| `{step}` | {what} | {fmt(value)} | {fmt(min(values))}–{fmt(max(values))} | {share} |")
+    return lines
+
+
+RENDER = "PamNative.render."
+
+
+def render_thread(flat: list[dict[str, float]], native_flat: list[dict[str, float]]) -> list[str]:
+    """Markdown rows of the render thread's way to the first frame, both apps (empty without the metrics)."""
+    mine = [it for it in flat if f"{RENDER}drawAtMs" in it]
+    theirs = [it for it in native_flat if f"{RENDER}drawAtMs" in it]
+    if not mine:
+        return []
+
+    def rows(iterations: list[dict[str, float]]) -> list[float]:
+        surface_end = [it[f"{RENDER}setSurfaceAtMs"] + it[f"{RENDER}setSurfaceMs"] for it in iterations]
+        return [
+            median([it[f"{RENDER}setSurfaceAtMs"] for it in iterations]),
+            median([it[f"{RENDER}setSurfaceMs"] for it in iterations]),
+            median([it[f"{RENDER}drawAtMs"] - end for it, end in zip(iterations, surface_end)]),
+            median([it[f"{RENDER}drawMs"] for it in iterations]),
+        ]
+
+    what = (
+        ("setSurface", "starts (from the intent): the window's EGL surface and context"),
+        ("setSurface", "takes"),
+        ("recording", "`setSurface` end until the first `DrawFrames`: the main thread records the frame"),
+        ("DrawFrames", "takes: the first frame drawn (shader compilation included)"),
+    )
+    lines = [
+        "",
+        "The render thread's way to the first frame (median per iteration):",
+        "",
+    ]
+    if theirs:
+        lines += ["| Part | What | PAM Native | Native | Difference |", "| --- | --- | ---: | ---: | ---: |"]
+        for (name, text), value, other in zip(what, rows(mine), rows(theirs)):
+            lines.append(f"| `{name}` | {text} | {fmt(value)} | {fmt(other)} | {fmt(value - other)} |")
+    else:
+        lines += ["| Part | What | PAM Native |", "| --- | --- | ---: |"]
+        for (name, text), value in zip(what, rows(mine)):
+            lines.append(f"| `{name}` | {text} | {fmt(value)} |")
+    return lines
+
+
+BIND = "PamNative.bind."
+
+# Inside bindApplication (board #1096): (metric, what). PamStartupStagesMetric
+# reports them for both apps: the main thread's time by scheduler state, and
+# the platform's sections in the bind.
+BIND_ROWS = (
+    ("running", "main thread running"),
+    ("runnable", "waiting for a CPU"),
+    ("diskWait", "uninterruptible sleep (`D`): disk reads, page faults on the APK and its oat files"),
+    ("sleeping", "sleeping (`S`): locks, binder, futex"),
+    ("other", "other scheduler states"),
+    ("openDex", "`OpenDexFilesFromOat`: opens the dex files from their oat files"),
+    ("openDexRunning", "↳ running"),
+    ("openDexRunnable", "↳ waiting for a CPU"),
+    ("openDexDiskWait", "↳ uninterruptible sleep (`D`)"),
+    ("getBestInfo", "↳ `GetBestInfo`: oat file status check"),
+    ("startup", "`Startup`: Jetpack App Startup initializers"),
+    ("makeApplication", "`makeApplication`: the Application class"),
+    ("graphics", "`setupGraphicsSupport`"),
+    ("resources", "`ResourcesManager#getResources`"),
+)
+
+
+def bind_breakdown(flat: list[dict[str, float]], native_flat: list[dict[str, float]]) -> list[str]:
+    """Markdown rows of where bindApplication's time goes, PAM Native and native side by side (empty without them)."""
+    mine = [iteration for iteration in flat if f"{BIND}runningMs" in iteration]
+    theirs = [iteration for iteration in native_flat if f"{BIND}runningMs" in iteration]
+    if not mine:
+        return []
+    binds = [it[f"{PREFIX}bindApplicationMs"] for it in mine if f"{PREFIX}bindApplicationMs" in it]
+    lines = [
+        "",
+        f"Inside `bindApplication` ({fmt(median(binds)) if binds else '—'} ms in median), median per iteration: the main"
+        " thread by scheduler state (adds up to the bind), then the platform's sections in it.",
+        "",
+    ]
+    if theirs:
+        lines += ["| Part | What | PAM Native | Native | Difference |", "| --- | --- | ---: | ---: | ---: |"]
+    else:
+        lines += ["| Part | What | PAM Native |", "| --- | --- | ---: |"]
+    for name, what in BIND_ROWS:
+        value = median([it.get(f"{BIND}{name}Ms", 0.0) for it in mine])
+        row = f"| `{name}` | {what} | {fmt(value)} |"
+        if theirs:
+            other = median([it.get(f"{BIND}{name}Ms", 0.0) for it in theirs])
+            row += f" {fmt(other)} | {fmt(value - other)} |"
+        lines.append(row)
+    return lines
 
 
 def bundle_steps(flat: list[dict[str, float]]) -> list[str]:
@@ -129,6 +288,72 @@ def bundle_steps(flat: list[dict[str, float]]) -> list[str]:
         count = median([it.get(f"{BUNDLE}{step}Count", 0.0) for it in with_steps])
         share = f"{100 * wall / install:.0f}%" if install else "—"
         lines.append(f"| `{step}` | {thread} | {what} | {fmt(wall)} | {share} | {fmt(total)} | {count:.0f} |")
+    return lines
+
+
+INSTALL = "PamNative.install."
+
+# Inside bundleInstall (board #1107): (role, thread, what). The roles are told
+# apart by the sections their threads run.
+INSTALL_ROLES = (
+    ("installer", "asset-install", "reads the pack, parses the index, renames the release"),
+    ("workers", "workers", "inflate, verify and write the chunks"),
+    ("plain", "plain", "copies the plain APK assets"),
+    ("startup", "startup", "`System.loadLibrary` of the engine, then waits for the install"),
+    ("launch", "launch", "waits for `pam-startup`"),
+    ("main", "main", "`PamActivity.onCreate`, then the platform"),
+)
+INSTALL_STATES = ("running", "runnable", "diskWait", "sleeping")
+
+
+# Groups of the other processes' CPU time in the install window (metric suffix, label).
+INSTALL_CPU_GROUPS = (
+    ("systemServer", "`system_server`"),
+    ("graphics", "graphics (SurfaceFlinger, composer, allocator)"),
+    ("tracing", "tracing (perfetto)"),
+    ("compiler", "ART compilation (dex2oat, artd, installd)"),
+    ("harness", "harness (benchmark, adbd, shell, logcat)"),
+    ("kernel", "kernel threads"),
+    ("other", "other"),
+)
+
+
+def install_breakdown(flat: list[dict[str, float]]) -> list[str]:
+    """Markdown rows of the install's threads by scheduler state and the CPU load (empty without them)."""
+    with_states = [iteration for iteration in flat if f"{INSTALL}windowMs" in iteration]
+    if not with_states:
+        return []
+
+    def value(name: str) -> float:
+        return median([it.get(f"{INSTALL}{name}", 0.0) for it in with_states])
+
+    window, cpus = value("windowMs"), value("cpus")
+    capacity = window * cpus
+    busy, app = value("cpuBusyMs"), value("cpuAppMs")
+    lines = [
+        "",
+        f"Inside `bundleInstall` ({fmt(window)} ms in median), every install thread by scheduler state,"
+        " summed per role (median per iteration):",
+        "",
+        "| Role | Thread | What | Threads | Running | Waiting for a CPU | Disk (`D`) | Sleeping |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for role, thread, what in INSTALL_ROLES:
+        states = " | ".join(fmt(value(f"{role}{state[0].upper()}{state[1:]}Ms")) for state in INSTALL_STATES)
+        lines.append(f"| `{role}` | {thread} | {what} | {value(f'{role}Threads'):.0f} | {states} |")
+    if capacity:
+        lines += [
+            "",
+            f"CPU in the window: {fmt(busy)} of {fmt(capacity)} ms busy on {cpus:.0f} CPUs"
+            f" ({100 * busy / capacity:.0f}%), {fmt(app)} ms of it in the app ({100 * app / capacity:.0f}%),"
+            f" {fmt(busy - app)} ms in other processes.",
+        ]
+        groups = [(label, value(f"cpu{name[0].upper()}{name[1:]}Ms")) for name, label in INSTALL_CPU_GROUPS]
+        if any(f"{INSTALL}cpuOtherMs" in iteration for iteration in with_states):
+            lines.append(
+                "The other processes, by group (median per iteration): "
+                + ", ".join(f"{label} {fmt(ms)}" for label, ms in groups) + "."
+            )
     return lines
 
 
@@ -209,6 +434,96 @@ def fmt(value: float) -> str:
     return f"{value:,.0f}" if abs(value) >= 100 else f"{value:.1f}"
 
 
+class RatioInterval(NamedTuple):
+    estimate: float
+    low: float
+    high: float
+    paired: bool
+
+
+def ratio_interval(
+    pam: list[list[float]],
+    native: list[list[float]],
+    confidence: float = CONFIDENCE,
+    resamples: int = RESAMPLES,
+    seed: int = 0,
+) -> RatioInterval | None:
+    """PAM ÷ native launch ratio with a percentile bootstrap interval.
+
+    With as many PAM runs as native runs, run ``i`` of each side came from the
+    same CI job: the ratio is the geometric mean of the per-run ratios of
+    medians, so a slow runner does not widen it. Otherwise it is the median of
+    every PAM iteration over the median of every native one. Every resample
+    draws, with replacement, as many iterations as each run has from that run
+    only. None with fewer than ``MIN_ITERATIONS`` iterations in a run.
+    """
+    if not pam or not native or min(map(len, pam + native)) < MIN_ITERATIONS:
+        return None
+    paired = len(pam) == len(native)
+
+    def ratio(pam_runs: list[list[float]], native_runs: list[list[float]]) -> float:
+        if paired:
+            logs = [math.log(median(p) / median(n)) for p, n in zip(pam_runs, native_runs)]
+            return math.exp(sum(logs) / len(logs))
+        return median([v for run in pam_runs for v in run]) / median([v for run in native_runs for v in run])
+
+    draw = random.Random(seed)
+
+    def resample(runs: list[list[float]]) -> list[list[float]]:
+        return [draw.choices(run, k=len(run)) for run in runs]
+
+    ratios = sorted(ratio(resample(pam), resample(native)) for _ in range(resamples))
+    tail = (1.0 - confidence) / 2.0
+    return RatioInterval(
+        ratio(pam, native),
+        ratios[int(tail * resamples)],
+        ratios[math.ceil((1.0 - tail) * resamples) - 1],
+        paired,
+    )
+
+
+def goal_verdict(interval: RatioInterval, goal: float = STARTUP_GOAL) -> str:
+    """Whether the interval of the ratio settles the cold-start goal."""
+    low, high = interval.low, interval.high
+    if high <= goal:
+        return f"meets the ≤ {goal:.2f}× cold-start goal of board #702"
+    if low > goal:
+        return f"misses the ≤ {goal:.2f}× cold-start goal of board #702"
+    return (
+        f"does not settle the ≤ {goal:.2f}× cold-start goal of board #702 (the interval contains it):"
+        " pool more runs of the same code, `--pam <run> <run> … --native <run> <run> …`"
+    )
+
+
+def time_to_initial_display(
+    runs: list[list[dict[str, float]]],
+    native_runs: list[list[dict[str, float]]],
+    native_scenario: str | None = None,
+) -> list[str]:
+    """The absolute time to initial display, against the AEP criterion and the platform-native app.
+
+    Empty when the PAM runs carry no ``timeToInitialDisplayMs``.
+    """
+    per_run = [[it[TTID] for it in run if TTID in it] for run in runs]
+    values = [value for run in per_run for value in run]
+    if not values:
+        return []
+    value = median(values)
+    run_medians = [median(run) for run in per_run if run]
+    spread = f", runs {fmt(min(run_medians))}–{fmt(max(run_medians))}" if len(run_medians) > 1 else ""
+    verdict = "below" if value < AEP_TTID_MS else "above"
+    line = (
+        f"- `{TTID}` (first frame of the activity) {fmt(value)} ms in median ({len(values)} iterations{spread}):"
+        f" {verdict} the {AEP_TTID_MS:.0f} ms of the Play AEP alternative-toolkit criterion"
+        f" ({value / AEP_TTID_MS:.2f}×)"
+    )
+    theirs = [it[TTID] for run in native_runs for it in run if TTID in it]
+    if theirs:
+        against = f" of `{native_scenario}`" if native_scenario else ""
+        line += f"; platform-native app {fmt(median(theirs))} ms{against} ({value / median(theirs):.2f}×)"
+    return [line + "."]
+
+
 def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native_scenario: str | None = None) -> str:
     runs = [iterations(cold_start(path, scenario)) for path in pam]
     if not all(runs):
@@ -264,6 +579,7 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native
         f" {100 * by_kind['platform'] / sum(summed):.0f}% (process start, bind, first draw), gaps between"
         f" sections {100 * by_kind['gap'] / sum(summed):.1f}% of the launch.",
     ]
+    lines += time_to_initial_display(runs, native_runs, native_scenario if native_scenario != scenario else None)
     if gap is not None:
         native_segments = [segments(iteration, NATIVE_PATH) for iteration in native_flat]
         against = "" if native_scenario == scenario else f" of `{native_scenario}`"
@@ -271,6 +587,21 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native
             f"- Platform-native app: {fmt(median(native_launches))} ms in median ({len(native_launches)} iterations{against});"
             f" PAM Native takes {fmt(gap)} ms more ({launch / median(native_launches):.2f}×)."
         )
+        interval = ratio_interval(
+            [[it[f"{PREFIX}{LAUNCH}Ms"] for it in run] for run in runs],
+            [[it[f"{PREFIX}{LAUNCH}Ms"] for it in run if f"{PREFIX}{LAUNCH}Ms" in it] for run in native_runs],
+        )
+        if interval is not None:
+            how = (
+                "geometric mean of the per-run ratios, PAM run i against native run i"
+                if interval.paired and len(runs) > 1
+                else "medians of the pooled iterations" if len(runs) + len(native_runs) > 2 else "medians"
+            )
+            lines.append(
+                f"- Launch ratio {interval.estimate:.2f}× ({how}), {100 * CONFIDENCE:.0f}% interval"
+                f" {interval.low:.2f}–{interval.high:.2f}× (bootstrap of the iterations within each run,"
+                f" {RESAMPLES:,} resamples): it {goal_verdict(interval)}."
+            )
         lines += [
             "",
             "Platform stages in both apps (median):",
@@ -292,6 +623,9 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native
                     f"| ↳ `{stage}` | in `process`: the new process before it binds | {fmt(mine)} | {fmt(theirs)}"
                     f" | {fmt(mine - theirs)} |"
                 )
+    lines += bind_breakdown(flat, native_flat)
+    lines += render_thread(flat, native_flat)
+    lines += main_thread_steps(flat)
     lines += ["", "Where else the time went (median duration; off the path or inside a segment above):", ""]
     lines += ["| Stage | Thread | What | Median | Started at |", "| --- | --- | --- | ---: | ---: |"]
     for stage, thread, what in DETAILS:
@@ -300,6 +634,7 @@ def report(pam: list[Path], native: list[Path], scenario: str = SCENARIO, native
         if durations:
             lines.append(f"| `{stage}` | {thread} | {what} | {fmt(median(durations))} | {fmt(median(starts))} |")
     lines += bundle_steps(flat)
+    lines += install_breakdown(flat)
     return "\n".join(lines) + "\n"
 
 

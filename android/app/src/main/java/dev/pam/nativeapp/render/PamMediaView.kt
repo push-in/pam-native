@@ -142,6 +142,27 @@ internal class PamMediaView(
     private var creatingPlayer = false
     @Volatile private var playerGeneration = 0L
 
+    /** The MediaPlayer being created on [mediaExecutor], until it is handed to the main thread. */
+    private var platformCreation: PlatformCreation? = null
+
+    /** The next player connects to the video surface only after the previous one let go of it. */
+    private val surfaceHandoff = PamSurfaceHandoff(
+        schedule = { task, delayMs -> main.postDelayed(task, delayMs) },
+        unschedule = { task -> main.removeCallbacks(task) },
+    )
+
+    /**
+     * Creates the platform players, on [mediaExecutor]. Tests swap it for
+     * one that throws: a creation that fails must still reach the main
+     * thread, or the view never plays again.
+     */
+    internal var newPlatformPlayer: () -> MediaPlayer = ::MediaPlayer
+
+    /** One MediaPlayer creation; [released] is set when the view gave it up before the hand-off. */
+    private class PlatformCreation {
+        var released: (() -> Unit)? = null
+    }
+
     /** The current buffered player's first frame reached the surface before it reported ready. */
     private var frameBeforeReady = false
     private var frameRendered = false
@@ -506,6 +527,9 @@ internal class PamMediaView(
 
     /** True while a player exists or is being created (tests, diagnostics). */
     internal val holdsPlayer: Boolean get() = preparedPlayer != null || exo != null || creatingPlayer
+
+    /** True while a player waits for the previous one to let go of the surface (tests, diagnostics). */
+    internal val surfaceHandoffPending: Boolean get() = surfaceHandoff.pending
 
     /** True while the visible-autoplay policy lets this player play (tests, diagnostics). */
     internal val autoplayGranted: Boolean get() = autoplayGrant
@@ -1059,15 +1083,31 @@ internal class PamMediaView(
                 return
             }
         }
+        creatingPlayer = true
+        onLoadStart?.invoke()
+        // A buffered player being released, or a MediaPlayer given up while
+        // it was being created, may still hold the surface; releasePlayer()
+        // drops a creation still waiting here.
+        surfaceHandoff.whenFree(buffered = false) { preparePlatform(uri) }
+    }
+
+    private fun preparePlatform(uri: Uri) {
         val generation = playerGeneration
         val surface = videoSurface
         val appContext = context.applicationContext
+        val creation = PlatformCreation()
+        platformCreation = creation
         creatingPlayer = true
-        onLoadStart?.invoke()
+        val createPlayer = newPlatformPlayer
         mediaExecutor.execute {
-            val player = MediaPlayer()
-            installListeners(player, generation)
+            // Everything that can throw stays inside runCatching: an exception
+            // escaping this task would end the app, and the hand-off below
+            // would never run (the next players would wait for it forever).
+            var created: MediaPlayer? = null
             val failure = runCatching {
+                val player = createPlayer()
+                created = player
+                installListeners(player, generation)
                 player.setSurface(surface)
                 if (mediaDataSourceUsesNetworkString(uri.scheme)) {
                     player.setDataSource(uri.toString())
@@ -1076,15 +1116,17 @@ internal class PamMediaView(
                 }
                 player.prepareAsync()
             }.exceptionOrNull()
+            val player = created
             main.post {
                 if (generation != playerGeneration) {
-                    discard(player)
+                    if (player != null) discard(player, creation.released) else creation.released?.invoke()
                     return@post
                 }
                 creatingPlayer = false
-                if (failure != null) {
-                    discard(player)
-                    onError?.invoke(failure.message ?: "Media source could not be prepared.")
+                platformCreation = null
+                if (failure != null || player == null) {
+                    if (player != null) discard(player, surfaceHandoff.platformReleasing())
+                    onError?.invoke(failure?.message ?: "Media source could not be prepared.")
                     poster.visibility = VISIBLE
                     return@post
                 }
@@ -1105,7 +1147,9 @@ internal class PamMediaView(
             return
         }
         exo = player
-        player.setSurface(videoSurface)
+        // It loads and buffers at once; it connects to the surface once the
+        // previous player (of either kind) let go of it.
+        surfaceHandoff.whenFree(buffered = true) { player.setSurface(videoSurface) }
         if (audioTrack.isNotEmpty() || textTrack.isNotEmpty()) player.selectTracks(audioTrack, textTrack)
     }
 
@@ -1278,27 +1322,37 @@ internal class PamMediaView(
             videoHeightPx = 0
         }
         creatingPlayer = false
+        surfaceHandoff.cancel()
+        // A MediaPlayer still being created connects to the surface before it
+        // is discarded, and its discard is queued only once the creation is
+        // back here: every next player, a MediaPlayer too, waits for it.
+        platformCreation?.released = surfaceHandoff.creationReleasing()
+        platformCreation = null
         frameBeforeReady = false
         frameRendered = false
         playerGeneration++
         stopProgressPolling()
         bufferedPercentage = 0
         mediaController?.isEnabled = false
-        preparedPlayer?.let(::discard)
+        preparedPlayer?.let { discard(it, surfaceHandoff.platformReleasing()) }
         preparedPlayer = null
-        exo?.release()
+        exo?.let { it.release(surfaceHandoff.bufferedReleasing()) }
         exo = null
         showCaptions("")
         syncPlayingEffects()
         showPoster()
     }
 
-    /** Stops and frees a player off the UI thread (release() waits for mediaserver). */
-    private fun discard(player: MediaPlayer) {
+    /**
+     * Stops and frees a player off the UI thread (release() waits for
+     * mediaserver), then runs [released] on the main thread.
+     */
+    private fun discard(player: MediaPlayer, released: (() -> Unit)?) {
         mediaExecutor.execute {
             runCatching { player.setSurface(null) }
             runCatching { player.reset() }
             runCatching { player.release() }
+            if (released != null) main.post(released)
         }
     }
 
@@ -1619,7 +1673,11 @@ internal class PamMediaView(
             // The surface outlives the player's release (serialized on the
             // player's thread): a codec mid-start never sees it abandoned.
             exo = null
-            player.release { surface?.release() }
+            val released = surfaceHandoff.bufferedReleasing()
+            player.release {
+                surface?.release()
+                released()
+            }
         } else {
             surface?.release()
         }

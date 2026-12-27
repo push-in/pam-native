@@ -110,6 +110,39 @@ Keys default to the item's `key`/`id` (array key or public property), then
 to its index. Theme defaults reach rows built later; a row builder may return
 `null` for a hole. Both the PHP and the native encoders handle these lists.
 
+A `static` row builder is treated as a function of its item, like a
+`React.memo` row or a Compose item with stable inputs: when the component
+renders again, a row whose key and item are unchanged (`===`) is reused,
+neither built nor diffed again. A chat that receives a message builds that
+one row instead of every row on screen. A row is built again when its item
+changes, when the builder's captured (`use`) variables change, when its index
+moves and the builder takes the index (`fn ($item, int $index)`), when it read
+tracked state (a signal, a store, component state) or mounted a component, and
+after a global invalidation (`Runtime::requestRender()`, a theme or window
+change). Items and captured variables are compared with `===`: an object
+mutated in place (`$message->status = 'read'`) is still the same item, so
+replace it with a new object, or use a builder that is built on every render.
+Only a closure written `static fn`/`static function` is reused; any other
+builder (a plain `fn`, even one declared in a static method, or a callable such
+as `self::row(...)`) is built on every render, so use one for a row that reads
+untracked state, such as a property of the component or a static property.
+
+```php
+// Reused: depends on $message only.
+VirtualizedList::of($messages, static fn (array $message) => Bubble::make($message))->inverted();
+```
+
+Keys are kept the same way. When the component renders again, the items of
+its previous list (the same array, or one with items added or removed at the
+start or the end, as in a chat, a feed or a capped history, or with a few
+edited) keep their keys, and only the keys of new or edited items are
+computed. On a 10,000-message chat, the keys of a new message cost ~0.4 ms
+instead of ~2.2 ms, and an unchanged list ~0.01 ms. This holds for the
+default key and for a `static` `$key` that takes the item only
+(`static fn (array $message) => $message['uuid']`). A `$key` that takes the index, reads tracked state or is
+not `static` runs for every item on every render. As with rows, an object
+item mutated in place keeps its key: replace the object.
+
 ### Keyed sections (tabs over one list)
 
 Screens such as chat details render a header, a sticky tab rail and the

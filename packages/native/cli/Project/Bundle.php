@@ -84,6 +84,7 @@ final class Bundle
         }
         if (self::$releaseStaging) {
             DevPackages::dumpProductionAutoload($project->root, $destination);
+            DevPackages::pruneLaunchers($destination);
         }
         $entry = $project->manifest['entry'];
         if (!Fs::same($entry, 'index.php')) {

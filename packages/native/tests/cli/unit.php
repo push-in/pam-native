@@ -8,6 +8,7 @@ declare(strict_types=1);
  */
 
 use Pam\Native\Cli\Application;
+use Pam\Native\Cli\Commands\Android;
 use Pam\Native\Cli\Commands\AndroidBuild;
 use Pam\Native\Cli\Commands\Apple;
 use Pam\Native\Cli\Commands\Audit;
@@ -42,6 +43,7 @@ use Pam\Native\Cli\Project\PluginHarness;
 use Pam\Native\Cli\Project\PluginPlans;
 use Pam\Native\Cli\Project\Project;
 use Pam\Native\Cli\Project\Routes;
+use Pam\Native\Cli\Project\Runtime;
 use Pam\Native\Cli\Project\RuntimeInstall;
 use Pam\Native\Cli\Project\Schema;
 use Pam\Native\Cli\Project\Tools;
@@ -162,6 +164,57 @@ $assert($fails(static fn () => Audit::parse(['a', 'b'])) !== null, 'audit takes 
 // detects_supported_java_major_versions
 $assert(Tools::javaMajorVersion('openjdk version "17.0.12"') === 17 && Tools::javaMajorVersion('java version "1.8.0_402"') === 8
     && Tools::javaMajorVersion('openjdk version "21"') === 21 && Tools::javaMajorVersion('not java') === null, 'Java major versions');
+
+// doctor_finds_java_like_gradle: JAVA_HOME first, then the PATH (push-in/pam-team#113)
+$javaScratch = sys_get_temp_dir() . '/pam-native-java-' . getmypid() . '-' . bin2hex(random_bytes(4));
+$fakeJdk = static function (string $directory, string $version) use ($javaScratch): string {
+    $home = $javaScratch . '/' . $directory;
+    mkdir($home . '/bin', 0777, true);
+    // Like the JDK: `-version` on stderr; `--version` (Java 9+) exits 0.
+    file_put_contents($home . '/bin/java', "#!/bin/sh\necho 'openjdk version \"" . $version . "\" 2026-11-17 LTS' >&2\necho 'OpenJDK Runtime Environment' >&2\n");
+    chmod($home . '/bin/java', 0755);
+
+    return $home;
+};
+$savedJavaHome = getenv('JAVA_HOME');
+$savedPath = getenv('PATH');
+$javaRow = static function (?string $javaHome, string $path): array {
+    putenv($javaHome === null ? 'JAVA_HOME' : 'JAVA_HOME=' . $javaHome);
+    putenv('PATH=' . $path);
+    ob_start();
+    $ready = Inspect::javaCheck();
+
+    return [$ready, (string) ob_get_clean(), Tools::java()];
+};
+try {
+    $jdk21 = $fakeJdk('jdk-21', '21.0.13');
+    $jdk11 = $fakeJdk('jdk-11', '11.0.25');
+    $empty = $javaScratch . '/empty';
+    mkdir($empty);
+    // JAVA_HOME only, nothing on the PATH: the case Gradle builds and the doctor refused.
+    [$ready, $out, $java] = $javaRow($jdk21, $empty);
+    $assert($ready && $java === ['command' => $jdk21 . '/bin/java', 'source' => 'JAVA_HOME', 'invalid' => null]
+        && str_starts_with($out, '[ok] Java 17+') && str_contains($out, 'openjdk version "21.0.13" 2026-11-17 LTS (JAVA_HOME)')
+        && substr_count($out, "\n") === 1, 'a JDK in JAVA_HOME alone passes, and the row says so: ' . $out);
+    // JAVA_HOME wins over the PATH, as in Gradle: an old JDK there fails even with a new one on the PATH.
+    [$ready, $out] = $javaRow($jdk11 . '/', $jdk21 . '/bin');
+    $assert(!$ready && str_starts_with($out, '[missing] Java 17+') && str_contains($out, '"11.0.25" 2026-11-17 LTS (JAVA_HOME)'), 'JAVA_HOME is the JDK checked: ' . $out);
+    // A JAVA_HOME without bin/java: a warning naming it, then the PATH.
+    [$ready, $out, $java] = $javaRow($empty, $jdk21 . '/bin');
+    $assert($ready && $java['invalid'] === $empty && $java['source'] === 'PATH'
+        && str_contains($out, '[warn] JAVA_HOME') && str_contains($out, $empty . ' has no bin/java')
+        && str_contains($out, '[ok] Java 17+') && str_contains($out, '(PATH)'), 'an invalid JAVA_HOME warns and the PATH is used: ' . $out);
+    // Neither: missing, with the lookup error as before, no warning.
+    [$ready, $out] = $javaRow(null, $empty);
+    $assert(!$ready && str_starts_with($out, '[missing] Java 17+') && str_contains($out, 'No such file or directory')
+        && !str_contains($out, '(PATH)') && !str_contains($out, '[warn]'), 'no Java anywhere is missing as before: ' . $out);
+    [, , $java] = $javaRow('', $empty);
+    $assert($java['invalid'] === null && $java['source'] === 'PATH', 'an empty JAVA_HOME counts as unset');
+} finally {
+    putenv($savedJavaHome === false ? 'JAVA_HOME' : 'JAVA_HOME=' . $savedJavaHome);
+    putenv($savedPath === false ? 'PATH' : 'PATH=' . $savedPath);
+    Fs::removeDirAll($javaScratch);
+}
 
 // generator_names_are_safe_and_human_readable
 $assert(Generators::validName('Checkout') && Generators::validName('HTTPClient2') && !Generators::validName('checkout') && !Generators::validName('../Checkout'), 'generator names');
@@ -485,6 +538,85 @@ $write($root . '/vendor/composer/installed.json', '{"packages":[{"name":"communi
 $assert(str_contains((string) $fails(static fn () => Project::load($root)), 'unsafe project-relative path'), 'descriptor traversal');
 $remove($root);
 
+// A plugin iOS minimum above the app's only blocks iOS work; the doctors
+// report it with their other checks, and doctor --fix raises it (#785).
+$iosPlugins = static function (string $manifest, array $minimums) use ($project, $write): string {
+    $root = $project('ios-minimum', $manifest);
+    $installed = [];
+    foreach ($minimums as $name => $minimum) {
+        $installed[] = ['name' => $name, 'version' => '1.0.0', 'install-path' => '../' . $name, 'extra' => ['pam-native' => ['plugin' => 'plugin.json']]];
+        $write($root . '/vendor/' . $name . '/plugin.json', json_encode(['version' => 1, 'protocol' => 1, 'pamNative' => ['minimum' => '1.0.0', 'maximumExclusive' => '9.0.0'], 'ios' => ['minimumVersion' => $minimum]]));
+    }
+    $write($root . '/vendor/composer/installed.json', json_encode(['packages' => $installed]));
+
+    return $root;
+};
+$appManifest = "{\n  \"applicationId\": \"app.pam.minimum\",\n  \"entry\": \"index.php\",\n  \"ios\": {\n    \"minimumVersion\": \"15.0\"\n  },\n  \"name\": \"Minimum\",\n  \"version\": 1\n}\n";
+// The highest minimum wins, not the first plugin found (the 17.0 plugin sorts first).
+$root = $iosPlugins($appManifest, ['a/seventeen' => '17.0', 'b/eighteen' => '18.0', 'c/sixteen' => '16.0']);
+$loaded = null;
+$assert($fails(static function () use ($root, &$loaded): void {
+    $loaded = Project::load($root);
+}) === null, 'a plugin that needs a higher iOS minimum loads');
+$assert($loaded?->iosPluginRequirement() === ['version' => '18.0', 'packages' => ['b/eighteen']], 'highest plugin iOS minimum: ' . json_encode($loaded?->iosPluginRequirement()));
+$iosError = (string) $fails(static fn () => AppleHost::prepare(Project::load($root), 'ios'));
+$assert(
+    str_starts_with($iosError, 'plugin b/eighteen requires iOS 18.0, but the app minimum is 15.0; raise ios.minimumVersion in pam-native.json') && !str_contains($iosError, 'cleanup'),
+    'iOS host generation refuses the lower app minimum: ' . $iosError,
+);
+$assert(str_contains((string) $fails(static fn () => Apple::prepare($root, 'ios')), 'plugin b/eighteen requires iOS 18.0'), 'ios:prepare refuses the lower app minimum');
+// Android-side generation (it also writes the iOS plugin package) goes on.
+$assert($fails(static fn () => PluginPlans::writeIosPackage(Project::load($root), dirname(__DIR__, 4))) === null, 'plugin package generation ignores the iOS minimum');
+$previousHomes = [getenv('PAM_HOME'), getenv('PAM_NATIVE_HOME')];
+putenv('PAM_HOME=' . dirname(__DIR__, 4));
+putenv('PAM_NATIVE_HOME=' . dirname(__DIR__, 4));
+$assert(str_contains((string) $fails(static fn () => Inspect::pluginHarness($root)), 'plugin b/eighteen requires iOS 18.0'), 'the app plugin harness refuses the lower app minimum');
+foreach (['doctor' => static fn () => Inspect::doctor($root), 'ios:doctor' => static fn () => Inspect::iosDoctor($root)] as $command => $doctor) {
+    $doctorError = null;
+    $report = $quiet(static function () use ($doctor, $fails, &$doctorError): void {
+        $doctorError = $fails($doctor);
+    });
+    $assert(
+        str_contains($report, '[missing] iOS minimum version          plugin b/eighteen requires iOS 18.0, but the app minimum is 15.0; run `pam mobile doctor --fix` to raise it')
+            && str_contains($report, 'Native engine sources') && $doctorError !== null,
+        $command . ' reports the iOS minimum with its other checks and fails: ' . $report . $doctorError,
+    );
+}
+$report = $quiet(static function () use ($root, $fails, &$doctorError): void {
+    $doctorError = $fails(static fn () => Inspect::doctor($root, false));
+});
+$assert(
+    $doctorError !== 'Pam Native doctor found an iOS minimum below what the installed plugins require' && str_contains($report, '[missing] iOS minimum version'),
+    'an Android-only release does not fail on the iOS minimum: ' . $doctorError,
+);
+$raised = Project::raiseIosMinimum($root);
+$assert($raised === 'ios.minimumVersion 15.0 → 18.0 (b/eighteen)', 'doctor --fix names the change: ' . $raised);
+$assert(file_get_contents($root . '/pam-native.json') === str_replace('"15.0"', '"18.0"', $appManifest), 'doctor --fix changes only the iOS minimum');
+$assert(Project::raiseIosMinimum($root) === null && file_get_contents($root . '/pam-native.json') === str_replace('"15.0"', '"18.0"', $appManifest), 'a second doctor --fix changes nothing');
+$report = $quiet(static fn () => $fails(static fn () => Inspect::iosDoctor($root)));
+$assert(str_contains($report, '[ok] iOS minimum version          18.0, meets every installed plugin'), 'the raised minimum passes the doctor: ' . $report);
+$assert($fails(static fn () => Project::load($root)->requireIosPluginMinimum()) === null, 'iOS host generation accepts the raised minimum');
+putenv($previousHomes[0] === false ? 'PAM_HOME' : 'PAM_HOME=' . $previousHomes[0]);
+putenv($previousHomes[1] === false ? 'PAM_NATIVE_HOME' : 'PAM_NATIVE_HOME=' . $previousHomes[1]);
+$remove($root);
+// Never lowered; equal minimums name every plugin.
+$root = $iosPlugins(str_replace('"15.0"', '"19.0"', $appManifest), ['b/eighteen' => '18.0']);
+$assert(Project::raiseIosMinimum($root) === null && str_contains((string) file_get_contents($root . '/pam-native.json'), '"19.0"'), 'doctor --fix never lowers the iOS minimum');
+$remove($root);
+$root = $iosPlugins($appManifest, ['a/one' => '18.0', 'b/two' => '18.0']);
+$assert(str_starts_with((string) $fails(static fn () => Project::load($root)->requireIosPluginMinimum()), 'plugins a/one, b/two require iOS 18.0'), 'equal minimums name every plugin');
+$remove($root);
+// Without the key (the template default) the manifest is rewritten with it;
+// with odd formatting and an escaped key only the value changes.
+$root = $iosPlugins('{"version":1,"applicationId":"app.pam.minimum","name":"Minimum","entry":"index.php"}', ['b/eighteen' => '18.0']);
+$assert(Project::raiseIosMinimum($root) !== null && Project::load($root)->manifest['ios']['minimum_version'] === '18.0', 'doctor --fix adds a missing ios.minimumVersion');
+$remove($root);
+$odd = "{ \"name\" : \"Mini\\\"mum [x]\" , \"version\":1,\"applicationId\":\"app.pam.minimum\",\"entry\":\"index.php\",\"ios\" :{\n\t\"minimum\\u0056ersion\" :\"15.0\" ,\"firebaseMessaging\":false}}";
+$root = $iosPlugins($odd, ['b/eighteen' => '18.0']);
+$assert(Project::raiseIosMinimum($root) === 'ios.minimumVersion 15.0 → 18.0 (b/eighteen)', 'escaped key and odd formatting');
+$assert(file_get_contents($root . '/pam-native.json') === str_replace('"15.0"', '"18.0"', $odd), 'only the iOS minimum value changes');
+$remove($root);
+
 // plugin_capabilities_are_bounded_and_independent, share config resolution.
 $sharePlugin = static function (string $capabilities, string $share, string $config) use ($project, $write): string {
     $root = $project('share', '{"version":1,"applicationId":"app.pam.share","name":"Share","entry":"index.php","plugins":' . $config . '}');
@@ -567,11 +699,11 @@ foreach ([
     '{"configKey":"Audio","flags":{"a":{"ios":{"infoPlist":"ios/background.plist"}}}}' => 'plugin vendor/audio options configKey "Audio" must be a lowerCamelCase identifier',
     '{"configKey":"audio","flags":{}}' => 'plugin vendor/audio options must declare 1 to 32 flags',
     '{"configKey":"audio","flags":{"Background":{"ios":{"infoPlist":"ios/background.plist"}}}}' => 'plugin vendor/audio option "Background" must be a lowerCamelCase identifier',
-    '{"configKey":"audio","flags":{"background":{}}}' => 'plugin vendor/audio option "background" must declare android.manifest or ios.infoPlist',
+    '{"configKey":"audio","flags":{"background":{}}}' => 'plugin vendor/audio option "background" must declare android.manifest, ios.infoPlist, ios.entitlements or ios.extensions',
     '{"configKey":"audio","flags":{"background":{"android":{"manifest":"android"}}}}' => 'plugin vendor/audio option "background" path android must be a file',
     '{"configKey":"audio","flags":{"background":{"android":{"manifest":"../x.xml"}}}}' => null,
     '{"configKey":"audio","flags":{"background":{"description":"two\nlines","ios":{"infoPlist":"ios/background.plist"}}}}' => 'plugin vendor/audio option "background" description must be one line of at most 512 bytes',
-    '{"configKey":"audio","flags":{"background":{"ios":{"infoPlist":"ios/background.plist","entitlements":"x"}}}}' => null,
+    '{"configKey":"audio","flags":{"background":{"ios":{"infoPlist":"ios/background.plist","entitlements":"x"}}}}' => 'plugin vendor/audio path x cannot be resolved: No such file or directory (os error 2)',
 ] as $options => $message) {
     $error = $optionsOf($options, '{}');
     $assert(is_string($error) && ($message === null || $error === $message), 'invalid options ' . $options . ': ' . (is_string($error) ? $error : 'accepted'));
@@ -633,10 +765,10 @@ $assert($fieldsOf($health, '{"health":{"privacyPolicyUrl":"https://example.com/p
 $assert($fieldsOf($health, '{"health":{"privacyPolicyUrl":"https://example.com/p","maxRecords":-5,"debug":true,"label":"Steps & sleep","backgroundSync":true}}')
     === [['debug', true], ['label', 'Steps & sleep'], ['maxRecords', -5], ['privacyPolicyUrl', 'https://example.com/p']], 'the app overrides defaults; flags and fields share the object');
 foreach ([
-    '"privacyPolicyUrl":"http://example.com/privacy"' => 'privacyPolicyUrl must be an https:// URL of at most 4096 bytes',
-    '"privacyPolicyUrl":"https://user@example.com/"' => 'privacyPolicyUrl must be an https:// URL of at most 4096 bytes',
-    '"privacyPolicyUrl":"https://example.com/a b"' => 'privacyPolicyUrl must be an https:// URL of at most 4096 bytes',
-    '"privacyPolicyUrl":true' => 'privacyPolicyUrl must be an https:// URL of at most 4096 bytes',
+    '"privacyPolicyUrl":"http://example.com/privacy"' => 'privacyPolicyUrl must be an https:// URL without user or password, of at most 4096 bytes',
+    '"privacyPolicyUrl":"https://user@example.com/"' => 'privacyPolicyUrl must be an https:// URL without user or password, of at most 4096 bytes',
+    '"privacyPolicyUrl":"https://example.com/a b"' => 'privacyPolicyUrl must be an https:// URL without user or password, of at most 4096 bytes',
+    '"privacyPolicyUrl":true' => 'privacyPolicyUrl must be an https:// URL without user or password, of at most 4096 bytes',
     '"privacyPolicyUrl":"https://e.com","maxRecords":"100"' => 'maxRecords must be an integer from -2147483648 through 2147483647',
     '"privacyPolicyUrl":"https://e.com","maxRecords":2147483648' => 'maxRecords must be an integer from -2147483648 through 2147483647',
     '"privacyPolicyUrl":"https://e.com","maxRecords":1.5' => 'maxRecords must be an integer from -2147483648 through 2147483647',
@@ -673,6 +805,35 @@ foreach ([
     $error = $fieldsOf($options, '{}');
     $assert(is_string($error) && ($message === null || $error === $message), 'invalid option fields ' . $options . ': ' . (is_string($error) ? $error : 'accepted'));
 }
+
+// Board #922: text a target would not keep as is fails prepare (the QA table of #424).
+$targets = '{"configKey":"qa","fields":{'
+    . '"label":{"type":"string","default":"plain","android":{"manifestPlaceholder":"qaLabel"}},'
+    . '"site":{"type":"url","default":"https://e.com/","android":{"manifestPlaceholder":"qaSite"},"ios":{"plistKey":"QaSite"}},'
+    . '"title":{"type":"string","ios":{"plistKey":"QaTitle"}},'
+    . '"note":{"type":"string","default":"n","android":{"resource":"qa_note"}}}}';
+$placeholderText = 'cannot contain "${": the Android manifest merger reads it as a placeholder of android.manifestPlaceholder; text like this needs a field with android.resource';
+$referenceText = 'cannot start with "@" or "?", spaces before them included: Android reads it as a resource reference in android.manifestPlaceholder; text like this needs a field with android.resource';
+$buildSettingText = 'cannot contain "$(" or "${": Xcode expands them as build settings in ios.plistKey';
+foreach ([
+    '"label":"a ${x} b"' => 'label ' . $placeholderText,
+    '"label":"${x}"' => 'label ' . $placeholderText,
+    '"label":"@string/app_name and more"' => 'label ' . $referenceText,
+    '"label":"?attr/colorPrimary"' => 'label ' . $referenceText,
+    '"label":" @string/app_name"' => 'label ' . $referenceText,
+    '"label":"   ?attr/x"' => 'label ' . $referenceText,
+    '"site":"https://e.com/${x}"' => 'site ' . $placeholderText,
+    '"title":"$(PRODUCT_NAME)"' => 'title ' . $buildSettingText,
+    '"title":"Hi ${USER}"' => 'title ' . $buildSettingText,
+] as $values => $message) {
+    $error = $fieldsOf($targets, '{"qa":{' . $values . '}}');
+    $assert($error === 'pam-native.json plugins.qa.' . $message, 'field value its target would change ' . $values . ': ' . (is_string($error) ? $error : 'accepted'));
+}
+$kept = $fieldsOf($targets, '{"qa":{"label":"0123","title":"costs $5 (now) @home","note":"@string/x ${y} $(Z) ?a"}}');
+$assert($kept === [['label', '0123'], ['note', '@string/x ${y} $(Z) ?a'], ['site', 'https://e.com/'], ['title', 'costs $5 (now) @home']], 'a numeric placeholder (aapt2 types it), "$" or "@" inside plist text and any resource text pass: ' . json_encode($kept));
+$assert($fieldsOf($targets, '{"qa":{"label":"true","site":"https://e.com/a@b"}}') === [['label', 'true'], ['note', 'n'], ['site', 'https://e.com/a@b']], 'a boolean-looking placeholder and "@" past the start pass');
+$assert($fieldsOf('{"configKey":"qa","fields":{"label":{"type":"string","default":"@null","android":{"manifestPlaceholder":"qaLabel"}}}}', '{}')
+    === 'plugin vendor/audio option field "label" default ' . $referenceText, 'a plugin default is checked against its targets too');
 
 // Android: fields become resources and manifest placeholders of the plugin's own module.
 $assert(PluginPlans::androidStringResource('It\'s "a" <b> & c\\d') === '"It\\\'s \\"a\\" &lt;b&gt; &amp; c\\\\d"'
@@ -723,6 +884,81 @@ $write($plutilBin . '/plutil', "#!/bin/sh\nexec " . escapeshellarg(PHP_BINARY) .
 chmod($plutilBin . '/plutil', 0755);
 $previousPath = (string) getenv('PATH');
 putenv('PATH=' . $plutilBin . ':' . $previousPath);
+
+// An option's iOS app extensions reach only the apps that turn it on, with the plugin's Info.plist values.
+$service = '{"configKey":"audio","flags":{"receipts":{"ios":{"extensions":[{"kind":3,"name":"AudioNotificationService","bundleSuffix":"notification-service","sourceDirs":["ios/Service"],"infoPlist":"ios/service.plist"}]}}},'
+    . '"fields":{"receiptUrl":{"type":"url","ios":{"plistKey":"AudioReceiptURL"}}}}';
+$serviceFiles = [
+    'ios/Service/NotificationService.swift' => "import UserNotifications\n",
+    'ios/service.plist' => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>NSExtension</key><dict><key>NSExtensionPrincipalClass</key><string>$(PRODUCT_MODULE_NAME).NotificationService</string></dict></dict></plist>\n",
+];
+foreach (['{"audio":{"receipts":true,"receiptUrl":"https://api.example.com/delivered"}}' => true, '{"audio":{"receiptUrl":"https://api.example.com/delivered"}}' => false] as $config => $on) {
+    $root = $optionsPlugin($service, $config, $serviceFiles);
+    $loaded = Project::load($root);
+    $names = array_column($loaded->plugins[0]->iosExtensions($loaded->manifest), 'name');
+    $assert($names === ($on ? ['AudioNotificationService'] : []), 'option extension ' . ($on ? 'on' : 'off') . ': ' . json_encode($names));
+    $assert(array_column($loaded->plugins[0]->iosExtensions(null), 'name') === ['AudioNotificationService'], 'the plugin harness compiles every option extension');
+    PluginPlans::writeLock($loaded);
+    $lock = json_decode((string) file_get_contents($root . '/.pam-native/plugins.lock.json'), true);
+    $assert($lock['plugins'][0]['iosExtensions'] === $names, 'the lock lists the extensions the app gets');
+    PluginPlans::writeIosPlan($loaded);
+    $plan = json_decode((string) file_get_contents($root . '/.pam-native/ios/plugins.json'), true);
+    $assert(array_column($plan['plugins'][0]['extensions'] ?? [], 'name') === $names, 'the iOS plan lists the extensions the app gets');
+    $audited = array_filter(Audit::findings($loaded), static fn (array $finding): bool => $finding['resource'] === 'vendor/audio:AudioNotificationService');
+    $assert(count($audited) === ($on ? 1 : 0), 'the audit reports the extensions the app gets');
+
+    $iosWorkspace = $root . '/ios-workspace';
+    $template = (string) file_get_contents(dirname(__DIR__, 4) . '/ios-host/PamNativeApp.xcodeproj/project.pbxproj');
+    $write($iosWorkspace . '/PamNativeApp.xcodeproj/project.pbxproj', $template);
+    (new ReflectionMethod(AppleHost::class, 'integrateExtensions'))->invoke(null, $loaded, $iosWorkspace);
+    $pbx = (string) file_get_contents($iosWorkspace . '/PamNativeApp.xcodeproj/project.pbxproj');
+    if (!$on) {
+        $assert($pbx === $template && !is_dir($iosWorkspace . '/Extensions'), 'with the option off the Xcode project is untouched');
+        $remove($root);
+        continue;
+    }
+    $assert(str_contains($pbx, 'PRODUCT_BUNDLE_IDENTIFIER = __PAM_APPLICATION_ID__.notification-service;') && str_contains($pbx, 'AudioNotificationService.appex in Embed App Extensions'), 'the option adds the extension target');
+    $plist = (string) file_get_contents($iosWorkspace . '/Extensions/AudioNotificationService/Info.plist');
+    $assert(str_contains($plist, 'com.apple.usernotifications.service') && str_contains($plist, '$(PRODUCT_MODULE_NAME).NotificationService'), 'notification service Info.plist: ' . $plist);
+    $assert(str_contains($plist, '<key>AudioReceiptURL</key>') && str_contains($plist, 'https://api.example.com/delivered'), 'option fields reach the extension Info.plist: ' . $plist);
+    $remove($root);
+}
+// A flag's `requires`: the field is needed only by the apps that turn the flag on.
+$needsUrl = str_replace('"receipts":{', '"receipts":{"requires":["receiptUrl"],', $service);
+$urlError = 'pam-native.json plugins.audio.receiptUrl must be an https:// URL without user or password, of at most 4096 bytes';
+foreach ([
+    '{}' => null,
+    '{"audio":{"receipts":false}}' => null,
+    '{"audio":{"receipts":true,"receiptUrl":"https://api.example.com/delivered"}}' => null,
+    '{"audio":{"receipts":true}}' => 'pam-native.json plugins.audio.receiptUrl is required by plugin vendor/audio when receipts is true',
+    '{"audio":{"receipts":true,"receiptUrl":"http://api.example.com/delivered"}}' => $urlError,
+    '{"audio":{"receipts":true,"receiptUrl":"https://user:secret@api.example.com/delivered"}}' => $urlError,
+    '{"audio":{"receipts":true,"receiptUrl":"https://user@api.example.com/delivered"}}' => $urlError,
+    '{"audio":{"receipts":true,"receiptUrl":""}}' => $urlError,
+] as $config => $message) {
+    $root = $optionsPlugin($needsUrl, $config, $serviceFiles);
+    $assert($fails(static fn () => Project::load($root)) === $message, 'flag requires a field: ' . $config);
+    $remove($root);
+}
+$root = $optionsPlugin(str_replace('"type":"url",', '"type":"url","default":"https://api.example.com/default",', $needsUrl), '{"audio":{"receipts":true}}', $serviceFiles);
+$assert($fails(static fn () => Project::load($root)) === null, 'a default satisfies requires');
+$remove($root);
+foreach (['["other"]', '["receiptUrl","receiptUrl"]'] as $requires) {
+    $root = $optionsPlugin(str_replace('["receiptUrl"]', $requires, $needsUrl), '{}', $serviceFiles);
+    $assert($fails(static fn () => Project::load($root)) === 'plugin vendor/audio option "receipts" requires must name fields of the same options, each once', 'invalid requires ' . $requires);
+    $remove($root);
+}
+$duplicate = str_replace('"flags":{', '"flags":{"other":{"ios":{"extensions":[{"kind":3,"name":"AudioNotificationService","bundleSuffix":"other","sourceDirs":["ios/Service"]}]}},', $service);
+foreach ([
+    'repeated name' => [$duplicate, 'plugin vendor/audio contains an invalid iOS extension declaration'],
+    'missing directory' => [str_replace('ios/Service', 'ios/service.plist', $service), 'plugin vendor/audio option "receipts" iOS path ios/service.plist must be a directory'],
+    'plist directory' => [str_replace('ios/service.plist', 'ios/Service', $service), 'plugin vendor/audio option "receipts" path ios/Service must be a file'],
+] as $case => [$options, $message]) {
+    $root = $optionsPlugin($options, '{}', $serviceFiles);
+    $assert($fails(static fn () => Project::load($root)) === $message, 'invalid option extension, ' . $case);
+    $remove($root);
+}
+
 $backgroundModes = static function (string $config) use ($optionsRoot, $write, $remove): mixed {
     $write($optionsRoot . '/pam-native.json', '{"version":1,"applicationId":"app.pam.options","name":"Options","entry":"index.php","plugins":' . $config . '}');
     $iosWorkspace = $optionsRoot . '/ios-workspace';
@@ -838,9 +1074,55 @@ $assert(str_contains($hostInfo, '<key>UILaunchScreen</key>') && !str_contains($h
     && !str_contains($hostInfo, 'UIBackgroundModes'), 'the iOS host declares no intents and no background modes');
 
 
+// build: the `Built` line comes after the cleanup that removes Gradle's own
+// output, and names the dist/ copy with the digest of its .sha256 (board #129).
+$root = $project('deliver', '{"version":1,"applicationId":"app.pam.deliver","name":"Deliver App","entry":"index.php","modules":[],"views":[]}');
+$canonical = (string) realpath($root);
+$gradleApk = $canonical . '/.pam-native/android/app/build/outputs/apk/debug/app-debug.apk';
+$deliver = static function (string $from) use ($root, $canonical, $gradleApk, $write, $quiet): string {
+    $write($gradleApk, 'apk bytes ' . $from);
+    $directory = (string) getcwd();
+    chdir($from);
+    try {
+        return $quiet(static fn () => AndroidBuild::deliver($root, static fn (): array => [
+            'project' => Project::load($canonical), 'path' => $gradleApk, 'release' => false, 'installable' => true,
+        ]));
+    } finally {
+        chdir($directory);
+    }
+};
+$output = $deliver($canonical);
+$lines = explode("\n", rtrim($output, "\n"));
+$builtLine = (string) end($lines);
+$matched = preg_match('/^Built (dist\/deliver-app-[^ ]+-android-debug\.apk) \(sha256 ([0-9a-f]{64})\)$/D', $builtLine, $built) === 1;
+$assert($matched, "build ends with the dist/ APK and its digest:\n{$output}");
+if ($matched) {
+    $artifact = $canonical . '/' . $built[1];
+    $assert(is_file($artifact) && file_get_contents($artifact) === 'apk bytes ' . $canonical, 'the Built path exists after the cleanup');
+    $assert($built[2] === hash_file('sha256', $artifact)
+        && file_get_contents($artifact . '.sha256') === $built[2] . '  ' . basename($artifact) . "\n", 'the Built digest is the one in the .sha256');
+}
+$assert(!file_exists($gradleApk) && !is_dir($canonical . '/.pam-native/android/app/build'), "Gradle's output is cleaned");
+$assert(str_starts_with($output, 'Cleaned ') && count($lines) === 2 && !str_contains($output, '.pam-native'), "the only lines are Cleaned, then Built:\n{$output}");
+// Outside the project, the path is absolute.
+$outside = $temporary('deliver-outside');
+$output = $deliver($outside);
+$assert(str_ends_with(rtrim($output, "\n"), ')') && str_contains($output, "\nBuilt {$canonical}/dist/deliver-app-"), "Built is absolute from another directory:\n{$output}");
+$remove($outside);
+$remove($root);
+
 // Android build helpers (stage 4.4).
 $assert(AndroidBuild::humanBytes(0) === '0 B' && AndroidBuild::humanBytes(1023) === '1023 B' && AndroidBuild::humanBytes(1024) === '1.0 KiB'
     && AndroidBuild::humanBytes(1536) === '1.5 KiB' && AndroidBuild::humanBytes(5 * 1024 * 1024) === '5.0 MiB', 'human byte sizes');
+// Board #285: the project's path reaches Gradle as a property that the app
+// build reads at configuration time, so a `cp -a` copy does not reuse the
+// original's configuration cache entry (Gradle fingerprints only the Gradle
+// properties a build reads; an unread -P changes nothing).
+$assert(AndroidBuild::gradleArguments([':app:assembleDebug', '--stacktrace'], '/work/app b')
+    === [':app:assembleDebug', '--stacktrace', '-Ppam.projectRoot=/work/app b'], 'Gradle builds get the project path as pam.projectRoot');
+$appGradle = (string) file_get_contents(dirname(__DIR__, 4) . '/android/app/build.gradle.kts');
+$assert(preg_match('/val pamProjectRoot = providers\.gradleProperty\("pam\.projectRoot"\)\s*\n\s*\.orElse\(pamProperties\.getProperty\("projectRoot", ""\)\)/', $appGradle) === 1,
+    'the app build reads pam.projectRoot at configuration time');
 $assert(AndroidBuild::transientRepositoryError('Received status code 429 from server: Too Many Requests')
     && AndroidBuild::transientRepositoryError('status code 502 from server') && AndroidBuild::transientRepositoryError('Read timed out')
     && !AndroidBuild::transientRepositoryError('status code 404 from server') && !AndroidBuild::transientRepositoryError('compilation failed'), 'transient repository errors');
@@ -1098,22 +1380,37 @@ $assert(str_contains($coreBridge, 'FirebaseApp.configure(options: options)') && 
 $remove($firebaseRoot);
 // merge_ios_app_metadata: iOS refuses APNs registration without `aps-environment`.
 // A plugin that declares it gives it to an app without GoogleService-Info.plist
-// (pam-native-notifications 0.2.0+), and the plist keeps it with or without
-// Firebase Messaging. Linux has no plutil: the parity harness stand-in replaces it.
+// (pam-native-notifications 0.2.0+). The plist adds it only with Firebase
+// Messaging, which a plugin asks for (`ios.firebaseMessaging`, ADR 0034) and the
+// app can still turn off. An option's entitlements reach only the apps that
+// enable it. Linux has no plutil: the parity harness stand-in replaces it.
 $pushRoot = $temporary('ios-push');
 $write($pushRoot . '/bin/plutil', "#!/bin/sh\nexec " . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/parity_plutil.php') . " \"\$@\"\n");
 chmod($pushRoot . '/bin/plutil', 0755);
 $pushPath = (string) getenv('PATH');
 putenv('PATH=' . $pushRoot . '/bin:' . $pushPath);
 $plistXml = static fn (string $key, string $value): string => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>{$key}</key>\n\t<string>{$value}</string>\n</dict>\n</plist>\n";
-$pushEntitlements = static function (bool $plugin, bool $plist, ?bool $messaging) use ($pushRoot, $project, $write, $remove, $plistXml): ?array {
-    $manifest = ['version' => 1, 'applicationId' => 'app.pam.push', 'name' => 'Push', 'entry' => 'index.php'] + ($messaging === null ? [] : ['ios' => ['firebaseMessaging' => $messaging]]);
+$pushEntitlements = static function (bool $plugin, bool $plist, ?bool $messaging, bool $fcmPlugin = false, ?bool $signIn = null) use ($pushRoot, $project, $write, $remove, $plistXml): ?array {
+    $manifest = ['version' => 1, 'applicationId' => 'app.pam.push', 'name' => 'Push', 'entry' => 'index.php'] + ($messaging === null ? [] : ['ios' => ['firebaseMessaging' => $messaging]])
+        + ($signIn === null ? [] : ['plugins' => ['account' => ['signIn' => $signIn]]]);
     $root = $project('ios-push-app', (string) json_encode($manifest));
     $packages = [['name' => 'pushinbr/pam-native', 'version' => 'v' . Protocol::SDK_VERSION]];
+    $descriptor = static fn (array $extra): string => (string) json_encode(['version' => 1, 'protocol' => 1, 'pamNative' => ['minimum' => '1.0.0', 'maximumExclusive' => '9.0.0']] + $extra, JSON_UNESCAPED_SLASHES);
+    $plugins = [];
     if ($plugin) {
-        $packages[] = ['name' => 'acme/push', 'version' => '1.0.0', 'install-path' => '../acme/push', 'extra' => ['pam-native' => ['plugin' => 'pam-native.plugin.json']]];
-        $write($root . '/vendor/acme/push/pam-native.plugin.json', '{"version":1,"protocol":1,"pamNative":{"minimum":"1.0.0","maximumExclusive":"9.0.0"},"ios":{"entitlements":"ios/Push.entitlements"}}');
+        $plugins['acme/push'] = $descriptor(['ios' => ['entitlements' => 'ios/Push.entitlements']]);
         $write($root . '/vendor/acme/push/ios/Push.entitlements', $plistXml('aps-environment', 'development'));
+    }
+    if ($fcmPlugin) {
+        $plugins['acme/fcm'] = $descriptor(['android' => ['firebaseMessaging' => true], 'ios' => ['firebaseMessaging' => true]]);
+    }
+    if ($signIn !== null) {
+        $plugins['acme/account'] = $descriptor(['options' => ['configKey' => 'account', 'flags' => ['signIn' => ['ios' => ['entitlements' => 'ios/signIn/App.entitlements']]]]]);
+        $write($root . '/vendor/acme/account/ios/signIn/App.entitlements', $plistXml('com.apple.developer.applesignin', 'Default'));
+    }
+    foreach ($plugins as $name => $json) {
+        $packages[] = ['name' => $name, 'version' => '1.0.0', 'install-path' => '../' . $name, 'extra' => ['pam-native' => ['plugin' => 'pam-native.plugin.json']]];
+        $write($root . '/vendor/' . $name . '/pam-native.plugin.json', $json);
     }
     $write($root . '/vendor/composer/installed.json', (string) json_encode(['packages' => $packages], JSON_UNESCAPED_SLASHES));
     if ($plist) {
@@ -1140,10 +1437,45 @@ $pushEntitlements = static function (bool $plugin, bool $plist, ?bool $messaging
 $aps = ['aps-environment' => '$(PAM_APS_ENVIRONMENT)'];
 $assert($pushEntitlements(true, false, null) === $aps, 'a plugin aps-environment reaches an app without GoogleService-Info.plist');
 $assert($pushEntitlements(false, false, null) === null, 'no plist and no plugin: no entitlements file');
-$assert($pushEntitlements(false, true, null) === $aps, 'GoogleService-Info.plist adds aps-environment');
-$assert($pushEntitlements(false, true, false) === $aps, 'firebaseMessaging false keeps aps-environment for raw APNs tokens');
+$assert($pushEntitlements(false, true, null) === null, 'GoogleService-Info.plist alone (Analytics, Remote Config) adds no push entitlement');
+$assert($pushEntitlements(false, true, null, true) === $aps, 'a plugin asking for Firebase Messaging adds aps-environment with GoogleService-Info.plist');
+$assert($pushEntitlements(false, false, null, true) === null, 'Firebase Messaging needs GoogleService-Info.plist');
+$assert($pushEntitlements(false, true, false, true) === null, 'the app turns Firebase Messaging off over the plugin');
+$assert($pushEntitlements(true, true, false, true) === $aps, 'firebaseMessaging false keeps a plugin aps-environment for raw APNs tokens');
+$signInEntitlement = ['com.apple.developer.applesignin' => 'Default'];
+$assert($pushEntitlements(false, false, null, false, false) === null, 'an option off adds none of its entitlements');
+$assert($pushEntitlements(false, false, null, false, true) === $signInEntitlement, 'an option on merges its entitlements into the app');
+$assert($pushEntitlements(true, false, null, false, true) === $aps + $signInEntitlement, 'option and plugin entitlements merge');
 putenv('PATH=' . $pushPath);
 $remove($pushRoot);
+// Project::firebaseMessaging: each platform follows the plugins that ask for
+// FCM there; only iOS has the app-level off switch. Android is read from the
+// firebaseMessaging= line of pam-native.properties, the only thing Gradle sees.
+$fcmProject = static function (array $android, array $ios, ?bool $appIos) use ($project, $write, $remove): array {
+    $manifest = ['version' => 1, 'applicationId' => 'app.pam.fcm', 'name' => 'Fcm', 'entry' => 'index.php'] + ($appIos === null ? [] : ['ios' => ['firebaseMessaging' => $appIos]]);
+    $root = $project('fcm-app', (string) json_encode($manifest));
+    $descriptor = ['version' => 1, 'protocol' => 1, 'pamNative' => ['minimum' => '1.0.0', 'maximumExclusive' => '9.0.0']]
+        + ($android === [] ? [] : ['android' => $android]) + ($ios === [] ? [] : ['ios' => $ios]);
+    $write($root . '/vendor/acme/fcm/pam-native.plugin.json', (string) json_encode($descriptor, JSON_UNESCAPED_SLASHES));
+    $write($root . '/vendor/composer/installed.json', (string) json_encode(['packages' => [
+        ['name' => 'pushinbr/pam-native', 'version' => 'v' . Protocol::SDK_VERSION],
+        ['name' => 'acme/fcm', 'version' => '1.0.0', 'install-path' => '../acme/fcm', 'extra' => ['pam-native' => ['plugin' => 'pam-native.plugin.json']]],
+    ]], JSON_UNESCAPED_SLASHES));
+    try {
+        $loaded = Project::load($root);
+        // The Gradle build sees only the properties line, not Project.
+        $properties = AndroidHost::nativeProperties($loaded, '/native', '/runtime', 'arm64-v8a', '');
+        $androidFcm = preg_match('/^firebaseMessaging=(true|false)$/m', $properties, $match) === 1 ? $match[1] === 'true' : null;
+
+        return [$androidFcm, $loaded->firebaseMessaging('ios')];
+    } finally {
+        $remove($root);
+    }
+};
+$assert($fcmProject(['minSdk' => 24], [], null) === [false, false], 'a plugin that does not ask for FCM leaves it off');
+$assert($fcmProject(['firebaseMessaging' => true], [], null) === [true, false], 'android.firebaseMessaging asks only for Android FCM');
+$assert($fcmProject(['firebaseMessaging' => true], ['firebaseMessaging' => true], null) === [true, true], 'a plugin asks for FCM on both platforms');
+$assert($fcmProject(['firebaseMessaging' => true], ['firebaseMessaging' => true], false) === [true, false], 'ios.firebaseMessaging false in the app wins on iOS');
 $rule = AppleHost::activationRule([['mime' => 'text/plain', 'multiple' => false], ['mime' => 'image/*', 'multiple' => true]]);
 $assert($rule instanceof JsonObject && $rule->keys() === ['NSExtensionActivationSupportsImageWithMaxCount', 'NSExtensionActivationSupportsText', 'NSExtensionActivationSupportsWebURLWithMaxCount']
     && $rule->get('NSExtensionActivationSupportsImageWithMaxCount') === 32 && $rule->get('NSExtensionActivationSupportsWebURLWithMaxCount') === 1, 'share activation dictionary');
@@ -1938,6 +2270,10 @@ try {
     $write($app . '/tests/MainTest.php', "<?php\nnamespace App\\Tests;\nfinal class MainTest {}\n");
     // A suite only PHPUnit names (no autoload-dev), as in the pam init native template.
     $write($app . '/integration/FlowTest.php', "<?php\nfinal class FlowTest {}\n");
+    // The agent guides pam init writes at the root, and a docs/ guide of the app that stays.
+    $write($app . '/AGENTS.md', "# Agent guide\n");
+    $write($app . '/CLAUDE.md', "@AGENTS.md\n");
+    $write($app . '/docs/AGENTS.md', "# App notes\n");
     $write($app . '/phpunit.xml', '<phpunit><testsuites><testsuite name="app"><directory>tests</directory>'
         . '<directory>./integration/</directory><directory>src</directory><directory>../outside</directory></testsuite></testsuites></phpunit>');
     $composer = Tools::commandExists('composer') ? ['composer'] : (Tools::commandExists('pam') ? ['pam', 'composer'] : null);
@@ -1945,10 +2281,13 @@ try {
     if ($composer !== null) {
         $installed = Process::status($composer[0], [...array_slice($composer, 1), 'install', '--no-interaction', '--no-progress', '--quiet'], true, $app);
         $assert($installed === 0, 'composer installs the fixture app (' . (is_int($installed) ? 'exit ' . $installed : $installed) . ')');
+        // The SDK as the Packagist package lays it out: CLI launchers beside the PHP SDK.
+        $write($app . '/vendor/pushinbr/pam-native/packages/native/bin/pam-native', "#!/usr/bin/env php\n<?php\n");
+        $write($app . '/vendor/pushinbr/pam-native/packages/native/src/Sdk.php', "<?php\n");
         $vendorDigest = Bundle::directoryDigest($app . '/vendor');
-        $assert(DevPackages::exclusions($app) === ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'composer.lock', 'vendor/bin',
+        $assert(DevPackages::exclusions($app) === ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'composer.lock', 'AGENTS.md', 'CLAUDE.md', 'vendor/bin',
             'vendor/pushinbr/pam-native/packages/native/resources', 'vendor/pushinbr/pam-native/resources', 'tests', 'integration', 'vendor/acme/devtool'],
-            'the dev package, the bin proxies, the lock file, the PHPUnit configuration and its test suites are excluded ('
+            'the dev package, the bin proxies, the lock file, the agent guides, the PHPUnit configuration and its test suites are excluded ('
             . implode(', ', DevPackages::exclusions($app)) . ')');
         $loaded = Project::load($app);
         $classes = static function (string $bundle): string {
@@ -1956,11 +2295,22 @@ try {
                 . '{ echo class_exists($class) ? 1 : 0; }';
             return (string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n -r ' . escapeshellarg($probe) . ' ' . escapeshellarg($bundle));
         };
+        // `pam composer` resolves its command through the SDK launchers of a PAM Native
+        // project (PAM-E005 without them): the staged copy must still have them while
+        // the release autoloader is written.
+        $guard = $devRoot . '/composer-needs-launchers';
+        $write($guard, "#!/bin/sh\n[ -f vendor/pushinbr/pam-native/packages/native/bin/pam-native ] "
+            . "|| { echo 'SDK launcher missing during the dump' >&2; exit 70; }\nexec "
+            . implode(' ', array_map('escapeshellarg', $composer)) . " \"\$@\"\n");
+        chmod($guard, 0755);
+        $previousComposer = getenv('PAM_NATIVE_COMPOSER');
+        putenv('PAM_NATIVE_COMPOSER=' . $guard);
         try {
             Bundle::$releaseStaging = true;
             Bundle::stageAt($loaded, $devRoot . '/release', false);
         } finally {
             Bundle::$releaseStaging = false;
+            putenv($previousComposer === false ? 'PAM_NATIVE_COMPOSER' : 'PAM_NATIVE_COMPOSER=' . $previousComposer);
         }
         Bundle::stageAt($loaded, $devRoot . '/debug', false);
         $release = $devRoot . '/release';
@@ -1976,6 +2326,10 @@ try {
         $assert(!file_exists($release . '/tests') && !file_exists($release . '/integration') && !file_exists($release . '/composer.lock')
             && !file_exists($release . '/vendor/bin') && is_file($release . '/vendor/acme/lib/bin/lib-tool'),
             'the release bundle leaves the test suites, composer.lock and vendor/bin out (#708)');
+        $assert(!file_exists($release . '/AGENTS.md') && !file_exists($release . '/CLAUDE.md') && is_file($release . '/docs/AGENTS.md')
+            && !file_exists($release . '/vendor/pushinbr/pam-native/packages/native/bin')
+            && is_file($release . '/vendor/pushinbr/pam-native/packages/native/src/Sdk.php'),
+            'the release bundle leaves the root agent guides and the SDK launchers out, and keeps the SDK and docs/');
         $slim = json_decode((string) file_get_contents($release . '/vendor/composer/installed.json'), true);
         $assert(is_array($slim) && array_column($slim['packages'], 'name') === ['acme/lib'] && $slim['dev-package-names'] === []
             && $slim['packages'][0]['extra'] === ['acme' => ['channel' => 'stable']]
@@ -1994,6 +2348,9 @@ try {
             && is_file($devRoot . '/debug/composer.lock') && is_file($devRoot . '/debug/vendor/bin/lib-tool')
             && (string) file_get_contents($devRoot . '/debug/vendor/composer/installed.json') === (string) file_get_contents($app . '/vendor/composer/installed.json'),
             'the debug bundle keeps tests, composer.lock, vendor/bin and the full installed.json');
+        $assert(is_file($devRoot . '/debug/AGENTS.md') && is_file($devRoot . '/debug/CLAUDE.md')
+            && is_file($devRoot . '/debug/vendor/pushinbr/pam-native/packages/native/bin/pam-native'),
+            'the debug bundle keeps the agent guides and the SDK launchers (pam dev)');
         // A .pamignore that leaves composer.json, installed.json or installed.php out of the bundle:
         // the dump still writes an autoloader without the dev packages (otherwise a `files` autoload
         // of a dev package would be required at boot and be gone), and the ignored files stay out.
@@ -2046,7 +2403,7 @@ try {
         ['name' => 'acme/composer', 'install-path' => '../composer'],
         ['name' => 'acme/default'],
     ], 'dev-package-names' => ['acme/escape', 'acme/local', 'acme/composer', 'acme/default']]));
-    $common = ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'composer.lock', 'vendor/bin',
+    $common = ['phpunit.xml', 'phpunit.xml.dist', 'phpunit.dist.xml', 'composer.lock', 'AGENTS.md', 'CLAUDE.md', 'vendor/bin',
         'vendor/pushinbr/pam-native/packages/native/resources', 'vendor/pushinbr/pam-native/resources', 'tests', 'integration'];
     $assert(DevPackages::exclusions($app) === [...$common, 'vendor/acme/default'],
         'only dev package directories inside vendor/ are excluded');
@@ -2131,6 +2488,140 @@ try {
         putenv($value === false ? $name : $name . '=' . $value);
     }
     $remove($engineServerRoot);
+}
+
+// runtime_install_refuses_a_runtime_of_another_pam_release (#939): the
+// download comes from the latest PAM release, whose catalog can pin another
+// build of the PHP series than the catalog of the PAM that runs the CLI.
+$runtimeInstallRoot = $temporary('runtime-install');
+$catalogTemplate = json_decode((string) file_get_contents(dirname(__DIR__, 4) . '/runtime/catalog.json'), true);
+$runtimeCatalog = static function (string $pinned, string ...$others) use ($catalogTemplate): string {
+    $template = $catalogTemplate['releases'][$catalogTemplate['channels']['8.5']];
+    $releases = [];
+    foreach ([$pinned, ...$others] as $id) {
+        $releases[$id] = ['phpVersion' => strstr($id, '-r', true), 'runtimeRevision' => (int) substr(strstr($id, '-r'), 2)] + $template;
+    }
+
+    return (string) json_encode(['schemaVersion' => 1, 'default' => '8.5', 'channels' => ['8.5' => $pinned], 'releases' => $releases]);
+};
+$runtimeFiles = static function (string $directory, string $id, array $abis = ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64']) use ($write): void {
+    foreach ($abis as $abi) {
+        foreach (['lib/libphp.a', 'include/php/main/php.h', 'include/php/sapi/embed/php_embed.h'] as $file) {
+            $write($directory . '/runtime/android/' . $id . '/' . $abi . '/' . $file, $id . ' ' . $abi . "\n");
+        }
+    }
+};
+// The release the curl stub serves: catalog pinning $offered, runtime trees for $ids.
+$runtimeRelease = static function (string $offered, array $ids) use ($runtimeInstallRoot, $runtimeCatalog, $runtimeFiles, $write, $remove): void {
+    $remove($runtimeInstallRoot . '/release');
+    $tree = $runtimeInstallRoot . '/release/tree';
+    $write($tree . '/runtime/catalog.json', $runtimeCatalog($offered, ...array_values(array_diff($ids, [$offered]))));
+    foreach ($ids as $id) {
+        $runtimeFiles($tree, $id);
+    }
+    $archive = $runtimeInstallRoot . '/release/pam-android-runtime.tar.gz';
+    exec('tar -czf ' . escapeshellarg($archive) . ' -C ' . escapeshellarg($tree) . ' runtime', $ignored, $status);
+    file_put_contents($archive . '.sha256', hash_file('sha256', $archive) . "  pam-android-runtime.tar.gz\n");
+};
+$write($runtimeInstallRoot . '/bin/curl', "#!/bin/sh\n"
+    . "while [ \$# -gt 1 ]; do [ \"\$1\" = --output ] && output=\$2; shift; done\n"
+    . 'cp "' . $runtimeInstallRoot . "/release/\$(basename \"\$1\")\" \"\$output\" || { printf 404; exit 22; }\nprintf 200\n");
+chmod($runtimeInstallRoot . '/bin/curl', 0755);
+$runtimeApp = $project('runtime-install-app', '{"version":1,"applicationId":"app.pam.runtime","name":"Runtime","entry":"index.php"}');
+$runtimeHome = $runtimeInstallRoot . '/pam/share/pam';
+$previousRuntimeEnvironment = [];
+foreach (['PAM_HOME', 'PAM_RELEASE_BASE_URL', 'PATH'] as $name) {
+    $previousRuntimeEnvironment[$name] = getenv($name);
+}
+try {
+    putenv('PAM_HOME=' . $runtimeHome);
+    putenv('PAM_RELEASE_BASE_URL=http://127.0.0.1:9/pam');
+    putenv('PATH=' . $runtimeInstallRoot . '/bin:' . $previousRuntimeEnvironment['PATH']);
+    $write($runtimeHome . '/runtime/catalog.json', $runtimeCatalog('8.5.13-r1'));
+    $install = static function () use ($quiet, $fails, $runtimeApp): array {
+        $error = null;
+        $output = $quiet(static function () use ($fails, $runtimeApp, &$error): void {
+            $error = $fails(static fn () => Android::runtimeInstall($runtimeApp));
+        });
+
+        return [$output, $error];
+    };
+
+    // pam 2.2.40 (8.5.13-r1) against a newer release (8.5.14-r1).
+    $runtimeRelease('8.5.14-r1', ['8.4.29-r1', '8.5.14-r1']);
+    [$output, $error] = $install();
+    $assert(
+        $error !== null && str_contains($error, 'pins PHP 8.5.13 (8.5.13-r1)') && str_contains($error, 'ships PHP 8.5.14 (8.5.14-r1)')
+            && str_contains($error, 'run `pam self-update` to get the PAM that ships PHP 8.5.14 (8.5.14-r1), then `pam mobile runtime:install`')
+            && !str_contains($error, 'build.sh'),
+        'runtime:install names the pinned and the downloaded runtime and points to pam self-update (' . $error . ')',
+    );
+    $assert($output === '' && !str_contains($output, 'Installed'), 'a runtime of another release is not reported as installed (' . $output . ')');
+    $assert(!is_dir($runtimeHome . '/runtime/android'), 'a runtime of another release is not copied into the PAM home');
+    $assert(!is_file($runtimeApp . '/.pam-native/runtime.lock.json'), 'a refused runtime is not locked');
+
+    // A PAM newer than the release it downloads from (a checkout or a pre-release).
+    $runtimeRelease('8.5.12-r1', ['8.5.12-r1']);
+    [, $error] = $install();
+    $assert(
+        $error !== null && str_contains($error, 'ships PHP 8.5.12 (8.5.12-r1)') && str_contains($error, 'set PAM_RELEASE_BASE_URL to the release of this PAM')
+            && !str_contains($error, 'build.sh'),
+        'an older release points to the release of this PAM, not to pam self-update (' . $error . ')',
+    );
+    $write($runtimeHome . '/runtime-builder/android/build.sh', "#!/bin/sh\n");
+    [, $error] = $install();
+    $assert(
+        $error !== null && str_contains($error, 'build it with `' . Fs::display($runtimeHome . '/runtime-builder/android/build.sh') . ' --php 8.5.13 all`'),
+        'in a PAM checkout the advice names its runtime builder (' . $error . ')',
+    );
+    $remove($runtimeHome . '/runtime-builder');
+
+    // runtime:use without the runtime: build.sh only where it exists.
+    $selected = $quiet(static fn () => Android::runtimeUse(['project' => $runtimeApp, 'php' => '8.5']));
+    $assert(
+        str_contains($selected, 'Selected PHP 8.5.13 (8.5.13-r1)') && !str_contains($selected, 'build.sh')
+            && str_contains($selected, 'run `pam self-update`, then `pam mobile runtime:install`'),
+        'runtime:use in an installed PAM does not send to runtime-builder (' . $selected . ')',
+    );
+    $write($runtimeHome . '/runtime-builder/android/build.sh', "#!/bin/sh\n");
+    $selected = $quiet(static fn () => Android::runtimeUse(['project' => $runtimeApp, 'php' => '8.5']));
+    $assert(str_contains($selected, Fs::display($runtimeHome . '/runtime-builder/android/build.sh') . ' --php 8.5 all'), 'runtime:use in a PAM checkout names its runtime builder (' . $selected . ')');
+    $remove($runtimeHome . '/runtime-builder');
+
+    // The release holds the pinned build beside its own: installed as before.
+    $runtimeRelease('8.5.14-r1', ['8.5.13-r1', '8.5.14-r1']);
+    [$output, $error] = $install();
+    $assert($error === null && $output === "Installed verified PHP 8.5.13 Android runtime and PAM Native engines.\n", 'a release that holds the pinned runtime installs it (' . $error . $output . ')');
+    $assert(Runtime::readyAt($runtimeHome . '/runtime/android/8.5.13-r1', 'x86_64') && is_file($runtimeApp . '/.pam-native/runtime.lock.json'), 'the pinned runtime is installed and locked');
+
+    // The same release as the PAM: the happy path, and a second run downloads nothing.
+    $remove($runtimeHome . '/runtime/android');
+    $runtimeRelease('8.5.13-r1', ['8.4.28-r1', '8.5.13-r1']);
+    [$output, $error] = $install();
+    $assert($error === null && $output === "Installed verified PHP 8.5.13 Android runtime and PAM Native engines.\n", 'runtime:install of the release of this PAM succeeds (' . $error . $output . ')');
+    $remove($runtimeInstallRoot . '/release');
+    [$output, $error] = $install();
+    $assert($error === null && str_starts_with($output, 'Installed verified PHP 8.5.13'), 'an installed runtime needs no download');
+
+    // doctor: an earlier Pam Native left the newer release's build behind.
+    $otherBuild = new ReflectionMethod(Inspect::class, 'otherBuildOfSeries');
+    $pinned = Runtime::resolve(Project::load($runtimeApp)->manifest, $runtimeHome);
+    $remove($runtimeHome . '/runtime/android');
+    $runtimeFiles($runtimeHome, '8.4.29-r1');
+    $runtimeFiles($runtimeHome, '8.5.12-r1');
+    $assert($otherBuild->invoke(null, $pinned, ['arm64-v8a']) === null, 'doctor ignores other series and older builds');
+    $runtimeFiles($runtimeHome, '8.5.14-r1', ['arm64-v8a']);
+    $runtimeFiles($runtimeHome, '8.5.9-r2');
+    $assert($otherBuild->invoke(null, $pinned, ['arm64-v8a']) === '8.5.14-r1', 'doctor finds the newer build of the pinned series');
+    $assert($otherBuild->invoke(null, $pinned, ['arm64-v8a', 'x86_64']) === null, 'doctor needs the newer build ready for every missing ABI');
+    $runtimeFiles($runtimeHome, '8.5.13-r2');
+    $assert($otherBuild->invoke(null, $pinned, ['x86_64']) === '8.5.13-r2', 'a newer revision of the same PHP counts');
+} finally {
+    foreach ($previousRuntimeEnvironment as $name => $value) {
+        putenv($value === false ? $name : $name . '=' . $value);
+    }
+    $remove($runtimeInstallRoot);
+    $remove($runtimeApp);
 }
 
 /** A PNG signature and IHDR of the given width. */

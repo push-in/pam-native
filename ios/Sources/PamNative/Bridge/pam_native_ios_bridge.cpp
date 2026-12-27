@@ -297,11 +297,16 @@ void log_error(const char* message) {
     fprintf(stderr, "%s\n", message);
 }
 
+// The host logs every report (PamRuntime): the whole report in debug builds,
+// only the error class, phase and fingerprint in release, where a PHP message
+// may carry a token or a URL with its query string.
 void report_error(RuntimeState* state, const std::string& message) {
     if (state == nullptr || message.empty()) {
         return;
     }
+#if defined(DEBUG) && DEBUG
     log_error(message.c_str());
+#endif
     if (state->callbacks.on_error != nullptr) {
         state->callbacks.on_error(
             reinterpret_cast<std::uint64_t>(state),

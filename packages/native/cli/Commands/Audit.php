@@ -117,7 +117,7 @@ final class Audit
             );
         }
         foreach ($project->plugins as $plugin) {
-            array_push($findings, ...self::plugin($plugin));
+            array_push($findings, ...self::plugin($plugin, $manifest));
         }
         usort($findings, static fn (array $left, array $right): int => ($right['severityCode'] <=> $left['severityCode'])
             ?: strcmp($left['rule'], $right['rule'])
@@ -147,7 +147,7 @@ final class Audit
     }
 
     /** @return list<array> */
-    private static function plugin(Plugin $plugin): array
+    private static function plugin(Plugin $plugin, array $app): array
     {
         $findings = [];
         $package = $plugin->package;
@@ -215,7 +215,7 @@ final class Audit
                 'Review the entitlement plist during every plugin update and keep only required production grants.',
             );
         }
-        foreach ($ios['extensions'] as $extension) {
+        foreach ($plugin->iosExtensions($app) as $extension) {
             // Kind 3 is NotificationService.
             $findings[] = self::finding(
                 $extension['entitlements'] !== null || $extension['kind'] === 3 ? self::HIGH : self::WARNING,

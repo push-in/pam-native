@@ -159,6 +159,19 @@ final class UtilitiesOwnerFixture extends Component
     {
         return $this->timers()->count();
     }
+
+    /** @return array{bool, ComponentTimer} */
+    public function fastestInterval(): array
+    {
+        try {
+            $this->timers()->every(7, fn () => ++$this->ticks);
+            $rejected = false;
+        } catch (InvalidArgumentException) {
+            $rejected = true;
+        }
+
+        return [$rejected, $this->timers()->every(8, fn () => ++$this->ticks)];
+    }
 }
 $ownerBus = new EventBus();
 $ownerValue = new Observable(1);
@@ -184,6 +197,14 @@ $assert(!$owner->poll->suspended() && $owner->hide->active(), 'Returning to the 
 $hide = $armed();
 $fire($hide);
 $assert($owner->timeouts === 1 && !$owner->hide->active() && $owner->timerCount() === 1, 'A re-armed timeout must fire once and leave the component registry.');
+[$slowerRejected, $fastest] = $owner->fastestInterval();
+$assert(
+    $slowerRejected && $fastest->repeating() && $owner->timerCount() === 2
+        && TestDiagnostics::$moduleCall !== null && Wire::decodeMap(TestDiagnostics::$moduleCall['payload'])['milliseconds'] === 8,
+    'Component intervals must accept one frame at 120 Hz (8 ms) and nothing shorter.',
+);
+$fastest->cancel();
+$assert($owner->timerCount() === 1, 'A cancelled 8 ms interval must leave the component registry.');
 $owner->search?->call();
 $assert($owner->search->pending(), 'Owned debouncers must accept calls while mounted.');
 ComponentLifecycle::beginRender();

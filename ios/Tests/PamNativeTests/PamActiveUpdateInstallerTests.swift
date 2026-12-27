@@ -8,15 +8,17 @@ import XCTest
 /// release's `PamOtaSourceStamp`; any other state hashes it as before, so a
 /// bundle that no longer matches `active.json` is still quarantined.
 final class PamActiveUpdateInstallerTests: XCTestCase {
-    private var documents: URL!
+    private var sandbox: URL!
+    private var root: URL!
     private var updates: URL!
     private var embedded: URL!
 
     override func setUpWithError() throws {
-        documents = FileManager.default.temporaryDirectory.appendingPathComponent("pam-ota-\(UUID().uuidString)")
-        updates = documents.appendingPathComponent("pam/updates", isDirectory: true)
+        sandbox = FileManager.default.temporaryDirectory.appendingPathComponent("pam-ota-\(UUID().uuidString)")
+        root = sandbox.appendingPathComponent("pam", isDirectory: true)
+        updates = root.appendingPathComponent("updates", isDirectory: true)
         try FileManager.default.createDirectory(at: updates, withIntermediateDirectories: true)
-        let release = documents.appendingPathComponent("embedded/release", isDirectory: true)
+        let release = sandbox.appendingPathComponent("embedded/release", isDirectory: true)
         try FileManager.default.createDirectory(at: release, withIntermediateDirectories: true)
         embedded = release.appendingPathComponent("index.php")
         try Data("<?php".utf8).write(to: embedded)
@@ -26,17 +28,17 @@ final class PamActiveUpdateInstallerTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        try? FileManager.default.removeItem(at: documents)
+        try? FileManager.default.removeItem(at: sandbox)
     }
 
     private func resolve() -> URL {
-        PamActiveUpdateInstaller.resolve(embeddedEntry: embedded, documents: documents)
+        PamActiveUpdateInstaller.resolve(embeddedEntry: embedded, root: root, legacyRoot: nil, manager: .default)
     }
 
     private func file(_ name: String) -> URL { updates.appendingPathComponent(name) }
 
     private func slot(_ digest: String) -> URL {
-        documents.appendingPathComponent("pam/ota-releases/\(digest)", isDirectory: true)
+        root.appendingPathComponent("ota-releases/\(digest)", isDirectory: true)
     }
 
     private func release(_ name: String) -> Data {

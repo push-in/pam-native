@@ -335,19 +335,137 @@ class PamMediaPlaybackInstrumentedTest {
             awaitPlaying(media, true)
         }
 
+    /**
+     * Switching between the buffered player and MediaPlayer with the media
+     * loaded: the new player connects to the surface only after the previous
+     * one let go of it. Connected earlier, it got BAD_VALUE from the surface's
+     * queue and died before preparing (board #999, API 26).
+     */
     @Test fun clearingTheForwardBufferReturnsToMediaPlayer() = withMedia(forwardBufferSeconds = 4) { media, _, source ->
-        val ready = CountDownLatch(2)
-        main {
-            media.onReady = { ready.countDown() }
-            media.setSource(source)
-        }
-        SystemClock.sleep(500)
-        main { media.setForwardBufferSeconds(0) }
-        assertTrue(ready.await(10, TimeUnit.SECONDS))
+        val swap = swapPlayers(media, source, listOf(0))
         main {
             assertEquals(null, field(media, "exo"))
             assertTrue(field(media, "preparedPlayer") is MediaPlayer)
         }
+        swap.assertClean()
+    }
+
+    @Test fun settingAForwardBufferMovesAMediaPlayerToTheBufferedPlayer() =
+        withMedia(forwardBufferSeconds = 0, bufferedPlayer = true) { media, _, source ->
+            val swap = swapPlayers(media, source, listOf(4))
+            main {
+                assertTrue(field(media, "exo") is TestBufferedPlayback)
+                assertEquals(null, field(media, "preparedPlayer"))
+            }
+            assertEquals("one buffered player", 1, TestBufferedPlayback.created.get())
+            swap.assertClean()
+        }
+
+    /** buffered → MediaPlayer → buffered before anything let go: one live player, ready, no error. */
+    @Test fun aQuickTripleSwapEndsWithOneReadyPlayer() = withMedia(forwardBufferSeconds = 4) { media, _, source ->
+        val swap = swapPlayers(media, source, listOf(0, 4))
+        main {
+            assertTrue(field(media, "exo") is TestBufferedPlayback)
+            assertEquals(null, field(media, "preparedPlayer"))
+            assertFalse("no creation left waiting", media.surfaceHandoffPending)
+        }
+        assertEquals("the first and the last buffered players only", 2, TestBufferedPlayback.created.get())
+        SystemClock.sleep(500)
+        swap.assertClean()
+        assertEquals("no late second ready", 2, swap.ready.get())
+    }
+
+    /**
+     * A MediaPlayer that fails to be created reports the error on the main
+     * thread (an exception escaping the media thread ended the app), and the
+     * view plays again with the next source.
+     */
+    @Test fun aMediaPlayerThatFailsToBeCreatedReportsAnErrorAndTheNextOnePlays() = withMedia { media, _, source ->
+        val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val failed = CountDownLatch(1)
+        val ready = CountDownLatch(1)
+        main {
+            media.onError = { errors += it; failed.countDown() }
+            media.onReady = { ready.countDown() }
+            media.newPlatformPlayer = { throw IllegalStateException("no media player") }
+            media.setSource(source)
+        }
+        assertTrue("the failed creation is reported", failed.await(10, TimeUnit.SECONDS))
+        main {
+            assertEquals(listOf("no media player"), errors.toList())
+            assertFalse(media.holdsPlayer)
+            assertFalse(media.surfaceHandoffPending)
+            media.newPlatformPlayer = ::MediaPlayer
+            media.setSource("")
+            media.setSource(source)
+        }
+        assertTrue("the next player prepares (errors: $errors)", ready.await(10, TimeUnit.SECONDS))
+    }
+
+    /**
+     * A MediaPlayer given up while being created makes the next one wait for
+     * its discard; when that creation throws instead, the next one still runs
+     * (it waited forever, or the app ended) and the stale failure is not reported.
+     */
+    @Test fun aGivenUpCreationThatThrowsStillLetsTheNextMediaPlayerPrepare() = withMedia { media, _, source ->
+        val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val creating = CountDownLatch(1)
+        val fail = CountDownLatch(1)
+        val ready = CountDownLatch(1)
+        main {
+            media.onError = { errors += it }
+            media.onReady = { ready.countDown() }
+            media.newPlatformPlayer = {
+                creating.countDown()
+                fail.await(10, TimeUnit.SECONDS)
+                throw IllegalStateException("no media player")
+            }
+            media.setSource(source)
+        }
+        assertTrue("the first creation starts", creating.await(10, TimeUnit.SECONDS))
+        main {
+            media.newPlatformPlayer = ::MediaPlayer
+            media.setSource("")
+            media.setSource(source)
+        }
+        // The source resolves through the media cache before the creation queues.
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        var waiting = false
+        while (!waiting && SystemClock.uptimeMillis() < deadline) {
+            main { waiting = media.surfaceHandoffPending }
+            if (!waiting) SystemClock.sleep(20)
+        }
+        assertTrue("the next player waits for the given-up one", waiting)
+        fail.countDown()
+        assertTrue("the next player prepares (errors: $errors)", ready.await(10, TimeUnit.SECONDS))
+        main { assertFalse(media.surfaceHandoffPending) }
+        assertEquals("the given-up creation's failure is not reported", emptyList<String>(), errors.toList())
+    }
+
+    private class Swap(val ready: java.util.concurrent.atomic.AtomicInteger, val errors: MutableList<String>) {
+        fun assertClean() = assertEquals("no player error across the swap", emptyList<String>(), errors.toList())
+    }
+
+    /**
+     * Prepares [source], then applies each forward buffer of [buffers] in one
+     * main-thread turn and waits for the last player's ready.
+     */
+    private fun swapPlayers(media: PamMediaView, source: String, buffers: List<Int>): Swap {
+        val first = CountDownLatch(1)
+        val last = CountDownLatch(1)
+        val ready = java.util.concurrent.atomic.AtomicInteger()
+        val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
+        main {
+            media.onError = { errors += it }
+            media.onReady = {
+                if (ready.incrementAndGet() == 1) first.countDown() else last.countDown()
+            }
+            media.setSource(source)
+        }
+        assertTrue("the first player prepares", first.await(10, TimeUnit.SECONDS))
+        main { buffers.forEach(media::setForwardBufferSeconds) }
+        assertTrue("the last player prepares (errors: $errors)", last.await(10, TimeUnit.SECONDS))
+        return Swap(ready, errors)
     }
 
     /**

@@ -1,7 +1,179 @@
 # Changelog
 
-## Unreleased
+## 1.61.0 - 2026-12-24
 
+- SQLite: deleted text no longer stays in the free space of database files.
+  Databases open with `secure_delete=ON`, the new `SQLite::compact()` empties
+  the log and rebuilds the file off the screen thread (call it at sign-out),
+  and databases of older versions are cleaned once, in an idle moment and
+  giving way to any SQLite call. Without room or on failure nothing is lost.
+
+- Android: closing the SQLite module waits for the statements already queued
+  instead of closing the database under them.
+
+- Plugins: an option flag can add iOS app extensions
+  (`options.flags.<flag>.ios.extensions`), so only the applications that turn
+  the flag on get the extra target, bundle identifier and provisioning
+  profile. Option fields with `ios.plistKey` are also written to the
+  `Info.plist` of the plugin's app extensions. A flag can list in `requires`
+  the fields it needs, so prepare fails when an application turns it on
+  without them. Nothing changes for plugins that do not use them.
+
+- Benchmarks: three Android scenarios for the board #702 goal lines that had
+  no score, each measured on PAM Native and on the Compose reference:
+  `keyboardOpen` (the keyboard opens over a message field under a 10,000-row
+  list and 24 characters are typed), `animation` (12 cards scale, fade and
+  lift on the UI thread for 5 s) and `chatStream` (PHP adds a message every
+  8 ms to an inverted, keyed chat list that rests on the newest message)
+  (boards #1074 and #1095).
+- Benchmarks: the two scroll scenarios (`listWithImages`,
+  `virtualizedListScroll`) save, for every frame, its overrun, the jank types
+  SurfaceFlinger gave it, the self time of the main thread's and the
+  RenderThread's sections and the two threads' scheduler states, and the
+  native baseline report compares the slowest tenth of the frames with the
+  others, PAM Native next to the platform-native app, so a worse
+  `frameOverrunMs` P95 shows whether it is the app's own work, the emulator's
+  GPU or frames queued faster than they are shown (board #1138).
+
+- Tests: a failure in the Android split-screen contract still ends the split
+  screen, and the contract then checks that a new task takes the window focus
+  (closing system dialogs and going home once if it does not), naming the
+  window that holds the focus otherwise, instead of leaving 57 later tests
+  without window focus and the API 36 job out of time (board #1103).
+
+- Android 16 (API 36): an auto-focused input in a sheet that is closed and
+  opened again could stay focused with no keyboard. The window's insets
+  controller kept the keyboard as requested visible while the window never
+  received the keyboard inset, so every new request was dropped as unchanged.
+  After six unanswered requests (about 0.7 s) the auto-focus retry now hides
+  the keyboard request once, and the next request opens it. In the CI probe
+  the stuck case went from 6 of 90 opens to 0 of 80, with the reset firing
+  11 times.
+
+- Benchmarks: the cold-start reports break the first launch's bundle install
+  down by thread role (installer, chunk workers, plain copy, engine library,
+  launch, main) and scheduler state, with how busy the CPUs were in the
+  window, how much of it was the app and which other processes took the rest
+  (`system_server`, graphics, perfetto, ART compilation, the harness, kernel
+  threads), so a slow install shows whether it is its own work, waiting for a
+  CPU or waiting for the disk (board #1107).
+
+- Benchmarks: the cold-start reports break `bindApplication` down for PAM
+  Native and the platform-native app: the main thread's time by scheduler
+  state (running, waiting for a CPU, disk wait, sleeping) and the platform's
+  sections in it (`OpenDexFilesFromOat`, `GetBestInfo`, the App Startup
+  initializers, `makeApplication`, graphics and resources setup), so a gap in
+  the bind shows whether it is the app's own work or the emulator's disk
+  (board #1096).
+
+- Benchmarks: the cold-start reports give the PAM Native ÷ native launch
+  ratio with a 95% bootstrap interval and read it against the ≤ 1.20× goal
+  of board #702 (meets, misses, or does not settle it). Runs of the same code
+  passed in the same order to `--pam` and `--native` are paired, so a slower
+  CI runner does not widen the interval (board #1094).
+
+- Benchmarks: the cold-start reports (`startup.md`, `startup-installed.md`
+  and `startup-ota.md`) give the absolute time to initial display
+  (`timeToInitialDisplayMs`) of PAM Native and of the platform-native app,
+  against the 400 ms the Google Play Apps Experience Program asks of an
+  alternative UI toolkit. `androidx.benchmark` already reported it, and the
+  reports left it out (board #1071).
+
+- Benchmarks: the contract measures the CPU of an idle screen (`idleCpu`,
+  board #1076), the #702 target that had no number. A cold start sits 8 s on
+  its launch screen, then `IdleCpuMetric` reads the scheduler slices of the
+  app's threads over a 10 s window from the Perfetto trace: `idleCpuMs`,
+  `idleWakeups` (a thread of the app put on a CPU) and
+  `idleMainThreadWakeups`, for PAM Native and the platform-native app alike.
+  Every iteration saves the split by thread, which
+  `benchmarks/mobile/idle_cpu.py` lays out next to the native app's.
+
+- Android: a PHP state that is decoded while the UI thread is busy in a long
+  frame now shows in the next frame, not in the one after. When a long
+  frame ends, the next vsync is dispatched with its earlier timestamp, ahead
+  of the deliveries the runtime worker posted meanwhile, so that frame drew
+  without them; on the CI emulator, about 6% of the frames of a PHP state
+  stream missed a state that was already decoded (board #1057). A batch now
+  also registers a frame callback from the runtime worker, and the
+  deliveries keep their order. The state stream benchmark reports how many
+  of its frames showed a new state, the same way for PAM Native and for the
+  Compose baseline (`streamNewStatePerFrame`, `benchmarks/mobile/README.md`).
+
+- Android: an inverted list (a chat) resting on its newest row shows each
+  row that becomes the newest, as on iOS and in a React Native inverted
+  `FlatList`. RecyclerView's own anchor kept the previous newest row on the
+  edge, so every message received pushed itself out of view until the user
+  scrolled. The newest row counts as resting when it sits on the list's
+  edge, so a row taller than the list (a photo with the keyboard open) is
+  followed too. A reader scrolled into the history still keeps their place
+  (board #1095).
+
+## 1.60.0 - 2026-12-23
+
+- iOS: a native progress fill (`progress*`) added to a screen that is
+  already shown grows from its leading edge and moves from its first frames.
+  It was bound before its first layout, with no width: its first tick came
+  after half its duration and its shift left it scaled about its centre
+  (board #1008).
+
+- Android: a multi-touch release on a ScrollView no longer crashes the app.
+  On `ACTION_POINTER_UP`, `HorizontalScrollView.onInterceptTouchEvent` and
+  `ScrollView.onTouchEvent` read their active pointer's position without
+  checking that it is in the event, so a release whose pointers the view had
+  not all seen threw `IllegalArgumentException` (`invalid pointerIndex -1`)
+  and killed the app, on every API level. The
+  vertical and horizontal scroll views now swallow that exception, like
+  React Native, and drop the gesture as on `ACTION_CANCEL`: the rest of it
+  neither scrolls from the stale pointer nor clicks, a drag that had moved
+  the content still rests on a page or snap point, and the next gesture
+  scrolls normally. Lists (RecyclerView) already check the pointer index.
+
+- CI: one rule for flaky tests (ADR 0042 of the PAM team, board #994).
+  A push to `main` now runs only the platform areas it changed, like a pull
+  request, and a change of docs only (or of `ci/quarantine.txt`) runs no
+  emulator and no macOS job; a daily schedule runs everything. A failed
+  instrumented test gets one more attempt in the same job, for the methods
+  that failed only (`scripts/ci-flaky-retry.py`; `-retry-tests-on-failure`
+  on iOS). A test that passes only on that attempt leaves the job green and
+  is reported as `flaky-retried` (warning, job summary and
+  `flaky-retried.txt` in the job's artifact); one that fails both attempts
+  fails the job. Tests listed in `ci/quarantine.txt` leave the gate and run
+  five times in non-blocking `quarantine-*` jobs on `main` and on the
+  schedule (`ci/README.md`).
+- Android: an input keeps its focus when the display becomes a tablet, or its
+  density changes, with the keyboard open on a slow device. The keyboard
+  takes its own configuration change after the app, reads visible with no
+  height meanwhile, and then hides; the focus hold counted that time as the
+  keyboard being up and took the hide for the user closing it, so PHP got a
+  blur and the keyboard came back with no input focused. A docked keyboard
+  now counts as up only once it is back with its height (board #993).
+
+- README: the install section starts with the PAM CLI install line
+  (`curl -fsSL https://pamphp.com/install | sh`), so `pam init` works on a
+  machine without PAM (board #981).
+- Android and iOS: a Firebase client file (`google-services.json`,
+  `GoogleService-Info.plist`) no longer turns on Firebase Cloud Messaging by
+  itself. An app with `pushinbr/pam-native-firebase` for Analytics or Remote
+  Config and no notifications plugin got `firebase-messaging`,
+  `POST_NOTIFICATIONS`, the C2DM receiver and the FCM service on Android, and
+  `FirebaseMessaging` with `aps-environment` on iOS: push capabilities the app
+  does not use, which the Play Console and App Review ask about. FCM now
+  comes only when an installed plugin asks for it with
+  `android.firebaseMessaging` / `ios.firebaseMessaging` in its descriptor
+  (ADR 0034); the file alone only configures Firebase. On iOS the app's
+  `ios.firebaseMessaging: false` still turns it off. **Migration:** an app
+  that receives FCM pushes updates `pushinbr/pam-native-notifications` to
+  0.4.0, which asks for Firebase Messaging, together with the core
+  (`pam composer require -W pushinbr/pam-native:^1.60
+  pushinbr/pam-native-notifications:^0.4`; `composer update` alone stays on
+  the old pair, as `^0.3` excludes 0.4). The package conflicts with
+  `pushinbr/pam-native-notifications` below 0.4.0, so Composer refuses the
+  partial update instead of building an app whose pushes stop arriving.
+- Plugin options: a flag can carry an entitlements fragment
+  (`options.flags.<flag>.ios.entitlements`), merged only into the apps that
+  turn the flag on. A capability the provisioning profile must allow, such as
+  Sign in with Apple, no longer reaches every app that installs the plugin.
+  See "Options an application turns on" in `docs/plugins.md`.
 - Performance (board #924, epic #702): on Android, a PHP state update that
   arrives while the window already has a frame on its way is mounted in that
   frame. The host delivered batches with plain UI-thread messages, which the
@@ -11,6 +183,14 @@
   Android emulator baseline (two runs started together, equal frame cost),
   the time from decode to mount of the PHP state stream went from 42.9 to
   34.4 ms (median) and from 44.8 to 36.1 ms with a list.
+- Android: sealing an extracted release no longer lists the release tree.
+  The files and sizes of a packed bundle come from its index, verified as
+  they were written, so the seal skips a directory walk that took 160–240 ms
+  of I/O and CPU right after the first frame on the baseline emulator. A
+  file that shows up in the release before the seal (one the first launch
+  writes there) is no longer recorded in the completion marker, so it can
+  neither block nor count toward reusing the release. Bundles without a pack
+  (1.14 listings and older) are still listed.
 - Android: the first launch after an install or update starts PHP as soon
   as the embedded bundle is extracted and verified. The fsync of every file
   and directory and the completion marker now run on a background thread
@@ -38,6 +218,16 @@
   system UI runs on a light launch, which made the cold start ratio 1.62×
   instead of 1.23× (`benchmarks/mobile/REFERENCE.md`, "Same appearance in
   both apps").
+- PHP: `Pam\Native\UI\ViewEvent` decodes the payload a native view sends with
+  `emit` (`ViewEvent::fromValues()` builds one for tests). It has
+  `values()`, `has()`, and typed `string()`, `int()`,
+  `float()` and `bool()` readers that return a default instead of casting.
+  `CustomView::onViewEvent()` hands the handler the decoded event, and a
+  malformed payload throws before the handler runs. `onNativeEvent()` is
+  unchanged. `NativeModuleResult::values()` now returns an empty array for
+  an answer without values instead of throwing. Plugins should move to these
+  APIs from `Pam\Native\Internal\Wire`, which is now marked `@internal`
+  and `@deprecated` for them.
 - Performance (board #890, epic #702): a release or benchmark launch
   registers the bundle's prebuilt components without loading the component
   compiler. Reading the pack moved to `Internal\PrebuiltComponents`; the
@@ -124,15 +314,61 @@
   HTTP, app modules) is handed to the PHP worker under the runtime's state
   lock, as on Android. Closing or reloading the runtime while such a result
   was in flight could free the native state under it (use-after-free).
+- CLI: `pam mobile doctor`, and so `pam release --check`, find Java the way
+  Gradle does: `$JAVA_HOME/bin/java` first, then `java` on the PATH
+  (push-in/pam-team#113). A JDK reachable only through `JAVA_HOME` (Android
+  Studio's, SDKMAN's) was reported as `[missing] Java 17+`, and the release
+  check of a new app failed although the app built. The row says where Java
+  came from (`(JAVA_HOME)` or `(PATH)`), and a `JAVA_HOME` without
+  `bin/java` is a `[warn]` row before the PATH is tried.
+- CLI: a plugin whose iOS `minimumVersion` is above the app's
+  `ios.minimumVersion` no longer stops every command. It blocks only iOS work
+  (`ios:prepare`, iOS builds and releases, the app plugin harness), with the
+  same message and a pointer to the fix; `pam mobile build` for Android and
+  `release --platform android` go on. `pam mobile doctor` and `ios:doctor`
+  report it as an `iOS minimum version` row with their other checks (exit
+  code 1), and `pam mobile doctor --fix` raises `ios.minimumVersion` to the
+  highest minimum of the installed plugins (never lower), replacing only that
+  value in `pam-native.json` and printing
+  `ios.minimumVersion 15.0 → 18.0 (<plugin>)`. Before, installing
+  `pushinbr/pam-native-intents` (iOS 18) in a new app failed `doctor`,
+  `doctor --fix` and the Android build with that one line.
+- `pam mobile build` and `ios:build`/`tvos:build` end with
+  `Built <path>`, naming the copy in `dist/` (relative to the working directory
+  when the project is below it; for an APK, with the SHA-256 of its
+  `.sha256`). They used to print Gradle's or Xcode's own output under
+  `.pam-native/`, which the mandatory cleanup deletes right after, and never
+  named the file that stays. The iOS `Preserved dist/…` line is now that
+  `Built` line.
+- Tooling: `MobileRuntimeAudit::auditDirectory()` starts from an empty state
+  on every call. A second call on the same instance used to repeat the
+  findings of the directories audited before, with paths relative to their
+  roots, and a function those directories declared hid an unguarded call to
+  it in the new one. The CLI creates one instance per build and was not
+  affected.
+- The `extra.pam-native` paths of the published `pushinbr/pam-native` package
+  (`manifest-schema`, `plugin-schema` and `template-custom-data`) name the files
+  under `packages/native/resources/`, where the package ships them. They named a
+  `resources/` directory the package root never had.
+- CI: pull requests run the macOS work only when they change what it builds
+  or tests (`scripts/ci-changed-areas.py`). The Swift package contracts run
+  for `ios/`, the C engine and the Swift fixtures; the App Store audit of the
+  empty app's IPA also runs for the PHP SDK and CLI, `ios-host/` and the
+  audit itself. A pull request that changes only Kotlin, docs or benchmarks
+  holds no macOS runner: the Android half of the accessibility evidence is
+  checked on Linux. Pushes to `main`, releases and manual runs still run
+  everything, and a failed classification runs everything too.
 - Plugins: `options.fields` in `pam-native.plugin.json` declares values an
   application sets in `plugins.<configKey>.<field>` of `pam-native.json`
-  (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare
-  fails on a missing required field or a value of the wrong type, then writes
-  each value as an Android resource or manifest placeholder of the plugin's
-  library and as an `App/Info.plist` key. The plugin lock and
+  (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare fails
+  on a missing required field, a value of the wrong type, or text its target
+  would not keep as is (`${` or a leading `@`/`?`, even after spaces, in a
+  manifest placeholder, `$(` or `${` in an Info.plist string; board #922),
+  then writes each value as an Android resource or manifest placeholder of the
+  plugin's library and as an `App/Info.plist` key. The plugin lock and
   `plugin:doctor` name the fields that have a value, never the values. A
   plugin may now declare fields without flags. Plugins that use fields need
-  `pamNative.minimum` 1.59.2 (`docs/plugins.md`, "Values an application
+  `pamNative.minimum` 1.60.0 (`docs/plugins.md`, "Values an application
   sets").
 
 - Android and iOS: a cold start with an OTA update active no longer hashes the whole
@@ -178,6 +414,137 @@
   coming back for the first, and a focus restore of the first remount could
   cancel the second one's, leaving the rebuilt input without its keyboard (or
   focus) (board #921).
+- Android: `Permissions::requestKind()` asks only for the permissions the
+  app's merged manifest declares. `LocationWhenInUse` with only the
+  approximate location declared (`pushinbr/pam-native-location` 0.2.0) no
+  longer asks for `ACCESS_FINE_LOCATION`, which Android denied on the spot and
+  logged. A kind the app declares none of (`Photos` without the media lines
+  that `pushinbr/pam-native-media` 0.8.0 leaves to the app) answers
+  `Unavailable` from `status()` and `requestKind()` instead of `Blocked`,
+  which sent the user to a Settings page without that permission, and logcat
+  names the `android.permissions` lines to add. `Photos` is `Granted` once
+  every declared library permission is, so an images-only app is no longer
+  `Limited` forever.
+- CLI: `pam mobile runtime:install` (and `pam mobile build`, which runs it)
+  no longer reports an Android runtime it did not install. The download comes
+  from the latest PAM release, and when its catalog pins another build of the
+  PHP series than the PAM running the CLI (PAM 2.2.40 pins PHP 8.5.13, PAM
+  2.2.42 ships 8.5.14), the command copied that build next to the PAM and
+  printed "Installed verified PHP 8.5.13", and the build then failed. It now
+  stops with exit 1, names both runtimes and says to run `pam self-update`,
+  then `pam mobile runtime:install`; nothing is copied or locked. A release
+  that holds the pinned build installs as before. `pam mobile doctor` shows
+  the same advice when a newer build of the pinned series is all that is
+  installed, and the advice to run `runtime-builder/android/build.sh` (in
+  `runtime:use` and the build error) only appears in a PAM checkout, where
+  that script exists (board #939).
+- Android: a cold start with a valid OTA update active no longer waits for
+  the embedded bundle's install, which it does not run: the host reads the
+  embedded release name from the APK's bundle manifest and checks the OTA
+  slot right away. The embedded install still completes in the background as
+  the fallback of a later launch, and every fallback (digest mismatch,
+  quarantine, a slot over another embedded release, no update) waits for it
+  as before (board #886).
+- Android: `onMomentumScrollEnd` of a paging or `snapToInterval` ScrollView
+  reports the page the scroll snaps to. A release without a fling starts its
+  snap on the next message, and when the main thread was busy as the finger
+  lifted, frames could run before the snap moved: the event came at the
+  dragged offset, between pages, with the page the user was leaving, and no
+  event followed the snap. The momentum end now waits for a page or snap
+  point (or 30 stable frames, when a layout or a `contentOffset` leaves the
+  scroll off one).
+
+- **Security:** an installation refuses signed OTA manifests older than the
+  newest one it activated. A fresh install has no record yet: `docs/ota.md`
+  shows how to ship a minimum sequence with the app. Version 2
+  manifests sign a `sequence` (and an optional `expiresAt`); `UpdateSlotManager`
+  records the newest activated sequence in `pam/updates.sequence`, which store
+  updates do not erase, and `UpdateVerifier::evaluate()` takes it
+  (`minimumSequence`) with the installation's `channel` and refuses an older or
+  equal sequence (`Rollback`), another channel (`WrongChannel`) or an expired
+  manifest (`Expired`); `stage()` and `activate()` check the sequence again
+  under the slot lock. Before, any older signed manifest served by a
+  compromised feed or CDN was `Approved` and put back a bundle with a fixed
+  bug, and a Nightly manifest installed on Stable. Version 1 manifests are
+  accepted only until the installation activates a version 2 one.
+  **Migration:** sign version 2 manifests for apps built with 1.60.0 or
+  later, and keep a version 1 feed for installations of older builds, which
+  refuse version 2 (`docs/ota.md`). The sequence goes up to 2^53 - 1
+  (`SignedUpdateManifest::MAX_SEQUENCE`); a larger one is refused when the
+  manifest is built, so it can never be recorded on a device. The Android and
+  iOS hosts accept version 2 slot metadata.
+- **Security:** on Android, secure mode (`Route::secure()`, `Screen::secure()`)
+  no longer stops at screenshots (push-in/pam-team#305). The screen also drops
+  touches that pass through another app's window drawn over it
+  (`filterTouchesWhenObscured`, tapjacking) and, on Android 14+, is hidden
+  from accessibility services that are not accessibility tools
+  (`accessibilityDataSensitive`); TalkBack and other tools keep working.
+  `Modal` and `Alert` windows opened over a secure screen now get
+  `FLAG_SECURE` too; before, a screenshot taken with one open captured it.
+  New `->sensitive()` on any element (template attribute `sensitive`,
+  extension property 1042) applies the two view layers to that element only;
+  single-line password inputs get them by default. iOS ignores `sensitive`.
+  See "Screen privacy and accessibility" in `docs/native-capabilities.md`.
+- Performance (epic #702): on Android, the renderer checks the UTF-8 of
+  text, list rows, section rows and native module payloads in place instead
+  of opening a decoder per value. `Charsets.UTF_8.newDecoder()` is an ICU
+  decoder on Android, with a native converter that only the GC frees:
+  mounting the showcase's 10,000-row `NativeList` held ~3.3 MB of native heap
+  in ICU converters (heapprofd) and left ~2.9 MB of garbage on the Java heap.
+  Text that is not strict UTF-8 is still refused with the same errors.
+  For plugins, `StrictUtf8` (plugin API) throws `IllegalArgumentException`
+  for a range outside the buffer, a reversed one included, instead of
+  reporting it as valid.
+- Android 11+: an input keeps its focus and keyboard when the display
+  becomes a tablet's on a slow device. While the keyboard restarts for the
+  new configuration, the IME can read visible with an inset that covers only
+  the navigation bar. The focus hold counted that
+  as the keyboard being up, took the restart's next hide for the user
+  closing it, sent PHP a blur and left the input without a keyboard. Under
+  the hold, a docked keyboard now counts as up only with a height above the
+  system bars (board #1016).
+- Android: switching a loaded video between the platform player and the
+  buffered one (changing `preloadSeconds` or `startBufferMs`, or a source
+  change that crosses them) no longer leaves the poster and an `onError` in
+  place of the video. The new player connected to the video surface while
+  the previous one was still letting go of it on its own thread, and the
+  surface refused it; it now connects once the previous player is released.
+  The same holds for a platform player that replaces one still being
+  created (a quick source change). A quick back-and-forth creates only the
+  last player. A platform player that fails to be created now reports
+  `onError` instead of ending the app (board #999).
+
+- Android: the renderer's `PamAutoFocus` log names each `autoFocus` request,
+  the hidden ancestor that defers it and the moment the input is shown, and
+  the keyboard and slide-fade modal instrumented tests explain or avoid their
+  timing failures on API 36. No behavior change (boards #1027, #978).
+
+- Security (board #111): release builds no longer write the full report of
+  an uncaught PHP error to logcat or the iOS unified log. The host and the
+  Android bridge log only the error class, the phase and the fingerprint
+  (`docs/error-overlay.md`); debug builds still log the whole report.
+  `error_log()`/`log_errors` output still goes to the system log, as the app
+  asked. **Change for users:** the message of an `HttpError` for a
+  status of 400 or more no longer includes the query string or the userinfo
+  of the URL
+  (`HTTP 401 from GET https://api.example.com/me.`; tokens in
+  `?access_token=` or pre-signed URLs used to reach logs and crash reports).
+  The full URL is in the new `HttpError::$url`; `HttpError::redactUrl()`
+  gives the same redaction to apps that log URLs themselves, and
+  `[malformed URL]` for a URL without a readable host. On iOS, a PHP fatal
+  error reported without a fingerprint gets a hash of its text, as on
+  Android, and the native bridge no longer writes reports to stderr in
+  release builds.
+
+- Android: `pam mobile build` in a copy of an already built project
+  (`cp -a app app-v2`) builds the copy. Gradle reused the configuration cache
+  entry copied in `.pam-native/android/.gradle`, which points at the
+  original's files: it rebuilt the original project and the copy failed with
+  "Gradle did not produce an APK". The CLI now passes the project's path as
+  `-Ppam.projectRoot`, which the app build reads, so the cache entry of
+  another path is not reused; a second build of the same project still
+  reuses it. The "did not produce an APK" error now says to delete the
+  project's `.pam-native/` (board #285).
 
 ## 1.59.1 - 2026-12-17
 

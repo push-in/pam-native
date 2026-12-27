@@ -984,6 +984,9 @@ internal class PamModalHost @JvmOverloads constructor(
             }
             applyBackdrop()
             applyWindowConfiguration(modal)
+            // Secure mode covers this window too, or a screenshot taken
+            // while a Modal is open would show it over the blacked-out screen.
+            hostActivity()?.let { PamSecureContent.follow(it, modal) }
             modal.show()
             if (dialog !== modal || dialogGeneration != generation || !desiredVisible) {
                 modal.dismiss()
@@ -2255,6 +2258,7 @@ internal class PamModalHost @JvmOverloads constructor(
         }
         keyboardWindowFocusListener = null
         modal.window?.let(PamSafeAreaInspector::detach)
+        hostActivity()?.let { PamSecureContent.unfollow(it, modal) }
         if (!keepWindow) modal.dismiss()
         dialog = null
         lastOrientation = null

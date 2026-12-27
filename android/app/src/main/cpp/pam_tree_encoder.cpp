@@ -8,9 +8,12 @@
 // registers these functions; the PHP implementation stays the reference
 // (packages/native/tests/native_encoder_equivalence.php compares both).
 //
-// It keeps no per-element cache: walking a tree natively costs less than
-// the PHP subtree cache lookups it would replace, and identity, collision
-// and patch semantics are unchanged.
+// Like the PHP encoder, it caches the encoded subtree of each keyed, DOM or
+// reusable element by path, and the patch skips the subtrees the last frame
+// emitted, so a frame costs what changed, not the tree size (#702): a full
+// walk cost ~0.35-0.56 us per node and frame on the host. It also keeps the
+// encoded bytes of large values (a packed NativeList) by the PHP string they
+// came from: see kSharedValueBytes.
 
 #include "pam_tree_encoder.h"
 
@@ -42,14 +45,80 @@ namespace pam_tree_encoder_detail {
 constexpr std::size_t kMaxNodes = 100'000;
 constexpr std::size_t kMaxValueBytes = 1'048'576;
 
+// Values from this size up are encoded once and shared between frames while
+// they come from the same PHP string. A packed NativeList of 10,000 rows is
+// ~320 KB that a component passes again on every render (PackedLists): it
+// is neither copied per render nor compared byte by byte in the patch.
+constexpr std::size_t kSharedValueBytes = 4096;
+
+// One encoded property value (tag and payload). A large value is shared
+// with the frames that encoded the same PHP string (kSharedValueBytes).
+struct WireValue {
+    std::string bytes;
+    std::shared_ptr<const std::string> shared;
+
+    WireValue() = default;
+    explicit WireValue(std::string value) : bytes(std::move(value)) {}
+
+    std::string_view view() const { return shared ? std::string_view(*shared) : std::string_view(bytes); }
+    std::size_t size() const { return shared ? shared->size() : bytes.size(); }
+    bool operator==(const WireValue& other) const {
+        if (shared && shared == other.shared) return true;
+        return view() == other.view();
+    }
+};
+
+using WireProperty = std::pair<std::uint16_t, WireValue>;
+
 struct NodeRecord {
     std::uint64_t id = 0;
     std::uint64_t parent = 0;
     std::uint32_t index = 0;
     std::uint8_t kind = 0;
     // Encoded property values in wire order (key, tagged value bytes).
-    std::vector<std::pair<std::uint16_t, std::string>> values;
+    std::vector<WireProperty> values;
 };
+
+struct Encoder;
+struct Subtree;
+
+// One entry of a subtree in frame order: a node of the subtree itself, or a
+// nested subtree (TreeEncoder's EncodedNode and SubtreeReference). A nested
+// subtree whose root sits elsewhere than where it was encoded carries that
+// root as placed here ($placed); see root_of().
+struct Item {
+    NodeRecord node;
+    std::shared_ptr<Subtree> sub;
+    bool placed = false;
+};
+
+// TreeEncoder's EncodedSubtree: the encoded nodes of a cacheable element
+// (keyed, DOM, reusable or the root) under one path, own root first. While a
+// frame holds it, it stays in Encoder::subtrees, so the same element under
+// the same path in a later frame is written again without walking it, and a
+// subtree the last frame emitted is skipped by the patch.
+struct Subtree : std::enable_shared_from_this<Subtree> {
+    std::vector<Item> items;
+    std::size_t count = 0;           // nodes, nested ones included
+    zval callbacks;                  // "id:kind" => callback, or UNDEF when none
+    std::int64_t window_stamp = -1;  // window generation of a windowed list inside, or -1
+    std::uint64_t emitting = 0;      // last encode attempt that emitted it
+    // Cache key while registered: a reference to the element keeps its
+    // address from being reused by another object.
+    Encoder* owner = nullptr;
+    zend_object* element = nullptr;
+    std::string path;
+
+    Subtree() { ZVAL_UNDEF(&callbacks); }
+    Subtree(const Subtree&) = delete;
+    Subtree& operator=(const Subtree&) = delete;
+    ~Subtree();
+};
+
+// The node an item writes: its own, or its subtree's root as placed.
+inline const NodeRecord& root_of(const Item& item) {
+    return item.sub && !item.placed ? item.sub->items[0].node : item.node;
+}
 
 struct ElementLayout {
     zend_class_entry* element = nullptr;
@@ -62,6 +131,7 @@ struct ElementLayout {
     std::uint32_t dom_identity = 0;
     std::uint32_t identity_slot = 0;
     std::uint32_t encoded_properties = 0;
+    std::uint32_t reusable = 0;
     std::uint32_t binary_bytes = 0;
     std::uint32_t lazy_rows = 0;
     zend_class_entry* lazy = nullptr;
@@ -95,8 +165,22 @@ struct Encoder {
 
     bool has_previous = false;
     std::uint64_t previous_root = 0;
-    std::vector<NodeRecord> committed;
-    std::unordered_map<std::uint64_t, std::size_t> committed_index;
+    // The committed frame: its root reference, and its nodes by id (they
+    // live in the subtrees that reference holds).
+    std::shared_ptr<Item> tree;
+    std::unordered_map<std::uint64_t, const NodeRecord*> committed;
+    // Subtree cache (TreeEncoder::$subtreeCache): per element, the subtrees
+    // of its last paths (TreeEncoder::SUBTREE_PATHS_PER_ELEMENT, newest
+    // last) that a frame still holds.
+    struct Paths {
+        Subtree* newest[2] = {nullptr, nullptr};
+    };
+    std::unordered_map<zend_object*, Paths> subtrees;
+    std::uint64_t attempts = 0;  // encode attempts so far
+    std::uint64_t emitted = 0;   // the attempt the committed frame came from, 0 when none
+    // TextScalePolicy the cached subtrees were encoded with.
+    bool cached_scale_active = false;
+    double cached_scale[3] = {0.0, 0.0, 0.0};
     zval last_root;       // strong reference: the object cannot be reused
     zval last_callbacks;
 
@@ -142,12 +226,108 @@ struct Encoder {
     std::uint64_t window_generation = 0;
     std::uint64_t encoded_generation = 0;
 
+    // Large encoded values by the PHP string they were encoded from. The
+    // entry holds a reference to that string, so its address cannot be
+    // reused by another string while the entry lives, and a string with
+    // more than one reference is never changed in place. Entries the
+    // committed frame did not use are dropped after each commit.
+    struct SharedValue {
+        zend_string* source = nullptr;
+        char tag = 0;  // wire tag, or 0 when the source is the encoded value
+        std::uint64_t used = 0;
+        std::shared_ptr<const std::string> bytes;
+    };
+    std::unordered_map<const zend_string*, SharedValue> shared_values;
+    std::uint64_t shared_generation = 0;
+
     // Per frame.
     std::unordered_set<std::uint64_t> ids;
-    std::vector<NodeRecord> nodes;
+    std::vector<Item>* items = nullptr;  // where encode_node() appends
+    std::vector<Subtree*> built;         // subtrees this frame encoded
+    std::size_t windowed_lists = 0;
     zval callbacks;
     std::size_t node_count = 0;
 };
+
+Subtree::~Subtree() {
+    if (owner != nullptr) {
+        auto at = owner->subtrees.find(element);
+        if (at != owner->subtrees.end()) {
+            Subtree** newest = at->second.newest;
+            if (newest[1] == this) newest[1] = nullptr;
+            if (newest[0] == this) {
+                newest[0] = newest[1];
+                newest[1] = nullptr;
+            }
+            if (newest[0] == nullptr) owner->subtrees.erase(at);
+        }
+    }
+    if (element != nullptr) OBJ_RELEASE(element);
+    zval_ptr_dtor(&callbacks);
+}
+
+Subtree* cached_subtree(Encoder& encoder, zend_object* element, const std::string& path) {
+    auto at = encoder.subtrees.find(element);
+    if (at == encoder.subtrees.end()) return nullptr;
+    for (Subtree* subtree : at->second.newest) {
+        if (subtree != nullptr && subtree->path == path) return subtree;
+    }
+    return nullptr;
+}
+
+// Registers a subtree of the committed frame under its element and path. A
+// retained element shown again under a new path keeps only its 2 newest
+// paths (TreeEncoder::SUBTREE_PATHS_PER_ELEMENT).
+void remember(Encoder& encoder, Subtree& subtree) {
+    Subtree** newest = encoder.subtrees[subtree.element].newest;
+    if (newest[1] != nullptr && newest[1]->path == subtree.path) {
+        newest[1]->owner = nullptr;
+        newest[1] = nullptr;
+    } else if (newest[0] != nullptr && newest[0]->path == subtree.path) {
+        newest[0]->owner = nullptr;
+        newest[0] = newest[1];
+        newest[1] = nullptr;
+    }
+    if (newest[0] == nullptr) {
+        newest[0] = &subtree;
+    } else if (newest[1] == nullptr) {
+        newest[1] = &subtree;
+    } else {
+        newest[0]->owner = nullptr;
+        newest[0] = newest[1];
+        newest[1] = &subtree;
+    }
+    subtree.owner = &encoder;
+}
+
+// Drops every cache registration (the subtrees stay valid for the frames
+// that hold them).
+void forget_subtrees(Encoder& encoder) {
+    for (auto& [element, paths] : encoder.subtrees) {
+        for (Subtree* subtree : paths.newest) {
+            if (subtree != nullptr) subtree->owner = nullptr;
+        }
+    }
+    encoder.subtrees.clear();
+}
+
+// The nodes of a subtree after its own root, in frame order.
+template <typename Visit>
+void each_node_below(const Subtree& subtree, Visit& visit) {
+    const auto& items = subtree.items;
+    for (std::size_t i = 1; i < items.size(); ++i) {
+        visit(root_of(items[i]));
+        if (items[i].sub) each_node_below(*items[i].sub, visit);
+    }
+}
+
+// Every node of a subtree reference in frame order, its root as placed
+// (TreeEncoder::flatten()).
+template <typename Visit>
+void each_node(const Item& reference, Visit visit) {
+    visit(root_of(reference));
+    each_node_below(*reference.sub, visit);
+}
 
 ElementLayout layout;
 std::unordered_map<zend_long, std::unique_ptr<Encoder>> encoders;
@@ -236,6 +416,7 @@ bool resolve_layout() {
         && offset(layout.element, "domIdentity", layout.dom_identity)
         && offset(layout.element, "identitySlot", layout.identity_slot)
         && offset(layout.element, "encodedProperties", layout.encoded_properties)
+        && offset(layout.element, "reusable", layout.reusable)
         && offset(layout.binary, "bytes", layout.binary_bytes)
         && offset(layout.element, "lazyRows", layout.lazy_rows);
     if (layout.ready) {
@@ -317,6 +498,7 @@ bool encode_value(Encoder& encoder, zval* value, std::string& out) {
                     throw_invalid("Wire values cannot exceed one megabyte.");
                     return false;
                 }
+                out.reserve(5 + Z_STRLEN_P(bytes));
                 out.push_back('\x05');
                 put_u32(out, static_cast<std::uint32_t>(Z_STRLEN_P(bytes)));
                 out.append(Z_STRVAL_P(bytes), Z_STRLEN_P(bytes));
@@ -335,6 +517,61 @@ bool encode_value(Encoder& encoder, zval* value, std::string& out) {
     }
     if (Z_TYPE(result) == IS_STRING) out.assign(Z_STRVAL(result), Z_STRLEN(result));
     zval_ptr_dtor(&result);
+    return true;
+}
+
+// The bytes this encoder already encoded from `source` with `tag`, for this
+// frame too.
+bool reuse_shared(Encoder& encoder, zend_string* source, char tag, WireValue& out) {
+    auto at = encoder.shared_values.find(source);
+    if (at == encoder.shared_values.end() || at->second.tag != tag) return false;
+    at->second.used = encoder.shared_generation;
+    out.shared = at->second.bytes;
+    return true;
+}
+
+void share(Encoder& encoder, zend_string* source, char tag, std::string encoded, WireValue& out) {
+    out.shared = std::make_shared<const std::string>(std::move(encoded));
+    auto [at, inserted] = encoder.shared_values.try_emplace(source);
+    if (inserted) at->second.source = zend_string_copy(source);
+    at->second.tag = tag;
+    at->second.used = encoder.shared_generation;
+    at->second.bytes = out.shared;
+}
+
+// Keeps the entries this frame encoded or that the committed tree holds
+// (a reused subtree keeps its values without encoding them again).
+void prune_shared(Encoder& encoder, bool all = false) {
+    for (auto it = encoder.shared_values.begin(); it != encoder.shared_values.end();) {
+        if (!all && (it->second.used == encoder.shared_generation || it->second.bytes.use_count() > 1)) {
+            ++it;
+            continue;
+        }
+        zend_string_release(it->second.source);
+        it = encoder.shared_values.erase(it);
+    }
+}
+
+// encode_value() into a WireValue: strings and BinaryValue bytes from
+// kSharedValueBytes up are validated and encoded once per PHP string.
+bool encode_wire_value(Encoder& encoder, zval* value, WireValue& out) {
+    zend_string* source = nullptr;
+    char tag = 0;
+    if (Z_TYPE_P(value) == IS_STRING) {
+        source = Z_STR_P(value);
+        tag = '\x01';
+    } else if (Z_TYPE_P(value) == IS_OBJECT && Z_OBJCE_P(value) == layout.binary) {
+        zval* bytes = prop(Z_OBJ_P(value), layout.binary_bytes);
+        if (Z_TYPE_P(bytes) == IS_STRING) {
+            source = Z_STR_P(bytes);
+            tag = '\x05';
+        }
+    }
+    if (source == nullptr || ZSTR_LEN(source) < kSharedValueBytes) return encode_value(encoder, value, out.bytes);
+    if (reuse_shared(encoder, source, tag, out)) return true;
+    std::string encoded;
+    if (!encode_value(encoder, value, encoded)) return false;
+    share(encoder, source, tag, std::move(encoded), out);
     return true;
 }
 
@@ -685,7 +922,14 @@ bool encode_properties_unchecked(Encoder& encoder, zend_object* element, std::ui
             zval* value;
             ZEND_HASH_FOREACH_KEY_VAL(Z_ARRVAL_P(encoded), key, string_key, value) {
                 if (string_key != nullptr || Z_TYPE_P(value) != IS_STRING) continue;
-                record.values.emplace_back(static_cast<std::uint16_t>(key), std::string(Z_STRVAL_P(value), Z_STRLEN_P(value)));
+                if (Z_STRLEN_P(value) < kSharedValueBytes) {
+                    record.values.emplace_back(static_cast<std::uint16_t>(key), std::string(Z_STRVAL_P(value), Z_STRLEN_P(value)));
+                    continue;
+                }
+                WireValue& slot = record.values.emplace_back(static_cast<std::uint16_t>(key), WireValue()).second;
+                if (!reuse_shared(encoder, Z_STR_P(value), 0, slot)) {
+                    share(encoder, Z_STR_P(value), 0, std::string(Z_STRVAL_P(value), Z_STRLEN_P(value)), slot);
+                }
             } ZEND_HASH_FOREACH_END();
             return true;
         }
@@ -695,14 +939,15 @@ bool encode_properties_unchecked(Encoder& encoder, zend_object* element, std::ui
                      [](const auto& a, const auto& b) { return a.first < b.first; });
     record.values.reserve(values.size());
     for (auto& [key, value] : values) {
-        record.values.emplace_back(static_cast<std::uint16_t>(key), std::string());
-        if (!encode_value(encoder, value, record.values.back().second)) return false;
+        record.values.emplace_back(static_cast<std::uint16_t>(key), WireValue());
+        if (!encode_wire_value(encoder, value, record.values.back().second)) return false;
     }
     return true;
 }
 
-bool encode_node(Encoder& encoder, zend_object* element, std::uint64_t id, std::uint64_t parent,
-                 std::uint32_t index, std::string& path) {
+// Writes the element's node and its children into encoder.items.
+bool encode_node_body(Encoder& encoder, zend_object* element, std::uint64_t id, std::uint64_t parent,
+                      std::uint32_t index, std::string& path) {
     if (++encoder.node_count > kMaxNodes) {
         throw_logic("Pam Native trees cannot exceed 100,000 nodes.");
         return false;
@@ -710,13 +955,14 @@ bool encode_node(Encoder& encoder, zend_object* element, std::uint64_t id, std::
     bool sized = false;
     const Ranges* window = window_for(encoder, element, path, id, sized);
     if (EG(exception)) return false;
+    if (window != nullptr) ++encoder.windowed_lists;
     NodeRecord record;
     record.id = id;
     record.parent = parent;
     record.index = index;
     record.kind = static_cast<std::uint8_t>(element_kind(element));
     if (!encode_properties(encoder, element, id, record, window != nullptr ? encoder.window.windowed : -1)) return false;
-    encoder.nodes.push_back(std::move(record));
+    encoder.items->push_back(Item{std::move(record), nullptr});
     // window points into window_ranges (stable: no insertion below this list
     // can rehash it away... copy to be safe across nested lists).
     Ranges window_copy;
@@ -788,7 +1034,7 @@ bool encode_node(Encoder& encoder, zend_object* element, std::uint64_t id, std::
                     placeholder.index = static_cast<std::uint32_t>(child_index);
                     placeholder.kind = static_cast<std::uint8_t>(child_kind);
                     encoded = encode_properties(encoder, child, child_id, placeholder, encoder.window.placeholder, false);
-                    if (encoded) encoder.nodes.push_back(std::move(placeholder));
+                    if (encoded) encoder.items->push_back(Item{std::move(placeholder), nullptr});
                 }
                 path.resize(mark);
                 zval_ptr_dtor(&holder);
@@ -835,7 +1081,7 @@ bool encode_node(Encoder& encoder, zend_object* element, std::uint64_t id, std::
             put_u64(rows, static_cast<std::uint64_t>(run_rows));
             placeholder.values.emplace_back(static_cast<std::uint16_t>(encoder.window.placeholder_rows), std::move(rows));
         }
-        encoder.nodes.push_back(std::move(placeholder));
+        encoder.items->push_back(Item{std::move(placeholder), nullptr});
         run_start = -1;
         return true;
     };
@@ -869,52 +1115,8 @@ bool encode_node(Encoder& encoder, zend_object* element, std::uint64_t id, std::
         // building them; rows inside it are built by LazyRows::row().
         zval* keys = prop(lazy, layout.lazy_keys);
         if (Z_TYPE_P(keys) != IS_ARRAY) return true;
-        zend_ulong row;
-        zend_string* string_key;
-        zval* key;
-        ZEND_HASH_FOREACH_KEY_VAL(Z_ARRVAL_P(keys), row, string_key, key) {
-            if (string_key != nullptr || Z_TYPE_P(key) != IS_STRING) continue;
-            if (window != nullptr && !in_ranges(window_copy, static_cast<zend_long>(row)) && runs) {
-                join_run(static_cast<zend_long>(row));
-                continue;
-            }
-            if (sized && !in_ranges(window_copy, static_cast<zend_long>(row))) {
-                // LazyRows::placeholder(): sized like the row last measured.
-                zval argument, placeholder;
-                ZVAL_LONG(&argument, static_cast<zend_long>(row));
-                zend_call_method_with_1_params(lazy, lazy->ce, nullptr, "placeholder", &placeholder, &argument);
-                if (EG(exception)) {
-                    zval_ptr_dtor(&placeholder);
-                    return false;
-                }
-                const bool encoded = Z_TYPE(placeholder) != IS_OBJECT || encode_child(Z_OBJ(placeholder), row);
-                zval_ptr_dtor(&placeholder);
-                if (!encoded) return false;
-                continue;
-            }
-            if (window != nullptr && !in_ranges(window_copy, static_cast<zend_long>(row))) {
-                segment.assign("key:", 4);
-                segment.append(Z_STRVAL_P(key), Z_STRLEN_P(key));
-                path.push_back('/');
-                path.append(segment);
-                std::uint64_t child_id = 0;
-                bool encoded = node_id(encoder, path, nullptr, encoder.window.view_kind, child_id);
-                path.resize(mark);
-                if (!encoded) return false;
-                row_indexes[child_id] = static_cast<zend_long>(row);
-                if (++encoder.node_count > kMaxNodes) {
-                    throw_logic("Pam Native trees cannot exceed 100,000 nodes.");
-                    return false;
-                }
-                NodeRecord placeholder;
-                placeholder.id = child_id;
-                placeholder.parent = id;
-                placeholder.index = static_cast<std::uint32_t>(row);
-                placeholder.kind = static_cast<std::uint8_t>(encoder.window.view_kind);
-                placeholder.values.emplace_back(static_cast<std::uint16_t>(encoder.window.placeholder), std::string("\x04\x01", 2));
-                encoder.nodes.push_back(std::move(placeholder));
-                continue;
-            }
+        // Builds one row inside the window (LazyRows::row()).
+        auto build_row = [&](zend_ulong row) -> bool {
             zval argument, built;
             ZVAL_LONG(&argument, static_cast<zend_long>(row));
             zend_call_method_with_1_params(lazy, lazy->ce, nullptr, "row", &built, &argument);
@@ -924,8 +1126,87 @@ bool encode_node(Encoder& encoder, zend_object* element, std::uint64_t id, std::
             }
             const bool encoded = Z_TYPE(built) != IS_OBJECT || (flush_run() && encode_child(Z_OBJ(built), row));
             zval_ptr_dtor(&built);
-            if (!encoded) return false;
-        } ZEND_HASH_FOREACH_END();
+            return encoded;
+        };
+        HashTable* key_table = Z_ARRVAL_P(keys);
+        if (runs && HT_IS_PACKED(key_table) && HT_IS_WITHOUT_HOLES(key_table)) {
+            // A list of keys (the VirtualizedList::of() case): rows outside the
+            // window only grow the current run, so walk the window ranges and
+            // build their rows instead of testing every row against the
+            // window. Same rows and order as the loop below (#702).
+            const zend_long count = static_cast<zend_long>(zend_hash_num_elements(key_table));
+            Ranges inside;
+            for (const auto& [from, to] : window_copy) {
+                const zend_long a = std::max<zend_long>(from, 0);
+                const zend_long b = std::min(to, count);
+                if (a < b) inside = add_range(std::move(inside), a, b);
+            }
+            zval* packed = key_table->arPacked;
+            auto join_rows = [&](zend_long from, zend_long to) {
+                for (zend_long row = from; row < to; ++row) {
+                    if (Z_TYPE(packed[row]) == IS_STRING) join_run(row);
+                }
+            };
+            zend_long next = 0;
+            for (const auto& [from, to] : inside) {
+                join_rows(next, from);
+                for (zend_long row = from; row < to; ++row) {
+                    if (Z_TYPE(packed[row]) != IS_STRING) continue;
+                    if (!build_row(static_cast<zend_ulong>(row))) return false;
+                }
+                next = to;
+            }
+            join_rows(next, count);
+        } else {
+            zend_ulong row;
+            zend_string* string_key;
+            zval* key;
+            ZEND_HASH_FOREACH_KEY_VAL(key_table, row, string_key, key) {
+                if (string_key != nullptr || Z_TYPE_P(key) != IS_STRING) continue;
+                if (window != nullptr && !in_ranges(window_copy, static_cast<zend_long>(row)) && runs) {
+                    join_run(static_cast<zend_long>(row));
+                    continue;
+                }
+                if (sized && !in_ranges(window_copy, static_cast<zend_long>(row))) {
+                    // LazyRows::placeholder(): sized like the row last measured.
+                    zval argument, placeholder;
+                    ZVAL_LONG(&argument, static_cast<zend_long>(row));
+                    zend_call_method_with_1_params(lazy, lazy->ce, nullptr, "placeholder", &placeholder, &argument);
+                    if (EG(exception)) {
+                        zval_ptr_dtor(&placeholder);
+                        return false;
+                    }
+                    const bool encoded = Z_TYPE(placeholder) != IS_OBJECT || encode_child(Z_OBJ(placeholder), row);
+                    zval_ptr_dtor(&placeholder);
+                    if (!encoded) return false;
+                    continue;
+                }
+                if (window != nullptr && !in_ranges(window_copy, static_cast<zend_long>(row))) {
+                    segment.assign("key:", 4);
+                    segment.append(Z_STRVAL_P(key), Z_STRLEN_P(key));
+                    path.push_back('/');
+                    path.append(segment);
+                    std::uint64_t child_id = 0;
+                    bool encoded = node_id(encoder, path, nullptr, encoder.window.view_kind, child_id);
+                    path.resize(mark);
+                    if (!encoded) return false;
+                    row_indexes[child_id] = static_cast<zend_long>(row);
+                    if (++encoder.node_count > kMaxNodes) {
+                        throw_logic("Pam Native trees cannot exceed 100,000 nodes.");
+                        return false;
+                    }
+                    NodeRecord placeholder;
+                    placeholder.id = child_id;
+                    placeholder.parent = id;
+                    placeholder.index = static_cast<std::uint32_t>(row);
+                    placeholder.kind = static_cast<std::uint8_t>(encoder.window.view_kind);
+                    placeholder.values.emplace_back(static_cast<std::uint16_t>(encoder.window.placeholder), std::string("\x04\x01", 2));
+                    encoder.items->push_back(Item{std::move(placeholder), nullptr});
+                    continue;
+                }
+                if (!build_row(row)) return false;
+            } ZEND_HASH_FOREACH_END();
+        }
         if (!flush_run()) return false;
         // Rows built before but outside this window are dropped (their
         // components unmount): LazyRows::settle().
@@ -944,6 +1225,110 @@ bool encode_node(Encoder& encoder, zend_object* element, std::uint64_t id, std::
     return true;
 }
 
+// The subtree cached for this element and path, written again as it is
+// (TreeEncoder::encodeNode()): only its root's placement can change.
+bool reuse_subtree(Encoder& encoder, Subtree& cached, std::uint64_t id, std::uint64_t parent, std::uint32_t index,
+                   const std::string& path) {
+    if (encoder.node_count + cached.count > kMaxNodes) {
+        throw_logic("Pam Native trees cannot exceed 100,000 nodes.");
+        return false;
+    }
+    const NodeRecord& root = cached.items[0].node;
+    if (encoder.emitted == 0 || cached.emitting != encoder.emitted) {
+        // Not part of the last frame: its ids join this frame's reserved
+        // ids. node_id() reserved the root's; any other overlap is an
+        // identity collision.
+        bool collided = false;
+        auto reserve = [&](const NodeRecord& node) {
+            if (!encoder.ids.insert(node.id).second && !(node.id == id && root.id == id)) collided = true;
+        };
+        reserve(root);
+        each_node_below(cached, reserve);
+        if (collided) {
+            throw_logic("Element identity collision at " + path + "; assign a unique key.");
+            return false;
+        }
+    }
+    Item& reference = encoder.items->emplace_back(Item{NodeRecord{}, cached.shared_from_this()});
+    if (root.parent != parent || root.index != index) {
+        // A reused (memoized or keyed) subtree can sit at a new sibling
+        // position under the same path: only its root's placement changes.
+        reference.node = root;
+        reference.node.parent = parent;
+        reference.node.index = index;
+        reference.placed = true;
+    }
+    encoder.node_count += cached.count;
+    if (Z_TYPE(cached.callbacks) == IS_ARRAY) {
+        zend_string* key;
+        zval* callback;
+        ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL(cached.callbacks), key, callback) {
+            if (key == nullptr) continue;
+            if (zend_hash_add(Z_ARRVAL(encoder.callbacks), key, callback) != nullptr) Z_TRY_ADDREF_P(callback);
+        } ZEND_HASH_FOREACH_END();
+    }
+    return true;
+}
+
+bool encode_node(Encoder& encoder, zend_object* element, std::uint64_t id, std::uint64_t parent,
+                 std::uint32_t index, std::string& path) {
+    // Only the root, keyed/DOM and reusable (component) subtrees are cached.
+    const bool root = path == "root";
+    const bool cacheable = root || nullable_string(element, layout.element_key) != nullptr
+        || nullable_string(element, layout.dom_identity) != nullptr
+        || Z_TYPE_P(prop(element, layout.reusable)) == IS_TRUE;
+    if (!cacheable) return encode_node_body(encoder, element, id, parent, index, path);
+
+    Subtree* cached = cached_subtree(encoder, element, path);
+    if (cached != nullptr && cached->window_stamp >= 0) {
+        if (cached->window_stamp != static_cast<std::int64_t>(encoder.window_generation)) {
+            // Contains a windowed list whose window moved since.
+            cached = nullptr;
+        } else {
+            ++encoder.windowed_lists;
+        }
+    }
+    if (cached != nullptr) return reuse_subtree(encoder, *cached, id, parent, index, path);
+
+    HashTable* callbacks = Z_ARRVAL(encoder.callbacks);
+    const std::uint32_t callback_start = callbacks->nNumUsed;
+    const std::size_t windowed_before = encoder.windowed_lists;
+    const std::size_t count_before = encoder.node_count;
+    auto subtree = std::make_shared<Subtree>();
+    zval* children = prop(element, layout.children);
+    subtree->items.reserve(1 + (Z_TYPE_P(children) == IS_ARRAY ? zend_hash_num_elements(Z_ARRVAL_P(children)) : 0));
+    std::vector<Item>* outer = encoder.items;
+    encoder.items = &subtree->items;
+    const bool encoded = encode_node_body(encoder, element, id, parent, index, path);
+    encoder.items = outer;
+    if (!encoded) return false;
+    if (!root && encoder.node_count - count_before <= 1) {
+        // No children: the node joins the enclosing subtree.
+        outer->push_back(std::move(subtree->items[0]));
+        return true;
+    }
+    subtree->count = encoder.node_count - count_before;
+    if (callbacks->nNumUsed > callback_start && !HT_IS_PACKED(callbacks)) {
+        // Callbacks are "id:kind" string keys appended in frame order.
+        array_init_size(&subtree->callbacks, callbacks->nNumUsed - callback_start);
+        for (std::uint32_t i = callback_start; i < callbacks->nNumUsed; ++i) {
+            Bucket* bucket = callbacks->arData + i;
+            if (Z_ISUNDEF(bucket->val) || bucket->key == nullptr) continue;
+            Z_TRY_ADDREF(bucket->val);
+            zend_hash_add_new(Z_ARRVAL(subtree->callbacks), bucket->key, &bucket->val);
+        }
+    }
+    if (encoder.windowed_lists != windowed_before) {
+        subtree->window_stamp = static_cast<std::int64_t>(encoder.window_generation);
+    }
+    GC_ADDREF(element);
+    subtree->element = element;
+    subtree->path = path;
+    encoder.built.push_back(subtree.get());
+    outer->push_back(Item{NodeRecord{}, std::move(subtree)});
+    return true;
+}
+
 void append_node_bytes(std::string& out, const NodeRecord& node) {
     put_u64(out, node.id);
     put_u64(out, node.parent);
@@ -952,105 +1337,227 @@ void append_node_bytes(std::string& out, const NodeRecord& node) {
     put_u16(out, static_cast<std::uint32_t>(node.values.size()));
     for (const auto& [key, value] : node.values) {
         put_u16(out, key);
-        out.append(value);
+        out.append(value.view());
     }
 }
 
-void build_full_frame(Encoder& encoder, std::uint64_t root_id, std::string& frame) {
+// TreeEncoder::collision(): the first id the frame holds twice.
+void collision(Encoder& encoder, const Item& tree) {
+    std::unordered_set<std::uint64_t> seen;
+    bool found = false;
+    std::uint64_t duplicate = 0;
+    each_node(tree, [&](const NodeRecord& node) {
+        if (!found && !seen.insert(node.id).second) {
+            found = true;
+            duplicate = node.id;
+        }
+    });
+    std::string identity("root|0");
+    if (found) {
+        auto owner = encoder.id_identities.find(duplicate);
+        if (owner != encoder.id_identities.end()) identity = owner->second;
+    }
+    const std::size_t bar = identity.rfind('|');
+    throw_logic("Element identity collision at " + identity.substr(0, bar == std::string::npos ? 0 : bar)
+                + "; assign a unique key.");
+}
+
+// Marks a subtree and the subtrees inside it as emitted by this attempt.
+void retain(Encoder& encoder, Subtree& subtree) {
+    subtree.emitting = encoder.attempts;
+    for (const Item& item : subtree.items) {
+        if (item.sub) retain(encoder, *item.sub);
+    }
+}
+
+// A complete frame (TreeEncoder::flatten() + fullFrame()); $nodes gets the
+// frame's nodes by id.
+bool build_full_frame(Encoder& encoder, const Item& tree, std::uint64_t root_id, std::string& frame,
+                      std::unordered_map<std::uint64_t, const NodeRecord*>& nodes) {
+    retain(encoder, *tree.sub);
+    std::vector<const NodeRecord*> order;
+    order.reserve(encoder.node_count);
+    nodes.reserve(encoder.node_count);
     std::size_t estimate = 18;
-    for (const auto& node : encoder.nodes) {
+    each_node(tree, [&](const NodeRecord& node) {
+        order.push_back(&node);
+        nodes.emplace(node.id, &node);
         estimate += 23;
         for (const auto& value : node.values) estimate += 2 + value.second.size();
+    });
+    if (nodes.size() != encoder.node_count) {
+        collision(encoder, tree);
+        return false;
     }
     frame.reserve(estimate);
     frame.append("PNT1", 4);
     put_u16(frame, 1);
     put_u64(frame, root_id);
     put_u32(frame, static_cast<std::uint32_t>(encoder.node_count));
-    for (const auto& node : encoder.nodes) append_node_bytes(frame, node);
+    for (const NodeRecord* node : order) append_node_bytes(frame, *node);
+    return true;
 }
 
-// PatchBuilder + TreeEncoder::patchFrame(): removals (last frame's order),
-// then creates, moves and property updates in this frame's order.
-bool build_patch(Encoder& encoder, std::uint64_t root_id, std::string& frame) {
+void sorted_by_key(const std::vector<WireProperty>& values, std::vector<const WireProperty*>& out) {
+    out.clear();
+    out.reserve(values.size());
+    for (const auto& value : values) out.push_back(&value);
+    std::stable_sort(out.begin(), out.end(), [](const auto* a, const auto* b) { return a->first < b->first; });
+}
+
+// PatchBuilder: creates, moves and property updates in frame order, and the
+// nodes that differ from the committed ones.
+struct Patch {
     std::uint32_t count = 0;
-    std::string removals, creates, moves, updates;
-    for (const auto& previous : encoder.committed) {
-        if (encoder.ids.count(previous.id)) continue;
-        removals.push_back('\x02');
-        put_u64(removals, previous.id);
+    std::size_t created = 0;
+    std::string creates, moves, updates;
+    std::vector<std::pair<std::uint64_t, const NodeRecord*>> changed;
+};
+
+void diff_node(Encoder& encoder, const NodeRecord& node, Patch& patch) {
+    auto at = encoder.committed.find(node.id);
+    if (at != encoder.committed.end() && at->second == &node) return;
+    patch.changed.emplace_back(node.id, &node);
+    std::uint32_t& count = patch.count;
+    std::string& updates = patch.updates;
+    if (at == encoder.committed.end()) {
+        patch.creates.push_back('\x01');
+        append_node_bytes(patch.creates, node);
+        ++count;
+        ++patch.created;
+        return;
+    }
+    const NodeRecord& previous = *at->second;
+    if (previous.parent != node.parent || previous.index != node.index || previous.kind != node.kind) {
+        patch.moves.push_back('\x04');
+        put_u64(patch.moves, node.id);
+        put_u64(patch.moves, node.parent);
+        put_u32(patch.moves, node.index);
         ++count;
     }
-    for (const auto& node : encoder.nodes) {
-        auto at = encoder.committed_index.find(node.id);
-        if (at == encoder.committed_index.end()) {
-            creates.push_back('\x01');
-            append_node_bytes(creates, node);
+    if (previous.values == node.values) return;
+    std::size_t i = 0, j = 0;
+    // Sorted views of both sides: the values themselves are not copied.
+    static thread_local std::vector<const WireProperty*> before, after;
+    sorted_by_key(previous.values, before);
+    sorted_by_key(node.values, after);
+    while (i < before.size() || j < after.size()) {
+        const bool take_before = j >= after.size() || (i < before.size() && before[i]->first < after[j]->first);
+        const bool take_after = i >= before.size() || (j < after.size() && after[j]->first < before[i]->first);
+        if (take_before) {
+            updates.push_back('\x03');
+            put_u64(updates, node.id);
+            put_u16(updates, before[i]->first);
+            updates.push_back('\x02');
             ++count;
-            continue;
-        }
-        const NodeRecord& previous = encoder.committed[at->second];
-        if (previous.parent != node.parent || previous.index != node.index || previous.kind != node.kind) {
-            moves.push_back('\x04');
-            put_u64(moves, node.id);
-            put_u64(moves, node.parent);
-            put_u32(moves, node.index);
+            ++i;
+        } else if (take_after) {
+            updates.push_back('\x03');
+            put_u64(updates, node.id);
+            put_u16(updates, after[j]->first);
+            updates.push_back('\x01');
+            updates.append(after[j]->second.view());
             ++count;
-        }
-        if (previous.values == node.values) continue;
-        std::size_t i = 0, j = 0;
-        std::vector<std::pair<std::uint16_t, std::string>> before(previous.values), after(node.values);
-        std::stable_sort(before.begin(), before.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        std::stable_sort(after.begin(), after.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        while (i < before.size() || j < after.size()) {
-            const bool take_before = j >= after.size() || (i < before.size() && before[i].first < after[j].first);
-            const bool take_after = i >= before.size() || (j < after.size() && after[j].first < before[i].first);
-            if (take_before) {
+            ++j;
+        } else {
+            if (!(before[i]->second == after[j]->second)) {
                 updates.push_back('\x03');
                 put_u64(updates, node.id);
-                put_u16(updates, before[i].first);
-                updates.push_back('\x02');
-                ++count;
-                ++i;
-            } else if (take_after) {
-                updates.push_back('\x03');
-                put_u64(updates, node.id);
-                put_u16(updates, after[j].first);
+                put_u16(updates, after[j]->first);
                 updates.push_back('\x01');
-                updates.append(after[j].second);
+                updates.append(after[j]->second.view());
                 ++count;
-                ++j;
-            } else {
-                if (before[i].second != after[j].second) {
-                    updates.push_back('\x03');
-                    put_u64(updates, node.id);
-                    put_u16(updates, after[j].first);
-                    updates.push_back('\x01');
-                    updates.append(after[j].second);
-                    ++count;
-                }
-                ++i;
-                ++j;
             }
+            ++i;
+            ++j;
         }
     }
+}
+
+// TreeEncoder::walk(): diffs one subtree in frame order. A subtree the last
+// frame emitted is unchanged: only its root can differ.
+void walk(Encoder& encoder, const Item& reference, Patch& patch) {
+    Subtree& subtree = *reference.sub;
+    diff_node(encoder, root_of(reference), patch);
+    if (encoder.emitted != 0 && subtree.emitting == encoder.emitted) {
+        retain(encoder, subtree);
+        return;
+    }
+    subtree.emitting = encoder.attempts;
+    const auto& items = subtree.items;
+    for (std::size_t i = 1; i < items.size(); ++i) {
+        if (items[i].sub) {
+            walk(encoder, items[i], patch);
+        } else {
+            diff_node(encoder, items[i].node, patch);
+        }
+    }
+}
+
+// TreeEncoder::removed(): ids of the last frame this one no longer has, in
+// the last frame's order. Subtrees this frame emits keep all their ids. The
+// ids this frame reserved are the ones walk() visited (TreeEncoder's
+// $walked): nodes inside subtrees the last frame emitted are not reserved.
+void removed(Encoder& encoder, const Item& reference, std::vector<std::uint64_t>& removals) {
+    const Subtree& subtree = *reference.sub;
+    if (subtree.emitting == encoder.attempts) return;
+    const std::uint64_t root = root_of(reference).id;
+    if (!encoder.ids.count(root)) removals.push_back(root);
+    const auto& items = subtree.items;
+    for (std::size_t i = 1; i < items.size(); ++i) {
+        if (items[i].sub) {
+            removed(encoder, items[i], removals);
+        } else if (!encoder.ids.count(items[i].node.id)) {
+            removals.push_back(items[i].node.id);
+        }
+    }
+}
+
+// TreeEncoder::patchFrame(): removals (last frame's order), then creates,
+// moves and property updates in this frame's order. $frame stays empty
+// when nothing changed.
+bool build_patch(Encoder& encoder, const Item& tree, std::uint64_t root_id, std::string& frame, Patch& patch,
+                 std::vector<std::uint64_t>& removals) {
+    walk(encoder, tree, patch);
+    removed(encoder, *encoder.tree, removals);
+    if (encoder.committed.size() - removals.size() + patch.created != encoder.node_count) {
+        collision(encoder, tree);
+        return false;
+    }
+    std::uint32_t count = patch.count + static_cast<std::uint32_t>(removals.size());
     std::string set_root;
     if (encoder.previous_root != root_id) {
         set_root.push_back('\x05');
         put_u64(set_root, root_id);
         ++count;
     }
-    if (count == 0) return false;
-    frame.reserve(10 + removals.size() + creates.size() + moves.size() + updates.size() + set_root.size());
+    if (count == 0) return true;
+    frame.reserve(10 + removals.size() * 9 + patch.creates.size() + patch.moves.size() + patch.updates.size()
+                  + set_root.size());
     frame.append("PNP1", 4);
     put_u16(frame, 1);
     put_u32(frame, count);
-    frame += removals;
-    frame += creates;
-    frame += moves;
-    frame += updates;
+    for (std::uint64_t id : removals) {
+        frame.push_back('\x02');
+        put_u64(frame, id);
+    }
+    frame += patch.creates;
+    frame += patch.moves;
+    frame += patch.updates;
     frame += set_root;
     return true;
+}
+
+// TreeEncoder::forget(): a removed node leaves the identity maps, so long
+// sessions that mount and unmount many rows keep them at the size of the
+// live tree. Ids derive from identities: a node that comes back gets the
+// same id.
+void forget(Encoder& encoder, std::uint64_t id) {
+    auto owner = encoder.id_identities.find(id);
+    if (owner == encoder.id_identities.end()) return;
+    auto known = encoder.identity_ids.find(std::string_view(owner->second));
+    if (known != encoder.identity_ids.end() && known->second.id == id) encoder.identity_ids.erase(known);
+    encoder.id_identities.erase(owner);
 }
 
 Encoder* find_encoder(zend_long handle) {
@@ -1071,6 +1578,13 @@ void release(Encoder& encoder) {
     zval_ptr_dtor(&encoder.last_root);
     zval_ptr_dtor(&encoder.last_callbacks);
     zval_ptr_dtor(&encoder.callbacks);
+    ZVAL_UNDEF(&encoder.last_root);
+    ZVAL_UNDEF(&encoder.last_callbacks);
+    ZVAL_UNDEF(&encoder.callbacks);
+    encoder.committed.clear();
+    forget_subtrees(encoder);
+    encoder.tree.reset();
+    prune_shared(encoder, true);
 }
 
 PHP_FUNCTION(pam_native_encoder_create) {
@@ -1186,6 +1700,7 @@ PHP_FUNCTION(pam_native_encoder_reset) {
     Encoder* encoder = find_encoder(handle);
     if (encoder == nullptr) RETURN_THROWS();
     encoder->has_previous = false;
+    encoder->emitted = 0;
     zval_ptr_dtor(&encoder->last_root);
     ZVAL_UNDEF(&encoder->last_root);
 }
@@ -1223,9 +1738,23 @@ PHP_FUNCTION(pam_native_encoder_encode) {
         zval_ptr_dtor(&holder);
         RETURN_THROWS();
     }
+    // Values capped by a TextScalePolicy follow it: a changed policy does
+    // not reuse what was encoded under the previous one.
+    const auto& scale = encoder->text_scale;
+    const bool scale_changed = scale.active != encoder->cached_scale_active
+        || (scale.active
+            && (scale.maximum != encoder->cached_scale[0] || scale.display != encoder->cached_scale[1]
+                || scale.display_font_size != encoder->cached_scale[2]));
+    if (scale_changed) {
+        forget_subtrees(*encoder);
+        encoder->cached_scale_active = scale.active;
+        encoder->cached_scale[0] = scale.maximum;
+        encoder->cached_scale[1] = scale.display;
+        encoder->cached_scale[2] = scale.display_font_size;
+    }
     // The committed tree is this very root: nothing to encode.
-    if (encoder->has_previous && Z_TYPE(encoder->last_root) == IS_OBJECT && Z_OBJ(encoder->last_root) == root
-        && encoder->encoded_generation == encoder->window_generation) {
+    if (!scale_changed && encoder->has_previous && Z_TYPE(encoder->last_root) == IS_OBJECT
+        && Z_OBJ(encoder->last_root) == root && encoder->encoded_generation == encoder->window_generation) {
         zval_ptr_dtor(&holder);
         array_init(return_value);
         add_assoc_null(return_value, "frame");
@@ -1235,56 +1764,74 @@ PHP_FUNCTION(pam_native_encoder_encode) {
         return;
     }
 
+    ++encoder->shared_generation;
+    ++encoder->attempts;
     encoder->ids.clear();
-    encoder->nodes.clear();
+    encoder->built.clear();
     encoder->node_count = 0;
+    encoder->windowed_lists = 0;
     zval_ptr_dtor(&encoder->callbacks);
     array_init(&encoder->callbacks);
 
     std::uint64_t root_id = 0;
     std::string path("root");
     path.reserve(256);
-    encoder->nodes.reserve(encoder->committed.size() + 16);
-    encoder->ids.reserve(encoder->committed.size() + 16);
+    std::vector<Item> top;
+    encoder->items = &top;
     const bool encoded = node_id(*encoder, path, nullable_string(root, layout.dom_identity), element_kind(root), root_id)
         && encode_node(*encoder, root, root_id, 0, 0, path);
-    if (!encoded || EG(exception)) {
+    encoder->items = nullptr;
+    if (!encoded || EG(exception) || top.size() != 1 || !top[0].sub) {
+        encoder->built.clear();
         zval_ptr_dtor(&holder);
         RETURN_THROWS();
     }
+    auto tree = std::make_shared<Item>(std::move(top[0]));
 
     const bool full = !encoder->has_previous;
     std::string frame;
-    bool has_frame = true;
-    if (full) {
-        build_full_frame(*encoder, root_id, frame);
-    } else {
-        has_frame = build_patch(*encoder, root_id, frame);
+    std::unordered_map<std::uint64_t, const NodeRecord*> nodes;
+    Patch patch;
+    std::vector<std::uint64_t> removals;
+    const bool built = full ? build_full_frame(*encoder, *tree, root_id, frame, nodes)
+                            : build_patch(*encoder, *tree, root_id, frame, patch, removals);
+    if (!built) {
+        encoder->built.clear();
+        zval_ptr_dtor(&holder);
+        RETURN_THROWS();
     }
+    const bool has_frame = !frame.empty();
 
-    // Nodes this frame removed leave the identity maps (TreeEncoder::forget()),
-    // so long sessions that mount and unmount many rows keep them at the size
-    // of the live tree. Ids derive from identities: a node that comes back
-    // gets the same id.
-    for (const auto& previous : encoder->committed) {
-        if (encoder->ids.count(previous.id)) continue;
-        auto owner = encoder->id_identities.find(previous.id);
-        if (owner == encoder->id_identities.end()) continue;
-        auto known = encoder->identity_ids.find(std::string_view(owner->second));
-        if (known != encoder->identity_ids.end() && known->second.id == previous.id) encoder->identity_ids.erase(known);
-        encoder->id_identities.erase(owner);
+    if (full) {
+        // Identities of nodes the frame no longer has are forgotten.
+        if (encoder->id_identities.size() > nodes.size()) {
+            std::vector<std::uint64_t> stale;
+            for (const auto& [id, identity] : encoder->id_identities) {
+                if (!nodes.count(id)) stale.push_back(id);
+            }
+            for (std::uint64_t id : stale) forget(*encoder, id);
+        }
+        encoder->committed.swap(nodes);
+    } else {
+        for (std::uint64_t id : removals) {
+            encoder->committed.erase(id);
+            forget(*encoder, id);
+        }
+        for (const auto& [id, node] : patch.changed) encoder->committed[id] = node;
     }
-    encoder->committed.swap(encoder->nodes);
-    encoder->nodes.clear();
-    encoder->committed_index.clear();
-    encoder->committed_index.reserve(encoder->committed.size());
-    for (std::size_t i = 0; i < encoder->committed.size(); ++i) encoder->committed_index.emplace(encoder->committed[i].id, i);
+    // The last frame's subtrees that this one does not hold are released
+    // here, and leave the cache.
+    encoder->tree = std::move(tree);
+    encoder->emitted = encoder->attempts;
+    for (Subtree* subtree : encoder->built) remember(*encoder, *subtree);
+    encoder->built.clear();
+    prune_shared(*encoder);
     encoder->previous_root = root_id;
     encoder->has_previous = true;
     encoder->encoded_generation = encoder->window_generation;
     // Windows of lists that are no longer in the tree are forgotten.
     for (auto it = encoder->window_lists.begin(); it != encoder->window_lists.end();) {
-        if (encoder->committed_index.count(it->first)) {
+        if (encoder->committed.count(it->first)) {
             ++it;
             continue;
         }
@@ -1397,7 +1944,8 @@ PHP_FUNCTION(pam_native_encoder_nodes) {
     Encoder* encoder = find_encoder(handle);
     if (encoder == nullptr) RETURN_THROWS();
     array_init_size(return_value, static_cast<uint32_t>(encoder->committed.size()));
-    for (const auto& node : encoder->committed) {
+    if (!encoder->tree) return;
+    each_node(*encoder->tree, [&](const NodeRecord& node) {
         zval entry, values;
         array_init_size(&entry, 5);
         add_next_index_long(&entry, static_cast<zend_long>(node.id));
@@ -1405,10 +1953,13 @@ PHP_FUNCTION(pam_native_encoder_nodes) {
         add_next_index_long(&entry, static_cast<zend_long>(node.index));
         add_next_index_long(&entry, node.kind);
         array_init_size(&values, static_cast<uint32_t>(node.values.size()));
-        for (const auto& [key, value] : node.values) add_index_stringl(&values, key, value.data(), value.size());
+        for (const auto& [key, value] : node.values) {
+            const std::string_view bytes = value.view();
+            add_index_stringl(&values, key, bytes.data(), bytes.size());
+        }
         add_next_index_zval(&entry, &values);
         add_next_index_zval(return_value, &entry);
-    }
+    });
 }
 
 // Style::properties(): the non-null fields as wire properties, in KEYS

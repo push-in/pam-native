@@ -137,7 +137,7 @@ final class PluginHarness
         $targets = '';
         $names = [];
         foreach ($plugins as $plugin) {
-            foreach ($plugin->manifest['ios']['extensions'] as $extension) {
+            foreach ($plugin->iosExtensions(null) as $extension) {
                 $name = $extension['name'];
                 if (in_array($name, $names, true) || $name === 'PamNativeHarness') {
                     throw new Failure('plugin ' . $plugin->package . ' declares the iOS extension ' . $name . ', which another target already uses');

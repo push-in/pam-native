@@ -1,6 +1,8 @@
 package dev.pam.nativeapp.render
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PamScrollPagingTest {
@@ -88,5 +90,60 @@ class PamScrollPagingTest {
         // Far above the end: start one screen before it.
         assertEquals(49_200, longGlideStart(current = 0, target = 50_000, viewport = 800))
         assertEquals(5_000, longGlideStart(current = 5_000, target = 0, viewport = 0))
+    }
+
+    @Test
+    fun aPagingReleaseRestsOnlyOnPagesAndTheEnds() {
+        // Pages of 945 px (360 dp at 2.625), three pages: 0, 945, 1890.
+        assertTrue(pamRestsOnSnap(0, 945, 1_890))
+        assertTrue(pamRestsOnSnap(945, 945, 1_890))
+        assertTrue(pamRestsOnSnap(1_890, 945, 1_890))
+        // Dragged 152 dp and released without a fling: between pages 0 and 1.
+        assertFalse(pamRestsOnSnap(399, 945, 1_890))
+        assertFalse(pamRestsOnSnap(944, 945, 1_890))
+        // A last page shorter than the viewport ends at maxScroll, off the grid.
+        assertTrue(pamRestsOnSnap(1_850, 400, 1_850))
+        assertFalse(pamRestsOnSnap(1_700, 400, 1_850))
+    }
+
+    @Test
+    fun everyPagingTargetIsAPlaceWhereTheMomentumCanEnd() {
+        // Otherwise the momentum end would wait MOMENTUM_SNAP_WAIT_FRAMES on a
+        // page the pager already rests on. Full pages, a partial final page,
+        // and gestures from rest and from between pages (a settling pager).
+        for ((extent, maxScroll) in listOf(945 to 1_890, 400 to 1_850, 945 to 500)) {
+            for (start in 0..maxScroll step 37) {
+                for (position in -200..maxScroll + 200 step 41) {
+                    for (velocity in listOf(-2_000, -351, 0, 351, 2_000)) {
+                        val target = pamOnePageTarget(start, position, velocity, extent, maxScroll)
+                        assertTrue(
+                            "start=$start position=$position velocity=$velocity extent=$extent max=$maxScroll -> $target",
+                            pamRestsOnSnap(target, extent, maxScroll),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aScrollWithoutPagingOrSnappingRestsAnywhere() {
+        assertTrue(pamRestsOnSnap(399, 0, 1_890))
+    }
+
+    @Test
+    fun momentumEndsAfterThreeStableFramesWhereTheReleaseRests() {
+        assertFalse(pamMomentumEnded(stableFrames = 2, restsHere = true))
+        assertTrue(pamMomentumEnded(stableFrames = 3, restsHere = true))
+    }
+
+    @Test
+    fun aPagingMomentumWaitsForItsSnapBetweenPages() {
+        // The 2026-12-09 CI failures (board #355): three frames ran before the
+        // posted snap moved, and the end was reported at the dragged offset.
+        assertFalse(pamMomentumEnded(stableFrames = 3, restsHere = false))
+        assertFalse(pamMomentumEnded(stableFrames = PamScrollContainer.MOMENTUM_SNAP_WAIT_FRAMES - 1, restsHere = false))
+        // No snap came (a layout or a contentOffset left it there): it still ends.
+        assertTrue(pamMomentumEnded(stableFrames = PamScrollContainer.MOMENTUM_SNAP_WAIT_FRAMES, restsHere = false))
     }
 }

@@ -8,6 +8,7 @@ import android.view.ViewTreeObserver
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.pam.nativeapp.PamTestActivity
+import dev.pam.nativeapp.RuntimeDeliveries
 import dev.pam.nativeapp.postRuntimeDelivery
 import dev.pam.nativeapp.protocol.Mutation
 import dev.pam.nativeapp.protocol.NodeKind
@@ -110,5 +111,78 @@ class PamRuntimeBatchOrderInstrumentedTest {
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
         }
+    }
+
+    /**
+     * Board #1057: a batch decoded while the UI thread is inside a long frame
+     * must show in the next frame. When the long frame ends, the vsync of the
+     * next one is dispatched with its (earlier) vsync timestamp, ahead of the
+     * delivery message, so only a frame callback that the worker registered
+     * itself mounts the batch before that frame's traversal.
+     */
+    @Test
+    fun aBatchDecodedDuringALongFrameMountsInTheNextFrame() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val activity = instrumentation.startActivitySync(
+            Intent(instrumentation.targetContext, PamTestActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as PamTestActivity
+        val main = Handler(Looper.getMainLooper())
+        val order = CopyOnWriteArrayList<String>()
+        val done = CountDownLatch(1)
+        val posted = CountDownLatch(1)
+        var created: RuntimeDeliveries? = null
+        try {
+            instrumentation.waitForIdleSync()
+            instrumentation.runOnMainSync {
+                val deliveries = RuntimeDeliveries(main, Choreographer.getInstance())
+                created = deliveries
+                deliveries.onDrainedInFrame = { order.add("mount") }
+                val decor = activity.window.decorView
+                decor.viewTreeObserver.addOnPreDrawListener(
+                    object : ViewTreeObserver.OnPreDrawListener {
+                        var frames = 0
+                        override fun onPreDraw(): Boolean {
+                            frames++
+                            if (frames == 1) {
+                                // Asks for the next frame: its vsync arrives
+                                // (and is timestamped) while this one blocks.
+                                decor.requestLayout()
+                                Thread({
+                                    Thread.sleep(LONG_FRAME_MS / 2)
+                                    // What PamRuntime.onNativeBatch does on the worker.
+                                    deliveries.post(beforeNextFrame = true) { order.add("delivery") }
+                                    // Control: a plain message from the worker at the same time.
+                                    main.postRuntimeDelivery { order.add("message") }
+                                    posted.countDown()
+                                }, "pam-test-worker").start()
+                                posted.await(5, TimeUnit.SECONDS)
+                                Thread.sleep(LONG_FRAME_MS / 2)
+                            } else {
+                                decor.viewTreeObserver.removeOnPreDrawListener(this)
+                                order.add("traversal")
+                                main.postRuntimeDelivery { done.countDown() }
+                            }
+                            return true
+                        }
+                    },
+                )
+                decor.requestLayout()
+            }
+            assertTrue("the next frame never ran: $order", done.await(5, TimeUnit.SECONDS))
+            instrumentation.waitForIdleSync()
+            // The control lands after the traversal: the race was reproduced.
+            assertEquals(listOf("delivery", "mount", "traversal", "message"), order.toList())
+        } finally {
+            instrumentation.runOnMainSync {
+                created?.clear()
+                activity.finish()
+            }
+        }
+    }
+
+    private companion object {
+        /** Several vsync periods at 60 Hz. */
+        const val LONG_FRAME_MS = 80L
     }
 }

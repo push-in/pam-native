@@ -5,6 +5,7 @@
 /.github export-ignore
 /benchmarks/baseline export-ignore
 /certification export-ignore
+/ci export-ignore
 /docs/assets export-ignore
 /engine/tests export-ignore
 /examples export-ignore

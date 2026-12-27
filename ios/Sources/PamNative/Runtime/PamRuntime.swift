@@ -677,6 +677,12 @@ public final class PamRuntime {
             reportError("Cannot create Pam Native state directory")
             return
         }
+        // The PHP update API writes OTA slots where the host reads them: out of
+        // Documents and out of backups (PamActiveUpdateInstaller).
+        if getenv(PamActiveUpdateInstaller.updatesVariable) == nil,
+           let updates = PamActiveUpdateInstaller.updatesDirectory() {
+            setenv(PamActiveUpdateInstaller.updatesVariable, updates.path, 1)
+        }
 
         // Text boxes are measured by the CoreText pipeline that draws them, and
         // the first PHP frame already sees the real window geometry: the engine
@@ -1560,6 +1566,12 @@ public final class PamRuntime {
         }
     }
 
+#if DEBUG
+    private static let debugBuild = true
+#else
+    private static let debugBuild = false
+#endif
+
     /// Debug builds (or `devErrorOverlay: "always"`) queue every error in the
     /// LogBox-style overlay. Release builds never show stacks: non-fatal
     /// errors are logged only (PHP `App::onError()` listeners already received
@@ -1574,7 +1586,7 @@ public final class PamRuntime {
             label: String("\(report.shortType): \(report.message)".prefix(120)),
             failed: true
         ))
-        NSLog("[PamNativeErrors] %@", String(report.copyText().prefix(4_000)))
+        NSLog("[PamNativeErrors] %@", report.logText(debugBuild: Self.debugBuild))
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             guard self.showsErrorOverlay else {

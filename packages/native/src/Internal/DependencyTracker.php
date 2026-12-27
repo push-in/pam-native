@@ -116,6 +116,14 @@ final class DependencyTracker
         $dependencies[$component] = $values;
     }
 
+    /** Tracked reads recorded for $component since its render began. */
+    public static function dependencyCount(Component $component): int
+    {
+        $dependencies = self::$dependencies;
+
+        return $dependencies !== null && isset($dependencies[$component]) ? count($dependencies[$component]) : 0;
+    }
+
     public static function invalidate(object $source, string $key): void
     {
         $map = self::$subscribers;

@@ -19,7 +19,7 @@ final class PluginPlans
 {
     private const int LOCK_VERSION = 1;
     private const string IOS_FIREBASE_BRIDGE = 'ios/Firebase/PamFirebaseMessaging.swift';
-    /** `ios.firebaseMessaging: false`: only configures Firebase; push keeps raw APNs tokens. */
+    /** No plugin asks for Firebase Messaging, or `ios.firebaseMessaging: false`: only configures Firebase; push keeps raw APNs tokens. */
     private const string IOS_FIREBASE_CORE_BRIDGE = 'ios/Firebase/PamFirebaseCore.swift';
     private const array IOS_FIREBASE_PACKAGE = [
         'url' => 'https://github.com/firebase/firebase-ios-sdk.git',
@@ -305,7 +305,7 @@ final class PluginPlans
                 'iosResourceDirectories' => ($manifest['ios']['resource_dirs']),
                 'iosSwiftPackages' => array_map(static fn (array $package): string => $package['url'], $manifest['ios']['swift_packages']),
                 'iosFrameworks' => $manifest['ios']['frameworks'],
-                'iosExtensions' => array_map(static fn (array $extension): string => $extension['name'], $manifest['ios']['extensions']),
+                'iosExtensions' => array_map(static fn (array $extension): string => $extension['name'], $plugin->iosExtensions($project->manifest)),
             ];
             if ($manifest['options'] !== null) {
                 $entries[count($entries) - 1]['enabledOptions'] = $plugin->enabledOptions($project->manifest);
@@ -329,7 +329,7 @@ final class PluginPlans
     {
         $plugins = [];
         foreach ($project->plugins as $plugin) {
-            if (!self::hasIosPayload($plugin->manifest)) {
+            if (!self::hasIosPayload($plugin->manifest) && $plugin->iosExtensions($project->manifest) === []) {
                 continue;
             }
             $ios = $plugin->manifest['ios'];
@@ -338,7 +338,7 @@ final class PluginPlans
             $entitlements = $ios['entitlements'] === null ? null : self::canonicalPath($plugin, $ios['entitlements']);
             $infoPlist = $ios['info_plist'] === null ? null : self::canonicalPath($plugin, $ios['info_plist']);
             $extensions = [];
-            foreach ($ios['extensions'] as $extension) {
+            foreach ($plugin->iosExtensions($project->manifest) as $extension) {
                 $extensionSources = self::canonicalPaths($plugin, $extension['source_dirs']);
                 $extensionResources = self::canonicalPaths($plugin, $extension['resource_dirs']);
                 $extensions[] = JsonObject::sorted([
@@ -420,7 +420,7 @@ final class PluginPlans
             $project->manifest['ios']['minimum_version'],
             $nativeHome,
             $firebaseConfig,
-            $project->manifest['ios']['firebase_messaging'],
+            $project->firebaseMessaging('ios'),
             array_combine(
                 array_map(static fn (Plugin $plugin): string => $plugin->package, $project->plugins),
                 array_map(static fn (Plugin $plugin): array => $plugin->enabledOptions($project->manifest), $project->plugins),
@@ -528,10 +528,12 @@ final class PluginPlans
         if ($targetNames !== []) {
             $aggregate .= ', ' . implode(', ', array_map(self::swiftString(...), $targetNames));
         }
-        // GoogleService-Info.plist turns on Firebase Messaging: the aggregate
-        // target compiles the FCM token bridge and bundles the plist. With
-        // `ios.firebaseMessaging: false` it only configures Firebase (for SDKs
-        // such as Analytics) and push keeps reporting raw APNs tokens.
+        // GoogleService-Info.plist configures Firebase: the aggregate target
+        // bundles the plist. Firebase Messaging and its FCM token bridge come
+        // only when a plugin asks for them (ADR 0034) and the app did not set
+        // `ios.firebaseMessaging: false`; otherwise Firebase is only
+        // configured (for SDKs such as Analytics) and push, if any, keeps
+        // reporting raw APNs tokens.
         $aggregateResources = '';
         $registryInstall = '';
         if ($firebaseConfig !== null) {

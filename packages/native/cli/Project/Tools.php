@@ -60,6 +60,34 @@ final class Tools
         echo '[auto] ' . Rust::padRight($label, 28) . ' ' . $detail . "\n";
     }
 
+    /**
+     * The `java` the Android build runs, found the way Gradle finds it:
+     * `$JAVA_HOME/bin/java` when JAVA_HOME names a JDK, else `java` on the
+     * PATH. `invalid` is a JAVA_HOME that is set but has no executable
+     * `bin/java` (Gradle refuses it; the PATH is tried for the report).
+     *
+     * @return array{command: string, source: 'JAVA_HOME'|'PATH', invalid: ?string}
+     */
+    public static function java(): array
+    {
+        $home = getenv('JAVA_HOME');
+        if (!is_string($home) || $home === '') {
+            return ['command' => 'java', 'source' => 'PATH', 'invalid' => null];
+        }
+        $java = rtrim($home, '/') . '/bin/java';
+        if (is_file($java) && is_executable($java)) {
+            return ['command' => $java, 'source' => 'JAVA_HOME', 'invalid' => null];
+        }
+
+        return ['command' => 'java', 'source' => 'PATH', 'invalid' => $home];
+    }
+
+    /** `[warn] label  detail`: does not block, but the build may not agree. */
+    public static function warn(string $label, string $detail): void
+    {
+        echo '[warn] ' . Rust::padRight($label, 28) . ' ' . $detail . "\n";
+    }
+
     /** `java -version` output to its major version. */
     public static function javaMajorVersion(string $output): ?int
     {

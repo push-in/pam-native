@@ -36,6 +36,11 @@ void pam_layout_set_host_switch_size(float width, float height) {
     atomic_store_explicit(&host_switch_height, f32_bits(height), memory_order_relaxed);
 }
 
+uint64_t pam_layout_host_switch_key(void) {
+    return (uint64_t)atomic_load_explicit(&host_switch_width, memory_order_relaxed) << 32 |
+           (uint64_t)atomic_load_explicit(&host_switch_height, memory_order_relaxed);
+}
+
 float layout_switch_extent(layout_axis axis) {
     float host;
     float fallback;

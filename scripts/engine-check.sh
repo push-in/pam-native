@@ -4,7 +4,8 @@
 # unit and protocol tests (`make -C engine test`) and the golden parity corpus
 # (engine/tests/golden and engine/tests/golden/desktop: captured scripts plus
 # the seeded random scripts, checked against the SHA-256 outputs recorded
-# from the reference engines). No Rust is needed.
+# from the reference engines), and the same corpus against a full-layout
+# build of the engine (tests/golden/incremental.py). No Rust is needed.
 #
 #   scripts/engine-check.sh            build, unit tests, goldens
 #   scripts/engine-check.sh --asan     the same under AddressSanitizer + UBSan
@@ -31,4 +32,10 @@ for profile in native desktop; do
   # ${a[@]+"${a[@]}"}: macOS bash 3.2 treats an empty array as unset under set -u.
   make -j"${jobs}" PROFILE="${profile}" BUILD="${build}" ${make_flags[@]+"${make_flags[@]}"} test driver
   python3 tests/golden/golden.py verify "${build}/golden-driver" --profile "${profile}" --jobs "${jobs}"
+  # Every incremental layout against a full one (tests/golden/incremental.py).
+  oracle=build-oracle
+  [[ ${profile} == native ]] || oracle=${oracle}-desktop
+  make -j"${jobs}" PROFILE="${profile}" BUILD="${oracle}" CFLAGS=-DPAM_LAYOUT_FULL_ORACLE=1 driver
+  python3 tests/golden/incremental.py "${oracle}/golden-driver" "${build}/golden-driver" --profile "${profile}" \
+    --jobs "${jobs}"
 done

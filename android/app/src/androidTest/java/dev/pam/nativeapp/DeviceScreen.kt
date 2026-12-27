@@ -21,16 +21,45 @@ import androidx.lifecycle.LifecycleOwner
  * Call from the test thread, never inside `runOnMainSync`.
  */
 object DeviceScreen {
+    /**
+     * How often an unanswered wake or dismiss is sent again. A dismiss that
+     * lands while SystemUI is still moving GONE -> LOCKSCREEN after a fold is
+     * dropped; on run 50885175726 the only one sent landed mid-transition,
+     * 96 ms after the lock was requested, and the Activity stayed stopped
+     * behind the lock screen for the rest of the test (push-in/pam-team#996).
+     */
+    private const val RESEND_MS = 500L
+
+    private var lastNudgeUptime = 0L
+
     /** Wakes the screen and dismisses the keyguard; true once both hold. */
     fun wakeAndUnlock(instrumentation: Instrumentation, timeoutMs: Long = 5_000): Boolean {
-        shell(instrumentation, "input keyevent KEYCODE_WAKEUP")
-        shell(instrumentation, "wm dismiss-keyguard")
+        nudge(instrumentation)
         val until = SystemClock.uptimeMillis() + timeoutMs
         while (SystemClock.uptimeMillis() < until) {
             if (awakeAndUnlocked(instrumentation)) return true
             SystemClock.sleep(50)
+            unlockIfNeeded(instrumentation)
         }
         return awakeAndUnlocked(instrumentation)
+    }
+
+    /**
+     * For a polling loop: when the screen is asleep or locked, sends the wake
+     * and the dismiss again, at most every [RESEND_MS]. A keyguard that shows
+     * after [wakeAndUnlock] returned (a fold locks the outer screen a few
+     * frames later) is dismissed this way. Returns true when awake and unlocked.
+     */
+    fun unlockIfNeeded(instrumentation: Instrumentation): Boolean {
+        if (awakeAndUnlocked(instrumentation)) return true
+        if (SystemClock.uptimeMillis() - lastNudgeUptime >= RESEND_MS) nudge(instrumentation)
+        return false
+    }
+
+    private fun nudge(instrumentation: Instrumentation) {
+        lastNudgeUptime = SystemClock.uptimeMillis()
+        shell(instrumentation, "input keyevent KEYCODE_WAKEUP")
+        shell(instrumentation, "wm dismiss-keyguard")
     }
 
     /** The screen, the device state and the Activity, for a failure message. */
@@ -39,8 +68,9 @@ object DeviceScreen {
         val interactive = context.getSystemService(PowerManager::class.java).isInteractive
         val locked = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val deviceState = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Regex("""identifier=\d+(?:, name='[A-Z_]+')?""")
-                .find(shell(instrumentation, "cmd device_state print-state"))?.value ?: "unknown"
+            val printed = shell(instrumentation, "cmd device_state print-state")
+            Regex("""identifier=\d+(?:, name='[A-Z_]+')?""").find(printed)?.value
+                ?: "unknown (print-state: '${printed.trim().take(120)}')"
         } else {
             "none"
         }

@@ -135,9 +135,18 @@ final class MobileRuntimeAudit
         return 0;
     }
 
-    /** @return list<string> findings as "path:line: message" */
+    /**
+     * Audits one directory tree on its own: each call starts from an empty
+     * state, so an instance can audit several roots in turn (uses recorded
+     * with scan() before the call are dropped too).
+     *
+     * @return list<string> findings as "path:line: message", relative to $root
+     */
     public function auditDirectory(string $root): array
     {
+        $this->uses = [];
+        $this->functions = [];
+        $this->classes = [];
         $root = rtrim($root, '/');
         $files = [];
         $devPackages = self::devPackageDirectories($root);

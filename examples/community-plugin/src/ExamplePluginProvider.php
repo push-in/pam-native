@@ -18,6 +18,11 @@ final class ExamplePluginProvider implements PluginProvider
                 $values = [];
 
                 foreach ($props as $key => $value) {
+                    // The renderer adds its own `__pam` entries, which a native view cannot take.
+                    if (str_starts_with($key, '__pam')) {
+                        continue;
+                    }
+
                     if (is_string($value) || is_int($value) || is_float($value) || is_bool($value)) {
                         $values[$key] = $value;
                     }

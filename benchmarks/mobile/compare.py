@@ -353,11 +353,19 @@ def render_stream(
 
     A frame shows at most one state, so ``frameCount`` caps what reached the
     screen. ``PamNative.mount`` counts the patches PAM Native applied to its
-    views; the native app has no such section.
+    views; the native app has no such section. ``streamNewStateFrames`` of
+    ``streamFrames`` is measured the same way in both apps
+    (``StreamStateFramesMetric``, board #1057): the frames of the stream that
+    showed a state the frame before did not.
     """
 
-    def cell(values: list[float] | list[int] | None) -> str:
-        return ", ".join(f"{value:g}" for value in values) if values else "missing"
+    def cell(values: list[float] | list[int] | None, digits: int | None = None) -> str:
+        if not values:
+            return "missing"
+        return ", ".join(f"{value:.{digits}f}" if digits is not None else f"{value:g}" for value in values)
+
+    pam_per_frame = iteration_runs(pam_entries, scenario, PER_FRAME)
+    native_per_frame = iteration_runs(native_entries, scenario, PER_FRAME)
 
     rows = [
         (
@@ -375,6 +383,16 @@ def render_stream(
             iteration_runs(pam_entries, scenario, "PamNative.mountCount"),
             "—",
         ),
+        (
+            "frames of the stream (`streamFrames`)",
+            iteration_runs(pam_entries, scenario, "streamFrames"),
+            cell(iteration_runs(native_entries, scenario, "streamFrames")),
+        ),
+        (
+            "frames with a new state (`streamNewStateFrames`)",
+            iteration_runs(pam_entries, scenario, "streamNewStateFrames"),
+            cell(iteration_runs(native_entries, scenario, "streamNewStateFrames")),
+        ),
     ]
     lines = [
         f"## `{scenario}` per iteration",
@@ -384,15 +402,30 @@ def render_stream(
     ]
     for label, pam_values, native_cell in rows:
         lines.append(f"| {label} | {cell(pam_values)} | {native_cell} |")
+    lines.append(
+        f"| new state per frame (`{PER_FRAME}`) | {cell(pam_per_frame, 3)} | {cell(native_per_frame, 3)} |",
+    )
     lines.extend(
         [
             "",
             "A frame shows at most one state: produced changes above the frame count",
             "were overwritten before any frame drew them. The 5 s stream asks for 625.",
-            "",
         ],
     )
+    if pam_per_frame and native_per_frame:
+        pam_median = statistic({"runs": pam_per_frame}, "median")
+        native_median = statistic({"runs": native_per_frame}, "median")
+        if pam_median is not None and native_median:
+            lines.append(
+                f"New state per frame, median: PAM Native {pam_median:.3f}, native {native_median:.3f}, "
+                f"PAM ÷ native {pam_median / native_median:.2f}× (higher is better; the #702 target is 1.00× ± 5%).",
+            )
+    lines.append("")
     return "\n".join(lines)
+
+
+# StreamStateFramesMetric (android/macrobenchmark): frames of the stream that showed a new state.
+PER_FRAME = "streamNewStatePerFrame"
 
 
 def main() -> None:

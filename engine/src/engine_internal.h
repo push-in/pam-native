@@ -329,6 +329,8 @@ void pam_auto_safe_area_scope_finish(pam_auto_safe_area_scope *saved, pam_u64_ma
 /* ---- layout (layout.rs) ---------------------------------------------------- */
 
 void pam_layout_set_host_switch_size(float width, float height);
+/* The host switch size last set, as one comparable value. */
+uint64_t pam_layout_host_switch_key(void);
 
 /* calculate_with_text_metrics: `out` (initialized, empty) receives id ->
  * layout. */

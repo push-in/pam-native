@@ -1,7 +1,9 @@
 package dev.pam.nativeapp.render
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PamHeadInsertAnchorTest {
@@ -26,5 +28,26 @@ class PamHeadInsertAnchorTest {
         val next = previous.take(10) + listOf(100L) + previous.drop(10)
         assertNull(headInsertAnchor(previous, next, firstVisible = 8))
         assertNull(headInsertAnchor(previous, next, firstVisible = -1))
+    }
+
+    @Test
+    fun anInvertedListOnItsNewestRowFollowsTheRowThatBecomesTheNewest() {
+        val history = listOf(40L, 39L, 38L)
+        // Received, a burst, replaced (optimistic -> server id), newest deleted.
+        assertTrue(keepsNewestRow(history, listOf(41L) + history, restingAtNewest = true))
+        assertTrue(keepsNewestRow(history, listOf(43L, 42L, 41L) + history, restingAtNewest = true))
+        assertTrue(keepsNewestRow(listOf(-1L) + history, listOf(41L) + history, restingAtNewest = true))
+        assertTrue(keepsNewestRow(history, history.drop(1), restingAtNewest = true))
+    }
+
+    @Test
+    fun theSameNewestRowOrAReaderInTheHistoryIsLeftAlone() {
+        val history = listOf(40L, 39L, 38L)
+        assertFalse(keepsNewestRow(history, listOf(41L) + history, restingAtNewest = false))
+        // Older rows paged in at the far end, or the newest re-measured.
+        assertFalse(keepsNewestRow(history, history + listOf(37L, 36L), restingAtNewest = true))
+        assertFalse(keepsNewestRow(history, history, restingAtNewest = true))
+        assertFalse(keepsNewestRow(emptyList(), listOf(1L), restingAtNewest = true))
+        assertFalse(keepsNewestRow(history, emptyList(), restingAtNewest = true))
     }
 }

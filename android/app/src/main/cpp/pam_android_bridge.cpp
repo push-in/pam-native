@@ -420,11 +420,19 @@ std::int32_t measure_text(
     return measured == JNI_TRUE ? 1 : 0;
 }
 
+// The host logs every report (PamActivity.handleRuntimeReport): the whole
+// report in debug builds, only the error class and fingerprint in release,
+// where a PHP message may carry a token or a URL with its query string.
 void report_error(RuntimeState* state, const std::string& message) {
+#ifndef NDEBUG
     log_error(message);
+#endif
     AttachedEnvironment attached(state->vm);
     JNIEnv* env = attached.get();
     if (env == nullptr) {
+#ifdef NDEBUG
+        log_error("Pam Native could not hand a runtime error to the host.");
+#endif
         return;
     }
     jstring java_message = env->NewStringUTF(message.c_str());
@@ -1080,8 +1088,14 @@ void apply_php_ini_defaults(HashTable* configuration) {
     set_ini(configuration, "opcache.enable_cli", has_state_dir ? "1" : "0");
     set_ini(configuration, "opcache.jit", "disable");
     set_ini(configuration, "opcache.jit_buffer_size", "0");
+    // Untouched shared memory is never resident, so memory_consumption costs
+    // only what the scripts use. The interned strings buffer is different:
+    // its hash table takes the first quarter (4 MiB of 16, 2 MiB of PHP's
+    // default 8) and is filled at start-up, so it is resident in full. The
+    // showcase interns under 1 MiB of strings. A full buffer only logs
+    // "Interned string buffer overflow"; further strings stay per script.
     set_ini(configuration, "opcache.memory_consumption", "128");
-    set_ini(configuration, "opcache.interned_strings_buffer", "16");
+    set_ini(configuration, "opcache.interned_strings_buffer", "8");
     set_ini(configuration, "opcache.max_accelerated_files", "16000");
     // Bundles are extracted to a staging directory and activated by rename,
     // so fresh mtimes never mean a half-written file: cache on first launch.

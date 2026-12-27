@@ -18,26 +18,66 @@ automation-friendly scenarios:
 2. 30 keyed property patches, including memory plus decode/mount trace sections;
 3. repeated flings through 10,000 recycled rows.
 
-The contract adds four more, which run when the instrumentation receives
+The contract adds five more, which run when the instrumentation receives
 `pamContractScenarios=all` (`pam mobile benchmark` and the renderer CI job
 keep the three above):
 
 4. `phpStateStream`: PHP changes a text and a progress bar every 8 ms for 5 s
-   while the 10,000-row list below keeps scrolling. `Timers::every()` stops at
-   16 ms, so the showcase re-arms `Timers::timeout(8, …)`. The state changes
+   while the 10,000-row list below keeps scrolling, on `Timers::every(8, …)`
+   (fixed cadence: each tick is due 8 ms after the previous one, however
+   late the timer and the worker were). The Compose app's stream and chat
+   keep the same cadence and skip overdue ticks the same way. The state changes
    the stream produced per iteration (its own tick counter, not what a frame
    showed) are written to `phpStateStream-updates.json`. A frame shows at most
    one state, so `frameCount`, and on PAM Native `PamNative.mountCount`, bound
    what reached the screen; `compare.py --native` prints the three per
-   iteration.
+   iteration. `StreamStateFramesMetric` measures what did, the same way in
+   both apps: `streamFrames` (main-thread traversals from the first state of
+   the stream to the frame that drew the last one), `streamNewStateFrames`
+   (those preceded by a new state since the previous traversal:
+   `PamNative.mount` in PAM Native, `PamBench.state` in the Compose app,
+   which emits it when a recomposition reads a new value) and their ratio
+   `streamNewStatePerFrame` (1 when every frame showed a new state).
    `phpStateStreamBare` is the same stream started with
    `benchmark-stream-start-bare`, with the list off the screen (text and
    progress bar only, same swipes): the fixed cost of an update, apart from
    the cost of a large tree. Both report the stages of every update (below);
 5. `listWithImages`: 10,000 rows with a local photo each (the 32 photos of
-   `benchmarks/mount-scenarios/generate-photos.py`, cycled);
+   `benchmarks/mount-scenarios/generate-photos.py`, cycled). Here and in
+   `virtualizedListScroll`, `ScrollFramesMetric` saves
+   `<scenario>-<n>-frames.tsv` per iteration: every frame of the app in
+   Perfetto's FrameTimeline with its overrun and jank types, the self time
+   of every section under its `Choreographer#doFrame` and `DrawFrames`, and
+   the scheduler states of the main thread and the RenderThread inside it.
+   It reports `frameBufferStuffingPercent` and
+   `frameAppDeadlineMissedPercent`, and
+   `scroll_frames.py --scenario <id> --pam <dir> --native <dir> --output
+   scroll-frames.md` compares the slow frames (at or above the iteration's
+   P90 overrun) with the others in both apps (board #1138);
+   `keyboardOpen`: the keyboard opens over a message field under a
+   10,000-row list that resizes with it, 24 characters are typed one key
+   event at a time (`input text`) and the keyboard closes, 3 times per
+   iteration (no PHP per keystroke: the field has no change handler);
+   `animation`: 12 cards scale to 1.15, fade to 0.6 and lift 12 dp and back
+   (600 ms each way, CSS ease-in-out), forever, on the UI thread; 5 s are
+   measured; `chatStream`: a chat receiving messages from PHP, one new
+   message every 8 ms for 5 s at the bottom of an inverted, keyed list of
+   bubbles of 1 to 3 lines (40 messages of history), resting on the newest
+   one; nothing scrolls by hand, and the newest message has to be on screen
+   when the stream ends. All three are `"platforms": ["android"]`: a reader
+   for another platform skips them until it implements them;
 6. `idleMemory`: memory of the launch screen 5 s after its first frame,
    without interaction.
+7. `idleCpu`: CPU of the same untouched launch screen. After 8 s (past the
+   baseline profile that AndroidX ProfileInstaller writes once, 5 to 6 s
+   after the first frame), `PamNativeBenchmark.idleCpu` opens the `PamBenchmark.idleWindow` trace
+   section in the benchmark process for 10 s, and `IdleCpuMetric` sums the
+   kernel's scheduler slices (`sched`) of every thread of the app inside it:
+   `idleCpuMs` (CPU time), `idleWakeups` (how many times a thread of the app
+   was put on a CPU) and `idleMainThreadWakeups`. It also saves
+   `idleCpu-<n>-threads.tsv` per iteration, the same numbers by thread, and
+   `idle_cpu.py --pam <dir> --native <dir> --output idle-cpu.md` names the
+   threads that differ (board #1076; the #702 target is idle CPU ≈ 0).
 
 Metric names are the ones AndroidX Macrobenchmark 1.4.1 writes
 (`memoryRssAnonLastKb`, `PamNative.mountSumMs`, …); `fixtures/` keeps a real
@@ -108,12 +148,93 @@ bundle and compiles PHP like on the first launch after an install.
 | `entry` | worker | C bridge | the app's entry script: Composer autoload, bootstrap, what it renders |
 | `reportFullyDrawn` | main | host | `reportFullyDrawn()` after the first frame commits |
 
+Inside `bindApplication` (board #1096), for both apps, the metric also
+reports the main thread's time by scheduler state (`PamNative.bind.runningMs`,
+`runnableMs`, `diskWaitMs`, `sleepingMs`, `otherMs`; they add up to the bind)
+and the platform's sections in it (`openDexMs` for `OpenDexFilesFromOat`,
+with its own `openDexRunningMs`, `openDexRunnableMs` and `openDexDiskWaitMs`,
+`getBestInfoMs`, `startupMs` for the Jetpack App Startup initializers,
+`makeApplicationMs`, `graphicsMs` and `resourcesMs`). The startup reports put
+them side by side under "Inside `bindApplication`". On the CI emulator most of
+the bind is uninterruptible sleep in `OpenDexFilesFromOat` (page faults on the
+APK and its oat files) in both apps, so read the running time for the app's
+own cost.
+
+Inside `onCreate` and the first `mount` (board #1198), PAM Native only, the
+metric reports each step's duration: `PamNative.create.<step>Ms` for the
+steps of `PamActivity.onCreate` (`prepare`, `theme`, `appearance`, `views`,
+`runtime`, `modules`, `window`, `content`, `callbacks`, traced by the host as
+`PamNative.create.<step>`) and `PamNative.mount.<step>Ms` for the renderer's
+commit sections right under the first mount (`PamCommit.mutations`,
+`slicedMount`, `lists`, `layout`). The startup reports print them under
+"step by step on the main thread". On the CI emulator most of `onCreate`
+is uninterruptible sleep on the framework's resources (cold page cache), as
+in the platform-native app's own Activity start.
+
+For both apps the metric also reports the render thread's way to the first
+frame: the window's `setSurface` (`PamNative.render.setSurfaceAtMs` and
+`setSurfaceMs`: its EGL surface and, in a new process, the EGL context) and
+the first `DrawFrames` after it (`drawAtMs`, `drawMs`). The reports print
+them side by side; `recording` is the time from the end of `setSurface` to
+`DrawFrames`. The platform-native app records its first frame before the
+surface is ready (a few ms), PAM Native after it: the first traversal of a
+PAM window cancels its draw until PHP's first frame, and `ViewRootImpl`
+then makes a synchronous call to the render thread (it loads the
+renderer's system properties), which waits for `setSurface`, so PHP's first
+batch cannot mount before the EGL context exists (`batchWait`).
+
+Inside `bundleInstall` (board #1107), PAM Native only, the metric reports
+every install thread's time by scheduler state, summed per role
+(`PamNative.install.<role><State>Ms` and `<role>Threads`; roles `installer`,
+`workers`, `plain`, `startup`, `launch`, `main`, told apart by the sections
+their threads run, since the kernel truncates the install threads' names
+alike), and the CPU load of the window: `cpus`, `cpuBusyMs` (every process)
+and `cpuAppMs` (the app), with `windowMs`, and the other processes' CPU time
+by group: `cpuSystemServerMs`, `cpuGraphicsMs` (SurfaceFlinger, composer,
+allocator), `cpuTracingMs` (perfetto), `cpuCompilerMs` (dex2oat, artd,
+installd), `cpuHarnessMs` (the benchmark, adbd, shell, logcat),
+`cpuKernelMs` (kernel threads) and `cpuOtherMs`. The startup reports print
+them under "every install thread by scheduler state". When the CPUs are near
+100% busy and most of it is other processes, a slow install is contention on
+the emulator rather than the install's own work; the groups tell whether that
+is the platform launching the app or the measurement itself.
+
 With the first `php.flush`, `php.render`, `engine.commit`, `decode`,
 `queue.batch` and `mount` of the launch, `report` runs `startup.py --pam …
 --native …` into `startup.md`: the path to the first full frame as segments
 that add up to the launch (median, range of the run medians, share of the
 launch and of the gap to the platform-native app), the platform stages of
 both apps side by side, and the stages off that path.
+
+Each startup report also gives the absolute `timeToInitialDisplayMs` (the
+activity's first frame) of both apps against 400 ms, the time to initial
+display that the Google Play Apps Experience Program asks of an alternative UI
+toolkit. With the default `appearance.firstFrame`, the host holds the
+window's first draw until PHP's first frame commits, so the PAM Native value
+is about `timeToFullDisplayMs`; with `"window"`, the themed window draws
+first. Compare the absolute value with 400 ms on a physical device only: on
+the CI emulator the platform-native app is itself far above it (about
+1,490 ms on API 34 with 2 CPUs), so there the ratio is what counts.
+
+With platform-native runs, the report also gives the launch ratio (PAM
+Native ÷ native) with a 95% interval and reads it against the ≤ 1.20×
+cold-start goal of board #702: it meets the goal when the whole interval is
+at or below 1.20×, misses it when the whole interval is above, and does not
+settle it otherwise. On the CI emulator one run's ratio moves by about ±10%
+from sampling alone (8–10% spread per iteration, 10 iterations a side), and
+the same code gave 1.22× to 1.42× across runs of one day (board #1094). The
+interval is a percentile bootstrap (2,000 resamples, fixed seed) that draws
+each run's iterations from that run only. Pool runs of the same code to
+narrow it: pass them in the same order to `--pam` and `--native` (run *i* of
+each from the same CI job), and the ratio becomes the geometric mean of the
+per-run ratios, so a slower runner does not widen it. With a different number
+of runs on each side, the pooled iterations are compared instead. Runs with
+fewer than 3 iterations give no interval.
+
+```sh
+python3 benchmarks/mobile/startup.py --output startup.md \
+  --pam run1/pam run2/pam run3/pam --native run1/native run2/native run3/native
+```
 
 `coldStartupOtaActive` (board #875) is `coldStartupInstalled` with an OTA
 update active. Only the PAM app has OTA, and the update has to be in the
@@ -155,6 +276,38 @@ frames with a positive overrun). CI runs it on an x86_64 API 34 emulator in
 `.github/workflows/android-native-baseline.yml`. An emulator gives the
 proportion between the two apps, not device values.
 
+### Emulator vCPUs
+
+The board #702 goals are read on a 4-vCPU emulator, with a 2-vCPU pass kept
+beside it as a stress reading (ADR 0047). With 2 vCPUs, the emulator's
+software composition (graphics and SystemUI, ~470–500 ms of CPU in the first
+~400 ms of a launch) competes with the app for half of the machine, which no
+device does on its CPU: the cold-start ratio was 1.23–1.40× there and
+1.13–1.17× with 4 vCPUs on the same build (board #1107). Every report's title
+ends with the vCPU count the emulator had (`cpus=` in `device.txt`).
+
+Numbers measured before board #1150 came from 2 vCPUs, the workflow's default
+until then: compare them with the 2-vCPU column, not with the 4-vCPU one.
+
+Pull requests run the 4-vCPU pass only. The weekly schedule (Tuesday) and
+`workflow_dispatch` with `emulator-cores: 4,2` run both passes in one run, and
+`vcpus.py` puts the goal lines side by side in the job summary:
+
+```bash
+python3 benchmarks/mobile/vcpus.py --run results-4 --run results-2 --output vcpus.md
+```
+
+| Goal line | Goal | 4 vCPUs (goal) | 2 vCPUs (stress) |
+| --- | --- | ---: | ---: |
+| Cold start, `coldStartup` (launch, PAM ÷ native, 95% interval) | ≤ 1.20× | … | … |
+| `<scenario>` frame overrun P95 / P99 (ms, PAM vs native) | ≤ 1.05× native | … | … |
+| Idle RAM, `idleMemory` `memoryRssAnonLastKb` (PAM − native) | ≤ +15 MB | … | … |
+| New state per frame, `phpStateStream` (PAM ÷ native) | 1.00× ± 5% | … | … |
+
+A change of more than 5% in the 2-vCPU column without an explanation is a
+regression to look into. A pass that fails before its reports leaves its
+column `missing` and says so under the table.
+
 ### Where the idle memory goes
 
 After both runs, `measure` switches adb to root and runs `idleMemory` again in
@@ -171,6 +324,30 @@ libraries' written data and `.bss`, stacks, and the rest. It also lists the
 `meminfo` rows and the largest Java classes by shallow size. OPcache's shared
 memory is resident but counts as `RssShmem`, not `RssAnon`.
 
+`report` fails when the median `dumpsys meminfo` Pss Total of PAM Native is
+more than the board #702 target, native + 15 MB (14,648 KiB), above the native
+app's (`idle_memory.py --fail-above-target`). Pss Total is what the system
+charges each app, OPcache's shared memory included, and on the emulator it
+repeats within about 100 KiB between runs of the same code, unlike the
+startup and frame proportions. Every report is still written first. Where
+the difference goes is in `idle-memory.md` of the run's artifact.
+
+Still under the rooted adb, `measure` then records one heapprofd profile per
+app (`perfetto` on the emulator, `sampling_interval_bytes` 4096): a cold
+launch, stopped 5 s after the first frame, so the allocations still
+unreleased are the `malloc` memory the app holds at the idle point, the
+`Native Heap` row of `dumpsys meminfo` (board #1225). `native_heap.py` (run by
+`report`) charges each one to the library of the first frame above the
+allocator and writes `native-heap.md`: both apps by library, and, inside the
+PAM engine, the unreleased memory by function, inclusive. The APK holds a
+stripped engine; the frames it leaves unnamed are named with the build's
+unstripped copy (found under `app/build/intermediates` by GNU build ID) and
+the NDK's `llvm-symbolizer`. The engine's exported JNI functions, which the
+emulator names itself, check the address convention, and the report says how
+many agree. The report downloads Perfetto's `trace_processor_shell` (see
+"Evaluated packages"). It is a diagnostic: a missing trace or tool leaves a
+note in the report, not a failed job.
+
 While a trace records the app, the Android bridge writes Perfetto counters of
 the PHP heap (`PamNative.php.heapBytes`, `heapUsedBytes`, `heapPeakBytes`, from
 `memory_get_usage()`) after every event drain, and of OPcache
@@ -184,6 +361,7 @@ reports their last values as `php*Kb` metrics of `idleMemory`.
 | Package | Use | Evaluation |
 | --- | --- | --- |
 | `io.coil-kt.coil3:coil-compose` 3.3.0 | Photo rows of the native app only | Apache-2.0, coil-kt (Instacart origin), the image loader the Compose docs point to; no open advisories. 3.3.0 is the newest release built with Kotlin 2.2, the compiler of this Gradle build (3.4.0 needs 2.3, 3.7.0 needs 2.5). Never part of PAM Native. |
+| Perfetto `trace_processor_shell` v59.1 (CI only) | Reads the heapprofd traces for `native_heap.py` | Apache-2.0, google/perfetto, the same release AndroidX Macrobenchmark reads its traces with; the job downloads the release's `linux-amd64.zip` and checks its sha256 before unzipping one binary. It only reads traces the job recorded. |
 | `pillow` 13.0.0 (CI only) | Generates the photos | MIT-CMU, python-pillow, latest release (2026); 13.0.0 fixes every OSV advisory against 12.x. It only writes JPEGs from drawn shapes and never opens input files. Pinned so the JPEG bytes stay identical between runs. |
 
 Run Pam Native:

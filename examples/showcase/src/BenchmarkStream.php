@@ -7,6 +7,7 @@ namespace App;
 use Pam\Native\Component;
 use Pam\Native\Element;
 use Pam\Native\Style;
+use Pam\Native\System\TimerHandle;
 use Pam\Native\System\Timers;
 use Pam\Native\UI\Button;
 use Pam\Native\UI\Column;
@@ -90,9 +91,8 @@ final class BenchmarkStream extends Component
     }
 
     /**
-     * One state change every 8 ms for 5 s. `Timers::every()` stops at 16 ms
-     * (60 Hz), so the stream re-arms a one-shot timer, as an app that wants
-     * 120 Hz has to.
+     * One state change every 8 ms (120 Hz) for 5 s, on `Timers::every()`,
+     * which keeps the cadence however late the host and the worker are.
      */
     private function start(bool $bare): void
     {
@@ -105,19 +105,16 @@ final class BenchmarkStream extends Component
         $this->updates = 0;
         $this->progress = 0.0;
         $started = hrtime(true);
-        $tick = function () use (&$tick, $started): void {
+        Timers::every(self::UPDATE_INTERVAL_MS, function (TimerHandle $timer) use ($started): void {
             $elapsedMs = (hrtime(true) - $started) / 1_000_000;
             $this->updates++;
             $this->progress = min(1.0, $elapsedMs / self::STREAM_DURATION_MS);
             if ($elapsedMs >= self::STREAM_DURATION_MS) {
                 $this->streaming = false;
                 $this->streamed = true;
-
-                return;
+                $timer->cancel();
             }
-            Timers::timeout(self::UPDATE_INTERVAL_MS, $tick);
-        };
-        Timers::timeout(self::UPDATE_INTERVAL_MS, $tick);
+        });
     }
 
     /** @return list<string> */

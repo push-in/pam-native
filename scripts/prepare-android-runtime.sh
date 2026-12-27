@@ -65,6 +65,17 @@ while IFS= read -r archive_path; do
     fi
 done < <(tar -tzf "${temporary_directory}/${asset}")
 
+# The archive carries the release's runtime/catalog.json and replaces the
+# repository's, which the iOS jobs read instead (ios:prepare downloads the
+# runtime-ios-<id> the catalog names). Both platforms test the same PHP only
+# while the two match, so a new runtime tag needs the repository's copy too.
+if ! tar -xzOf "${temporary_directory}/${asset}" runtime/catalog.json \
+    | cmp -s - "${repository_root}/runtime/catalog.json"; then
+    echo "runtime/catalog.json differs from the catalog of the PAM ${runtime_tag} runtime." >&2
+    echo "Copy it from that release: git -C <pam checkout> show ${runtime_tag}:runtime/catalog.json > runtime/catalog.json" >&2
+    exit 1
+fi
+
 tar -xzf "${temporary_directory}/${asset}" -C "${repository_root}"
 
 catalog="${repository_root}/runtime/catalog.json"

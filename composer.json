@@ -20,7 +20,7 @@
         "php": "^8.5"
     },
     "conflict": {
-        "pushinbr/pam-native-notifications": "<0.2.2"
+        "pushinbr/pam-native-notifications": "<0.4.0"
     },
     "suggest": {
         "pushinbr/pam-native-audio": "Voice recorder (moved out of the core in 1.46: Pam\\Native\\Audio\\AudioRecorder) and the headless audio player.",
@@ -412,9 +412,9 @@
             }
         },
         "pam-native": {
-            "manifest-schema": "resources/pam-native.schema.json",
-            "plugin-schema": "resources/pam-native.plugin.schema.json",
-            "template-custom-data": "resources/pam-native.custom-data.json",
+            "manifest-schema": "packages/native/resources/pam-native.schema.json",
+            "plugin-schema": "packages/native/resources/pam-native.plugin.schema.json",
+            "template-custom-data": "packages/native/resources/pam-native.custom-data.json",
             "protocol": 1
         }
     },

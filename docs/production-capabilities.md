@@ -244,9 +244,12 @@ legacy exception behavior.
 application from APNs on iOS. Remove the installation token from the
 application server first so a provider failure can be retried safely.
 
-Android projects only need their Firebase client file at
-`.pam/google-services.json` (preferred) or root `google-services.json`. PAM
-conditionally compiles the Firebase service and dependency, synchronizes the
+Android projects need their Firebase client file at
+`.pam/google-services.json` (preferred) or root `google-services.json` and
+`pushinbr/pam-native-notifications`, which asks for Firebase Cloud Messaging
+(`android.firebaseMessaging` in its descriptor; see "Firebase Cloud
+Messaging" in `docs/plugins.md`). PAM then compiles the Firebase service and
+dependency, synchronizes the
 client file through a cache-safe incremental Gradle task after every generated
 host refresh, forwards notification and data payloads to `PushNotifications`,
 and persists up to 64 unconsumed events across process startup. Pam
@@ -255,7 +258,8 @@ integrations may still call `PamPushNotifications.reportReceived(...)` or
 `reportOpened(...)`.
 
 iOS projects do the same with `.pam/GoogleService-Info.plist` (preferred) or
-root `GoogleService-Info.plist`. `ios:prepare` then adds Firebase Messaging
+root `GoogleService-Info.plist`. With a plugin that asks for Firebase
+Messaging, `ios:prepare` adds it
 (`firebase-ios-sdk` 12.17.0, `FirebaseCore` + `FirebaseMessaging`) to the
 generated plugin package, bundles the plist there and compiles
 `PamFirebaseMessaging`: it configures Firebase before PHP starts, hands every
@@ -274,11 +278,18 @@ When the server sends iOS pushes through APNs, not FCM, set
 before PHP starts (`PamFirebaseCore`, `FirebaseCore` only) for the SDKs plugins
 link, such as Analytics, but Firebase Messaging is not compiled and
 `register()` keeps answering the raw APNs token with `PushProvider::Apns`
-(the host entitlements keep `aps-environment`).
+(the notifications plugin keeps `aps-environment` in the entitlements).
 
-Whenever Firebase is enabled or a plugin declares `aps-environment`, the host
-entitlements carry `aps-environment = $(PAM_APS_ENVIRONMENT)`: `development`
-in Debug and `production` in Release (archives, TestFlight, App Store).
+A Firebase client file without a plugin that asks for Firebase Messaging
+(an app with `pushinbr/pam-native-firebase` for Analytics or Remote Config
+and no notifications plugin) only configures Firebase: no
+`firebase-messaging`, `POST_NOTIFICATIONS` or FCM service on Android, no
+`FirebaseMessaging` or `aps-environment` on iOS.
+
+Whenever Firebase Messaging is on or a plugin declares `aps-environment`, the
+host entitlements carry `aps-environment = $(PAM_APS_ENVIRONMENT)`:
+`development` in Debug and `production` in Release (archives, TestFlight,
+App Store).
 
 Debug builds must use a package ID separate from production. Without Firebase,
 PAM appends `.debug` automatically. When a Firebase client file is present,

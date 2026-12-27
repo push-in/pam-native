@@ -74,8 +74,8 @@ final class ComponentTimers
         ?Closure $onCancel = null,
         ?Closure $failure = null,
     ): ComponentTimer {
-        if ($milliseconds < 16 || $milliseconds > 86_400_000) {
-            throw new InvalidArgumentException('Repeating timers need an interval between 16 and 86,400,000 milliseconds.');
+        if ($milliseconds < Timers::MIN_INTERVAL_MS || $milliseconds > 86_400_000) {
+            throw new InvalidArgumentException('Repeating timers need an interval between 8 and 86,400,000 milliseconds.');
         }
 
         return $this->start($milliseconds, $milliseconds, $callback, $background, $onCancel, $failure);

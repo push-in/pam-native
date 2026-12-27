@@ -25,6 +25,17 @@ validate_tag() {
     )
     [[ v${sdk_version} == "${release_tag}" ]] ||
         fail "${release_tag} does not match PHP SDK ${sdk_version}"
+
+    # The version pull request folds changelog.d/ into the release's section
+    # (scripts/changelog-release.py); a fragment left behind would be missing
+    # from the published notes and would land in the next release instead.
+    local fragment
+    for fragment in "${repository_root}"/changelog.d/*.md; do
+        [[ -e ${fragment} && ${fragment##*/} != README.md ]] || continue
+        fail "${release_tag}: changelog.d/${fragment##*/} is not in CHANGELOG.md; run scripts/changelog-release.py ${sdk_version} in the version pull request"
+    done
+    grep -Eq "^## ${sdk_version//./\\.} - [0-9]{4}-[0-9]{2}-[0-9]{2}\$" "${repository_root}/CHANGELOG.md" ||
+        fail "${release_tag}: CHANGELOG.md has no '## ${sdk_version} - <date>' section"
 }
 
 split_package() {

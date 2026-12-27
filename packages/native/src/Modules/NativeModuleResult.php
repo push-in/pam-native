@@ -20,10 +20,14 @@ final readonly class NativeModuleResult
         return $this->status === ModuleResultStatus::Success;
     }
 
-    /** @return array<string, string|int|float|bool> */
+    /**
+     * The answer's values; empty when the module answered without any.
+     *
+     * @return array<string, string|int|float|bool>
+     */
     public function values(): array
     {
-        return Wire::decodeMap($this->payload);
+        return $this->payload === '' ? [] : Wire::decodeMap($this->payload);
     }
 
     public function message(): string

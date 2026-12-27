@@ -30,6 +30,7 @@ table, see the [capability cookbook](examples.md).
 | Sharing files | `System\Share::files()` |
 | Saving to Photos/Gallery | `System\MediaLibrary::save()` |
 | Screenshot protection | `System\Screen::secure()`, `Route::screen(...)->secure()` |
+| Tapjacking and accessibility-service protection | Secure mode, `->sensitive()` on an element |
 | Conversation notifications | `System\Notifications::conversation()`, `Notifications\PushRendering` |
 | Screen-reader announcements | `System\Accessibility::announce()` |
 | Cancellable timers | `System\Timers::timeout()`, `Timers::every()` |
@@ -387,6 +388,30 @@ app is inactive, so the app-switcher snapshot never shows protected content.
 The callback receives `true`; the native result also reports
 `screenshotsBlocked: false`.
 
+On Android, secure mode is three layers, applied to the activity window and
+to every dialog it shows (`Modal`, `Alert`):
+
+| Layer | Blocks | Still works |
+| --- | --- | --- |
+| `FLAG_SECURE` | Screenshots, screen recording, casting and the recents thumbnail | Everything on the device itself |
+| `filterTouchesWhenObscured` | Touches that pass through another app's window drawn over the screen (tapjacking) | Normal touches; the system bars and the app's own windows do not count as obscuring |
+| `accessibilityDataSensitive` (Android 14+) | Reading or acting on the screen from accessibility services that do not declare `isAccessibilityTool`, the kind malware uses to read passwords | TalkBack, Switch Access and other accessibility tools |
+
+An overlay that covers the touched point, such as a screen-dimmer or a chat
+head from another app, makes those taps do nothing while secure mode is on.
+That is the protection, not a bug.
+
+The last two layers also exist per element, without blocking screenshots:
+`->sensitive()` on any element (or `sensitive="true"` in a template) protects
+it and everything inside it, for a balance, a card number or a one-time code
+on an ordinary screen. A password field (`Input::make()->secure()`, single
+line) gets them by default. iOS has no equivalent and ignores `sensitive`.
+
+```php
+Text::make($balance)->sensitive();
+View::make(Text::make($cardNumber), Text::make($expiry))->sensitive();
+```
+
 `Accessibility::announce()` sends a polite TalkBack/VoiceOver announcement and
 is a no-op when no screen reader runs; `screenReaderEnabled()` reports state.
 
@@ -431,7 +456,12 @@ priority first.
 
 `Timers::timeout()` and `Timers::every()` return a `TimerHandle` with
 `cancel()`; `Timers::cancel($id)` also cancels ids returned by
-`Timers::after()`. `App::onStateChange(fn (AppState $state) => ...)` subscribes
+`Timers::after()`. `Timers::every()` (and `$this->timers()->every()`) keeps a
+fixed cadence: tick n is due n intervals after the call, so the time the host
+and the callbacks take does not add up. Ticks that came due while PHP was busy
+are skipped, not run in a burst. The shortest interval is 8 ms
+(`Timers::MIN_INTERVAL_MS`, one frame at 120 Hz), so state that changes at the
+display rate needs no chain of `timeout()` calls. `App::onStateChange(fn (AppState $state) => ...)` subscribes
 any number of listeners to Active/Inactive/Background transitions
 (`offStateChange()` unsubscribes, `App::state()` returns the latest).
 
@@ -759,6 +789,27 @@ not interpolated. Query rows return typed JSON scalars. Databases use WAL with
 `synchronous=NORMAL` and a bounded busy timeout. `SQLite::executeMany()` reuses
 one prepared statement inside one native transaction for high-volume writes.
 
+Deleted rows are overwritten with zeros (`secure_delete=ON`). Until the next
+checkpoint the log beside the file (`-wal`) can still hold their old pages.
+After deleting an account's rows, for example at sign-out, call:
+
+```php
+SQLite::compact('app.db', static function (bool $clean): void {
+    // false: no room, too much data or another failure; nothing was lost.
+});
+```
+
+It empties the log, rebuilds the file (`VACUUM`) and empties the log again, on
+the SQLite queue: the screen does not wait, later SQLite calls do. It never
+throws. The rebuild needs memory and disk for the live data, so it is skipped
+(`false`) above 64 MiB, and also when a table has neither an
+`INTEGER PRIMARY KEY` nor an index, because `VACUUM` would renumber its rowids.
+
+A database written by an older PAM Native is cleaned the same way once, after
+five seconds without SQLite calls. A new call interrupts that cleaning, which
+starts over at the next pause; a refused or killed one is retried in later
+launches.
+
 ## Interaction and motion
 
 `InteractionRegion` provides system drag-and-drop and context menus.
@@ -790,6 +841,22 @@ Settings) and `PhoneState` (9, `READ_PHONE_STATE`). `PermissionStatus::Unavailab
 (5) marks permissions that do not exist on the platform (`FullScreenIntent` and
 `PhoneState` on iOS). Declare the Android permissions in `pam-native.json`
 `android.permissions`; generation adds only declared permissions.
+
+On Android, `requestKind()` asks only for the kind's permissions that the
+application's merged manifest declares (its own `android.permissions` plus
+the plugins'), because Android denies an undeclared permission without a
+dialog and logs the denial. `LocationWhenInUse` with only
+`ACCESS_COARSE_LOCATION` declared (as `pushinbr/pam-native-location` does)
+asks for the approximate location alone and answers `Limited` once granted.
+`Photos` is `Granted` when every declared library permission is
+(`READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO` on Android 13+, so an app that
+declares only images is `Granted` with images) and `Limited` with part of
+them or the Android 14 selected-photos access. A kind whose permissions the
+app declares none of answers `Unavailable` (5) from `status()` and
+`requestKind()` without showing anything, and `requestKind()` logs (logcat
+tag `PamNativePermissions`) the lines to add, for example
+`"android.permission.READ_MEDIA_IMAGES"` for `Photos` since
+`pushinbr/pam-native-media` 0.8.0 leaves the media permissions to the app.
 
 On iOS, the code behind a permission is built into the app only when the app
 declares its usage description in `ios.usageDescriptions` (or a plugin

@@ -50,6 +50,19 @@ class PamRuntime(
     private var onDiagnostic: (RuntimeDiagnostic) -> Unit = onDiagnostic
     private val main = Handler(Looper.getMainLooper())
     private val choreographer = Choreographer.getInstance()
+
+    /** Every worker-to-UI delivery, in order (see [RuntimeDeliveries]). */
+    private val deliveries = RuntimeDeliveries(main, choreographer).also {
+        // A batch drained by the frame callback asked for the next frame
+        // (scheduleFrame); this frame's callbacks were already taken, so it
+        // commits here and the traversal of this frame draws it.
+        it.onDrainedInFrame = { frameTimeNanos ->
+            if (frameScheduled) {
+                choreographer.removeFrameCallback(frameCallback)
+                frameCallback.doFrame(frameTimeNanos)
+            }
+        }
+    }
     @Volatile
     private var installedModules: NativeModuleRegistry? = null
     private val modulesInstalled = java.util.concurrent.CountDownLatch(1)
@@ -76,6 +89,9 @@ class PamRuntime(
      * retained tree on the new renderer.
      */
     private var awaitingRemount = false
+
+    /** Written on the UI thread; the runtime worker only reads it as a hint. */
+    @Volatile
     private var attachedSurface = true
 
     /**
@@ -118,6 +134,8 @@ class PamRuntime(
     /** Engine totals at the previous debug frame log (per-frame deltas). */
     private var lastLoggedStats: RuntimeStats? = null
     private val frameCallback = Choreographer.FrameCallback {
+        // Already run inline in this frame (RuntimeDeliveries.onDrainedInFrame).
+        if (!frameScheduled) return@FrameCallback
         frameScheduled = false
         flushEvents()
         if (deferCommitPastFrame()) return@FrameCallback
@@ -132,7 +150,9 @@ class PamRuntime(
      * runs in the idle time before the next vsync while the render thread
      * draws, and dirty lists bind their new rows there too; the next
      * traversal shows the result. Small batches (a keystroke echo, a
-     * toggle) still land in the frame that asked for them.
+     * toggle) still land in the frame that asked for them, and so do the
+     * small batches of a state stream that piled up during a long frame
+     * ([isHeavyCommit] counts a repeated property once).
      */
     private var commitAfterFrameScheduled = false
 
@@ -159,7 +179,7 @@ class PamRuntime(
         if (!scrolling && SystemClock.uptimeMillis() - lastInteractionUptime <= INTERACTION_COMMIT_WINDOW_MS) {
             return false
         }
-        if (pendingBatches.sumOf { it.mutations.size } < HEAVY_COMMIT_MUTATIONS && !scrolling) {
+        if (!scrolling && !isHeavyCommit(pendingBatches, HEAVY_COMMIT_MUTATIONS, PendingBatch::mutations)) {
             return false
         }
         commitAfterFrameScheduled = true
@@ -393,7 +413,7 @@ class PamRuntime(
                     true,
                 )
             }
-            val stateDirectory = File(context.filesDir, "pam/state").apply {
+            val stateDirectory = OpcacheStamp.stateDirectory(context.filesDir).apply {
                 check(mkdirs() || isDirectory) { "Cannot create Pam Native state directory" }
             }
             runCatching { OpcacheStamp.prepare(stateDirectory, OpcacheStamp.stamp(entry)) }
@@ -679,7 +699,7 @@ class PamRuntime(
                 onNativeError("Hot reload could not apply the edited files: ${error.message}")
             }
         }
-        main.postRuntimeDelivery { reloadReleases.remove(entryPath)?.invoke() }
+        deliveries.post { reloadReleases.remove(entryPath)?.invoke() }
     }
 
     fun stats(): RuntimeStats {
@@ -723,6 +743,7 @@ class PamRuntime(
             Thread({ nativeStop(active) }, "pam-runtime-stop").start()
         }
         main.removeCallbacksAndMessages(null)
+        deliveries.clear()
         reloadReleases.clear()
         reloadPreparations.clear()
         choreographer.removeFrameCallback(frameCallback)
@@ -751,7 +772,7 @@ class PamRuntime(
                 // The engine already retained this batch: later patches would
                 // target nodes this host never created ("Node N cannot
                 // contain children"). Replay the retained tree instead.
-                main.postRuntimeDelivery(::resynchronize)
+                deliveries.post(delivery = ::resynchronize)
                 return false
             }
         } finally {
@@ -800,7 +821,8 @@ class PamRuntime(
                 else -> scheduleFrame()
             }
         }
-        main.postRuntimeDelivery(deliver)
+        // Without a surface, no frame draws it: its message is enough.
+        deliveries.post(beforeNextFrame = attachedSurface && !closed.get(), delivery = deliver)
         return true
     }
 
@@ -824,10 +846,10 @@ class PamRuntime(
             null
         }
         val decodeNanos = System.nanoTime() - decodeStarted
-        main.postRuntimeDelivery {
+        deliveries.post {
             if (closed.get() || !attachedSurface) {
                 if (mutations != null) releaseBatch(batchHandle)
-                return@postRuntimeDelivery
+                return@post
             }
             awaitingRemount = false
             dropPendingBatches()
@@ -1028,7 +1050,7 @@ class PamRuntime(
     private fun onNativeError(message: String) {
         completeHotReload(failed = true)
         onDiagnostic(RuntimeDiagnostic(RuntimeDiagnosticKind.ERROR, message.take(120), failed = true))
-        main.postRuntimeDelivery {
+        deliveries.post {
             if (!closed.get()) {
                 reportError(message)
             }
@@ -1160,6 +1182,10 @@ class PamRuntime(
      * engine totals) only with `setprop log.tag.PamNativePerf DEBUG` set
      * before the app starts: the line and the engine statistics behind it
      * ran on the UI thread for each commit and skewed debug frame timings.
+     * Benchmark builds log nothing per commit: at 120 commits a second the
+     * line woke logd and the logcat reader, which preempted the UI thread
+     * inside the frame the macrobenchmark compares with the platform app
+     * (the `PamNative.mount` trace section measures the commit instead).
      */
     private val commitLogEnabled =
         BuildConfig.DEBUG && Log.isLoggable(PERFORMANCE_LOG_TAG, Log.DEBUG)
@@ -1255,11 +1281,6 @@ class PamRuntime(
                     "totalFull=${runtimeStats.fullCommits} totalPatch=${runtimeStats.patchCommits} " +
                     "totalInBytes=${runtimeStats.inputBytes} totalOutBytes=${runtimeStats.outputBytes} " +
                     "buffers=${ownedBatchHandles.size}",
-            )
-        } else if (BuildConfig.BUILD_TYPE == "benchmark") {
-            Log.d(
-                PERFORMANCE_LOG_TAG,
-                "batches=${metrics.batches} decodeNs=${metrics.decodeNanos} mountNs=${metrics.mountNanos}",
             )
         }
         if (committed) {

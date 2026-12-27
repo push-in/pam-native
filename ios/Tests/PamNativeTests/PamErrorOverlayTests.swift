@@ -71,6 +71,39 @@ final class PamErrorOverlayTests: XCTestCase {
         XCTAssertEqual(frames[1].call, "{main}")
     }
 
+    /// Release builds log only the class, phase and fingerprint: the message
+    /// may carry a token or a URL with its query string (board #111).
+    func testReleaseLogLineLeavesTheMessageOut() {
+        let report = PamRuntimeErrorReport.parse(payload(fatal: false, message: "HTTP 401 from GET https://api.example.test/me?access_token=SECRET."))
+        let line = report.logText(debugBuild: false)
+        XCTAssertEqual(line, "App\\Errors\\ChatException (Event handler error) fingerprint=fp-1")
+        XCTAssertFalse(line.contains("SECRET"))
+        let native = PamRuntimeErrorReport.parse("Pam Native rejected a frame: access_token=SECRET")
+        XCTAssertTrue(native.logText(debugBuild: false).hasPrefix("NativeRuntimeError (Native runtime error, fatal) fingerprint=native:"))
+        XCTAssertFalse(native.logText(debugBuild: false).contains("SECRET"))
+        XCTAssertEqual(report.logText(debugBuild: true), report.copyText())
+        XCTAssertEqual(PamRuntimeErrorReport.parse(String(repeating: "x", count: 9_000)).logText(debugBuild: true).count, 4_000)
+    }
+
+    /// The bridge reports PHP fatal errors without a fingerprint: the fallback
+    /// is a hash of the text, never the text.
+    func testReleaseLogLineOfAReportWithoutAFingerprintLeavesTheMessageOut() {
+        func line(_ fingerprint: String) -> String {
+            PamRuntimeErrorReport.parse(
+                "PAMERR1\n{\"type\":\"PHP Fatal error\",\"message\":\"Uncaught RuntimeException: access_token=SECRET\","
+                    + "\"file\":\"src/Login.php\",\"line\":12,\"phase\":\"terminated\",\"fatal\":true,\"frames\":[]\(fingerprint)}"
+            ).logText(debugBuild: false)
+        }
+        for text in [line(""), line(",\"fingerprint\":\"\"")] {
+            // The same value as Android's String.hashCode().
+            XCTAssertEqual(text, "PHP Fatal error (Uncaught error, fatal) fingerprint=-21727882")
+        }
+        XCTAssertEqual(
+            PamRuntimeErrorReport.parse("abc").logText(debugBuild: false),
+            "NativeRuntimeError (Native runtime error, fatal) fingerprint=native:96354"
+        )
+    }
+
     func testNonFatalErrorsShowAToastAndRepeatsCount() {
         let overlay = PamErrorOverlay(developerMode: true)
         let report = PamRuntimeErrorReport.parse(payload(fatal: false))

@@ -115,6 +115,29 @@ final class Showcase extends Component
                                 Navigation::push('images');
                             }),
                     )->key('benchmark-routes')->style(new Style(height: 44, gap: 10)),
+                    Row::make(
+                        Button::make('Keyboard')
+                            ->key('keyboard')
+                            ->accessibilityLabel('benchmark-keyboard-route')
+                            ->style(new Style(flexGrow: 1, textColor: 0xFFF8FAFC, backgroundColor: 0xFF334155, borderRadius: 10))
+                            ->onPress(static function (): void {
+                                Navigation::push('keyboard');
+                            }),
+                        Button::make('Animation')
+                            ->key('animation')
+                            ->accessibilityLabel('benchmark-animation-route')
+                            ->style(new Style(flexGrow: 1, textColor: 0xFFF8FAFC, backgroundColor: 0xFF334155, borderRadius: 10))
+                            ->onPress(static function (): void {
+                                Navigation::push('animation');
+                            }),
+                        Button::make('Chat')
+                            ->key('chat')
+                            ->accessibilityLabel('benchmark-chat-route')
+                            ->style(new Style(flexGrow: 1, textColor: 0xFFF8FAFC, backgroundColor: 0xFF334155, borderRadius: 10))
+                            ->onPress(static function (): void {
+                                Navigation::push('chat-stream');
+                            }),
+                    )->key('benchmark-routes-2')->style(new Style(height: 44, gap: 10)),
                     Text::make('PHP logic. Native pixels.')
                         ->key('title')
                         ->style(new Style(

@@ -63,7 +63,7 @@ final class Release
 
     public static function release(array $options): int
     {
-        if (Inspect::doctor($options['project']) !== 0) {
+        if (Inspect::doctor($options['project'], $options['platform'] !== self::ANDROID) !== 0) {
             throw new Failure('release stopped because PAM Native doctor failed');
         }
         if (Inspect::pluginDoctor($options['project']) !== 0) {
@@ -97,7 +97,7 @@ final class Release
         }
         $project = Project::load($options['project']);
         echo 'PAM Native production certification: ' . $project->manifest['name'] . "\n";
-        if (Inspect::doctor($options['project']) !== 0) {
+        if (Inspect::doctor($options['project'], $options['platform'] !== self::ANDROID) !== 0) {
             throw new Failure('production certification stopped because PAM Native doctor failed');
         }
         if (Inspect::pluginDoctor($options['project']) !== 0) {

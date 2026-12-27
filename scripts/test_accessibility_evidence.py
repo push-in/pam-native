@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -110,6 +112,33 @@ class AccessibilityEvidenceTests(unittest.TestCase):
         changed["extra"] = True
         self.ios.write_text(json.dumps(changed), encoding="utf-8")
         self.assertNotEqual(document, self.produce())
+
+
+    def run_cli(self, *arguments):
+        return subprocess.run(
+            [sys.executable, str(ROOT / "accessibility-evidence.py"), *arguments],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_android_only_checks_the_android_half_without_writing_evidence(self):
+        android = ["--android", f"1={self.android26}", "--android", f"2={self.android36}"]
+        result = self.run_cli("--android-only", *android)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([1, 2], [item["environmentCode"] for item in json.loads(result.stdout)])
+        self.assertEqual([], [path.name for path in self.root.glob("*evidence*")])
+
+        refused = self.run_cli("--android-only", *android, "--ios", str(self.ios))
+        self.assertNotEqual(0, refused.returncode)
+        self.assertIn("--android-only takes only --android inputs", refused.stderr)
+        self.assertNotEqual(0, self.run_cli("--android-only", "--android", f"1={self.android26}").returncode)
+        self.assertNotEqual(0, self.run_cli(*android, "--revision", "a" * 40, "--output", str(self.root / "e.json")).returncode)
+
+        report = self.android36 / "TEST-accessibility.xml"
+        report.write_text(report.read_text(encoding="utf-8").replace(" />", "><failure /></testcase>", 1), encoding="utf-8")
+        failed = self.run_cli("--android-only", *android)
+        self.assertNotEqual(0, failed.returncode)
+        self.assertIn("did not pass", failed.stderr)
 
 
 if __name__ == "__main__":

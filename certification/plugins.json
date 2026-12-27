@@ -41,7 +41,7 @@
             "commit": "960903e0925fc9c4b29a76d1cc60a5e62761ca0e",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-auth",
@@ -221,7 +221,7 @@
             "commit": "ce4cd64cd0da9ee7d1eb42fd37d64e8c16cb47a1",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-intents",
@@ -306,9 +306,9 @@
         {
             "repository": "pam-native-notifications",
             "package": "pushinbr/pam-native-notifications",
-            "version": "0.3.2",
-            "tag": "v0.3.2",
-            "commit": "6fd0c6fed139e7196ad55089a024e392c42eb6fd",
+            "version": "0.6.0",
+            "tag": "v0.6.0",
+            "commit": "66bbd1b6200be66944dae84152a50963228cfc54",
             "android": true,
             "ios": true,
             "prCi": true
@@ -381,7 +381,7 @@
             "commit": "fa10b248a356a9c0442b9fb07d00e0fd29d9ab19",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-svg",

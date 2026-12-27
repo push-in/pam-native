@@ -184,7 +184,7 @@ final class Android
         echo 'Selected PHP ' . $resolved->release['php_version'] . ' (' . $resolved->id . ') for ' . $project->manifest['name'] . ".\n";
         foreach (Runtime::ABIS as [$abi]) {
             if (!Runtime::readyAt($resolved->root, $abi)) {
-                echo 'Build it with: ' . Fs::display($pamHome) . '/runtime-builder/android/build.sh --php ' . $project->manifest['runtime']['php'] . " all\n";
+                echo 'The runtime is not installed yet: ' . RuntimeInstall::buildAdvice($pamHome, $project->manifest['runtime']['php'], 'all') . ".\n";
                 break;
             }
         }

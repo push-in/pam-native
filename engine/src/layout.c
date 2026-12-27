@@ -347,7 +347,9 @@ static layout_optf retained_row_extent(const layout_context *context, const pam_
     float extent = 0.0f;
     for (size_t column = 0; column < count; column++) {
         const pam_node *child = row[column];
-        if (pam_u64_map_get(context->dirty_path, child->id) != NULL) {
+        /* A modal's previous frame is its surface's (layout_modal_surfaces
+         * runs last), not its cell in the list (#702). */
+        if (pam_u64_map_get(context->dirty_path, child->id) != NULL || child->kind == PAM_KIND_MODAL) {
             return layout_none();
         }
         const pam_map_value *value = pam_u64_map_get(context->previous, child->id);
@@ -359,6 +361,11 @@ static layout_optf retained_row_extent(const layout_context *context, const pam_
         float x = origin_x + (float)column * cell_width + margins.left;
         float width = pam_maxf(cell_width - margins.left - margins.right, 0.0f);
         if (fabsf(frame.x - x) > 1.1920929e-7f || fabsf(frame.width - width) > 1.1920929e-7f) {
+            return layout_none();
+        }
+        /* A cell whose margins took the whole row height was clamped to 0:
+         * its frame no longer tells the row's extent (#702). */
+        if (frame.height <= 0.0f) {
             return layout_none();
         }
         extent = pam_maxf(extent, frame.height + margins.top + margins.bottom);
@@ -1851,7 +1858,12 @@ static layout_status layout_node(layout_context *context, uint64_t id, pam_layou
     }
     if (previous_frame_equals(context->previous, id, frame) && context->dirty_path != NULL &&
         pam_u64_map_get(context->dirty_path, id) == NULL) {
-        if (pam_u64_map_get(output, id) == NULL) {
+        /* Also restored when `output` has the node at another frame: a
+         * pass that laid it out elsewhere first (a modal in its parent's
+         * flow, before its surface pass) must not leave those frames
+         * behind (#702). */
+        const pam_map_value *current = pam_u64_map_get(output, id);
+        if (current == NULL || !pam_layout_equal(current->layout, frame)) {
             LAYOUT_TRY(restore_previous_subtree(context, id, output));
         }
         return 0;
@@ -2282,6 +2294,19 @@ bool pam_layout_calculate_incremental(const pam_tree *tree, float viewport_width
                                       float text_scale, const pam_text_metrics *text_metrics,
                                       const pam_u64_map *previous, const uint64_t *dirty, size_t dirty_count,
                                       pam_u64_map *out, size_t *visited_nodes, pam_layout_error *error) {
+#ifdef PAM_LAYOUT_FULL_ORACLE
+    /* Test build (tests/golden/incremental.py): every incremental layout is
+     * a full one, the reference the incremental result must equal. */
+    (void)previous;
+    (void)dirty;
+    (void)dirty_count;
+    if (visited_nodes != NULL) {
+        *visited_nodes = 0;
+    }
+    pam_u64_map_free(out);
+    pam_u64_map_init(out);
+    return pam_layout_calculate(tree, viewport_width, viewport_height, text_scale, text_metrics, out, error);
+#else
     layout_shared shared;
     memset(&shared, 0, sizeof(shared));
     if (!valid_viewport(viewport_width, viewport_height, text_scale)) {
@@ -2393,6 +2418,7 @@ done:
 #endif
     pam_children_free(&children);
     return finish(status, &shared, error);
+#endif
 }
 
 /* ---- safe-area lint ------------------------------------------------------------------------ */

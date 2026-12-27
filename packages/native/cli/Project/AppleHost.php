@@ -69,6 +69,7 @@ final class AppleHost
     /** `prepare_apple`: the Xcode workspace of `$os` (`ios` or `tvos`). */
     public static function prepare(Project $project, string $os): string
     {
+        $project->requireIosPluginMinimum();
         $nativeHome = Runtime::nativeHome();
         $runtime = Runtime::resolve($project->manifest, Runtime::pamHome());
         $slot = $os === 'ios' ? $runtime->iosRoot : $runtime->tvosRoot;
@@ -527,12 +528,18 @@ final class AppleHost
                 $value = ApplePlist::replaceApplicationId(ApplePlist::read($path), $applicationId);
                 ApplePlist::merge($info, $value, 'plugin ' . $plugin->package . ' Info.plist');
             }
-            // Options the app enabled in plugins.<configKey> (ADR 0022).
+            // Options the app enabled in plugins.<configKey> (ADR 0022); an
+            // option's entitlements reach only those apps (ADR 0034).
             foreach ($plugin->enabledOptions($manifest) as $option) {
-                $fragment = $plugin->option($option)['info_plist'];
-                if ($fragment !== null) {
-                    $value = ApplePlist::replaceApplicationId(ApplePlist::read(PluginPlans::canonicalPath($plugin, $fragment)), $applicationId);
+                $fragments = $plugin->option($option);
+                if ($fragments['info_plist'] !== null) {
+                    $value = ApplePlist::replaceApplicationId(ApplePlist::read(PluginPlans::canonicalPath($plugin, $fragments['info_plist'])), $applicationId);
                     ApplePlist::merge($info, $value, 'plugin ' . $plugin->package . ' option ' . $option . ' Info.plist');
+                }
+                if ($fragments['entitlements'] !== null) {
+                    $value = ApplePlist::replaceApplicationId(ApplePlist::read(PluginPlans::canonicalPath($plugin, $fragments['entitlements'])), $applicationId);
+                    ApplePlist::merge($entitlements, $value, 'plugin ' . $plugin->package . ' option ' . $option . ' entitlements');
+                    $hasEntitlements = true;
                 }
             }
             // Option fields the plugin reads from Info.plist (plugins.<configKey>.<field>).
@@ -580,9 +587,11 @@ final class AppleHost
         $info->set('CFBundleDisplayName', $manifest['name']);
         $info->set('CFBundleName', $manifest['name']);
         $firebase = self::firebaseConfig($project->root);
-        // The plist keeps `aps-environment` with or without Firebase Messaging:
-        // `firebaseMessaging: false` still registers for raw APNs tokens.
-        $hasEntitlements = self::applyPushEntitlement($entitlements, $firebase !== null) || $hasEntitlements;
+        // Firebase Messaging (a plugin asked for it, ADR 0034) needs
+        // `aps-environment`. Without it the entitlement comes only from a
+        // plugin that declares it (raw APNs tokens), and a Firebase config
+        // used for Analytics alone adds no push capability.
+        $hasEntitlements = self::applyPushEntitlement($entitlements, $firebase !== null && $project->firebaseMessaging('ios')) || $hasEntitlements;
         if ($firebase !== null) {
             self::warnFirebaseBundle($firebase, $applicationId);
             // PamAppDelegate owns notifications; Firebase gets the APNs token
@@ -952,7 +961,7 @@ final class AppleHost
     {
         $extensions = [];
         foreach ($project->plugins as $plugin) {
-            foreach ($plugin->manifest['ios']['extensions'] as $extension) {
+            foreach ($plugin->iosExtensions($project->manifest) as $extension) {
                 $extensions[] = [$plugin, $extension];
             }
         }
@@ -984,6 +993,18 @@ final class AppleHost
             if ($extension['info_plist'] !== null) {
                 $value = ApplePlist::replaceApplicationId(ApplePlist::read(PluginPlans::canonicalPath($plugin, $extension['info_plist'])), $applicationId);
                 ApplePlist::merge($info, $value, 'plugin ' . $plugin->package . ' extension ' . $name . ' Info.plist');
+            }
+            // The application's values reach the extension too: it runs in its
+            // own process, with its own Info.plist.
+            foreach ($plugin->fieldValues($project->manifest) as $field) {
+                if ($field['plist_key'] === null) {
+                    continue;
+                }
+                self::object($info, 'iOS extension Info.plist must be a dictionary');
+                if ($info->has($field['plist_key']) && !ApplePlist::equals($info->get($field['plist_key']), $field['value'])) {
+                    throw new Failure('plugin ' . $plugin->package . ' option field ' . $field['name'] . ' conflicts with the Info.plist of extension ' . $name . ' for ' . $field['plist_key']);
+                }
+                $info->set($field['plist_key'], $field['value']);
             }
             if ($kind === 'share') {
                 $types = $plugin->shareTypes($project->manifest);
