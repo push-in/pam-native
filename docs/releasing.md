@@ -63,7 +63,14 @@ there yet.
 3. When every job is green, `publish` creates (or, on a rerun of failed jobs,
    updates) the draft `vX.Y.Z`: the assets, attestations and SBOM, the
    CHANGELOG section as its body, and the commit as its target. A failed or
-   queued job only delays the release; nothing is public yet.
+   queued job only delays the release; nothing is public yet. The packaging
+   jobs build with a read-only token and no OIDC, and report the SHA-256 of
+   each file they built. Only `attest` can request attestations: it checks
+   nothing out, downloads the artifacts by ID, refuses any file whose digest
+   differs from the one its producing job reported (the accessibility
+   evidence included), and attests only files it checked. A
+   build dependency of Gradle or Xcode never runs where it could attest a
+   file of its choosing.
 4. Check the draft: download its assets and run
    `python3 scripts/release-assets.py <dir> X.Y.Z` (exactly the 18 release
    assets) and `sha256sum --check --strict -- *.sha256`. Names and checksums

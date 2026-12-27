@@ -27,9 +27,10 @@ integer result code (`1` passed, `2` exceeded). Inputs must be non-empty regular
 files, symlinks are refused, contract documents are bounded to 1 MiB and
 artifacts to 512 MiB. Artifact hashing streams in 1 MiB chunks rather than
 loading release packages into memory. `report.schema.json` publishes the strict
-Draft 2020-12 report contract. Release jobs persist and provenance-attest each
-report beside the package before both enter the downloadable artifact and
-GitHub Release. The paired verifier rehashes the exact package bytes and
+Draft 2020-12 report contract. Release jobs persist each report beside the
+package and record the SHA-256 of both; the release's attest job checks the
+downloaded artifact against those digests and provenance-attests both before
+they enter the GitHub Release. The paired verifier rehashes the exact package bytes and
 requires the report to match the current budget contract before attestation.
 After all platform artifacts are downloaded into the release job, the same
 consumer verifies all three reports and all four packages again; publication
@@ -61,6 +62,6 @@ python3 benchmarks/package/reproducibility.py \
 `reproducibility.schema.json` defines the strict schema 1 contract. Artifact
 codes share the sequential `1`–`4` package-budget enum. Reports and artifacts
 must be regular non-symlink files; reports are limited to 1 MiB and artifacts
-to 512 MiB. Every platform report is provenance-attested beside its package,
-downloaded by the final release job and reverified against the exact bytes
+to 512 MiB. Every platform report is provenance-attested beside its package
+(by the attest job, after the download), downloaded by the final release job and reverified against the exact bytes
 before publication.

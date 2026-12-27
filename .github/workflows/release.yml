@@ -20,9 +20,11 @@ concurrency:
   group: release-${{ inputs.version }}
   cancel-in-progress: false
 
-# Read-only by default. Only the jobs that attest a build get OIDC and
-# attestations, and only publish may write the release: the starters, Gradle,
-# Composer and the emulator run with a read-only token and no OIDC.
+# Read-only by default. Only attest gets OIDC and attestations, and only
+# publish may write the release. The packaging jobs run xcodebuild, Gradle,
+# Maven dependencies, the starters and the emulator with a read-only token and
+# no OIDC: a compromised build dependency cannot request a provenance
+# attestation of this repository for a file of its choosing (#217).
 permissions:
   contents: read
 
@@ -98,10 +100,7 @@ jobs:
     runs-on: macos-26
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
+      subjects: ${{ steps.subjects.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,12 +156,15 @@ jobs:
           python3 benchmarks/package/gate.py
           --artifact "1=dist/pam-native-ios-${PAM_RELEASE_TAG#v}.zip"
           --verify-report "dist/pam-native-ios-${PAM_RELEASE_TAG#v}.package-budget.json"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            dist/*.zip
-            dist/*.package-budget.json
-            dist/*.reproducibility.json
+      - name: Record the digests of the files to attest
+        id: subjects
+        working-directory: dist
+        run: |
+          {
+            echo 'sha256<<EOF_SUBJECTS'
+            shasum -a 256 -- *.zip *.package-budget.json *.reproducibility.json
+            echo 'EOF_SUBJECTS'
+          } >>"${GITHUB_OUTPUT}"
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -180,10 +182,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
+      subjects: ${{ steps.subjects.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -281,13 +280,15 @@ jobs:
           --artifact "2=dist/pam-native-android-renderer-${PAM_RELEASE_TAG#v}.tar.gz"
           --artifact "3=dist/pam-native-android-plugin-api-${PAM_RELEASE_TAG#v}.aar"
           --verify-report "dist/pam-native-android-${PAM_RELEASE_TAG#v}.package-budget.json"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            dist/*.aar
-            dist/*.tar.gz
-            dist/*.package-budget.json
-            dist/*.reproducibility.json
+      - name: Record the digests of the files to attest
+        id: subjects
+        working-directory: dist
+        run: |
+          {
+            echo 'sha256<<EOF_SUBJECTS'
+            sha256sum -- *.aar *.tar.gz *.package-budget.json *.reproducibility.json
+            echo 'EOF_SUBJECTS'
+          } >>"${GITHUB_OUTPUT}"
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -305,10 +306,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
+      subjects: ${{ steps.subjects.outputs.sha256 }}
+      sbom: ${{ steps.subjects.outputs.sbom }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -354,17 +353,33 @@ jobs:
           python3 benchmarks/package/gate.py
           --artifact "4=dist/pam-native-php-${PAM_RELEASE_TAG#v}.tar.gz"
           --verify-report "dist/pam-native-php-${PAM_RELEASE_TAG#v}.package-budget.json"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            dist/*.tar.gz
-            dist/*.package-budget.json
-            dist/*.reproducibility.json
+      # The SBOM describes the PHP SDK archive; attest attests it with the
+      # archive as subject.
+      - name: Generate SPDX 2.3 software bill of materials
+        run: |
+          version=${PAM_RELEASE_TAG#v}
+          python3 scripts/sbom.py \
+            --version "${version}" \
+            --commit "$(git rev-parse HEAD)" \
+            --created-epoch "$(git log -1 --format=%ct)" \
+            --output "dist/pam-native-${version}.spdx.json"
+      - name: Record the digests of the files to attest
+        id: subjects
+        working-directory: dist
+        run: |
+          {
+            echo 'sha256<<EOF_SUBJECTS'
+            sha256sum -- *.tar.gz *.package-budget.json *.reproducibility.json
+            echo 'EOF_SUBJECTS'
+            echo "sbom=$(sha256sum -- "pam-native-${PAM_RELEASE_TAG#v}.spdx.json")"
+          } >>"${GITHUB_OUTPUT}"
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pam-native-php
-          path: dist/pam-native-php-*
+          path: |
+            dist/pam-native-php-*
+            dist/pam-native-*.spdx.json
           if-no-files-found: error
           retention-days: 7
       - name: Remove regenerable build artifacts
@@ -472,12 +487,100 @@ jobs:
         if: always()
         run: scripts/cleanup-build-artifacts.sh
 
+  attest:
+    name: Attest the release artifacts
+    needs:
+      - ios
+      - android
+      - php-sdk
+      - source-contracts
+    runs-on: ubuntu-24.04
+    # The only job with OIDC and attestations. It checks nothing out and runs
+    # no code of this repository or of a build dependency: it downloads the
+    # artifacts by ID, checks them against the digests their packaging jobs
+    # reported, and runs GitHub's attestation actions (#217).
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      IOS_SUBJECTS: ${{ needs.ios.outputs.subjects }}
+      ANDROID_SUBJECTS: ${{ needs.android.outputs.subjects }}
+      PHP_SUBJECTS: ${{ needs.php-sdk.outputs.subjects }}
+      SBOM_SUBJECT: ${{ needs.php-sdk.outputs.sbom }}
+      EVIDENCE_SUBJECT: ${{ needs.source-contracts.outputs.accessibility-evidence-subject }}
+    steps:
+      - name: The packaging jobs reported their artifacts and digests
+        env:
+          IOS_ARTIFACT_ID: ${{ needs.ios.outputs.artifact-id }}
+          ANDROID_ARTIFACT_ID: ${{ needs.android.outputs.artifact-id }}
+          PHP_ARTIFACT_ID: ${{ needs.php-sdk.outputs.artifact-id }}
+          EVIDENCE_ARTIFACT_ID: ${{ needs.source-contracts.outputs.accessibility-evidence-artifact-id }}
+        run: |
+          for id in "${IOS_ARTIFACT_ID}" "${ANDROID_ARTIFACT_ID}" "${PHP_ARTIFACT_ID}" "${EVIDENCE_ARTIFACT_ID}"; do
+            case "${id}" in
+              ''|*[!0-9]*) echo "::error::a packaging job did not report the ID of its artifact"; exit 1 ;;
+            esac
+          done
+          # One "<sha256>  <file>" line per file, release asset names only:
+          # no path, nothing a glob or a step output could expand.
+          for subjects in "${IOS_SUBJECTS}" "${ANDROID_SUBJECTS}" "${PHP_SUBJECTS}" "${SBOM_SUBJECT}"; do
+            if [ -z "${subjects}" ] || grep -Evq '^[0-9a-f]{64}  pam-native-[0-9A-Za-z._-]+$' <<<"${subjects}"; then
+              echo "::error::a packaging job did not report the digests of its files"
+              exit 1
+            fi
+          done
+          # The evidence comes from the source-contracts run, not from a
+          # packaging job, but lands in the same dist/: attest it only by the
+          # digest its own job reported.
+          if ! grep -Eqx '[0-9a-f]{64}  pam-native-accessibility-evidence\.json' <<<"${EVIDENCE_SUBJECT}"; then
+            echo "::error::the accessibility evidence job did not report the digest of its file"
+            exit 1
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.ios.outputs.artifact-id }},${{ needs.android.outputs.artifact-id }},${{ needs.php-sdk.outputs.artifact-id }},${{ needs.source-contracts.outputs.accessibility-evidence-artifact-id }}
+          path: dist
+          merge-multiple: true
+      - name: The downloaded files are the ones the packaging jobs hashed
+        id: subjects
+        run: |
+          printf '%s\n' "${IOS_SUBJECTS}" "${ANDROID_SUBJECTS}" "${PHP_SUBJECTS}" >"${RUNNER_TEMP}/subjects.sha256"
+          printf '%s\n' "${SBOM_SUBJECT}" >"${RUNNER_TEMP}/sbom.sha256"
+          printf '%s\n' "${EVIDENCE_SUBJECT}" >"${RUNNER_TEMP}/evidence.sha256"
+          (cd dist && sha256sum --check --strict -- "${RUNNER_TEMP}/subjects.sha256" "${RUNNER_TEMP}/sbom.sha256" "${RUNNER_TEMP}/evidence.sha256")
+          # The SBOM's subject is the PHP SDK archive, one of the files above.
+          sdk="pam-native-php-${PAM_RELEASE_TAG#v}.tar.gz"
+          grep -Fqx "${sdk}" <<<"$(cut -c67- "${RUNNER_TEMP}/subjects.sha256")"
+          {
+            echo 'paths<<EOF_PATHS'
+            cut -c67- "${RUNNER_TEMP}/subjects.sha256" | sed 's,^,dist/,'
+            echo 'EOF_PATHS'
+            echo "sbom=dist/$(cut -c67- "${RUNNER_TEMP}/sbom.sha256")"
+            echo "evidence=dist/$(cut -c67- "${RUNNER_TEMP}/evidence.sha256")"
+            echo "sdk=dist/${sdk}"
+          } >>"${GITHUB_OUTPUT}"
+      - name: Attest the packaged artifacts
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.subjects.outputs.paths }}
+      - name: Attest cross-platform accessibility evidence
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.subjects.outputs.evidence }}
+      - name: Attest software bill of materials
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: ${{ steps.subjects.outputs.sdk }}
+          sbom-path: ${{ steps.subjects.outputs.sbom }}
+
   publish:
     name: Attach the assets to the draft release
     needs:
       - ios
       - android
       - php-sdk
+      - attest
       - source-contracts
       - ecosystem-compatibility
       - ecosystem-android
@@ -486,8 +589,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -546,26 +647,6 @@ jobs:
           python3 benchmarks/package/reproducibility.py \
             --artifact "4=dist/pam-native-php-${version}.tar.gz" \
             --verify-report "dist/pam-native-php-${version}.reproducibility.json"
-      - name: Attest cross-platform accessibility evidence
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/pam-native-accessibility-evidence.json
-      - name: Generate SPDX 2.3 software bill of materials
-        id: sbom
-        run: |
-          version=${PAM_RELEASE_TAG#v}
-          sbom="dist/pam-native-${version}.spdx.json"
-          python3 scripts/sbom.py \
-            --version "${version}" \
-            --commit "$(git rev-parse HEAD)" \
-            --created-epoch "$(git log -1 --format=%ct)" \
-            --output "${sbom}"
-          echo "path=${sbom}" >> "$GITHUB_OUTPUT"
-      - name: Attest software bill of materials
-        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
-        with:
-          subject-path: dist/pam-native-php-*.tar.gz
-          sbom-path: ${{ steps.sbom.outputs.path }}
       # The body of the draft is the CHANGELOG section of the version, as
       # release-ref validated it (no generated notes: they need the tag).
       - name: Release notes from the CHANGELOG

@@ -380,6 +380,87 @@ foreach (array_keys($needs) as $job) {
         fail("release.yml job {$job} must need release-ref, directly or through another job");
     }
 }
+// Only attest gets OIDC and attestations (#217). In a job with id-token:
+// write every step can request an attestation of this repository, and the
+// packaging jobs run xcodebuild, Gradle and its Maven dependencies: they hash
+// what they built, attest checks the downloaded artifacts against those
+// digests and attests them, with no checkout and no code but GitHub's
+// download and attestation actions.
+$jobBodies = [];
+foreach ($jobs as [, $job, $body]) {
+    $jobBodies[$job] = $body;
+}
+if (preg_match('/^permissions:\n  contents: read\n(?!  )/m', $release) !== 1) {
+    fail('release.yml default permissions must be contents: read and nothing else');
+}
+foreach ($jobBodies as $job => $body) {
+    if ($job !== 'attest' && (str_contains($body, 'id-token:') || str_contains($body, 'attestations:') || str_contains($body, 'actions/attest'))) {
+        fail("release.yml job {$job} must not get OIDC or attestations or attest: only the attest job does");
+    }
+}
+$attest = $jobBodies['attest'] ?? '';
+requireFragments($attest, 'release.yml attest job', [
+    "    permissions:\n      contents: read\n      id-token: write\n      attestations: write\n    env:\n",
+    "      - ios\n      - android\n      - php-sdk\n      - source-contracts\n",
+    "              ''|*[!0-9]*) echo \"::error::a packaging job did not report the ID of its artifact\"; exit 1 ;;\n",
+    "grep -Evq '^[0-9a-f]{64}  pam-native-[0-9A-Za-z._-]+\$' <<<\"\${subjects}\"",
+    "          artifact-ids: \${{ needs.ios.outputs.artifact-id }},\${{ needs.android.outputs.artifact-id }},\${{ needs.php-sdk.outputs.artifact-id }},\${{ needs.source-contracts.outputs.accessibility-evidence-artifact-id }}\n",
+    "      EVIDENCE_SUBJECT: \${{ needs.source-contracts.outputs.accessibility-evidence-subject }}\n",
+    "grep -Eqx '[0-9a-f]{64}  pam-native-accessibility-evidence\\.json' <<<\"\${EVIDENCE_SUBJECT}\"",
+    "          (cd dist && sha256sum --check --strict -- \"\${RUNNER_TEMP}/subjects.sha256\" \"\${RUNNER_TEMP}/sbom.sha256\" \"\${RUNNER_TEMP}/evidence.sha256\")\n",
+    "        uses: actions/attest-build-provenance@",
+    "          subject-path: \${{ steps.subjects.outputs.paths }}\n",
+    "          subject-path: \${{ steps.subjects.outputs.evidence }}\n",
+    "        uses: actions/attest-sbom@",
+    "          sbom-path: \${{ steps.subjects.outputs.sbom }}\n",
+]);
+// Every attested file comes out of the step that checked it against a digest
+// its producing job reported: the artifacts share dist/, so a literal path
+// could be a file another job's artifact put there.
+if (preg_match_all('/^\s+(?:subject|sbom)-path: (.*)$/m', $attest, $paths) < 4) {
+    fail('release.yml attest job could not read its subject paths');
+}
+foreach ($paths[1] as $path) {
+    if (preg_match('/^\$\{\{ steps\.subjects\.outputs\.[a-z]+ \}\}$/', $path) !== 1) {
+        fail("release.yml attest job must attest only digest-checked files, not {$path}");
+    }
+}
+if (!str_contains($ci, "      accessibility-evidence-subject:\n") || !str_contains($ci, "      subject: \${{ steps.subject.outputs.sha256 }}\n") || !str_contains($ci, "        run: echo \"sha256=\$(shasum -a 256 -- pam-native-accessibility-evidence.json)\" >>\"\${GITHUB_OUTPUT}\"\n")) {
+    fail('ci.yml must report the digest of the accessibility evidence release.yml attests');
+}
+$attestSteps = array_slice(explode("\n      - ", substr($attest, (int) strpos($attest, "\n    steps:\n"))), 1);
+foreach ($attestSteps as $step) {
+    $label = strtok($step, "\n");
+    if (preg_match('/^(?:\s*)uses: ([^@\s]+)@[0-9a-f]{40} /m', $step, $action) === 1) {
+        if (!in_array($action[1], ['actions/download-artifact', 'actions/attest-build-provenance', 'actions/attest-sbom'], true)) {
+            fail("release.yml attest job must not run {$action[1]}: only the download and attestation actions");
+        }
+        continue;
+    }
+    if (preg_match('/^\s*uses: /m', $step) === 1) {
+        fail("release.yml attest step '{$label}' must pin its action by full commit SHA");
+    }
+    foreach (['scripts/', 'python', 'php ', 'git ', 'npm', 'curl', 'gh ', './'] as $forbidden) {
+        if (str_contains($step, $forbidden)) {
+            fail("release.yml attest step '{$label}' must not run {$forbidden}: the job runs no code of the repository");
+        }
+    }
+}
+if (count($attestSteps) < 5) {
+    fail('release.yml attest job could not be read');
+}
+foreach (['ios', 'android', 'php-sdk'] as $job) {
+    $body = $jobBodies[$job] ?? '';
+    if (!str_contains($body, "      subjects: \${{ steps.subjects.outputs.sha256 }}\n") || !str_contains($body, "      - name: Record the digests of the files to attest\n        id: subjects\n        working-directory: dist\n")) {
+        fail("release.yml job {$job} must report the digests of the files attest attests");
+    }
+}
+if (!str_contains($jobBodies['php-sdk'] ?? '', "      - name: Generate SPDX 2.3 software bill of materials\n") || !str_contains($jobBodies['php-sdk'] ?? '', "      sbom: \${{ steps.subjects.outputs.sbom }}\n")) {
+    fail('release.yml must generate the SBOM in php-sdk, without OIDC, and report its digest');
+}
+if (!in_array('attest', $needs['publish'] ?? [], true)) {
+    fail('release.yml publish must need attest: no draft without the attestations');
+}
 if (!str_contains($ci, "python3 -m unittest scripts/test_release_ref.py\n")) {
     fail('ci.yml must run scripts/test_release_ref.py');
 }

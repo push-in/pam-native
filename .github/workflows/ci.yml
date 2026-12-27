@@ -10,6 +10,9 @@ on:
       accessibility-evidence-artifact-id:
         description: ID of the pam-native-accessibility-evidence artifact (release.yml downloads it by ID).
         value: ${{ jobs.accessibility-evidence.outputs.artifact-id }}
+      accessibility-evidence-subject:
+        description: SHA-256 line of the accessibility evidence (release.yml attests only that file).
+        value: ${{ jobs.accessibility-evidence.outputs.subject }}
   workflow_dispatch:
   push:
     branches:
@@ -721,6 +724,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      subject: ${{ steps.subject.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -763,6 +767,11 @@ jobs:
             --ios evidence/ios-tests.json \
             --revision "$GITHUB_SHA" \
             --verify-report evidence/pam-native-accessibility-evidence.json
+      - name: Record the digest of the evidence to attest
+        id: subject
+        if: needs.changes.outputs.ios != 'false'
+        working-directory: evidence
+        run: echo "sha256=$(shasum -a 256 -- pam-native-accessibility-evidence.json)" >>"${GITHUB_OUTPUT}"
       - id: upload
         if: needs.changes.outputs.ios != 'false'
         uses: actions/upload-artifact@v7
