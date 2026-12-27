@@ -121,6 +121,20 @@ class NativeImageDecodePlanTest {
     }
 
     @Test
+    fun aHiddenAppKeepsItsDecodedPhotos() {
+        // UI_HIDDEN or the 5 s fallback after onStop: a quick app switch
+        // must not decode every offscreen photo again (board #1351).
+        assertEquals(NativeImageCacheTrim.KEEP, nativeImageCacheTrim(critical = false, hidden = true, cached = false))
+        // The process went to the cached list (TRIM_MEMORY_BACKGROUND and up).
+        assertEquals(NativeImageCacheTrim.EVICT, nativeImageCacheTrim(critical = false, hidden = true, cached = true))
+        // Critical pressure, shown or hidden.
+        assertEquals(NativeImageCacheTrim.EVICT, nativeImageCacheTrim(critical = true, hidden = false, cached = false))
+        assertEquals(NativeImageCacheTrim.EVICT, nativeImageCacheTrim(critical = true, hidden = true, cached = true))
+        // A trim while the app is shown.
+        assertEquals(NativeImageCacheTrim.HALVE, nativeImageCacheTrim(critical = false, hidden = false, cached = false))
+    }
+
+    @Test
     fun largePhotosWeighTwiceInTheMemoryCache() {
         // A feed photo at screen width (1080x1350) holds at most half the budget.
         assertEquals(2 * 1080 * 1350 * 4, nativeImageCacheWeight(1080 * 1350 * 4, 1080L * 1350))

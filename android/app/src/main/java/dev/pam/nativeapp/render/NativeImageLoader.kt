@@ -456,15 +456,14 @@ internal class NativeImageLoader(
         thumbnailSignals.remove(key)?.cancel()
     }
 
-    fun trimMemory(critical: Boolean, hidden: Boolean = false) {
+    fun trimMemory(critical: Boolean, hidden: Boolean = false, cached: Boolean = false) {
         synchronized(cache) {
-            // Hidden app: entries no view holds are only a return-time
-            // shortcut; a shown bitmap stays alive in its view (no recycle()
-            // on eviction), so nothing visible decodes again on return.
-            if (critical || hidden) {
-                cache.evictAll()
-            } else {
-                cache.trimToSize(cache.maxSize() / 2)
+            // A shown bitmap stays alive in its view (no recycle() on
+            // eviction), so an eviction never blanks what is on screen.
+            when (nativeImageCacheTrim(critical, hidden, cached)) {
+                NativeImageCacheTrim.EVICT -> cache.evictAll()
+                NativeImageCacheTrim.HALVE -> cache.trimToSize(cache.maxSize() / 2)
+                NativeImageCacheTrim.KEEP -> Unit
             }
         }
         // Inline glyphs are tiny and decode again synchronously; only a
@@ -2275,6 +2274,23 @@ private fun memoryCacheBytes(context: Context): Int {
         ?: return nativeImageMemoryCacheBytes(256, lowRam = false)
     return nativeImageMemoryCacheBytes(manager.memoryClass, manager.isLowRamDevice)
 }
+
+internal enum class NativeImageCacheTrim { KEEP, HALVE, EVICT }
+
+/**
+ * What a memory trim does to the decoded-photo cache, as Coil does with its
+ * own. A hidden app keeps it: emptying it on TRIM_MEMORY_UI_HIDDEN (or the
+ * 5 s fallback after onStop) made the first scroll back from a quick app
+ * switch decode and upload every offscreen photo again (board #1351). A
+ * cached process (TRIM_MEMORY_BACKGROUND and up) or a critical trim empties
+ * it; a trim while the app is shown halves it.
+ */
+internal fun nativeImageCacheTrim(critical: Boolean, hidden: Boolean, cached: Boolean): NativeImageCacheTrim =
+    when {
+        critical || cached -> NativeImageCacheTrim.EVICT
+        hidden -> NativeImageCacheTrim.KEEP
+        else -> NativeImageCacheTrim.HALVE
+    }
 
 /** A failed request is never reused: the same image bound again loads again. */
 internal fun shouldReuseImageRequest(
