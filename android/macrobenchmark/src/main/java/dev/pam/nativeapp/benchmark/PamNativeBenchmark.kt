@@ -159,7 +159,7 @@ class PamNativeBenchmark {
             repeat(SCROLLS_PER_ITERATION) {
                 device.swipeUp()
             }
-            device.waitForIdle()
+            settleAfterFling()
         },
     )
 
@@ -245,7 +245,7 @@ class PamNativeBenchmark {
                 repeat(SCROLLS_PER_ITERATION) {
                     device.swipeUp()
                 }
-                device.waitForIdle()
+                settleAfterFling()
             },
         )
     }
@@ -560,6 +560,18 @@ class PamNativeBenchmark {
         requireObject("benchmark-counter")
     }
 
+    /**
+     * Keeps the fling after the last swipe inside the trace on both apps.
+     * `waitForIdle()` alone returns once accessibility events stop: a
+     * RecyclerView keeps sending TYPE_VIEW_SCROLLED until its fling ends and
+     * Compose does not, so the trace held PAM's whole fling (~30-45 frames)
+     * and 1-7 frames of the Compose one (board #1304).
+     */
+    private fun MacrobenchmarkScope.settleAfterFling() {
+        SystemClock.sleep(FLING_SETTLE_MS)
+        device.waitForIdle()
+    }
+
     private inline fun <T> withoutIdleWait(block: () -> T): T {
         val configurator = Configurator.getInstance()
         val previous = configurator.getWaitForIdleTimeout()
@@ -603,6 +615,8 @@ class PamNativeBenchmark {
         const val IDLE_CPU_SETTLE_MS = 8_000L
         const val IDLE_CPU_WINDOW_MS = 10_000L
         const val UI_SETTLE_MS = 1_000L
+        /** Longer than the fling after a [SWIPE_STEPS] swipe on either app. */
+        const val FLING_SETTLE_MS = 3_000L
         const val MAX_BACK_PRESSES = 4
         const val KEYBOARD_ROUNDS = 3
         const val TYPED_TEXT = "pamnativekeyboardbench24"
