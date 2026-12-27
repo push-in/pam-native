@@ -282,6 +282,11 @@ frames with a positive overrun). CI runs it on an x86_64 API 34 emulator in
 `.github/workflows/android-native-baseline.yml`. An emulator gives the
 proportion between the two apps, not device values.
 
+On iOS, `benchmarks/ios-native-baseline` holds the same gallery, lab and
+10,000-row list in plain UIKit, and XCTest UI tests that measure both apps on
+one simulator (`scripts/ci-ios-native-baseline-benchmark.sh`); see its
+README.
+
 ### Emulator vCPUs
 
 The board #702 goals are read on a 4-vCPU emulator, with a 2-vCPU pass kept

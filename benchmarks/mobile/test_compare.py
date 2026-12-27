@@ -407,6 +407,26 @@ class CompareReportsTest(unittest.TestCase):
         self.assertEqual(rows.index("coldStartup"), 0)
         self.assertLess(rows.index("phpStateStream"), rows.index("idleMemory"))
 
+    def test_optional_metrics_are_compared_only_when_both_reports_have_them(self) -> None:
+        contract = {
+            "scenarios": [
+                {"id": "virtualizedListScroll", "metrics": ["cpuTimeMs"], "optionalMetrics": ["hitchTimeRatioMsPerS"]},
+            ],
+            "statistics": ["median"],
+        }
+        pam = {("virtualizedListScroll", "cpuTimeMs", "median"): 200.0}
+        native = {("virtualizedListScroll", "cpuTimeMs", "median"): 100.0}
+        compare.validate_contract(pam, native, contract)
+        self.assertNotIn("hitchTimeRatioMsPerS", compare.render_native(pam, native, contract))
+
+        pam[("virtualizedListScroll", "hitchTimeRatioMsPerS", "median")] = 6.0
+        self.assertNotIn("hitchTimeRatioMsPerS", compare.render_native(pam, native, contract))
+        native[("virtualizedListScroll", "hitchTimeRatioMsPerS", "median")] = 2.0
+        self.assertIn(
+            "| `virtualizedListScroll` | `hitchTimeRatioMsPerS` | `median` | 6.000 | 2.000 | 3.00× |",
+            compare.render_native(pam, native, contract),
+        )
+
     @staticmethod
     def write_report(directory: Path, values: dict[tuple[str, str, str], object]) -> None:
         entries: dict[str, dict] = {}
