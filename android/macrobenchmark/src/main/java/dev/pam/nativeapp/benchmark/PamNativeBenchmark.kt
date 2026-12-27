@@ -3,6 +3,8 @@ package dev.pam.nativeapp.benchmark
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.os.Trace
+import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.FrameTimingMetric
@@ -157,7 +159,7 @@ class PamNativeBenchmark {
         },
         measureBlock = {
             repeat(SCROLLS_PER_ITERATION) {
-                device.swipeUp()
+                flingUp()
             }
             settleAfterFling()
         },
@@ -243,7 +245,7 @@ class PamNativeBenchmark {
             },
             measureBlock = {
                 repeat(SCROLLS_PER_ITERATION) {
-                    device.swipeUp()
+                    flingUp()
                 }
                 settleAfterFling()
             },
@@ -561,6 +563,46 @@ class PamNativeBenchmark {
     }
 
     /**
+     * A swipe up the middle of the screen whose events carry times on a
+     * fixed grid ([FLING_STEPS] moves, [FLING_STEP_MS] apart) and are
+     * injected without waiting for the app. `UiDevice.swipe()` injects each
+     * event synchronously and stamps it when it goes out, so its spacing
+     * followed the app under test: 26-79 ms on the emulator instead of 5 ms.
+     * Both VelocityTrackers drop samples more than 40 ms apart, so whether
+     * the last swipe flung depended on how slow the app's frames were (the
+     * Compose app flung in 3 of 10 iterations, PAM Native in 9 of 10). With
+     * the same times, both apps compute the same velocity (board #1304).
+     */
+    private fun MacrobenchmarkScope.flingUp() {
+        val automation = InstrumentationRegistry.getInstrumentation()
+            .getUiAutomation(Configurator.getInstance().uiAutomationFlags)
+        val x = device.displayWidth / 2f
+        val fromY = device.displayHeight * 3 / 4f
+        val toY = device.displayHeight / 4f
+        val downAt = SystemClock.uptimeMillis()
+        fun inject(action: Int, step: Int) {
+            val at = downAt + step * FLING_STEP_MS
+            val wait = at - SystemClock.uptimeMillis()
+            if (wait > 0) SystemClock.sleep(wait)
+            val y = fromY + (toY - fromY) * step / FLING_STEPS
+            val event = MotionEvent.obtain(downAt, at, action, x, y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try {
+                check(automation.injectInputEvent(event, false)) {
+                    "Injecting ${MotionEvent.actionToString(action)} failed"
+                }
+            } finally {
+                event.recycle()
+            }
+        }
+        inject(MotionEvent.ACTION_DOWN, 0)
+        for (step in 1..FLING_STEPS) inject(MotionEvent.ACTION_MOVE, step)
+        // Same time and place as the last move: no gap for a tracker to read
+        // as the finger stopping.
+        inject(MotionEvent.ACTION_UP, FLING_STEPS)
+    }
+
+    /**
      * Keeps the fling after the last swipe inside the trace on both apps.
      * `waitForIdle()` alone returns once accessibility events stop: a
      * RecyclerView keeps sending TYPE_VIEW_SCROLLED until its fling ends and
@@ -615,8 +657,17 @@ class PamNativeBenchmark {
         const val IDLE_CPU_SETTLE_MS = 8_000L
         const val IDLE_CPU_WINDOW_MS = 10_000L
         const val UI_SETTLE_MS = 1_000L
-        /** Longer than the fling after a [SWIPE_STEPS] swipe on either app. */
+        /** Longer than the fling after a [flingUp] on either app. */
         const val FLING_SETTLE_MS = 3_000L
+
+        /**
+         * The pace a 12-step `UiDevice.swipe()` had on the emulator when the
+         * app kept up (33-34 ms per event), below the trackers' 40 ms cut.
+         * At 16 ms both apps ran every drag frame at the emulator's GL limit
+         * and the scenario no longer told them apart (board #1304).
+         */
+        const val FLING_STEPS = SWIPE_STEPS
+        const val FLING_STEP_MS = 33L
         const val MAX_BACK_PRESSES = 4
         const val KEYBOARD_ROUNDS = 3
         const val TYPED_TEXT = "pamnativekeyboardbench24"

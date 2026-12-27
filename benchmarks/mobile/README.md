@@ -16,7 +16,10 @@ automation-friendly scenarios:
 
 1. cold startup from clean application state until `reportFullyDrawn()`;
 2. 30 keyed property patches, including memory plus decode/mount trace sections;
-3. repeated flings through 10,000 recycled rows.
+3. repeated flings through 10,000 recycled rows (six swipes whose events
+   carry the same times on both apps, 12 moves 33 ms apart, injected without
+   waiting for the app, then 3 s for the last fling to end inside the trace;
+   `listWithImages` swipes the same way).
 
 The contract adds five more, which run when the instrumentation receives
 `pamContractScenarios=all` (`pam mobile benchmark` and the renderer CI job
