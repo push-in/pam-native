@@ -217,12 +217,10 @@ final class PamAppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificati
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         PamPushNotifications.didReceive(notification: notification)
-#if os(tvOS)
-        // tvOS shows no banners: a notification only updates the badge.
-        completionHandler([.badge])
-#else
-        completionHandler([.banner, .list, .sound, .badge])
-#endif
+        // The push handler (the notifications plugin) can hide a push that its
+        // rule suppresses; without one, banner, list, sound and badge (badge
+        // only on tvOS).
+        completionHandler(PamPushNotifications.presentationOptions(for: notification))
     }
 
 #if !os(tvOS)

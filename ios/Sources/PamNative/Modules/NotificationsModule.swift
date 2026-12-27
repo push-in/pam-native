@@ -31,14 +31,23 @@ public protocol PushEventHandler: AnyObject {
     /// `launchOptions[.remoteNotification]` of a launch, forwarded after the
     /// plugins are built and before PHP boots.
     func didLaunch(remoteNotification: [AnyHashable: Any])
+    /// How the host's `willPresent` shows `notification` while the app is in
+    /// the foreground, after `didReceive(notification:)`. `[]` hides it (a
+    /// rule that suppresses the push); `nil` keeps the host's default.
+    /// Implement it in the type that declares the conformance: a subclass of
+    /// a conforming class that lacks it is never asked (the extension's `nil`
+    /// is the base's witness).
+    func presentationOptions(for notification: UNNotification) -> UNNotificationPresentationOptions?
 }
 
-/// Launch hooks are optional: a handler that does not need them keeps compiling.
+/// Launch and presentation hooks are optional: a handler that does not need
+/// them keeps compiling.
 public extension PushEventHandler {
     #if !os(tvOS)
     func didLaunch(response: UNNotificationResponse) {}
     #endif
     func didLaunch(remoteNotification: [AnyHashable: Any]) {}
+    func presentationOptions(for notification: UNNotification) -> UNNotificationPresentationOptions? { nil }
 }
 
 public enum PamPushNotifications {
@@ -65,5 +74,21 @@ public enum PamPushNotifications {
     #endif
     public static func didLaunch(remoteNotification userInfo: [AnyHashable: Any]) {
         handler?.didLaunch(remoteNotification: userInfo)
+    }
+
+    /// The host's foreground presentation when the handler keeps it: tvOS
+    /// shows no banners, so a notification only updates the badge there.
+    static var defaultPresentationOptions: UNNotificationPresentationOptions {
+        #if os(tvOS)
+        return [.badge]
+        #else
+        return [.banner, .list, .sound, .badge]
+        #endif
+    }
+
+    /// What `willPresent` passes to its completion handler: the handler's
+    /// options, or the default when there is no handler or it returns `nil`.
+    public static func presentationOptions(for notification: UNNotification) -> UNNotificationPresentationOptions {
+        handler?.presentationOptions(for: notification) ?? defaultPresentationOptions
     }
 }
