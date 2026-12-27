@@ -45,8 +45,21 @@ the same patch operations in the same order, the same callbacks and the same
 errors. Apps change nothing. The PHP encoder remains the reference and the
 fallback (`PAM_NATIVE_ENCODER=php` forces it).
 
-The one thing the native encoder keeps between frames is the encoded bytes
-of large values: a text or `BinaryValue` of 4 KB or more (a packed
+Like the PHP encoder, the native one caches the encoded subtree of each
+keyed, DOM or reusable element (a component that did not render again) by
+its path, and writes it again without walking it while the same element
+object comes back under the same path. The patch skips every subtree the
+last frame emitted, so a frame costs what changed rather than the size of
+the tree. A cached subtree is encoded again when a windowed list inside it
+moved its window or when the `TextScalePolicy` changed. The encoder holds a
+reference to each cached element while a committed frame contains its
+subtree. On a host build, a timer `Text` that changes every tick next to a
+memoized component of 600 unchanged nodes went from 208 µs to 4.3 µs of
+encode per tick, and next to 6,000 nodes from 3.4 ms to 43 µs (the PHP
+encoder takes 40 µs and 375 µs); the first frame of a tree made of 2,000
+keyed rows costs about 7% more, for building the cache.
+
+The native encoder also keeps the encoded bytes of large values: a text or `BinaryValue` of 4 KB or more (a packed
 `NativeList` of 10,000 rows is ~320 KB) is validated and encoded once per PHP
 string and shared by every frame that passes the same string again, which
 `PackedLists` does while the rows array is unchanged. The patch then compares
