@@ -35,6 +35,7 @@ function parity_switch_divergences(): array
         'renderer' => 'no prebuilt Android engine archive is downloaded; CMake compiles engine/ with the app',
         'cargo' => 'no cargo/rustup engine build; a missing engine source is reported instead',
         'ios-hint' => 'a mismatched iOS engine names scripts/build-ios-engine.sh instead of cargo',
+        'dev-port' => 'a busy hot reload port set through PAM_NATIVE_ANDROID_DEV_PORT says it is taken by another program instead of asking about another pam dev (board #945)',
     ];
     $cases = [
         'doctor' => [
@@ -64,6 +65,7 @@ function parity_switch_divergences(): array
             'apple-prepare-stale-engine', 'ios-prepare-engine-download-missing', 'ios-prepare-engine-download-unsafe',
             'ios-prepare-engine-download-stale', 'ios-prepare-engine-download-checksum',
         ],
+        'dev-port' => ['dev-serve-port-busy'],
     ];
     $map = [];
     foreach ($cases as $reason => $names) {
