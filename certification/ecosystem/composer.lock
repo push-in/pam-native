@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "691231f57ec62b731f813afc9921814f",
+    "content-hash": "97e6b53069c2b547c0dfdf07911da5df",
     "packages": [
         {
             "name": "pushinbr/pam-native",
@@ -2173,16 +2173,16 @@
         },
         {
             "name": "pushinbr/pam-native-webrtc",
-            "version": "v0.4.2",
+            "version": "v0.4.3",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-webrtc.git",
-                "reference": "31475a0d6620e3dc29b207a9d197410a80e8c11a"
+                "reference": "484a4ea09a856f63908ee5383a5c96c60395170b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-webrtc/zipball/31475a0d6620e3dc29b207a9d197410a80e8c11a",
-                "reference": "31475a0d6620e3dc29b207a9d197410a80e8c11a",
+                "url": "https://api.github.com/repos/push-in/pam-native-webrtc/zipball/484a4ea09a856f63908ee5383a5c96c60395170b",
+                "reference": "484a4ea09a856f63908ee5383a5c96c60395170b",
                 "shasum": ""
             },
             "require": {
@@ -2220,9 +2220,9 @@
             "support": {
                 "docs": "https://pamphp.com/native/plugin-catalog/",
                 "issues": "https://github.com/push-in/pam-native-webrtc/issues",
-                "source": "https://github.com/push-in/pam-native-webrtc/tree/v0.4.2"
+                "source": "https://github.com/push-in/pam-native-webrtc/tree/v0.4.3"
             },
-            "time": "2026-12-17T16:47:22+00:00"
+            "time": "2026-12-27T14:04:10+00:00"
         },
         {
             "name": "pushinbr/pam-native-webview",
