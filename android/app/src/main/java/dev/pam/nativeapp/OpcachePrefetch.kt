@@ -19,9 +19,10 @@ import java.util.concurrent.locks.LockSupport
  * cache. Several readers keep the disk queue full instead, and they run while
  * the platform binds the application and loads the engine library.
  *
- * Only the page cache is filled: nothing is mapped or kept, so the app's
- * memory does not grow, and the readers stop once the tree is read. The
- * cache always belongs to the release the launch will run, because
+ * Only the page cache is filled: nothing is mapped or kept, and the readers
+ * stop once the tree is read. Each reader copies through a [BUFFER_BYTES]
+ * array, small enough to stay out of ART's large object space (board #1362).
+ * The cache always belongs to the release the launch will run, because
  * [OpcacheStamp] drops it whenever the release changes; the read is
  * capped at [maxBytes] all the same. A file or directory that disappears
  * meanwhile (the stamp dropped the cache) is skipped.
@@ -29,7 +30,16 @@ import java.util.concurrent.locks.LockSupport
 internal object OpcachePrefetch {
     const val DEFAULT_MAX_BYTES = 32L shl 20
     private const val DEFAULT_THREADS = 4
-    private const val BUFFER_BYTES = 128 * 1024
+
+    /**
+     * Below ART's large object threshold (three pages, 12 KiB with 4 KiB
+     * pages): a primitive array of that size or more goes to the large
+     * object space, which only a GC gives back, and an idle app runs none.
+     * Four 128 KiB buffers kept 512 KiB of garbage resident in an idle app
+     * (`.LOS` in `dumpsys meminfo`). The kernel's readahead still reads each
+     * file in large requests, so the disk queue stays as full.
+     */
+    internal const val BUFFER_BYTES = 8 * 1024
     private const val IDLE_WAIT_NANOS = 200_000L
 
     /** Bytes read by the last [start] of this process, -1 until it finishes. */

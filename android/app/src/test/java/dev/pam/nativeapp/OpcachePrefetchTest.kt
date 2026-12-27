@@ -29,6 +29,14 @@ class OpcachePrefetchTest {
     }
 
     @Test
+    fun theReadBufferStaysOutOfTheLargeObjectSpace() {
+        // ART puts a primitive array of three pages or more (12 KiB with
+        // 4 KiB pages) in the large object space, which an idle app never
+        // gives back: four readers with 128 KiB buffers kept 512 KiB (#1362).
+        assertTrue(OpcachePrefetch.BUFFER_BYTES < 3 * 4096)
+    }
+
+    @Test
     fun readsEveryFileOfTheNestedCache() = withCache { root ->
         val cache = File(root, "opcache")
         val expected = populate(cache, files = 40, bytes = 300_000)
