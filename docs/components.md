@@ -988,11 +988,17 @@ scrolls natively; no app code is needed for these (Android and iOS):
   property (`$this->rows ??= ...`) rather than building a new array in
   `render()`: an equal new array is compared item by item, a changed one is
   packed again.
+- **String rows are native rows.** Those lists send their strings, not one
+  node per row: Android binds them in a RecyclerView adapter, iOS places a
+  recycled label per row on screen (plus `prefetch` rows, at least half a
+  screen, on each side) at `rowHeight` points each, so 10,000 rows cost one
+  screen of views on both.
 
 Covered by `packages/native/tests/list_native_scroll.php`,
 `packages/native/tests/list_window_size.php` and the Android
 `PamListNativeScrollInstrumentedTest` / `PamListFlingWindowInstrumentedTest` / `PamHeadInsertAnchorTest` /
-`PamIntersectionObserverInstrumentedTest`; iOS `PamListNativeScrollTests`.
+`PamIntersectionObserverInstrumentedTest`; iOS `PamListNativeScrollTests` and
+`PamStringRowsTests`.
 
 To measure a list on a device (debug builds), enable the motion trace with
 `adb shell setprop log.tag.PamListTrace DEBUG` and reopen the screen: every
