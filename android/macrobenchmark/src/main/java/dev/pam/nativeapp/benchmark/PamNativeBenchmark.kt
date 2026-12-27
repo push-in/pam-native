@@ -198,6 +198,19 @@ class PamNativeBenchmark {
                     device.requireObject("benchmark-stream-route").click()
                 }
                 device.requireObject("benchmark-stream-list")
+                // The swipes below alternate, so the list wanders around
+                // where it starts. From the top, a fling back up hit the edge
+                // in 3 of 15 PAM Native iterations and 1 of 15 Compose ones:
+                // the overscroll stretch draws the whole list into an
+                // offscreen layer, and on the emulator every frame of it
+                // waits 100-260 ms on the GL fence. Those frames were the
+                // P99 of both apps (board #1307). Start far from the edge.
+                repeat(STREAM_LIST_OFFSET_SWIPES) {
+                    device.swipeUp()
+                }
+                // waitForIdle() returns while a Compose fling still runs.
+                SystemClock.sleep(STREAM_FLING_SETTLE_MS)
+                device.waitForIdle()
             },
             measureBlock = {
                 // A screen that changes every 8 ms is never idle, and every
@@ -206,13 +219,23 @@ class PamNativeBenchmark {
                 // looked up only after the 5 s stream had already ended.
                 withoutIdleWait {
                     device.requireObject(start).click()
+                    // The stream starts with the click; finding the status
+                    // took up to a few hundred ms on the emulator, and
+                    // counting from there kept the swipes going after the
+                    // stream had ended (board #1307).
+                    val until = SystemClock.uptimeMillis() + STREAM_DURATION_MS
                     // Only shown while a stream runs (or before the first one):
                     // the previous iteration left "benchmark-stream-done".
                     device.requireObject("benchmark-stream-status")
-                    val until = SystemClock.uptimeMillis() + STREAM_DURATION_MS
                     var up = true
-                    while (SystemClock.uptimeMillis() < until) {
+                    var swipeMs = 0L
+                    // A swipe that would end after the stream is not started:
+                    // in phpStateStreamBare the list comes back at its top
+                    // when the stream ends, under that swipe.
+                    while (SystemClock.uptimeMillis() + swipeMs < until) {
+                        val began = SystemClock.uptimeMillis()
                         if (up) device.swipeUp() else device.swipeDown()
+                        swipeMs = maxOf(swipeMs, SystemClock.uptimeMillis() - began)
                         up = !up
                     }
                     val done = device.requireObject("benchmark-stream-done", STREAM_DURATION_MS)
@@ -599,6 +622,12 @@ class PamNativeBenchmark {
         const val SWIPE_STEPS = 12
         const val UI_TIMEOUT_MS = 5_000L
         const val STREAM_DURATION_MS = 5_000L
+
+        /** Swipes that take the stream's list away from its top (board #1307). */
+        const val STREAM_LIST_OFFSET_SWIPES = 6
+
+        /** Longer than the fling after a [SWIPE_STEPS] swipe on either app. */
+        const val STREAM_FLING_SETTLE_MS = 3_000L
         const val IDLE_AFTER_FIRST_FRAME_MS = 5_000L
         const val IDLE_CPU_SETTLE_MS = 8_000L
         const val IDLE_CPU_WINDOW_MS = 10_000L
