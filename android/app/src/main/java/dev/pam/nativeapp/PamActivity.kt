@@ -600,7 +600,11 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
         super.onTrimMemory(level)
         if (!runtimeStarted) return
         val pressure = memoryPressureForTrimLevel(level)
-        runtime.trimMemory(pressure == MEMORY_PRESSURE_CRITICAL, hidden = trimLevelHidesUi(level))
+        runtime.trimMemory(
+            pressure == MEMORY_PRESSURE_CRITICAL,
+            hidden = trimLevelHidesUi(level),
+            cached = trimLevelCachesProcess(level),
+        )
         runtime.dispatchLifecycle(EVENT_MEMORY_PRESSURE, pressure.toString().toByteArray())
     }
 
@@ -1445,6 +1449,11 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
         @Suppress("DEPRECATION")
         fun trimLevelHidesUi(level: Int): Boolean =
             level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+
+        /** The process went to the cached list: only now do decoded photos go. */
+        fun trimLevelCachesProcess(level: Int): Boolean =
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+
         const val APPEARANCE_LIGHT = 1L
         const val APPEARANCE_DARK = 2L
         const val MAX_RUNTIME_RECOVERY_ATTEMPTS = 3

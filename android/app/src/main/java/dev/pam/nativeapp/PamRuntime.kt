@@ -581,8 +581,8 @@ class PamRuntime(
         }
     }
 
-    fun trimMemory(critical: Boolean, hidden: Boolean = false) {
-        renderer.trimMemory(critical, hidden)
+    fun trimMemory(critical: Boolean, hidden: Boolean = false, cached: Boolean = false) {
+        renderer.trimMemory(critical, hidden, cached)
         if (hidden || critical) purgeNativeAllocator()
     }
 
