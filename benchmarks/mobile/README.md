@@ -23,7 +23,10 @@ The contract adds five more, which run when the instrumentation receives
 keep the three above):
 
 4. `phpStateStream`: PHP changes a text and a progress bar every 8 ms for 5 s
-   while the 10,000-row list below keeps scrolling, on `Timers::every(8, …)`
+   while the 10,000-row list below keeps scrolling (alternating swipes, from
+   six swipes below the top so that a fling never reaches the edge: the
+   overscroll stretch draws into an offscreen layer, a 100-260 ms frame on
+   the emulator), on `Timers::every(8, …)`
    (fixed cadence: each tick is due 8 ms after the previous one, however
    late the timer and the worker were). The Compose app's stream and chat
    keep the same cadence and skip overdue ticks the same way. The state changes
