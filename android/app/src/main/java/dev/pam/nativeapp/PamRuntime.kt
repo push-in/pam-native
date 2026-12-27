@@ -150,7 +150,9 @@ class PamRuntime(
      * runs in the idle time before the next vsync while the render thread
      * draws, and dirty lists bind their new rows there too; the next
      * traversal shows the result. Small batches (a keystroke echo, a
-     * toggle) still land in the frame that asked for them.
+     * toggle) still land in the frame that asked for them, and so do the
+     * small batches of a state stream that piled up during a long frame
+     * ([isHeavyCommit] counts a repeated property once).
      */
     private var commitAfterFrameScheduled = false
 
@@ -177,7 +179,7 @@ class PamRuntime(
         if (!scrolling && SystemClock.uptimeMillis() - lastInteractionUptime <= INTERACTION_COMMIT_WINDOW_MS) {
             return false
         }
-        if (pendingBatches.sumOf { it.mutations.size } < HEAVY_COMMIT_MUTATIONS && !scrolling) {
+        if (!scrolling && !isHeavyCommit(pendingBatches, HEAVY_COMMIT_MUTATIONS, PendingBatch::mutations)) {
             return false
         }
         commitAfterFrameScheduled = true
