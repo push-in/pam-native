@@ -16,14 +16,20 @@ automation-friendly scenarios:
 
 1. cold startup from clean application state until `reportFullyDrawn()`;
 2. 30 keyed property patches, including memory plus decode/mount trace sections;
-3. repeated flings through 10,000 recycled rows.
+3. repeated flings through 10,000 recycled rows (six swipes whose events
+   carry the same times on both apps, 12 moves 33 ms apart, injected without
+   waiting for the app, then 3 s for the last fling to end inside the trace;
+   `listWithImages` swipes the same way).
 
 The contract adds five more, which run when the instrumentation receives
 `pamContractScenarios=all` (`pam mobile benchmark` and the renderer CI job
 keep the three above):
 
 4. `phpStateStream`: PHP changes a text and a progress bar every 8 ms for 5 s
-   while the 10,000-row list below keeps scrolling, on `Timers::every(8, …)`
+   while the 10,000-row list below keeps scrolling (alternating swipes, from
+   six swipes below the top so that a fling never reaches the edge: the
+   overscroll stretch draws into an offscreen layer, a 100-260 ms frame on
+   the emulator), on `Timers::every(8, …)`
    (fixed cadence: each tick is due 8 ms after the previous one, however
    late the timer and the worker were). The Compose app's stream and chat
    keep the same cadence and skip overdue ticks the same way. The state changes
@@ -308,6 +314,52 @@ A change of more than 5% in the 2-vCPU column without an explanation is a
 regression to look into. A pass that fails before its reports leaves its
 column `missing` and says so under the table.
 
+### Frame ratios across runs
+
+Like the cold-start ratio, the frame goal of board #702 (PAM Native within
+±5% of native) does not settle from one run: on the same commit, the
+`phpStateStream` CPU P99 ratio was 1.13×, 1.29× and 1.01× in three runs
+(board #1315). `frames.py` reads N runs of each app and gives, for each frame scenario
+(`phpStateStream`, `phpStateStreamBare`, `chatStream`, `keyboardOpen`,
+`animation`, `listWithImages`, `virtualizedListScroll`), the PAM ÷ native
+ratio of `frameDurationCpuMs` P50, P90 and P99 and of `frameOverrunMs` P99:
+the ratio of each run, their geometric mean and a 95% interval. A run's
+percentile is the AndroidX one (linear interpolation over every frame of
+every iteration), the value `comparison.md` prints for P50 and P99. The
+interval comes from the bootstrap `startup.py` uses (`bootstrap.py`: 2,000
+resamples, fixed seed, so the same reports always give the same interval),
+and it resamples whole iterations within each run, since the frames of one
+scroll or stream are not independent.
+
+The last column reads the interval against 1.05×: `meets` when the whole
+interval is at or below it, `misses` when the whole interval is above it,
+and `undecided, pool more runs` otherwise. An overrun P99 at or below zero
+(every frame on time) has no ratio. The new state per frame of the streams
+(`streamNewStatePerFrame`, the median of each run's iterations) is pooled
+the same way; there more is better, so it meets the 1.00× ± 5% goal when the
+whole interval is at or above 0.95×.
+
+Download each run's 4-vCPU artifact (a pull request run, or the `4` pass of
+a scheduled one) and pass the runs in the same order to `--pam` and
+`--native`. Pool only runs of the same commit:
+
+```sh
+for run in 52012282625 52014277976 52014281061; do
+  gh run download "$run" -R push-in/pam-native -n native-baseline-benchmark-4vcpu -D "runs/$run"
+done
+python3 benchmarks/mobile/frames.py --output out \
+  --pam runs/52012282625/pam runs/52014277976/pam runs/52014281061/pam \
+  --native runs/52012282625/native runs/52014277976/native runs/52014281061/native
+```
+
+It writes `out/frames.md` and `out/frames.json` (per-run values and ratios,
+the pooled ratio, the interval and the verdict of each row). With a
+different number of runs on each side, the percentiles of the pooled
+iterations are compared instead, and the table has no per-run columns. Each
+artifact is about 220 MiB with its traces; `frames.py` reads only the JSON
+reports, so the traces can go once it ran.
+
+
 ### Where the idle memory goes
 
 After both runs, `measure` switches adb to root and runs `idleMemory` again in
@@ -331,6 +383,17 @@ charges each app, OPcache's shared memory included, and on the emulator it
 repeats within about 100 KiB between runs of the same code, unlike the
 startup and frame proportions. Every report is still written first. Where
 the difference goes is in `idle-memory.md` of the run's artifact.
+
+On an emulator with 4 vCPUs or more, the one the #702 goals are set on,
+`report` also fails when either PHP state stream shows a new state on fewer
+frames than the native app: the median `streamNewStatePerFrame` of PAM
+Native divided by the native app's is below 0.98×
+(`compare.py --fail-below-new-state-ratio`, board #1313). The proportion
+leaves out the emulator's speed, since both apps lose frames on a slow
+runner. After pam-native#462, six runs gave 0.989× to 1.01×; the commit
+deferral that change fixed gave 0.975× to 0.989× and failed nothing. A stream
+whose new state per frame is missing from either report fails too. The 2-vCPU
+pass of the weekly run is a stress run and only reports.
 
 Still under the rooted adb, `measure` then records one heapprofd profile per
 app (`perfetto` on the emulator, `sampling_interval_bytes` 4096): a cold

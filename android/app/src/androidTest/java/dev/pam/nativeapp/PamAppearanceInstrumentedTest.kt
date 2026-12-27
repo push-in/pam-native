@@ -104,6 +104,28 @@ class PamAppearanceInstrumentedTest {
     }
 
     @Test
+    fun overrideConfigurationReadsThePreferenceOnlyBelowAndroid12() {
+        assertTrue(PamAppearance.persist(context, PamAppearance.MODE_DARK))
+        val override = PamAppearance.overrideConfiguration(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            assertNull(override)
+            // attachBaseContext must not wait for the preferences file (#1357).
+            val unreadable = object : android.content.ContextWrapper(context) {
+                override fun getApplicationContext(): Context = this
+
+                override fun getSharedPreferences(name: String?, mode: Int) =
+                    throw AssertionError("read $name on Android 12+")
+            }
+            assertNull(PamAppearance.overrideConfiguration(unreadable))
+        } else {
+            assertEquals(
+                Configuration.UI_MODE_NIGHT_YES,
+                override!!.uiMode and Configuration.UI_MODE_NIGHT_MASK,
+            )
+        }
+    }
+
+    @Test
     fun persistedDarkOverridePaintsTheWindowAndExportsBootMetricsBeforeContent() {
         assertTrue(PamAppearance.persist(context, PamAppearance.MODE_DARK))
         val launched = instrumentation.startActivitySync(

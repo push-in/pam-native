@@ -1883,9 +1883,9 @@ class PamRenderer(
      * pools. The lists keep their prefetch and view-cache budgets; only a
      * critical trim lowers those.
      */
-    fun trimMemory(critical: Boolean, hidden: Boolean = false) {
+    fun trimMemory(critical: Boolean, hidden: Boolean = false, cached: Boolean = false) {
         check(Looper.myLooper() == Looper.getMainLooper())
-        imageLoader.trimMemory(critical, hidden)
+        imageLoader.trimMemory(critical, hidden, cached)
         if (hidden && !critical) {
             releaseParkedCells { true }
             val recyclerLists = snapshotValues<PamRecyclerList>(views.size(), views::valueAt)

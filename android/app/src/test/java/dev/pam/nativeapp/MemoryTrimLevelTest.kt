@@ -4,6 +4,7 @@ import android.content.ComponentCallbacks2
 import dev.pam.nativeapp.PamActivity.Companion.MEMORY_PRESSURE_CRITICAL
 import dev.pam.nativeapp.PamActivity.Companion.MEMORY_PRESSURE_MODERATE
 import dev.pam.nativeapp.PamActivity.Companion.memoryPressureForTrimLevel
+import dev.pam.nativeapp.PamActivity.Companion.trimLevelCachesProcess
 import dev.pam.nativeapp.PamActivity.Companion.trimLevelHidesUi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,6 +52,25 @@ class MemoryTrimLevelTest {
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
         )) {
             assertFalse("level $level", trimLevelHidesUi(level))
+        }
+    }
+
+    @Test
+    fun onlyACachedProcessDropsDecodedPhotos() {
+        for (level in listOf(
+            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
+            ComponentCallbacks2.TRIM_MEMORY_MODERATE,
+            ComponentCallbacks2.TRIM_MEMORY_COMPLETE,
+        )) {
+            assertTrue("level $level", trimLevelCachesProcess(level))
+        }
+        for (level in listOf(
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE,
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+            ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN,
+        )) {
+            assertFalse("level $level", trimLevelCachesProcess(level))
         }
     }
 }

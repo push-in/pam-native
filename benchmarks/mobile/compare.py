@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,12 @@ def arguments() -> argparse.Namespace:
         "--contract",
         type=Path,
         default=Path(__file__).with_name("contract.json"),
+    )
+    parser.add_argument(
+        "--fail-below-new-state-ratio",
+        action="store_true",
+        help="with --native: after writing the report, exit with status 3 when a PHP state stream "
+        f"shows new states on fewer frames than {MIN_NEW_STATE_RATIO:.2f}× the native app",
     )
     return parser.parse_args()
 
@@ -366,6 +373,7 @@ def render_stream(
 
     pam_per_frame = iteration_runs(pam_entries, scenario, PER_FRAME)
     native_per_frame = iteration_runs(native_entries, scenario, PER_FRAME)
+    medians = new_state_medians(pam_entries, native_entries, scenario)
 
     rows = [
         (
@@ -412,20 +420,73 @@ def render_stream(
             "were overwritten before any frame drew them. The 5 s stream asks for 625.",
         ],
     )
-    if pam_per_frame and native_per_frame:
-        pam_median = statistic({"runs": pam_per_frame}, "median")
-        native_median = statistic({"runs": native_per_frame}, "median")
-        if pam_median is not None and native_median:
-            lines.append(
-                f"New state per frame, median: PAM Native {pam_median:.3f}, native {native_median:.3f}, "
-                f"PAM ÷ native {pam_median / native_median:.2f}× (higher is better; the #702 target is 1.00× ± 5%).",
-            )
+    if medians is not None:
+        pam_median, native_median = medians
+        lines.append(
+            f"New state per frame, median: PAM Native {pam_median:.3f}, native {native_median:.3f}, "
+            f"PAM ÷ native {pam_median / native_median:.2f}× (higher is better; the #702 target is 1.00× ± 5%).",
+        )
     lines.append("")
     return "\n".join(lines)
 
 
 # StreamStateFramesMetric (android/macrobenchmark): frames of the stream that showed a new state.
 PER_FRAME = "streamNewStatePerFrame"
+
+# The floor of the baseline gate on PER_FRAME, as PAM ÷ native of the iteration
+# medians (board #1313). After pam-native#462, six 4-vCPU runs of both streams
+# gave 0.989× to 1.01×; the commit deferral that change fixed (board #1290) gave
+# 0.975× to 0.989× and failed no job. A regression like the one board #822
+# fixed (0.73 new state per frame) fails by far.
+MIN_NEW_STATE_RATIO = 0.98
+
+# Exit status of --fail-below-new-state-ratio when the report was written but a
+# stream misses the floor, so the CI tells it from a report that failed.
+GOAL_MISSED = 3
+
+
+def new_state_medians(
+    pam_entries: list[dict[str, Any]],
+    native_entries: list[dict[str, Any]],
+    scenario: str,
+) -> tuple[float, float] | None:
+    """Medians of the per-iteration ``streamNewStatePerFrame``, PAM Native and native."""
+    pam_per_frame = iteration_runs(pam_entries, scenario, PER_FRAME)
+    native_per_frame = iteration_runs(native_entries, scenario, PER_FRAME)
+    if not pam_per_frame or not native_per_frame:
+        return None
+    pam_median = statistic({"runs": pam_per_frame}, "median")
+    native_median = statistic({"runs": native_per_frame}, "median")
+    if pam_median is None or not native_median:
+        return None
+    return pam_median, native_median
+
+
+def new_state_failures(
+    pam_entries: list[dict[str, Any]],
+    native_entries: list[dict[str, Any]],
+    scenarios: list[str] | tuple[str, ...],
+    minimum: float = MIN_NEW_STATE_RATIO,
+) -> list[str]:
+    """Streams whose PAM ÷ native new state per frame is below ``minimum``.
+
+    A stream without the metric in either report fails too: the gate cannot
+    pass on a number it did not read.
+    """
+    failures: list[str] = []
+    for scenario in scenarios:
+        medians = new_state_medians(pam_entries, native_entries, scenario)
+        if medians is None:
+            failures.append(f"`{scenario}`: no `{PER_FRAME}` iterations in both reports to check.")
+            continue
+        pam_median, native_median = medians
+        ratio = pam_median / native_median
+        if ratio < minimum:
+            failures.append(
+                f"`{scenario}`: new state per frame, median, PAM Native {pam_median:.3f} ÷ native "
+                f"{native_median:.3f} = {ratio:.3f}×, below the {minimum:.2f}× floor.",
+            )
+    return failures
 
 
 def main() -> None:
@@ -459,6 +520,17 @@ def main() -> None:
     options.output.parent.mkdir(parents=True, exist_ok=True)
     options.output.write_text(output, encoding="utf-8")
     print(options.output)
+    if options.fail_below_new_state_ratio:
+        if options.native is None:
+            raise SystemExit("--fail-below-new-state-ratio needs --native")
+        streams = [scenario for scenario in STREAMS if scenario in contract_scenarios(contract)]
+        failures = new_state_failures(reports(options.pam), reports(options.native), streams)
+        if failures:
+            print("The #702 goal of applying every PHP state the frame rate allows is missed:", file=sys.stderr)
+            for failure in failures:
+                print(f"- {failure}", file=sys.stderr)
+            raise SystemExit(GOAL_MISSED)
+        print(f"New state per frame: PAM ÷ native at or above {MIN_NEW_STATE_RATIO:.2f}× in {', '.join(streams)}.")
 
 
 if __name__ == "__main__":

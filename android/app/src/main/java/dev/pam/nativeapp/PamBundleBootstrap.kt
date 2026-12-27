@@ -58,6 +58,7 @@ internal object PamBundleBootstrap {
                         runCatching {
                             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
                         }
+                        StartupPreferences.load(application)
                         task.run()
                     },
                     "pam-asset-install",
@@ -93,6 +94,27 @@ internal object PamBundleBootstrap {
                 if (pending === task) pending = null
             }
             throw error.cause ?: error
+        }
+    }
+}
+
+/**
+ * The SharedPreferences files the main thread reads before the first frame:
+ * the appearance mode (`attachBaseContext` below Android 12, then
+ * `onCreate`) and the text scale PHP boots with (`launchRuntime`). The first
+ * `getSharedPreferences` of a file starts a loader thread and the first read
+ * waits for it; on a cold start that thread competes with the bundle
+ * install's threads for creation and the main thread slept up to 65 ms on it
+ * (#1357). Started from `pam-asset-install` at the start of the process, the
+ * files are loaded long before the activity asks.
+ */
+internal object StartupPreferences {
+    val names: List<String> = listOf(PamAppearance.PREFERENCES, PamTextScale.PREFERENCES)
+
+    /** Starts loading [names] and returns at once; a failure is left to the reader. */
+    fun load(context: Context) {
+        for (name in names) {
+            runCatching { context.getSharedPreferences(name, Context.MODE_PRIVATE) }
         }
     }
 }

@@ -3,6 +3,8 @@ package dev.pam.nativeapp.benchmark
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.os.Trace
+import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.FrameTimingMetric
@@ -157,9 +159,9 @@ class PamNativeBenchmark {
         },
         measureBlock = {
             repeat(SCROLLS_PER_ITERATION) {
-                device.swipeUp()
+                flingUp()
             }
-            device.waitForIdle()
+            settleAfterFling()
         },
     )
 
@@ -198,6 +200,19 @@ class PamNativeBenchmark {
                     device.requireObject("benchmark-stream-route").click()
                 }
                 device.requireObject("benchmark-stream-list")
+                // The swipes below alternate, so the list wanders around
+                // where it starts. From the top, a fling back up hit the edge
+                // in 3 of 15 PAM Native iterations and 1 of 15 Compose ones:
+                // the overscroll stretch draws the whole list into an
+                // offscreen layer, and on the emulator every frame of it
+                // waits 100-260 ms on the GL fence. Those frames were the
+                // P99 of both apps (board #1307). Start far from the edge.
+                repeat(STREAM_LIST_OFFSET_SWIPES) {
+                    device.swipeUp()
+                }
+                // waitForIdle() returns while a Compose fling still runs.
+                SystemClock.sleep(STREAM_FLING_SETTLE_MS)
+                device.waitForIdle()
             },
             measureBlock = {
                 // A screen that changes every 8 ms is never idle, and every
@@ -206,13 +221,23 @@ class PamNativeBenchmark {
                 // looked up only after the 5 s stream had already ended.
                 withoutIdleWait {
                     device.requireObject(start).click()
+                    // The stream starts with the click; finding the status
+                    // took up to a few hundred ms on the emulator, and
+                    // counting from there kept the swipes going after the
+                    // stream had ended (board #1307).
+                    val until = SystemClock.uptimeMillis() + STREAM_DURATION_MS
                     // Only shown while a stream runs (or before the first one):
                     // the previous iteration left "benchmark-stream-done".
                     device.requireObject("benchmark-stream-status")
-                    val until = SystemClock.uptimeMillis() + STREAM_DURATION_MS
                     var up = true
-                    while (SystemClock.uptimeMillis() < until) {
+                    var swipeMs = 0L
+                    // A swipe that would end after the stream is not started:
+                    // in phpStateStreamBare the list comes back at its top
+                    // when the stream ends, under that swipe.
+                    while (SystemClock.uptimeMillis() + swipeMs < until) {
+                        val began = SystemClock.uptimeMillis()
                         if (up) device.swipeUp() else device.swipeDown()
+                        swipeMs = maxOf(swipeMs, SystemClock.uptimeMillis() - began)
                         up = !up
                     }
                     val done = device.requireObject("benchmark-stream-done", STREAM_DURATION_MS)
@@ -243,9 +268,9 @@ class PamNativeBenchmark {
             },
             measureBlock = {
                 repeat(SCROLLS_PER_ITERATION) {
-                    device.swipeUp()
+                    flingUp()
                 }
-                device.waitForIdle()
+                settleAfterFling()
             },
         )
     }
@@ -560,6 +585,58 @@ class PamNativeBenchmark {
         requireObject("benchmark-counter")
     }
 
+    /**
+     * A swipe up the middle of the screen whose events carry times on a
+     * fixed grid ([FLING_STEPS] moves, [FLING_STEP_MS] apart) and are
+     * injected without waiting for the app. `UiDevice.swipe()` injects each
+     * event synchronously and stamps it when it goes out, so its spacing
+     * followed the app under test: 26-79 ms on the emulator instead of 5 ms.
+     * Both VelocityTrackers drop samples more than 40 ms apart, so whether
+     * the last swipe flung depended on how slow the app's frames were (the
+     * Compose app flung in 3 of 10 iterations, PAM Native in 9 of 10). With
+     * the same times, both apps compute the same velocity (board #1304).
+     */
+    private fun MacrobenchmarkScope.flingUp() {
+        val automation = InstrumentationRegistry.getInstrumentation()
+            .getUiAutomation(Configurator.getInstance().uiAutomationFlags)
+        val x = device.displayWidth / 2f
+        val fromY = device.displayHeight * 3 / 4f
+        val toY = device.displayHeight / 4f
+        val downAt = SystemClock.uptimeMillis()
+        fun inject(action: Int, step: Int) {
+            val at = downAt + step * FLING_STEP_MS
+            val wait = at - SystemClock.uptimeMillis()
+            if (wait > 0) SystemClock.sleep(wait)
+            val y = fromY + (toY - fromY) * step / FLING_STEPS
+            val event = MotionEvent.obtain(downAt, at, action, x, y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try {
+                check(automation.injectInputEvent(event, false)) {
+                    "Injecting ${MotionEvent.actionToString(action)} failed"
+                }
+            } finally {
+                event.recycle()
+            }
+        }
+        inject(MotionEvent.ACTION_DOWN, 0)
+        for (step in 1..FLING_STEPS) inject(MotionEvent.ACTION_MOVE, step)
+        // Same time and place as the last move: no gap for a tracker to read
+        // as the finger stopping.
+        inject(MotionEvent.ACTION_UP, FLING_STEPS)
+    }
+
+    /**
+     * Keeps the fling after the last swipe inside the trace on both apps.
+     * `waitForIdle()` alone returns once accessibility events stop: a
+     * RecyclerView keeps sending TYPE_VIEW_SCROLLED until its fling ends and
+     * Compose does not, so the trace held PAM's whole fling (~30-45 frames)
+     * and 1-7 frames of the Compose one (board #1304).
+     */
+    private fun MacrobenchmarkScope.settleAfterFling() {
+        SystemClock.sleep(FLING_SETTLE_MS)
+        device.waitForIdle()
+    }
+
     private inline fun <T> withoutIdleWait(block: () -> T): T {
         val configurator = Configurator.getInstance()
         val previous = configurator.getWaitForIdleTimeout()
@@ -599,10 +676,27 @@ class PamNativeBenchmark {
         const val SWIPE_STEPS = 12
         const val UI_TIMEOUT_MS = 5_000L
         const val STREAM_DURATION_MS = 5_000L
+
+        /** Swipes that take the stream's list away from its top (board #1307). */
+        const val STREAM_LIST_OFFSET_SWIPES = 6
+
+        /** Longer than the fling after a [SWIPE_STEPS] swipe on either app. */
+        const val STREAM_FLING_SETTLE_MS = 3_000L
         const val IDLE_AFTER_FIRST_FRAME_MS = 5_000L
         const val IDLE_CPU_SETTLE_MS = 8_000L
         const val IDLE_CPU_WINDOW_MS = 10_000L
         const val UI_SETTLE_MS = 1_000L
+        /** Longer than the fling after a [flingUp] on either app. */
+        const val FLING_SETTLE_MS = 3_000L
+
+        /**
+         * The pace a 12-step `UiDevice.swipe()` had on the emulator when the
+         * app kept up (33-34 ms per event), below the trackers' 40 ms cut.
+         * At 16 ms both apps ran every drag frame at the emulator's GL limit
+         * and the scenario no longer told them apart (board #1304).
+         */
+        const val FLING_STEPS = SWIPE_STEPS
+        const val FLING_STEP_MS = 33L
         const val MAX_BACK_PRESSES = 4
         const val KEYBOARD_ROUNDS = 3
         const val TYPED_TEXT = "pamnativekeyboardbench24"
