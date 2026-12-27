@@ -163,7 +163,15 @@ class PackageBudgetGateTests(unittest.TestCase):
                 1,
             )
         self.assertEqual(workflow.count(".package-budget.json\""), 9)
-        self.assertEqual(workflow.count("dist/*.package-budget.json"), 3)
+        # Each packaging job records the digest of its budget report, and the
+        # attest job attests exactly those digests (#217).
+        self.assertEqual(
+            workflow.count("*.package-budget.json *.reproducibility.json"), 3
+        )
+        self.assertLess(
+            workflow.index("Enforce the iOS package budget"),
+            workflow.index("Record the digests of the files to attest"),
+        )
         self.assertLess(
             workflow.index("Enforce the iOS package budget"),
             workflow.index("actions/attest-build-provenance@"),
