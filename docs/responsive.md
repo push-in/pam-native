@@ -151,6 +151,12 @@ What stays with the app:
   `android.orientations` on screens at least 600 dp wide (`targetSdk` 36),
   so a portrait-only app also runs in landscape on tablets and unfolded
   foldables. Use the window size classes above rather than the device type.
+  iPadOS 26 does the same for an app with fewer than four `ios.orientations`:
+  `UIRequiresFullScreen`, which used to keep such an app full screen, is
+  deprecated, so `ios:prepare` also writes
+  `UIRequiresFullScreenIgnoredStartingWithVersion` (26). On iPadOS 26 and
+  later the app resizes in a window like any other and keeps its orientation
+  only while it fills the screen; earlier versions keep the full-screen mode.
 - **Plugins with a camera or other native views** follow their own
   documentation for rotation.
 - **Test on a foldable and a tablet emulator** (Android Studio's "Foldable"
