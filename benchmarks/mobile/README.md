@@ -308,6 +308,52 @@ A change of more than 5% in the 2-vCPU column without an explanation is a
 regression to look into. A pass that fails before its reports leaves its
 column `missing` and says so under the table.
 
+### Frame ratios across runs
+
+Like the cold-start ratio, the frame goal of board #702 (PAM Native within
+±5% of native) does not settle from one run: on the same commit, the
+`phpStateStream` CPU P99 ratio was 1.13×, 1.29× and 1.01× in three runs
+(board #1315). `frames.py` reads N runs of each app and gives, for each frame scenario
+(`phpStateStream`, `phpStateStreamBare`, `chatStream`, `keyboardOpen`,
+`animation`, `listWithImages`, `virtualizedListScroll`), the PAM ÷ native
+ratio of `frameDurationCpuMs` P50, P90 and P99 and of `frameOverrunMs` P99:
+the ratio of each run, their geometric mean and a 95% interval. A run's
+percentile is the AndroidX one (linear interpolation over every frame of
+every iteration), the value `comparison.md` prints for P50 and P99. The
+interval comes from the bootstrap `startup.py` uses (`bootstrap.py`: 2,000
+resamples, fixed seed, so the same reports always give the same interval),
+and it resamples whole iterations within each run, since the frames of one
+scroll or stream are not independent.
+
+The last column reads the interval against 1.05×: `meets` when the whole
+interval is at or below it, `misses` when the whole interval is above it,
+and `undecided, pool more runs` otherwise. An overrun P99 at or below zero
+(every frame on time) has no ratio. The new state per frame of the streams
+(`streamNewStatePerFrame`, the median of each run's iterations) is pooled
+the same way; there more is better, so it meets the 1.00× ± 5% goal when the
+whole interval is at or above 0.95×.
+
+Download each run's 4-vCPU artifact (a pull request run, or the `4` pass of
+a scheduled one) and pass the runs in the same order to `--pam` and
+`--native`. Pool only runs of the same commit:
+
+```sh
+for run in 52012282625 52014277976 52014281061; do
+  gh run download "$run" -R push-in/pam-native -n native-baseline-benchmark-4vcpu -D "runs/$run"
+done
+python3 benchmarks/mobile/frames.py --output out \
+  --pam runs/52012282625/pam runs/52014277976/pam runs/52014281061/pam \
+  --native runs/52012282625/native runs/52014277976/native runs/52014281061/native
+```
+
+It writes `out/frames.md` and `out/frames.json` (per-run values and ratios,
+the pooled ratio, the interval and the verdict of each row). With a
+different number of runs on each side, the percentiles of the pooled
+iterations are compared instead, and the table has no per-run columns. Each
+artifact is about 220 MiB with its traces; `frames.py` reads only the JSON
+reports, so the traces can go once it ran.
+
+
 ### Where the idle memory goes
 
 After both runs, `measure` switches adb to root and runs `idleMemory` again in
