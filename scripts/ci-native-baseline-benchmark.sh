@@ -322,9 +322,28 @@ native_heap_report() {
 }
 
 report() {
-  local target_missed=0
+  local target_missed=0 compared=0
+  # Numbers from emulators with different vCPU counts do not compare (ADR
+  # 0047): every report's title says which one measured it.
+  local cpus
+  cpus=$(sed -n 's/^cpus=\([0-9][0-9]*\)$/\1/p' "$results/device.txt")
+  # The #702 goals are set at 4 vCPUs. There, a PHP state stream that shows a
+  # new state on fewer frames than the native app (board #1313) fails the job
+  # once the other reports are written; fewer vCPUs are a stress pass that
+  # only reports.
+  local new_state_gate=()
+  if [[ -n $cpus ]] && ((cpus >= 4)); then
+    new_state_gate=(--fail-below-new-state-ratio)
+  fi
   python3 "$root/benchmarks/mobile/compare.py" \
-    --pam "$results/pam" --native "$results/native" --output "$results/comparison.md"
+    --pam "$results/pam" --native "$results/native" --output "$results/comparison.md" \
+    "${new_state_gate[@]}" || compared=$?
+  # 3: the report is written and only the new-state floor was missed.
+  if ((compared == 3)); then
+    target_missed=1
+  elif ((compared != 0)); then
+    return "$compared"
+  fi
   {
     echo
     echo "## Run"
@@ -360,10 +379,6 @@ report() {
   native_heap_report
   local reports=(comparison idle-memory native-heap idle-cpu stages startup startup-installed startup-ota
     scroll-frames-images scroll-frames-list)
-  # Numbers from emulators with different vCPU counts do not compare (ADR
-  # 0047): every report's title says which one measured it.
-  local cpus
-  cpus=$(sed -n 's/^cpus=\([0-9][0-9]*\)$/\1/p' "$results/device.txt")
   if [[ -n $cpus ]]; then
     for report in "${reports[@]}"; do
       sed -i "0,/^#/s/^\(#\{1,\} .*\)$/\1 ($cpus vCPUs)/" "$results/$report.md"

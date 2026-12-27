@@ -407,20 +407,23 @@ class CompareReportsTest(unittest.TestCase):
         self.assertEqual(rows.index("coldStartup"), 0)
         self.assertLess(rows.index("phpStateStream"), rows.index("idleMemory"))
 
+    @staticmethod
+    def write_report(directory: Path, values: dict[tuple[str, str, str], object]) -> None:
+        entries: dict[str, dict] = {}
+        for (scenario, metric, summary), value in values.items():
+            entries.setdefault(scenario, {"name": scenario, "metrics": {}})
+            entries[scenario]["metrics"].setdefault(metric, {})[summary] = value
+        directory.mkdir()
+        (directory / "benchmarkData.json").write_text(
+            json.dumps({"benchmarks": list(entries.values())}),
+        )
+
     def test_command_line_compares_against_native_without_react_native(self) -> None:
         import json
         import subprocess
         import tempfile
 
-        def write(directory: Path, values: dict[tuple[str, str, str], float]) -> None:
-            entries: dict[str, dict] = {}
-            for (scenario, metric, summary), value in values.items():
-                entries.setdefault(scenario, {"name": scenario, "metrics": {}})
-                entries[scenario]["metrics"].setdefault(metric, {})[summary] = value
-            directory.mkdir()
-            (directory / "benchmarkData.json").write_text(
-                json.dumps({"benchmarks": list(entries.values())}),
-            )
+        write = self.write_report
 
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -517,6 +520,107 @@ class CompareReportsTest(unittest.TestCase):
         self.assertIn("New state per frame, median: PAM Native 0.940, native 1.000, PAM ÷ native 0.94×", section)
         self.assertIn("| new state per frame (`streamNewStatePerFrame`) | 0.940, 0.951, 0.906, 0.944, 0.934 | missing |", pam_only)
         self.assertNotIn("PAM ÷ native", pam_only)
+
+    # Board #1313: streamNewStatePerFrame per iteration, 4 vCPUs. After
+    # pam-native#462, run 52044129209 (phpStateStreamBare) has the lowest
+    # PAM ÷ native of six runs; run 52014277976 (phpStateStream) is the main
+    # before it, with the commit deferral of board #1290.
+    AFTER_FIX = ([0.989, 0.989, 0.985, 0.990, 0.985], [0.994, 1.0, 1.0, 1.0, 1.0])
+    DEFERRED_COMMITS = ([0.902, 0.963, 0.988, 0.969, 0.975], [0.988, 1.0, 0.994, 0.994, 0.994])
+
+    @staticmethod
+    def per_frame_entries(scenario: str, runs: list[float]) -> list[dict]:
+        return [{"name": scenario, "metrics": {"streamNewStatePerFrame": {"runs": runs}}}]
+
+    def test_new_state_floor_passes_the_streams_after_the_commit_fix(self) -> None:
+        pam, native = self.AFTER_FIX
+
+        self.assertEqual(compare.new_state_medians(
+            self.per_frame_entries("phpStateStreamBare", pam),
+            self.per_frame_entries("phpStateStreamBare", native),
+            "phpStateStreamBare",
+        ), (0.989, 1.0))
+        self.assertEqual([], compare.new_state_failures(
+            self.per_frame_entries("phpStateStreamBare", pam),
+            self.per_frame_entries("phpStateStreamBare", native),
+            ["phpStateStreamBare"],
+        ))
+
+    def test_new_state_floor_fails_deferred_commits_and_fewer_new_states(self) -> None:
+        pam, native = self.DEFERRED_COMMITS
+        deferred = compare.new_state_failures(
+            self.per_frame_entries("phpStateStream", pam),
+            self.per_frame_entries("phpStateStream", native),
+            ["phpStateStream"],
+        )
+        # Board #1057's PAM Native runs against a native app at 1.00.
+        fewer = compare.new_state_failures(
+            self.per_frame_entries("phpStateStream", [0.93989, 0.95055, 0.90625, 0.94444, 0.93367]),
+            self.per_frame_entries("phpStateStream", [1.0, 0.99444, 1.0, 0.98947, 1.0]),
+            ["phpStateStream"],
+        )
+
+        self.assertEqual([
+            "`phpStateStream`: new state per frame, median, PAM Native 0.969 ÷ native 0.994 = 0.975×, "
+            "below the 0.98× floor.",
+        ], deferred)
+        self.assertEqual(1, len(fewer))
+        self.assertIn("= 0.940×", fewer[0])
+
+    def test_new_state_floor_compares_with_the_native_app_not_with_one(self) -> None:
+        # Both apps drop on a slow runner: PAM Native 0.960 against 0.970 is 0.990×.
+        self.assertEqual([], compare.new_state_failures(
+            self.per_frame_entries("phpStateStream", [0.96, 0.96, 0.96]),
+            self.per_frame_entries("phpStateStream", [0.97, 0.97, 0.97]),
+            ["phpStateStream"],
+        ))
+
+    def test_new_state_floor_fails_a_stream_it_cannot_read(self) -> None:
+        pam, native = self.AFTER_FIX
+
+        failures = compare.new_state_failures(
+            self.per_frame_entries("phpStateStream", pam),
+            [{"name": "phpStateStream", "metrics": {"streamFrames": {"runs": [180.0]}}}],
+            ["phpStateStream", "phpStateStreamBare"],
+        )
+
+        self.assertEqual([
+            "`phpStateStream`: no `streamNewStatePerFrame` iterations in both reports to check.",
+            "`phpStateStreamBare`: no `streamNewStatePerFrame` iterations in both reports to check.",
+        ], failures)
+
+    def test_command_line_writes_the_report_then_fails_below_the_new_state_floor(self) -> None:
+        import subprocess
+        import tempfile
+
+        def run(root: Path, pam_runs: list[float], native_runs: list[float], *flags: str) -> subprocess.CompletedProcess:
+            for name, report, runs in (
+                ("pam", self.full_report(pam=True), pam_runs),
+                ("native", self.full_report(pam=False), native_runs),
+            ):
+                for scenario in compare.STREAMS:
+                    report[(scenario, "streamNewStatePerFrame", "runs")] = runs
+                self.write_report(root / name, report)
+            return subprocess.run(
+                [sys.executable, str(Path(compare.__file__)), "--pam", str(root / "pam"),
+                 "--native", str(root / "native"), "--output", str(root / "out.md"), *flags],
+                capture_output=True, text=True, check=False,
+            )
+
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second, \
+                tempfile.TemporaryDirectory() as third:
+            met = run(Path(first), *self.AFTER_FIX, "--fail-below-new-state-ratio")
+            missed = run(Path(second), *self.DEFERRED_COMMITS, "--fail-below-new-state-ratio")
+            missed_report = (Path(second) / "out.md").read_text()
+            reported = run(Path(third), *self.DEFERRED_COMMITS)
+
+        self.assertEqual(met.returncode, 0, met.stderr)
+        self.assertIn("at or above 0.98× in phpStateStream, phpStateStreamBare", met.stdout)
+        self.assertEqual(missed.returncode, compare.GOAL_MISSED, missed.stderr)
+        self.assertIn("- `phpStateStream`: new state per frame, median, PAM Native 0.969", missed.stderr)
+        self.assertIn("- `phpStateStreamBare`:", missed.stderr)
+        self.assertIn("New state per frame, median: PAM Native 0.969, native 0.994", missed_report)
+        self.assertEqual(reported.returncode, 0, reported.stderr)
 
 
 

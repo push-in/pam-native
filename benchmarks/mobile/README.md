@@ -332,6 +332,17 @@ repeats within about 100 KiB between runs of the same code, unlike the
 startup and frame proportions. Every report is still written first. Where
 the difference goes is in `idle-memory.md` of the run's artifact.
 
+On an emulator with 4 vCPUs or more, the one the #702 goals are set on,
+`report` also fails when either PHP state stream shows a new state on fewer
+frames than the native app: the median `streamNewStatePerFrame` of PAM
+Native divided by the native app's is below 0.98×
+(`compare.py --fail-below-new-state-ratio`, board #1313). The proportion
+leaves out the emulator's speed, since both apps lose frames on a slow
+runner. After pam-native#462, six runs gave 0.989× to 1.01×; the commit
+deferral that change fixed gave 0.975× to 0.989× and failed nothing. A stream
+whose new state per frame is missing from either report fails too. The 2-vCPU
+pass of the weekly run is a stress run and only reports.
+
 Still under the rooted adb, `measure` then records one heapprofd profile per
 app (`perfetto` on the emulator, `sampling_interval_bytes` 4096): a cold
 launch, stopped 5 s after the first frame, so the allocations still
