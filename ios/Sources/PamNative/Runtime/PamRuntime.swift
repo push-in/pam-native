@@ -707,13 +707,7 @@ public final class PamRuntime {
         let phpConfiguration = PamPhpRuntimeConfiguration.current(debugBuild: false)
 #endif
         phpConfiguration.export()
-        NSLog(
-            "[PamNativePerf] php memory_limit=%@ opcache=%@ opcacheMemory=%@ immutableSources=%@",
-            getenv(PamPhpRuntimeConfiguration.memoryLimitVariable).map { String(cString: $0) } ?? "?",
-            getenv("PAM_NATIVE_OPCACHE").map { String(cString: $0) } == "0" ? "off" : "file-cache",
-            getenv(PamPhpRuntimeConfiguration.opcacheMemoryVariable).map { String(cString: $0) } ?? "?",
-            getenv(PamPhpRuntimeConfiguration.immutableSourcesVariable).map { String(cString: $0) } ?? "?"
-        )
+        NSLog("%@", PamPhpRuntimeConfiguration.perfLine { getenv($0).map { String(cString: $0) } })
 
         var startedHandle: UInt64 = 0
         stateLock.lock()
