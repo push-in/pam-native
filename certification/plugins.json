@@ -456,9 +456,9 @@
         {
             "repository": "pam-native-webrtc",
             "package": "pushinbr/pam-native-webrtc",
-            "version": "0.4.2",
-            "tag": "v0.4.2",
-            "commit": "31475a0d6620e3dc29b207a9d197410a80e8c11a",
+            "version": "0.4.3",
+            "tag": "v0.4.3",
+            "commit": "484a4ea09a856f63908ee5383a5c96c60395170b",
             "android": true,
             "ios": true,
             "prCi": true
