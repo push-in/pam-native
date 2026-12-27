@@ -39,9 +39,13 @@ parameters:
         - src/System/ComponentTimers.php
         - src/System/TimerBackgroundPolicy.php
         - src/Storage/StorageBudget.php
+        - tests/phpstan
     tmpDir: ../../../.pam-native/phpstan-singularity
     treatPhpDocTypesAsCertain: true
     reportUnmatchedIgnoredErrors: true
+    scanDirectories:
+        - src/Async
+        - src/Http
     scanFiles:
         - src/Crypto.php
         - src/CryptoBackend.php

@@ -68,7 +68,7 @@ final class HttpClient
         Http::normalizeHeaders($headers);
     }
 
-    /** @param Closure(Request): (Request|Thenable|null) $interceptor */
+    /** @param Closure(Request): (Request|Thenable<mixed>|null) $interceptor */
     public function onRequest(Closure $interceptor): self
     {
         $copy = clone $this;
@@ -77,7 +77,7 @@ final class HttpClient
         return $copy;
     }
 
-    /** @param Closure(Response): (Response|Thenable|null) $interceptor */
+    /** @param Closure(Response): (Response|Thenable<mixed>|null) $interceptor */
     public function onResponse(Closure $interceptor): self
     {
         $copy = clone $this;
@@ -86,7 +86,7 @@ final class HttpClient
         return $copy;
     }
 
-    /** @param Closure(HttpError): (Response|Request|Thenable|null) $interceptor */
+    /** @param Closure(HttpError): (Response|Request|Thenable<mixed>|null) $interceptor */
     public function onError(Closure $interceptor): self
     {
         $copy = clone $this;
@@ -243,12 +243,14 @@ final class HttpClient
 
     public function send(Request $request): PendingResponse
     {
+        /** @var Promise<Response> $promise settled only by settle() and recover(), with a Response or a Thenable of one */
         $promise = new Promise();
         $this->dispatch($request, $promise, 0);
 
         return new PendingResponse($promise);
     }
 
+    /** @param Promise<Response> $promise */
     private function dispatch(Request $request, Promise $promise, int $resends): void
     {
         if ($promise->state() !== PromiseState::Pending) return;
@@ -267,7 +269,11 @@ final class HttpClient
         );
     }
 
-    /** Runs the onRequest chain, each step possibly asynchronous. */
+    /**
+     * Runs the onRequest chain, each step possibly asynchronous.
+     *
+     * @return Thenable<mixed>
+     */
     private function intercept(Request $request, int $index): Thenable
     {
         $interceptor = $this->requestInterceptors[$index] ?? null;
@@ -287,6 +293,7 @@ final class HttpClient
         });
     }
 
+    /** @param Promise<Response> $promise */
     private function settle(HttpResponse $raw, Request $original, Request $prepared, Promise $promise, int $resends): void
     {
         $response = $raw->transportFailed() ? null : Response::fromTransport($raw, $prepared);
@@ -313,7 +320,11 @@ final class HttpClient
         $this->recover($error, 0, $promise, $resends);
     }
 
-    /** Runs the onResponse chain. */
+    /**
+     * Runs the onResponse chain.
+     *
+     * @return Thenable<mixed>
+     */
     private function respond(Response $response, int $index): Thenable
     {
         $interceptor = $this->responseInterceptors[$index] ?? null;
@@ -333,7 +344,11 @@ final class HttpClient
         });
     }
 
-    /** Runs onError handlers until one recovers (Response) or resends (Request). */
+    /**
+     * Runs onError handlers until one recovers (Response) or resends (Request).
+     *
+     * @param Promise<Response> $promise
+     */
     private function recover(HttpError $error, int $index, Promise $promise, int $resends): void
     {
         $handler = $this->errorInterceptors[$index] ?? null;
