@@ -918,6 +918,9 @@ final class PamVirtualListView: PamContentScrollView {
     /// leave the overscan (engine-driven); the flag is kept for parity and
     /// only widens the retained window when false, like Android's cache.
     var pamRemoveClippedSubviews = true
+    /// Rows given as strings (`Items` / `SectionItems`) instead of child
+    /// nodes; nil for a list of cells.
+    var pamStringRows: PamStringRows?
 
     /// Lands exactly on the target: deceleration in progress is stopped
     /// first (it otherwise kept moving after the jump). `animated` glides.
