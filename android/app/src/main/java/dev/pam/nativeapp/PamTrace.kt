@@ -70,6 +70,12 @@ internal object PamTrace {
     const val BUNDLE_PREFETCH = "PamNative.bundle.prefetch"
 
     /**
+     * On `pam-font-warm`, from the start of the process: the default
+     * typeface loaded and shaped before the first traversal (board #1363).
+     */
+    const val START_FONTS = "PamNative.fonts.warm"
+
+    /**
      * Inside [START_ON_CREATE] (board #1198), one after the other on the main
      * thread: the bundle resolution kicked off (`prepare`), the theme and
      * `super.onCreate` (`theme`), the appearance exported to PHP

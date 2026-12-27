@@ -42,6 +42,9 @@ internal object PamBundleBootstrap {
             runCatching {
                 OpcachePrefetch.start(OpcacheStamp.cacheDirectory(OpcacheStamp.stateDirectory(application.filesDir)))
             }
+            // The first text measured loads the default font: here, not
+            // on the main thread between the surface and the first frame.
+            runCatching { StartupFonts.start() }
             FutureTask {
                 val started = SystemClock.elapsedRealtime()
                 PamTrace.section(PamTrace.START_BUNDLE_INSTALL) {
