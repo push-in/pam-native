@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.os.Trace
 import android.view.InputDevice
 import android.view.MotionEvent
+import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.FrameTimingMetric
@@ -43,7 +44,7 @@ class PamNativeBenchmark {
     fun coldStartup() = benchmarkRule.measureRepeated(
         packageName = BuildConfig.TARGET_PACKAGE,
         metrics = listOf(StartupTimingMetric(), PamStartupStagesMetric()),
-        compilationMode = CompilationMode.None(),
+        compilationMode = CompilationMode.Partial(BaselineProfileMode.UseIfAvailable),
         startupMode = StartupMode.COLD,
         iterations = STARTUP_ITERATIONS,
         setupBlock = {
@@ -66,7 +67,7 @@ class PamNativeBenchmark {
         benchmarkRule.measureRepeated(
             packageName = BuildConfig.TARGET_PACKAGE,
             metrics = listOf(StartupTimingMetric(), PamStartupStagesMetric()),
-            compilationMode = CompilationMode.None(),
+            compilationMode = CompilationMode.Partial(BaselineProfileMode.UseIfAvailable),
             startupMode = StartupMode.COLD,
             iterations = STARTUP_ITERATIONS,
             setupBlock = {
