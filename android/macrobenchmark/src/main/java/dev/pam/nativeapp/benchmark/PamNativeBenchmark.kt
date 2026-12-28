@@ -43,7 +43,7 @@ class PamNativeBenchmark {
     fun coldStartup() = benchmarkRule.measureRepeated(
         packageName = BuildConfig.TARGET_PACKAGE,
         metrics = listOf(StartupTimingMetric(), PamStartupStagesMetric()),
-        compilationMode = CompilationMode.None(),
+        compilationMode = CompilationMode.Full(),
         startupMode = StartupMode.COLD,
         iterations = STARTUP_ITERATIONS,
         setupBlock = {
@@ -66,7 +66,7 @@ class PamNativeBenchmark {
         benchmarkRule.measureRepeated(
             packageName = BuildConfig.TARGET_PACKAGE,
             metrics = listOf(StartupTimingMetric(), PamStartupStagesMetric()),
-            compilationMode = CompilationMode.None(),
+            compilationMode = CompilationMode.Full(),
             startupMode = StartupMode.COLD,
             iterations = STARTUP_ITERATIONS,
             setupBlock = {
