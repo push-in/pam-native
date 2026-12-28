@@ -675,6 +675,9 @@ android {
         }
         create("benchmark") {
             initWith(getByName("release"))
+            // Profile collection (#702 probe): real names, as the Baseline Profile plugin's nonMinified variant.
+            isMinifyEnabled = false
+            isShrinkResources = false
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
             if (pamBenchmarkApplicationIdSuffix != null) {
