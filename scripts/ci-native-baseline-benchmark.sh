@@ -102,7 +102,7 @@ measure() {
   # a job: the suite that runs first can get a faster host for all of its
   # scenarios (board #1403). NATIVE_BASELINE_ORDER picks which one goes first;
   # the order is recorded next to the durations.
-  order=${NATIVE_BASELINE_ORDER:-pam native}
+  order=${NATIVE_BASELINE_ORDER:-native pam}
   if [[ $order != "pam native" && $order != "native pam" ]]; then
     echo "NATIVE_BASELINE_ORDER must be \"pam native\" or \"native pam\", not \"$order\"." >&2
     return 1
