@@ -200,6 +200,52 @@ final class PamStringRowsTests: XCTestCase {
         XCTAssertEqual(shownRows(list)[500], "Row 500")
     }
 
+    /// Filtering a list scrolled halfway down (10,000 rows to 5) lands it on
+    /// its new end, so the 5 rows show without touching it (QA r157 on #990).
+    func testFilteringAScrolledListShowsTheRowsThatRemain() throws {
+        let (renderer, list) = try renderList([
+            PamConstants.items: .strings(try packed((0..<10_000).map { "Row \($0)" })),
+        ])
+        defer { renderer.close() }
+        list.contentOffset.y = 48 * 5_000
+        list.layoutIfNeeded()
+        XCTAssertEqual(shownRows(list)[5_000], "Row 5000")
+
+        renderer.commit([[
+            .update(id: 2, key: PamConstants.items, value: .strings(try packed((0..<5).map { "Match \($0)" }))),
+        ]])
+        list.layoutIfNeeded()
+        XCTAssertEqual(list.contentSize.height, 480)
+        XCTAssertEqual(list.contentOffset.y, list.primaryMaximumOffset, accuracy: 0.5)
+        XCTAssertEqual(shownRows(list), [0: "Match 0", 1: "Match 1", 2: "Match 2", 3: "Match 3", 4: "Match 4"])
+        XCTAssertEqual(labels(list).filter { !$0.isHidden }.count, 5)
+    }
+
+    /// `rowHeight()` only has a floor in PHP: a huge, infinite or NaN height
+    /// keeps the list drawable instead of trapping (QA r157 on #990).
+    func testOutOfRangeRowHeightsKeepTheListDrawable() throws {
+        for (height, extent) in [(1e308, 2_000.0), (Double.infinity, 2_000.0), (Double.nan, 48.0), (0.25, 1.0)] {
+            let (renderer, list) = try renderList([
+                PamConstants.items: .strings(try packed((0..<100).map { "Row \($0)" })),
+                PamConstants.listRowHeight: .decimal(height),
+                PamConstants.listPrefetch: .integer(1),
+            ])
+            defer { renderer.close() }
+            let rows = try XCTUnwrap(list.pamStringRows)
+            XCTAssertEqual(rows.rowExtent, CGFloat(extent), "rowHeight \(height)")
+            XCTAssertEqual(list.contentSize.height, max(480, CGFloat(100 * extent)), "rowHeight \(height)")
+            XCTAssertEqual(shownRows(list)[0], "Row 0", "rowHeight \(height)")
+        }
+    }
+
+    func testWindowOfUnboundedEdgesStaysInsideTheRows() {
+        XCTAssertEqual(PamStringRows.window(start: -.infinity, end: .infinity, extent: 48, count: 100), 0 ..< 100)
+        XCTAssertEqual(PamStringRows.window(start: -.infinity, end: .infinity, extent: .infinity, count: 100), 0 ..< 0)
+        XCTAssertEqual(PamStringRows.window(start: .nan, end: 480, extent: 48, count: 100), 0 ..< 0)
+        XCTAssertEqual(PamStringRows.window(start: 0, end: 1e300, extent: 1e-300, count: 1_000_000), 0 ..< 1_000_000)
+        XCTAssertEqual(PamStringRows.window(start: 0, end: 480, extent: .nan, count: 100), 0 ..< 0)
+    }
+
     func testWindowCoversThePartialRowsAtBothEdges() {
         XCTAssertEqual(PamStringRows.window(start: 0, end: 480, extent: 48, count: 10_000), 0 ..< 10)
         XCTAssertEqual(PamStringRows.window(start: 10, end: 490, extent: 48, count: 10_000), 0 ..< 11)
