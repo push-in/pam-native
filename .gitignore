@@ -11,6 +11,7 @@
 /runtime/android
 /native/target/
 /android/app/src/main/assets/pam/
+/android/app/src/main/assets/pam-bundle.pnb
 /android/app/src/main/generated/
 **/vendor/
 /dist/
