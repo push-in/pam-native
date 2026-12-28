@@ -33,6 +33,7 @@ def macho(
     section_entitlements: bytes | None = None,
     signature_entitlements: bytes | None = None,
     body: bytes = b"",
+    sections: list[tuple[bytes, bytes]] = (),
 ) -> bytes:
     """A little-endian 64-bit Mach-O with the given load commands."""
     commands: list[bytes] = []
@@ -48,6 +49,13 @@ def macho(
         section = struct.pack("<16s16sQQIIIIIIII", b"__entitlements", b"__TEXT", 0, len(section_entitlements), 0, 0, 0, 0, 0, 0, 0, 0)
         pending.append((len(commands), 72 + 48, section_entitlements))
         commands.append(segment + section)
+    for segment_name in dict.fromkeys(segment for segment, _ in sections):
+        # Empty (segment, section) headers: the audit reads names, not contents.
+        names = [name for segment, name in sections if segment == segment_name]
+        segment = struct.pack("<II16sQQQQiiII", 0x19, 72 + 80 * len(names), segment_name, 0, 0, 0, 0, 3, 3, len(names), 0)
+        for name in names:
+            segment += struct.pack("<16s16sQQIIIIIIII", name, segment_name, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        commands.append(segment)
     if signature_entitlements is not None:
         blob = struct.pack(">II", 0xFADE7171, 8 + len(signature_entitlements)) + signature_entitlements
         directory = struct.pack(">II", 0xFADE0C02, 8)  # an unrelated blob first
@@ -228,6 +236,45 @@ class IosTest(Fixture):
                 details = {finding["detail"] for finding in report.findings if finding["rule"] == "entitlement"}
                 self.assertEqual(1, len(details))
                 self.assertEqual(1, report.inspected["entitlements"])
+
+    def test_a_binary_built_with_code_coverage_fails_and_no_allow_lets_it_through(self) -> None:
+        # Board #1418: without a shared scheme, xcodebuild builds the app with
+        # the coverage of the scheme it creates (swiftc -profile-generate).
+        instrumented = macho(
+            ["/usr/lib/libSystem.B.dylib"],
+            sections=[
+                (b"__TEXT", b"__text"),
+                (b"__DATA", b"__data"),
+                (b"__DATA", b"__llvm_prf_cnts"),
+                (b"__DATA", b"__llvm_prf_data"),
+                (b"__DATA", b"__llvm_prf_names"),
+                (b"__LLVM_COV", b"__llvm_covfun"),
+                (b"__LLVM_COV", b"__llvm_covmap"),
+            ],
+        )
+        report = AUDIT.run("ios", self.app(executable=instrumented), list(AUDIT.CAPABILITIES), [])
+        self.assertEqual(
+            [{
+                "capability": "coverage-instrumentation",
+                "rule": "llvm-profile",
+                "resource": "App",
+                "detail": "built with code coverage (swiftc -profile-generate or clang -fprofile-instr-generate): "
+                "__DATA,__llvm_prf_cnts, __DATA,__llvm_prf_data, __DATA,__llvm_prf_names, __LLVM_COV,__llvm_covfun, "
+                "__LLVM_COV,__llvm_covmap; every instrumented function bumps a counter and the binary carries the build "
+                "machine's source paths",
+            }],
+            report.findings,
+        )
+        rendered = AUDIT.render(report)
+        self.assertIn("-enableCodeCoverage NO", rendered)
+        self.assertNotIn("guideline 2.5.19", rendered)
+        # One instrumented slice of a fat binary is enough.
+        fat_report = AUDIT.run("ios", self.app(executable=fat(macho(), instrumented)), [], [])
+        self.assertEqual({"coverage-instrumentation"}, {finding["capability"] for finding in fat_report.findings})
+
+    def test_sections_that_are_not_profile_data_pass(self) -> None:
+        binary = macho(sections=[(b"__TEXT", b"__text"), (b"__DATA", b"__llvm_addrsig"), (b"__DATA", b"__llvm_prf")])
+        self.assertEqual([], AUDIT.run("ios", self.app(executable=binary), [], []).findings)
 
     def test_a_false_entitlement_is_not_a_capability(self) -> None:
         self.write("App.entitlements", plist({"com.apple.developer.usernotifications.communication": False}))
@@ -569,6 +616,13 @@ class CliTest(Fixture):
         code, out, _ = self.main("ios", str(target), "--allow", "messaging")
         self.assertEqual((0, True), (code, out.startswith("app-store-audit ios App.app: pass")))
         self.assertIn("allowed messaging/intent: NSUserActivityTypes = INSendMessageIntent (Info.plist)", out)
+
+    def test_coverage_instrumentation_is_not_an_allowable_capability(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as exit:
+            AUDIT.main(["ios", str(self.app()), "--allow", "coverage-instrumentation"])
+        self.assertEqual(2, exit.exception.code)
+        self.assertIn("invalid choice: 'coverage-instrumentation'", err.getvalue())
 
     def test_unreadable_input_exits_2(self) -> None:
         code, _, err = self.main("android", str(self.root / "missing.apk"))

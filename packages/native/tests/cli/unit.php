@@ -1501,9 +1501,9 @@ try {
 }
 $assert(ApplePlist::replaceApplicationId(['group.$(PAM_NATIVE_APPLICATION_ID)', JsonObject::sorted([['k', '$(PAM_NATIVE_APPLICATION_ID).x']])], 'dev.pam')[1]->get('k') === 'dev.pam.x', 'application ids are substituted everywhere');
 $assert(Apple::xcodebuildArguments('ios', 'Debug', '/w/DerivedData', 'ARCHS=arm64 x86_64') === ['-project', 'PamNativeApp.xcodeproj', '-scheme', 'PamNativeApp', '-configuration', 'Debug',
-    '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', '/w/DerivedData', 'ARCHS=arm64 x86_64', 'CODE_SIGNING_ALLOWED=NO', 'build'], 'iOS simulator build command line');
+    '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', '/w/DerivedData', '-enableCodeCoverage', 'NO', 'ARCHS=arm64 x86_64', 'CODE_SIGNING_ALLOWED=NO', 'build'], 'iOS simulator build command line');
 $assert(Apple::xcodebuildArguments('tvos', 'Release', '/w/DerivedData', null) === ['-project', 'PamNativeApp.xcodeproj', '-scheme', 'PamNativeApp', '-configuration', 'Release',
-    '-destination', 'generic/platform=tvOS Simulator', '-derivedDataPath', '/w/DerivedData', 'CODE_SIGNING_ALLOWED=NO', 'build'], 'tvOS simulator build command line');
+    '-destination', 'generic/platform=tvOS Simulator', '-derivedDataPath', '/w/DerivedData', '-enableCodeCoverage', 'NO', 'CODE_SIGNING_ALLOWED=NO', 'build'], 'tvOS simulator build command line');
 $assert(Apple::packageArguments('/w/build/PamNativeApp.xcarchive', '/w/build/export', 'ABCDE12345', '/s/ExportOptions.plist') === [
     ['-project', 'PamNativeApp.xcodeproj', '-scheme', 'PamNativeApp', '-configuration', 'Release', '-destination', 'generic/platform=iOS', '-archivePath', '/w/build/PamNativeApp.xcarchive',
         'DEVELOPMENT_TEAM=ABCDE12345', '-allowProvisioningUpdates', 'archive'],
