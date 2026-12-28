@@ -46,7 +46,7 @@ gradle_args=(
   --no-daemon
   -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR
   -Pandroid.testInstrumentationRunnerArguments.pamContractScenarios=all
-  -Pandroid.testInstrumentationRunnerArguments.class=dev.pam.nativeapp.benchmark.PamNativeBenchmark
+  -Pandroid.testInstrumentationRunnerArguments.class=dev.pam.nativeapp.benchmark.PamNativeBenchmark#coldStartup,dev.pam.nativeapp.benchmark.PamNativeBenchmark#coldStartupInstalled
 )
 
 require_benchmark_class() {
@@ -111,8 +111,7 @@ measure() {
     || failed=1
   collect "$baseline" "$results/native"
   echo "native=$(( $(date +%s) - started ))" >> "$results/durations.txt"
-  idle_memory_detail || failed=1
-  ota_active || failed=1
+  # Startup probe (#702): only coldStartup and coldStartupInstalled.
   adb shell getprop ro.build.fingerprint > "$results/device.txt"
   adb shell getprop ro.product.cpu.abi >> "$results/device.txt"
   echo "cpus=$(adb shell nproc | tr -d '\r')" >> "$results/device.txt"
