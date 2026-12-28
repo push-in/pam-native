@@ -250,6 +250,10 @@ abstract class PamThirdPartyNoticesContractTask : DefaultTask() {
             pom("com.example:child:4.0.0", parent = "com.example:parent:1"),
             pom("com.example:parent:1", "ISC License" to "https://opensource.org/licenses/ISC"),
             pom("com.example:mpl:5.0.0", "Mozilla Public License, Version 2.0" to "https://www.mozilla.org/MPL/2.0/"),
+            // Rhino's real POM links the MPL text file; the other two name their license without a URL.
+            pom("org.mozilla:rhino:1.7.15", "Mozilla Public License, Version 2.0" to "http://www.mozilla.org/MPL/2.0/index.txt"),
+            pom("com.example:mpl-name:1.0.0", "Mozilla Public License, Version 2.0" to null),
+            pom("com.example:isc-name:1.0.0", "ISC" to null),
         ).associateBy(PamPom::id)
         val texts = { id: String -> "<$id text>" }
         fun expect(condition: Boolean, what: String) {
@@ -321,6 +325,16 @@ abstract class PamThirdPartyNoticesContractTask : DefaultTask() {
             "Android libraries under ISC\nLicense: ISC\n" in inherited.text && "\ncom.example:child 4.0.0\n" in inherited.text &&
                 "<ISC text>" in inherited.text && "Android libraries under MPL-2.0\n" in inherited.text && "<MPL-2.0 text>" in inherited.text,
             "a parent's license and the ISC/MPL-2.0 texts:\n${inherited.text}",
+        )
+        val byName = PamNotices.render(
+            listOf("org.mozilla:rhino:1.7.15", "com.example:mpl-name:1.0.0", "com.example:isc-name:1.0.0"),
+            poms, texts, null,
+        )
+        expect(byName.unlisted.isEmpty(), "the MPL text file URL and the MPL-2.0 and ISC names alone are recognized, got ${byName.unlisted}")
+        expect(
+            "Android libraries under MPL-2.0\n" in byName.text && "\norg.mozilla:rhino 1.7.15\ncom.example:mpl-name 1.0.0\n" in byName.text &&
+                "Android libraries under ISC\n" in byName.text && "\ncom.example:isc-name 1.0.0\n" in byName.text,
+            "license names without a known URL keep their section:\n${byName.text}",
         )
         root.deleteRecursively()
         logger.lifecycle("Third-party notices contracts passed")
