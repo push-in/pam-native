@@ -322,7 +322,10 @@ $write($directory . '/src/Screens/Extra.php', "<?php\n");
 $past();
 Routes::compile($directory, $routeOptions);
 $assert($compiles() === 3, 'a new source recompiles');
-touch($directory . '/routes.php');
+// From the second of the compilation or later, whatever the clock does
+// between the touch and the compilation.
+touch($directory . '/routes.php', time() + 2);
+clearstatcache();
 Routes::compile($directory, $routeOptions);
 Routes::compile($directory, $routeOptions);
 $assert($compiles() === 5, 'an input modified in the second of the compilation is never trusted');
