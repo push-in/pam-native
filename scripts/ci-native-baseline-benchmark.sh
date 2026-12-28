@@ -46,7 +46,7 @@ gradle_args=(
   --no-daemon
   -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR
   -Pandroid.testInstrumentationRunnerArguments.pamContractScenarios=all
-  -Pandroid.testInstrumentationRunnerArguments.class=dev.pam.nativeapp.benchmark.PamNativeBenchmark#coldStartup,dev.pam.nativeapp.benchmark.PamNativeBenchmark#coldStartupInstalled
+  -Pandroid.testInstrumentationRunnerArguments.class=dev.pam.nativeapp.benchmark.BaselineProfileGenerator
 )
 
 require_benchmark_class() {
