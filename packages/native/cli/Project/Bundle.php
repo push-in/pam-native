@@ -51,7 +51,7 @@ final class Bundle
     {
         $assets = Fs::join($workspace, 'app/src/main/assets');
         $destination = Fs::join($assets, 'pam');
-        self::stageAt($project, $destination, $precompile);
+        self::stageAt($project, $destination, $precompile, android: true);
         if ($runtimeNotices !== null) {
             // Before the pack: it removes the directories that only held PHP.
             Notices::writeAndroidInput($project, $destination, $runtimeNotices, Fs::join($workspace, Notices::ANDROID_INPUT));
@@ -67,8 +67,15 @@ final class Bundle
         self::writePack($destination, Fs::join($assets, self::ANDROID_PACK));
     }
 
-    /** `stage_project_at`. */
-    public static function stageAt(Project $project, string $destination, bool $precompile): void
+    /**
+     * `stage_project_at`.
+     *
+     * @param bool $android a release Android bundle: the Composer metadata keeps
+     *        only what the device reads (DevPackages::slimInstalledJson(),
+     *        DevPackages::markPamNativeManifests()); iOS and update bundles keep
+     *        the release metadata as before
+     */
+    public static function stageAt(Project $project, string $destination, bool $precompile, bool $android = false): void
     {
         if (file_exists($destination)) {
             $error = Fs::removeDirAll($destination);
@@ -111,7 +118,10 @@ final class Bundle
         }
         self::pruneBuildTooling($destination);
         if (self::$releaseStaging) {
-            DevPackages::slimInstalledJson($destination);
+            if ($android) {
+                DevPackages::markPamNativeManifests($destination);
+            }
+            DevPackages::slimInstalledJson($destination, $android);
         }
         Fs::writeAtomic(Fs::join($destination, 'manifest.sha256'), self::directoryDigest($destination) . "\n");
     }
