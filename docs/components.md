@@ -992,7 +992,9 @@ scrolls natively; no app code is needed for these (Android and iOS):
   node per row: Android binds them in a RecyclerView adapter, iOS places a
   recycled label per row on screen (plus `prefetch` rows, at least half a
   screen, on each side) at `rowHeight` points each, so 10,000 rows cost one
-  screen of views on both.
+  screen of views on both. On iOS a string row is at most 2,000 points long
+  (more than any screen side), and filtering a list scrolled past its new
+  end lands it on that end.
 
 Covered by `packages/native/tests/list_native_scroll.php`,
 `packages/native/tests/list_window_size.php` and the Android

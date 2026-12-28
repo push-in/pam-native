@@ -1279,7 +1279,7 @@ public final class PamRenderer: @unchecked Sendable {
             rows = PamStringRows(source)
             list.pamStringRows = rows
         }
-        rows.rowExtent = CGFloat(max(1, properties[PamConstants.listRowHeight]?.decimalOrNil() ?? 48))
+        rows.rowExtent = PamStringRows.rowExtent(properties[PamConstants.listRowHeight]?.decimalOrNil())
         rows.textColor = properties[PamConstants.textColor]?.integerOrNil().map { UIColor(argb: $0) } ?? .label
         syncStringRowsOutsideCommit(nodeId)
     }

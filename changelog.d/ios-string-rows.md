@@ -6,4 +6,6 @@
   (48 pt by default), 16 pt text, bold section headers that read as headers,
   the list's `textColor`, `initialScrollIndex`, `inverted` and the
   horizontal axis, with recycled labels for the rows on screen and the
-  prefetch window only.
+  prefetch window only. A `rowHeight` is at most 2,000 pt there, so a huge
+  or infinite one no longer stops the app, and a list filtered while
+  scrolled past its new end lands on that end instead of showing nothing.

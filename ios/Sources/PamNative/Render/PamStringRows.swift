@@ -14,6 +14,20 @@ final class PamStringRows {
     }
 
     private(set) var source: Source
+    /// Longest row extent in points, more than the longest screen side.
+    /// Unbounded, `rowHeight(1e308)` made a long list's content length
+    /// infinite and trapped converting the window to rows; and each row's
+    /// label draws its whole extent, so a taller row only costs memory.
+    static let maximumRowExtent: CGFloat = 2_000
+
+    /// `ListRowHeight` as a row extent: at least 1 pt like the PHP builder,
+    /// at most `maximumRowExtent`; 48 like Android's default when the value
+    /// is not a number.
+    static func rowExtent(_ value: Double?) -> CGFloat {
+        guard let value, !value.isNaN else { return 48 }
+        return min(max(1, CGFloat(value)), maximumRowExtent)
+    }
+
     /// Row extent along the list axis in points (`ListRowHeight`, 48 like
     /// Android's default).
     var rowExtent: CGFloat = 48 {
@@ -58,11 +72,15 @@ final class PamStringRows {
     }
 
     /// Rows `[first, last)` that intersect `start ..< end` along the axis.
+    /// The bounds are clamped to `0 ... count` before they become integers,
+    /// so no edge (infinite, NaN after `inf / inf`, beyond `Int`) can trap:
+    /// `max` keeps its first argument when the second is NaN.
     static func window(start: CGFloat, end: CGFloat, extent: CGFloat, count: Int) -> Range<Int> {
         guard count > 0, extent > 0, end > start else { return 0 ..< 0 }
-        let first = min(count, max(0, Int((start / extent).rounded(.down))))
-        let last = min(count, max(first, Int((end / extent).rounded(.up))))
-        return first ..< last
+        let rows = CGFloat(count)
+        let first = min(rows, max(0, (start / extent).rounded(.down)))
+        let last = min(rows, max(first, (end / extent).rounded(.up)))
+        return Int(first) ..< Int(last)
     }
 
     /// Content size, then the labels for the rows in the viewport plus
@@ -85,6 +103,17 @@ final class PamStringRows {
             list.contentSize = contentSize
             // Same as a list of cells: a list resting at its end keeps it.
             list.maintainEndAnchor()
+            // Fewer rows than the offset reached (a filter applied halfway
+            // down): the list lands on its new end, as a RecyclerView does,
+            // instead of showing the empty space past it until touched.
+            let maximum = list.primaryMaximumOffset
+            if !list.isTracking, !list.isDecelerating {
+                if horizontal, list.contentOffset.x > maximum {
+                    list.contentOffset.x = maximum
+                } else if !horizontal, list.contentOffset.y > maximum {
+                    list.contentOffset.y = maximum
+                }
+            }
         }
         let offset = horizontal ? list.contentOffset.x : list.contentOffset.y
         let viewport = horizontal ? list.bounds.width : list.bounds.height
