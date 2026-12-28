@@ -29,21 +29,37 @@ A runtime from a PAM release older than the one that ships
 `THIRD-PARTY-NOTICES` still builds. The CLI prints a warning, and the PHP
 section says the texts are missing.
 
-### When the build fails
+### Licenses outside the table
 
 The Android library texts come from a short table in the host
-(`android/app/licenses`): Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause and the
-Android Software Development Kit License of Google Play services. A module
-whose POM declares another license, or none, fails the build with its name:
+(`android/app/licenses`): Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC,
+MPL-2.0 and the Android Software Development Kit License of Google Play
+services. The other Android libraries never fail the build:
+
+- **Proprietary SDK terms** that have no text to copy (ML Kit Terms of
+  Service, the Play Core Software Development Kit Terms of Service and the
+  Play Integrity API Terms of Service, from the scanner and integrity
+  plugins) go to an "Android libraries under proprietary terms" section:
+  each module under the name of its terms and the link to them.
+- **Any other license, or none** goes to an "Android libraries under other
+  licenses" section, with the license name and URL the module's POM
+  declares (or "no license declared in its POM"), and the build prints a
+  warning with the list:
 
 ```text
-Third-party notices: these Android libraries have a license the PAM notices table
-(android/app/licenses) does not cover, so the app cannot carry their notice:
-  com.example:widget:1.0.0: Eclipse Public License 2.0 https://www.eclipse.org/legal/epl-2.0/
+Third-party notices: these Android libraries are listed under "other licenses" without a license text, because the PAM notices table (android/app/licenses) does not cover what their POM declares:
+  junit:junit:4.13.2: Eclipse Public License 1.0 http://www.eclipse.org/legal/epl-v10.html
 ```
 
-Report the module in the plugin that adds it; the table grows with a reviewed
-license text, never with a guess.
+Check the license of a module in that list and, if your app must carry its
+full text, report it in the plugin that adds it: the table grows with a
+reviewed license text, never with a guess.
+
+To make such a module fail the build instead, set the Gradle property
+`pam.notices.strict` to `true`, for example in `~/.gradle/gradle.properties`
+or with `GRADLE_OPTS="-Dorg.gradle.project.pam.notices.strict=true"` (the
+generated `.pam-native/android/gradle.properties` is rewritten on every
+build).
 
 An app file named `NOTICES` at the project root would take the asset's place,
 so the CLI refuses it; rename the file.

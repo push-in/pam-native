@@ -11,10 +11,12 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.OutputFile
@@ -45,11 +47,10 @@ abstract class SyncGoogleServicesTask : DefaultTask() {
 /**
  * An app's third-party notices (ADR 0043), the `pam/NOTICES` asset that
  * `Licenses::notices()` reads: the PHP runtime and Composer sections the PAM
- * CLI staged in `pam-notices/bundle.txt`, then one section per license for
- * the Maven modules on the variant's runtime classpath. Licenses come from
- * each module's POM (or the nearest parent POM that declares one); their
- * texts from the `licenses/` table. A license outside the table fails the
- * build with the module's name, so an app never ships without a notice.
+ * CLI staged in `pam-notices/bundle.txt`, then the Maven modules on the
+ * variant's runtime classpath ([PamNotices]). A module the notices cannot
+ * carry a text for is listed with what its POM declares and named in a build
+ * warning; `-Ppam.notices.strict=true` turns the warning into a failure.
  */
 abstract class PamThirdPartyNoticesTask : DefaultTask() {
     @get:InputFile
@@ -70,67 +71,273 @@ abstract class PamThirdPartyNoticesTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val licenseTexts: DirectoryProperty
 
+    /** `pam.notices.strict`: fail the build on a module listed under other licenses. */
+    @get:Input
+    abstract val strict: Property<Boolean>
+
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
 
     @TaskAction
     fun write() {
-        val poms = pomFiles.files.map(PamPom::read).associateBy(PamPom::id)
-        val sections = sortedMapOf<String, MutableList<String>>()
-        val failures = mutableListOf<String>()
-        for (module in modules.get()) {
-            var pom = poms[module]
-            if (pom == null) {
-                failures += "$module: its POM was not resolved"
-                continue
-            }
-            if (pom.pomOnly) {
-                continue
-            }
-            val url = pom.url
-            // A POM without <licenses> inherits them from its parent.
-            while (pom!!.licenses.isEmpty()) {
-                pom = poms[pom.parent ?: break] ?: break
-            }
-            val licenses = pom.licenses
-            val ids = licenses.map { (name, licenseUrl) -> PamPom.spdx(name, licenseUrl) }
-            when {
-                licenses.isEmpty() -> failures += "$module: no license in its POM or its parent POMs"
-                null in ids -> failures += "$module: " + licenses.joinToString(", ") { (name, licenseUrl) ->
-                    listOfNotNull(name, licenseUrl).joinToString(" ")
-                }
-                else -> sections.getOrPut(ids.filterNotNull().distinct().sorted().joinToString(" OR ")) {
-                    mutableListOf()
-                } += module.substringBeforeLast(':') + " " + module.substringAfterLast(':') +
-                    (url?.let { " ($it)" } ?: "")
-            }
-        }
-        if (failures.isNotEmpty()) {
-            throw GradleException(
-                "Third-party notices: these Android libraries have a license the PAM notices table " +
-                    "(android/app/licenses) does not cover, so the app cannot carry their notice:\n  " +
-                    failures.joinToString("\n  "),
-            )
-        }
-        val rule = "=".repeat(78)
-        val notices = StringBuilder()
-        val bundle = bundleNotices.orNull?.asFile
-        if (bundle != null) {
-            notices.append(bundle.readText().trimEnd()).append('\n')
-        } else {
-            notices.append("THIRD-PARTY NOTICES\n\nThis application includes third-party software, listed below with its\nlicense terms.\n")
-        }
-        for ((license, libraries) in sections) {
-            notices.append('\n').append(rule).append("\nAndroid libraries under ").append(license)
-                .append("\nLicense: ").append(license).append('\n').append(rule).append("\n\n")
-            libraries.forEach { notices.append(it).append('\n') }
-            license.split(" OR ").forEach { id ->
-                notices.append('\n').append(licenseTexts.file("$id.txt").get().asFile.readText().trimEnd()).append('\n')
-            }
-        }
+        val notices = PamNotices.render(
+            modules.get(),
+            pomFiles.files.map(PamPom::read).associateBy(PamPom::id),
+            { id -> licenseTexts.file("$id.txt").get().asFile.readText() },
+            bundleNotices.orNull?.asFile?.readText(),
+        )
+        notices.enforce(strict.get(), logger::warn)
         val target = outputDirectory.file("pam/NOTICES").get().asFile
         target.parentFile.mkdirs()
-        target.writeText(notices.toString())
+        target.writeText(notices.text)
+    }
+}
+
+/** The Android part of the notices, from the modules' POMs (ADR 0043). */
+class PamNotices(
+    /** The whole `pam/NOTICES` text. */
+    val text: String,
+    /** `module: what its POM declares` for the modules under other licenses. */
+    val unlisted: List<String>,
+) {
+    /**
+     * Fails the build on a module under other licenses when [strict], and
+     * otherwise names those modules through [warn].
+     */
+    fun enforce(strict: Boolean, warn: (String) -> Unit) {
+        if (unlisted.isEmpty()) {
+            return
+        }
+        val list = unlisted.joinToString("\n  ")
+        if (strict) {
+            throw GradleException(
+                "Third-party notices: these Android libraries have a license the PAM notices table " +
+                    "(android/app/licenses) does not cover, so the app cannot carry their notice " +
+                    "(pam.notices.strict is on):\n  $list",
+            )
+        }
+        warn(
+            "Third-party notices: these Android libraries are listed under \"other licenses\" " +
+                "without a license text, because the PAM notices table (android/app/licenses) " +
+                "does not cover what their POM declares:\n  $list",
+        )
+    }
+
+    companion object {
+        /**
+         * One section per license in the `licenses/` table (with its text),
+         * one for the modules under proprietary SDK terms (named, with the
+         * link to the terms) and one for the modules under any other
+         * license or none, with what their POM declares.
+         */
+        fun render(
+            modules: List<String>,
+            poms: Map<String, PamPom>,
+            licenseText: (String) -> String,
+            bundle: String?,
+        ): PamNotices {
+            val sections = sortedMapOf<String, MutableList<String>>()
+            val terms = sortedMapOf<String, MutableList<String>>()
+            val unlisted = mutableListOf<String>()
+            val other = mutableListOf<String>()
+            for (module in modules) {
+                val library = module.substringBeforeLast(':') + " " + module.substringAfterLast(':')
+                var pom = poms[module]
+                if (pom == null) {
+                    other += "$library: its POM was not resolved"
+                    unlisted += "$module: its POM was not resolved"
+                    continue
+                }
+                if (pom.pomOnly) {
+                    continue
+                }
+                val named = library + (pom.url?.let { " ($it)" } ?: "")
+                // A POM without <licenses> inherits them from its parent.
+                while (pom!!.licenses.isEmpty()) {
+                    pom = poms[pom.parent ?: break] ?: break
+                }
+                val licenses = pom.licenses
+                val ids = licenses.map { (name, url) -> PamPom.spdx(name, url) }
+                val proprietary = licenses.map { (name, url) -> PamPom.terms(name, url) }
+                when {
+                    licenses.isNotEmpty() && null !in ids ->
+                        sections.getOrPut(ids.filterNotNull().distinct().sorted().joinToString(" OR ")) {
+                            mutableListOf()
+                        } += named
+                    licenses.isNotEmpty() && null !in proprietary ->
+                        proprietary.filterNotNull().distinct().forEach { terms.getOrPut(it) { mutableListOf() } += named }
+                    else -> {
+                        val declared = licenses.joinToString(", ") { (name, url) ->
+                            listOfNotNull(name, url).joinToString(" ").ifEmpty { "an unnamed license" }
+                        }.ifEmpty { "no license declared in its POM" }
+                        other += "$named: $declared"
+                        unlisted += "$module: $declared"
+                    }
+                }
+            }
+            val rule = "=".repeat(78)
+            val notices = StringBuilder()
+            if (bundle != null) {
+                notices.append(bundle.trimEnd()).append('\n')
+            } else {
+                notices.append("THIRD-PARTY NOTICES\n\nThis application includes third-party software, listed below with its\nlicense terms.\n")
+            }
+            fun heading(title: String, license: String) {
+                notices.append('\n').append(rule).append('\n').append(title)
+                    .append("\nLicense: ").append(license).append('\n').append(rule).append("\n\n")
+            }
+            for ((license, libraries) in sections) {
+                heading("Android libraries under $license", license)
+                libraries.forEach { notices.append(it).append('\n') }
+                license.split(" OR ").forEach { id ->
+                    notices.append('\n').append(licenseText(id).trimEnd()).append('\n')
+                }
+            }
+            if (terms.isNotEmpty()) {
+                heading("Android libraries under proprietary terms", "see the terms of each library")
+                notices.append("These libraries are not open source. Their use is subject to the terms\nnamed above them.\n")
+                for ((name, libraries) in terms) {
+                    notices.append('\n').append(name).append('\n')
+                    libraries.forEach { notices.append(it).append('\n') }
+                }
+            }
+            if (other.isNotEmpty()) {
+                heading("Android libraries under other licenses", "as declared by each library")
+                notices.append("The license texts of these libraries are not included here. Each line\nnames the license the library declares.\n\n")
+                other.forEach { notices.append(it).append('\n') }
+            }
+            return PamNotices(notices.toString(), unlisted)
+        }
+    }
+}
+
+/**
+ * Contracts of [PamNotices] on POM fixtures; `testDebugUnitTest` runs them
+ * (the task code lives in this script, out of reach of the unit tests).
+ */
+abstract class PamThirdPartyNoticesContractTask : DefaultTask() {
+    @get:Internal
+    abstract val workDirectory: DirectoryProperty
+
+    @TaskAction
+    fun check() {
+        val root = workDirectory.get().asFile
+        root.deleteRecursively()
+        root.mkdirs()
+        fun pom(id: String, vararg licenses: Pair<String?, String?>, parent: String? = null): PamPom {
+            val (group, artifact, version) = id.split(':')
+            val parentXml = parent?.split(':')?.let { (g, a, v) ->
+                "<parent><groupId>$g</groupId><artifactId>$a</artifactId><version>$v</version></parent>"
+            } ?: ""
+            val licensesXml = if (licenses.isEmpty()) "" else licenses.joinToString("", "<licenses>", "</licenses>") { (name, url) ->
+                "<license>" + (name?.let { "<name>$it</name>" } ?: "") + (url?.let { "<url>$it</url>" } ?: "") + "</license>"
+            }
+            val file = root.resolve("$artifact-$version.pom")
+            file.writeText(
+                "<?xml version=\"1.0\"?><project>$parentXml<groupId>$group</groupId><artifactId>$artifact</artifactId>" +
+                    "<version>$version</version>$licensesXml</project>",
+            )
+            return PamPom.read(file)
+        }
+        val poms = listOf(
+            pom("androidx.core:core:1.17.0", "The Apache Software License, Version 2.0" to "http://www.apache.org/licenses/LICENSE-2.0.txt"),
+            pom("com.google.mlkit:barcode-scanning:17.3.0", "ML Kit Terms of Service" to "https://developers.google.com/ml-kit/terms"),
+            pom("com.google.android.play:integrity:1.4.0", "Play Integrity API Terms of Service" to "https://developer.android.com/google/play/integrity/overview#tos"),
+            pom("com.google.android.play:core-common:2.0.4", "Play Core Software Development Kit Terms of Service" to "https://developer.android.com/guide/playcore/license"),
+            pom("com.example:foo:1.0.0", "Foo License" to "https://example.com/foo"),
+            pom("com.example:bare:2.0.0"),
+            pom("com.example:mixed:3.0.0", "Apache-2.0" to null, "Foo License" to null),
+            pom("com.example:child:4.0.0", parent = "com.example:parent:1"),
+            pom("com.example:parent:1", "ISC License" to "https://opensource.org/licenses/ISC"),
+            pom("com.example:mpl:5.0.0", "Mozilla Public License, Version 2.0" to "https://www.mozilla.org/MPL/2.0/"),
+            // Rhino's real POM links the MPL text file; the other two name their license without a URL.
+            pom("org.mozilla:rhino:1.7.15", "Mozilla Public License, Version 2.0" to "http://www.mozilla.org/MPL/2.0/index.txt"),
+            pom("com.example:mpl-name:1.0.0", "Mozilla Public License, Version 2.0" to null),
+            pom("com.example:isc-name:1.0.0", "ISC" to null),
+        ).associateBy(PamPom::id)
+        val texts = { id: String -> "<$id text>" }
+        fun expect(condition: Boolean, what: String) {
+            if (!condition) throw GradleException("Third-party notices contract failed: $what")
+        }
+
+        val google = PamNotices.render(
+            listOf(
+                "androidx.core:core:1.17.0",
+                "com.google.mlkit:barcode-scanning:17.3.0",
+                "com.google.android.play:integrity:1.4.0",
+                "com.google.android.play:core-common:2.0.4",
+            ),
+            poms, texts, null,
+        )
+        expect(google.unlisted.isEmpty(), "Google SDK terms are known, got unlisted ${google.unlisted}")
+        expect(
+            "Android libraries under proprietary terms\n" in google.text &&
+                "\nML Kit Terms of Service https://developers.google.com/ml-kit/terms\ncom.google.mlkit:barcode-scanning 17.3.0\n" in google.text &&
+                "\nPlay Integrity API Terms of Service https://developer.android.com/google/play/integrity/overview#tos\ncom.google.android.play:integrity 1.4.0\n" in google.text &&
+                "\nPlay Core Software Development Kit Terms of Service https://developer.android.com/guide/playcore/license\ncom.google.android.play:core-common 2.0.4\n" in google.text,
+            "proprietary section names each module under its terms:\n${google.text}",
+        )
+        expect("Android libraries under Apache-2.0\n" in google.text && "<Apache-2.0 text>" in google.text, "table licenses keep their section and text")
+        expect("other licenses" !in google.text, "no other-licenses section without such a module")
+
+        val other = PamNotices.render(
+            listOf("com.example:foo:1.0.0", "com.example:bare:2.0.0", "com.example:mixed:3.0.0", "com.example:gone:1.0"),
+            poms, texts, "BUNDLE\n",
+        )
+        expect(
+            other.unlisted == listOf(
+                "com.example:foo:1.0.0: Foo License https://example.com/foo",
+                "com.example:bare:2.0.0: no license declared in its POM",
+                "com.example:mixed:3.0.0: Apache-2.0, Foo License",
+                "com.example:gone:1.0: its POM was not resolved",
+            ),
+            "unlisted modules and what their POM declares, got ${other.unlisted}",
+        )
+        expect(
+            other.text.startsWith("BUNDLE\n") &&
+                "Android libraries under other licenses\n" in other.text &&
+                "\ncom.example:foo 1.0.0: Foo License https://example.com/foo\n" in other.text &&
+                "\ncom.example:bare 2.0.0: no license declared in its POM\n" in other.text &&
+                "\ncom.example:gone 1.0: its POM was not resolved\n" in other.text &&
+                "<Apache-2.0 text>" !in other.text,
+            "other-licenses section lists each module with what it declares:\n${other.text}",
+        )
+
+        val warnings = mutableListOf<String>()
+        other.enforce(false, warnings::add)
+        expect(
+            warnings.size == 1 && "\n  com.example:foo:1.0.0: Foo License https://example.com/foo\n" in warnings[0],
+            "without pam.notices.strict, one warning names the modules: $warnings",
+        )
+        val failure = runCatching { other.enforce(true) { throw GradleException("strict mode warned: $it") } }.exceptionOrNull()
+        expect(
+            failure is GradleException && failure.message.orEmpty().startsWith(
+                "Third-party notices: these Android libraries have a license the PAM notices table " +
+                    "(android/app/licenses) does not cover, so the app cannot carry their notice",
+            ) && "com.example:bare:2.0.0: no license declared in its POM" in failure.message.orEmpty(),
+            "pam.notices.strict fails the build with the modules: $failure",
+        )
+        google.enforce(true) { throw GradleException("strict mode warned on known terms: $it") }
+
+        val inherited = PamNotices.render(listOf("com.example:child:4.0.0", "com.example:mpl:5.0.0"), poms, texts, null)
+        expect(inherited.unlisted.isEmpty(), "ISC and MPL-2.0 are in the table, got ${inherited.unlisted}")
+        expect(
+            "Android libraries under ISC\nLicense: ISC\n" in inherited.text && "\ncom.example:child 4.0.0\n" in inherited.text &&
+                "<ISC text>" in inherited.text && "Android libraries under MPL-2.0\n" in inherited.text && "<MPL-2.0 text>" in inherited.text,
+            "a parent's license and the ISC/MPL-2.0 texts:\n${inherited.text}",
+        )
+        val byName = PamNotices.render(
+            listOf("org.mozilla:rhino:1.7.15", "com.example:mpl-name:1.0.0", "com.example:isc-name:1.0.0"),
+            poms, texts, null,
+        )
+        expect(byName.unlisted.isEmpty(), "the MPL text file URL and the MPL-2.0 and ISC names alone are recognized, got ${byName.unlisted}")
+        expect(
+            "Android libraries under MPL-2.0\n" in byName.text && "\norg.mozilla:rhino 1.7.15\ncom.example:mpl-name 1.0.0\n" in byName.text &&
+                "Android libraries under ISC\n" in byName.text && "\ncom.example:isc-name 1.0.0\n" in byName.text,
+            "license names without a known URL keep their section:\n${byName.text}",
+        )
+        root.deleteRecursively()
+        logger.lifecycle("Third-party notices contracts passed")
     }
 }
 
@@ -190,8 +397,36 @@ class PamPom(
                 address in setOf("opensource.org/licenses/bsd-2-clause", "opensource.org/license/bsd-2-clause") ||
                     label in setOf("bsd 2 clause", "bsd 2 clause license", "the 2 clause bsd license", "simplified bsd license") ->
                     "BSD-2-Clause"
+                address in setOf("opensource.org/licenses/isc", "opensource.org/license/isc", "opensource.org/license/isc-license-txt") ||
+                    label in setOf("isc", "isc license", "the isc license") -> "ISC"
+                address in setOf(
+                    "mozilla.org/mpl/2.0", "mozilla.org/en-us/mpl/2.0", "mozilla.org/mpl/2.0/index",
+                    "opensource.org/licenses/mpl-2.0", "opensource.org/license/mpl-2-0",
+                ) ||
+                    label in setOf("mpl 2.0", "mozilla public license 2.0", "mozilla public license version 2.0") -> "MPL-2.0"
                 address == "developer.android.com/studio/terms" ||
                     label == "android software development kit license" -> "Android-SDK-License"
+                else -> null
+            }
+        }
+
+        /**
+         * Proprietary SDK terms a notice names by reference (there is no text
+         * to copy): `name URL` for a POM license, by URL or name; null for
+         * any other license.
+         */
+        fun terms(name: String?, url: String?): String? {
+            val address = url?.lowercase()?.trim()?.substringAfter("://")?.removePrefix("www.")?.removeSuffix("/")
+            val label = name?.lowercase()?.replace(Regex("[^a-z0-9.]+"), " ")?.trim()
+            return when {
+                address == "developers.google.com/ml-kit/terms" || label == "ml kit terms of service" ->
+                    "ML Kit Terms of Service https://developers.google.com/ml-kit/terms"
+                address == "developer.android.com/guide/playcore/license" ||
+                    label == "play core software development kit terms of service" ->
+                    "Play Core Software Development Kit Terms of Service https://developer.android.com/guide/playcore/license"
+                address == "developer.android.com/google/play/integrity/overview#tos" ||
+                    label == "play integrity api terms of service" ->
+                    "Play Integrity API Terms of Service https://developer.android.com/google/play/integrity/overview#tos"
                 else -> null
             }
         }
@@ -567,10 +802,17 @@ androidComponents {
             this.modules.set(modules)
             pomFiles.from(modules.map { PamPom.resolve(handler, it) })
             licenseTexts.set(layout.projectDirectory.dir("licenses"))
+            strict.set(providers.gradleProperty("pam.notices.strict").map(String::toBoolean).orElse(false))
             bundleNotices.set(
                 providers.provider { layout.projectDirectory.file("pam-notices/bundle.txt").takeIf { it.asFile.isFile } },
             )
         }
         variant.sources.assets?.addGeneratedSourceDirectory(notices, PamThirdPartyNoticesTask::outputDirectory)
     }
+}
+val pamThirdPartyNoticesContract = tasks.register<PamThirdPartyNoticesContractTask>("pamThirdPartyNoticesContract") {
+    workDirectory.set(layout.buildDirectory.dir("tmp/pamThirdPartyNoticesContract"))
+}
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
+    dependsOn(pamThirdPartyNoticesContract)
 }
