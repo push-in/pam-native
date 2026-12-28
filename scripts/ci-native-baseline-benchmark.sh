@@ -97,20 +97,33 @@ measure() {
   # contract.json deviceRequirements: airplane mode, no animation shortcuts.
   adb shell cmd connectivity airplane-mode enable || true
   adb shell settings put global hide_error_dialogs 1
-  local started
-  started=$(date +%s)
+  local started app order
+  # Each app's suite takes ~15 min, and the emulator's host speed drifts within
+  # a job: the suite that runs first can get a faster host for all of its
+  # scenarios (board #1403). NATIVE_BASELINE_ORDER picks which one goes first;
+  # the order is recorded next to the durations.
+  order=${NATIVE_BASELINE_ORDER:-pam native}
+  if [[ $order != "pam native" && $order != "native pam" ]]; then
+    echo "NATIVE_BASELINE_ORDER must be \"pam native\" or \"native pam\", not \"$order\"." >&2
+    return 1
+  fi
+  echo "order=${order/ /,}" > "$results/durations.txt"
   # A failed test still leaves the other scenarios' reports and traces: keep
   # them in the artifact, measure the other app, and fail at the end.
   local failed=0
-  "$pam_android/gradlew" -p "$pam_android" "${gradle_args[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
-    || failed=1
-  collect "$pam_android" "$results/pam"
-  echo "pam=$(( $(date +%s) - started ))" > "$results/durations.txt"
-  started=$(date +%s)
-  "$root/android/gradlew" -p "$baseline" "${gradle_args[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
-    || failed=1
-  collect "$baseline" "$results/native"
-  echo "native=$(( $(date +%s) - started ))" >> "$results/durations.txt"
+  for app in $order; do
+    started=$(date +%s)
+    if [[ $app == pam ]]; then
+      "$pam_android/gradlew" -p "$pam_android" "${gradle_args[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
+        || failed=1
+      collect "$pam_android" "$results/pam"
+    else
+      "$root/android/gradlew" -p "$baseline" "${gradle_args[@]}" :macrobenchmark:connectedBenchmarkAndroidTest \
+        || failed=1
+      collect "$baseline" "$results/native"
+    fi
+    echo "$app=$(( $(date +%s) - started ))" >> "$results/durations.txt"
+  done
   idle_memory_detail || failed=1
   ota_active || failed=1
   adb shell getprop ro.build.fingerprint > "$results/device.txt"
