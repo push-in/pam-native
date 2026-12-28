@@ -14,6 +14,7 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.util.DisplayMetrics
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -263,7 +264,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
                     installModules = false,
                 )
                 // PHP reads its launch intent while booting.
-                PamDeepLinks.captureInitial(intent?.dataString)
+                PamDeepLinks.captureInitial(declaredLink(intent))
                 HostEvents.initialIntent(this, intent)
                 // API 30+ reports the window bounds and system-bar/cutout insets
                 // before the first layout: PHP boots now, while the rest of the
@@ -336,7 +337,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
             registerDevTools()
             if (retained != null) {
                 // PHP already consumed its launch intent; this one is a new open.
-                intent?.dataString?.let(PamDeepLinks::reportOpened)
+                declaredLink(intent)?.let(PamDeepLinks::reportOpened)
                 HostEvents.openedIntent(this, intent)
                 runtimeEntryPath = PamRuntimeHost.entryPath
                 runtimeStarted = true
@@ -519,10 +520,27 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
         }
     }
 
+    /**
+     * The intent's URL when one of this activity's VIEW intent filters accepts it. Any app can
+     * start the exported activity explicitly with any `data`; PHP only sees the links the app
+     * declares (`deepLinks`), as on iOS.
+     */
+    private fun declaredLink(intent: Intent?): String? =
+        PamDeepLinks.declared(intent?.dataString) { url ->
+            val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(packageName)
+            val matches = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.queryIntentActivities(view, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.queryIntentActivities(view, 0)
+            }
+            matches.isNotEmpty()
+        }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        PamDeepLinks.reportOpened(intent.dataString)
+        PamDeepLinks.reportOpened(declaredLink(intent))
         HostEvents.openedIntent(this, intent)
     }
 

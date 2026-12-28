@@ -619,6 +619,16 @@ Custom schemes support both path-only matching and host-plus-path matching, so
 `pushin://profile/david` can resolve a `/profile/{username}` pattern without
 breaking existing schemes that intentionally ignore the host.
 
+On Android, a URL reaches PHP only when one of the app's declared links
+(`links`, or `android.deepLinks`, in `pam-native.json`: the activity's `VIEW`
+intent filters) accepts it: another app that starts the activity directly with any other
+`data` is ignored, as iOS ignores schemes the app does not declare. A declared
+link is still input from anyone: every route with a path is reachable by any
+installed app (Android) or any web page (iOS custom scheme) with
+attacker-chosen parameters, so use `guard()` for state and `->deepLink(false)`
+for screens that act on open. Parse `launchUrl()` and never forward it as is
+(to `openUrl()` or a web view).
+
 Available transitions are `PlatformDefault`, `SlideFromRight`,
 `SlideFromLeft`, `SlideFromBottom`, `Fade`, `FadeFromBottom`, `Scale`, and
 `None`, plus `SlideFromTop`, `SharedAxisX`, and `SharedAxisY`. They are
