@@ -86,15 +86,17 @@ class ReproducibilityEvidenceTests(unittest.TestCase):
             3,
             len(re.findall(r'--output "dist/pam-native-[^"]+\.reproducibility\.json"', workflow)),
         )
-        self.assertEqual(3, workflow.count("dist/*.reproducibility.json"))
+        # Each packaging job hashes its evidence with the files the attest
+        # job attests, and the release waits for that job.
+        self.assertEqual(3, workflow.count(" *.package-budget.json *.reproducibility.json"))
+        attest = workflow.split("\n  attest:\n", 1)[1].split("\n  publish:\n", 1)[0]
+        self.assertIn("actions/attest-build-provenance@", attest)
+        self.assertIn("actions/attest-sbom@", attest)
         publish = workflow.split("  publish:\n", 1)[1]
+        self.assertIn("\n      - attest\n", publish.split("    steps:\n", 1)[0])
         self.assertEqual(3, publish.count(".reproducibility.json\""))
         self.assertLess(
             publish.index("Reverify downloaded reproducibility evidence"),
-            publish.index("softprops/action-gh-release@"),
-        )
-        self.assertLess(
-            publish.index("actions/attest-sbom@"),
             publish.index("softprops/action-gh-release@"),
         )
 
