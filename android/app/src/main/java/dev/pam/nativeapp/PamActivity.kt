@@ -191,6 +191,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
             dev.pam.nativeapp.text.PamTextProcessors.addListener(textProcessorChanged)
             appliedConfiguration = Configuration(resources.configuration)
             PamAppearance.applyPlatformNightMode(this)
+            PamAppearance.applyStartingWindowTheme(this)
             // Export the effective scheme to PHP before its first frame.
             PamAppearance.exportEnvironment(this)
             steps.next(PamTrace.CREATE_VIEWS)
@@ -1080,6 +1081,7 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
     internal fun setAppearanceMode(mode: Int): Boolean {
         if (!PamAppearance.persist(this, mode)) return false
         PamAppearance.applyPlatformNightMode(this, mode)
+        PamAppearance.applyStartingWindowTheme(this, mode)
         applyDefaultSystemBars()
         if (runtimeStarted) {
             runtime.invalidateSystemBars()

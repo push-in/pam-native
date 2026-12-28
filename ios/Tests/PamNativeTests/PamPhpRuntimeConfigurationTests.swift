@@ -69,6 +69,29 @@ final class PamPhpRuntimeConfigurationTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: first))
     }
 
+    func testPerfLineReportsTheRequestedOpcacheNotAStorageMode() {
+        let exported = [
+            PamPhpRuntimeConfiguration.memoryLimitVariable: "192M",
+            PamPhpRuntimeConfiguration.opcacheMemoryVariable: "128",
+            PamPhpRuntimeConfiguration.immutableSourcesVariable: "1",
+        ]
+        XCTAssertEqual(
+            PamPhpRuntimeConfiguration.perfLine { exported[$0] },
+            "[PamNativePerf] php memory_limit=192M opcache=on opcacheMemory=128 immutableSources=1"
+        )
+        let disabled = exported.merging(["PAM_NATIVE_OPCACHE": "0"]) { $1 }
+        XCTAssertEqual(
+            PamPhpRuntimeConfiguration.perfLine { disabled[$0] },
+            "[PamNativePerf] php memory_limit=192M opcache=off opcacheMemory=128 immutableSources=1"
+        )
+        // Any other value keeps OPcache on, as in apply_php_ini_defaults.
+        XCTAssertTrue(PamPhpRuntimeConfiguration.perfLine { $0 == "PAM_NATIVE_OPCACHE" ? "1" : nil }.contains(" opcache=on "))
+        XCTAssertEqual(
+            PamPhpRuntimeConfiguration.perfLine { _ in nil },
+            "[PamNativePerf] php memory_limit=? opcache=on opcacheMemory=? immutableSources=?"
+        )
+    }
+
     func testBuildStampTracksTheBundlePath() {
         XCTAssertTrue(PamPhpRuntimeConfiguration.buildStamp(bundle: .main).hasPrefix(Bundle.main.bundlePath))
     }

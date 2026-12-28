@@ -412,13 +412,14 @@ static void test_enums_are_sequential_and_append_only(void) {
     for (uint32_t value = PAM_CORE_PROPERTY_LIMIT + 1; value < PAM_EXTENSION_BASE; value++) {
         CHECK(!pam_prop_key_is_known(value));
     }
-    for (uint32_t value = PAM_EXTENSION_BASE; value <= 1042; value++) {
+    for (uint32_t value = PAM_EXTENSION_BASE; value <= 1043; value++) {
         CHECK(pam_prop_key_is_known(value));
     }
-    CHECK(!pam_prop_key_is_known(1043));
+    CHECK(!pam_prop_key_is_known(1044));
     CHECK(PAM_PROP_LIST_FOLLOW_END_ON_RESIZE == 1001);
     CHECK(PAM_PROP_ON_MEDIA_TRACKS == 1041);
     CHECK(PAM_PROP_SENSITIVE == 1042);
+    CHECK(PAM_PROP_SCROLL_DRIVER == 1043);
     CHECK(PAM_KIND_CANVAS == 31);
 }
 #endif

@@ -730,22 +730,32 @@ const zend_function_entry pam_native_functions[] = {
 };
 
 bool register_php_runtime_api(RuntimeState* state) {
-    if (zend_register_functions(
+    // Like PHP registers a SAPI's additional functions: under the standard
+    // module. Registered without one, OPcache's optimizer dereferenced the
+    // NULL module when it folded a literal function_exists('pam_native_…') or
+    // is_callable() call in global code, and the worker crashed (SIGSEGV)
+    // compiling that file. The PAM runtime does the same (native/pam_php.c).
+    EG(current_module) = static_cast<zend_module_entry*>(
+        zend_hash_str_find_ptr(&module_registry, "standard", sizeof("standard") - 1));
+    const bool registered = zend_register_functions(
             nullptr,
             pam_native_functions,
             nullptr,
             MODULE_TEMPORARY
-        ) == FAILURE) {
-        report_error(state, "Pam Native failed to register its PHP runtime API.");
-        return false;
-    }
+        ) == SUCCESS;
     // The native tree encoder (same frames as Pam\\Native\\Internal\\TreeEncoder).
-    if (zend_register_functions(
+    const bool encoder = registered && zend_register_functions(
             nullptr,
             pam_tree_encoder_functions,
             nullptr,
             MODULE_TEMPORARY
-        ) == FAILURE) {
+        ) == SUCCESS;
+    EG(current_module) = nullptr;
+    if (!registered) {
+        report_error(state, "Pam Native failed to register its PHP runtime API.");
+        return false;
+    }
+    if (!encoder) {
         report_error(state, "Pam Native failed to register its native tree encoder.");
         return false;
     }
@@ -899,9 +909,16 @@ void apply_php_ini_defaults(HashTable* configuration) {
     set_ini(configuration, "opcache.enable_cli", enabled ? "1" : "0");
     set_ini(configuration, "opcache.jit", "disable");
     set_ini(configuration, "opcache.jit_buffer_size", "0");
+    // Untouched shared memory is never resident, so memory_consumption costs
+    // only what the scripts use. The interned strings buffer is different:
+    // its hash table takes the first quarter (4 MiB of 16, 2 MiB of PHP's
+    // default 8) and is filled at start-up, so it is resident in full and
+    // counts in the app's memory footprint. The showcase interns about
+    // 600 KiB of strings. A full buffer only logs "Interned string buffer
+    // overflow"; further strings stay per script.
     const std::string shared_memory = environment_value("PAM_NATIVE_OPCACHE_MEMORY");
     set_ini(configuration, "opcache.memory_consumption", shared_memory.empty() ? "128" : shared_memory);
-    set_ini(configuration, "opcache.interned_strings_buffer", "16");
+    set_ini(configuration, "opcache.interned_strings_buffer", "8");
     set_ini(configuration, "opcache.max_accelerated_files", "16000");
     // Bundles are read-only (app bundle) or activated by rename (OTA):
     // fresh mtimes never mean a half-written file, so cache on first launch.

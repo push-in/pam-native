@@ -26,9 +26,12 @@ class PamActivityRelaunchInstrumentedTest {
 
     @Before
     fun requireApplicationBundle() {
+        // What makes an app is its bundle manifest (the release name the
+        // installer reads), not a non-empty assets/pam: every APK carries the
+        // Gradle-generated pam/NOTICES, the renderer host's too.
         val bundled = runCatching { context.assets.list("pam").orEmpty() }
             .getOrDefault(emptyArray())
-        assumeTrue("needs an application bundle in assets", bundled.isNotEmpty())
+        assumeTrue("needs an application bundle in assets", "manifest.sha256" in bundled)
     }
 
     @After
