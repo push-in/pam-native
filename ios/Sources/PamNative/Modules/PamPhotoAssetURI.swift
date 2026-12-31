@@ -36,14 +36,38 @@ public enum PamPhotoAssetURI {
         return PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject
     }
 
+    /// The file that holds what Photos shows for the asset, or the original
+    /// when Photos has no file with its edit (see `needsRendering(_:)`).
     public static func primaryResource(for asset: PHAsset) -> PHAssetResource? {
         let resources = PHAssetResource.assetResources(for: asset)
-        if asset.mediaType == .video {
-            return resources.first { $0.type == .video || $0.type == .fullSizeVideo }
-                ?? resources.first
+        guard let index = primaryIndex(resources.map(\.type), video: asset.mediaType == .video) else { return nil }
+        return resources[index]
+    }
+
+    /// An edited asset keeps its original next to the rendered edit, and Photos
+    /// lists the original first: the edit wins, so what the user covered or
+    /// cropped out stays on the device.
+    static func primaryIndex(_ types: [PHAssetResourceType], video: Bool) -> Int? {
+        let preferred: [PHAssetResourceType] = video
+            ? [.fullSizeVideo, .video]
+            : [.fullSizePhoto, .photo, .alternatePhoto]
+        for type in preferred {
+            if let index = types.firstIndex(of: type) { return index }
         }
-        return resources.first { $0.type == .photo || $0.type == .fullSizePhoto }
-            ?? resources.first
+        return nil
+    }
+
+    /// The asset has an edit without a file of its own (slow motion, an edit
+    /// iCloud has not brought yet): only Photos can render it.
+    static func needsRendering(_ asset: PHAsset) -> Bool {
+        needsRendering(
+            PHAssetResource.assetResources(for: asset).map(\.type) + (asset.hasAdjustments ? [.adjustmentData] : []),
+            video: asset.mediaType == .video
+        )
+    }
+
+    static func needsRendering(_ types: [PHAssetResourceType], video: Bool) -> Bool {
+        types.contains(.adjustmentData) && !types.contains(video ? .fullSizeVideo : .fullSizePhoto)
     }
     #endif
 }
