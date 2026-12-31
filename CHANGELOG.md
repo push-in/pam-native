@@ -1,5 +1,61 @@
 # Changelog
 
+## 1.62.1 - 2026-12-31
+
+- Android: release and benchmark APKs carry less Composer metadata. The
+  `installed.json` drops `extra.pam` (the commands of the `pam` CLI, which
+  the device never runs), and each `composer.json` of the SDK and of the
+  PAM Native plugins becomes a marker with only the package name: on the
+  device these files only bound a package, and nothing reads their content.
+  The empty app's APK is 3,152 bytes smaller. The app's own
+  `composer.json`, other packages' manifests and iOS bundles are unchanged.
+
+- iOS: lists of strings show their rows. `NativeList::make()`,
+  `FlatList::make()` with strings, `SectionList::make()` and the legacy
+  `VirtualizedList::make()` came out empty on iOS (the rows, `rowHeight` and
+  the section headers were decoded and never drawn), so the list did not
+  scroll. They now draw like on Android: one row per item at `rowHeight`
+  (48 pt by default), 16 pt text, bold section headers that read as headers,
+  the list's `textColor`, `initialScrollIndex`, `inverted` and the
+  horizontal axis, with recycled labels for the rows on screen and the
+  prefetch window only. A `rowHeight` is at most 2,000 pt there, so a huge
+  or infinite one no longer stops the app, and a list filtered while
+  scrolled past its new end lands on that end instead of showing nothing.
+
+- Tests: the route check cache test (`arch_v2_route_compiler.php`) and the
+  route stamp test in `tests/cli/unit.php` give the edited file an mtime two
+  seconds ahead instead of counting on the write and the check landing in the
+  same second. When the clock turned between the two, the file was older than
+  the check, was cached as it should be, and the test failed.
+
+- iOS: an app with fewer than four `ios.orientations` opened scaled in a
+  window on iPadOS 26 and later: `UIRequiresFullScreen`, which `ios:prepare`
+  writes for App Store validation, is deprecated there and only scales the
+  app when the user resizes it. `ios:prepare` now also writes
+  `UIRequiresFullScreenIgnoredStartingWithVersion` = 26, so iPadOS 26.2 and
+  later resize the scene like any other, and the host locks the scene's
+  orientation with `prefersInterfaceOrientationLocked` while it fills the
+  screen. Earlier versions and apps with all four orientations are unchanged.
+
+- Tests: two CI contracts no longer depend on the simulator's or emulator's
+  speed. The iOS modal test waits for the modal to present and then for
+  editing to end (5 s ceiling) instead of 0.05 s and 0.6 s, and checks that
+  the field was editing first. The Android settling-tap pager test treats a
+  pager that came to rest before the tap as inconclusive and tries again (3
+  attempts); a valid attempt still fails on zero or repeated momentum ends.
+
+- Fixed: `pam dev` on Android stopped with "cannot bind hot
+  reload server on 127.0.0.1:<port>: Address already in use (another `pam
+  dev`?)" when no other session was running. The host port is the app's
+  device port, 39100-39899, which lies inside the Linux ephemeral range, so
+  any outgoing connection on the computer can hold it. Without
+  `PAM_NATIVE_ANDROID_DEV_PORT`, `pam dev` and `dev:serve` now listen on a
+  free port the OS picks when that one is taken, print it, and point
+  `adb reverse` at it (the device port does not change). A port set through
+  `PAM_NATIVE_ANDROID_DEV_PORT`, or `dev:serve` with
+  `PAM_NATIVE_DEV_NO_ADB=1`, still stops with the error, which now says the
+  port is taken by another program and what to do.
+
 ## 1.62.0 - 2026-12-31
 
 - **Security:** iOS: importing a photo or a video that was edited in Photos
@@ -9,17 +65,16 @@
 - **Security:** on iOS, importing a picked file refuses a symbolic link (one
   into the app's container would have imported the app's own files), a
   directory or any other item that is not a regular file, and the document
-  picker hands over copies (`asCopy`) that are deleted once imported
-  (board #118).
+  picker hands over copies (`asCopy`) that are deleted once imported.
 
 - **Security:** on Android, `importUri` and every picker import refuse a URI
   of the app's own content providers (its FileProvider or any authority of
-  the app), besides any scheme other than `content` (board #118).
+  the app), besides any scheme other than `content`.
 
 - **Security:** on Android, a deep link reaches PHP only when one of the
   app's declared links matches it; an explicit intent with any other `data`
   is ignored, as on iOS. `docs/navigation.md` says what a declared link may
-  still carry (board #118).
+  still carry.
 
 - **Security:** releases attest their assets in a job of its own. The iOS,
   Android and PHP SDK packaging jobs, which run xcodebuild, Gradle and its
@@ -29,7 +84,7 @@
   accessibility evidence included) and attests only the files it checked. A
   compromised build dependency can no longer request a provenance attestation
   of `push-in/pam-native` for a file of its choosing. The SBOM is generated in
-  the PHP SDK job and attested by `attest` (board #217).
+  the PHP SDK job and attested by `attest`.
 
 - **Security:** on iOS, OTA slots move from
   `Documents/pam/{updates,ota-releases}`, which iCloud and Finder back up,
@@ -43,14 +98,13 @@
   `UpdateSlotManager::forRuntime()` prefers it. The record of the newest
   activated OTA sequence (`updates.sequence`) moves along with the slots, so
   the anti-replay check keeps refusing older manifests after the move.
-  Android is unchanged (`allowBackup=false`) (board #881).
+  Android is unchanged (`allowBackup=false`).
 
 - iOS: `PushEventHandler` gains an optional
   `presentationOptions(for:)` hook. The host's `willPresent` uses its answer
   for a push that arrives while the app is in the foreground, so a plugin
   can hide an APNs alert that one of its rules suppresses (`[]`). Handlers
-  without the hook, or that return `nil`, keep banner, list, sound and badge
-  (board #1044).
+  without the hook, or that return `nil`, keep banner, list, sound and badge.
 
 - PHPStan: `Pam\Native\Async\Thenable` is generic (`@template-covariant T`,
   the fulfilled value's type), so a typed callback such as
@@ -72,8 +126,7 @@
   no longer leaves a stale copy on screen when its state changes. Its
   changes only reached the parent it last rendered under, so the other
   parent kept its memoized render with the old element. A full render of
-  1,000 memoized children costs 0.5% more instructions (callgrind)
-  (board #1208).
+  1,000 memoized children costs 0.5% more instructions (callgrind).
 
 - Fixed (Android): an app with `appearance.defaultMode: dark` showed a light
   starting window on a light system on its first launch after install or
@@ -83,8 +136,7 @@
   palette and `darkLogo` in every configuration; Android 13+ goes back to the
   DayNight starting window once the user picks Light or System. The dark logo
   is still stored once in the APK. `light`, `system` and no `defaultMode`
-  generate the same resources as before. See `docs/appearance.md`
-  (board #834).
+  generate the same resources as before. See `docs/appearance.md`.
 
 - Fix (Android, iOS): an app crashed on launch (SIGSEGV on the PHP worker)
   when code in the global namespace checked for a bridge function with a
@@ -93,9 +145,9 @@
   and reads the module of the function it finds; the bridges registered
   their functions without one. They are now registered under the standard
   module, the way PHP registers a SAPI's functions and the PAM runtime
-  registers its own (board #850).
+  registers its own.
 
-- Performance (epic #702): the cycle collection the runtime runs between
+- Performance: the cycle collection the runtime runs between
   frames adapts its root budget, as PHP's own collector does. With a fixed
   budget of 40,000 roots, a component holding 40,000 or more arrays (a chat
   with 50,000 messages in a `VirtualizedList::of`) ran a full collection
@@ -106,27 +158,26 @@
   base. Host build, one new message per tick: 221 collections in 220 ticks
   (~5 ms per tick at 50,000 messages, ~10 ms at 100,000) to 1. Cyclic garbage
   is still collected after the base budget of new roots
-  (`frame_cycle_collection.php`). `PAM_NATIVE_FRAME_GC` is unchanged (board
-  #1165).
+  (`frame_cycle_collection.php`). `PAM_NATIVE_FRAME_GC` is unchanged.
 
 - iOS: OPcache reserves 8 MiB for interned strings, PHP's default, instead
-  of 16, as Android does since board #1173. The buffer's hash table, a
+  of 16, as Android does. The buffer's hash table, a
   quarter of it, is written at start-up and stays in the app's memory
-  footprint, so an idle application keeps 2 MiB less (board #1237). The
+  footprint, so an idle application keeps 2 MiB less. The
   showcase interns about 600 KiB of strings; an application that fills the
   buffer keeps working, with the extra strings stored per script.
 
 - iOS: the `[PamNativePerf] php` boot line logs `opcache=on|off`, the OPcache
   setting the host asks for, instead of a fixed `opcache=file-cache` that read
   as the storage mode even with shared memory. The mode stays on the bridge's
-  first batch line (`opcache=shm|file-only|off`) (board #1289).
+  first batch line (`opcache=shm|file-only|off`).
 
 - iOS: small batches of a PHP state stream that pile up during one long
   frame are committed in that frame's tick again, as on Android. The
   heavy-commit rule (32 or more mutations wait for the commit after Core
   Animation's) counted every update of every pending batch; an update now
   counts once per node and property, and a layout once per node, across the
-  pending batches (board #1290).
+  pending batches.
 
 - Scroll-driven motion: `->scrollDriven(ScrollDriver)` binds opacity,
   translation, scale or rotation of a view to the scroll offset of the
@@ -137,10 +188,9 @@
   driven view follows the closest scroll view of that name, so the same screen
   pushed twice keeps its headers apart. New extension property
   `ScrollDriver` (1043); a renderer that predates it leaves the view static.
-  Android and iOS; see "Scroll-driven motion" in docs/animations.md
-  (board #1067).
+  Android and iOS; see "Scroll-driven motion" in docs/animations.md.
 
-- Android: apps carry their third-party notices (board #534, ADR 0043). The
+- Android: apps carry their third-party notices. The
   build writes a `NOTICES` asset with the license texts of the PHP runtime
   (from the runtime's `THIRD-PARTY-NOTICES`; a runtime from an older PAM
   release prints a warning and still builds), of every Composer package the
@@ -159,14 +209,13 @@
 - Android: the OPcache prefetch at process start reads through 8 KiB buffers
   instead of 128 KiB ones. The four 128 KiB buffers went to ART's large object
   space, which an idle app never gives back, and kept 512 KiB of garbage
-  resident after every launch (board #1362).
+  resident after every launch.
 
 - Android: a hidden app keeps its decoded photos, as Coil does, and drops them
   when the process goes to the cached list (`TRIM_MEMORY_BACKGROUND` and up) or
   on critical memory pressure. Emptying the photo cache on
   `TRIM_MEMORY_UI_HIDDEN` (or 5 s after `onStop`) made the first scroll back
-  from a quick app switch decode and upload every offscreen photo again
-  (board #1351).
+  from a quick app switch decode and upload every offscreen photo again.
 
 - Android: a cold start no longer makes the main thread wait for
   SharedPreferences. The appearance mode and the text scale files start
@@ -175,7 +224,7 @@
   main thread slept up to 65 ms for the loader thread while the install's
   threads were being created. Android 12 and later no longer read the
   appearance mode in `attachBaseContext` at all: the system applies the
-  per-app night mode there (board #1357).
+  per-app night mode there.
 
 - Benchmarks: `benchmarks/mobile/frames.py --pam <runs> --native <runs>`
   pools several runs of the platform-native baseline and gives, for every
@@ -183,12 +232,11 @@
   P50/P90/P99 and the overrun P99 per run, their geometric mean and a 95%
   interval, read against the ±5% frame goal; the new state per frame of the
   streams too. One run did not settle that goal: the same commit gave 1.01×
-  to 1.29× for the `phpStateStream` P99 (board #1315).
+  to 1.29× for the `phpStateStream` P99.
 
 - Benchmarks: the Android baseline fails at 4 vCPUs when a PHP state stream
   shows a new state on fewer frames than 0.98× the native app's, like it
-  already did for idle memory. The commit deferral of board #1290 (0.975×)
-  had reached `main` without failing a job (board #1313).
+  already did for idle memory. A commit deferral (0.975×) had reached `main` without failing a job.
 
 - Benchmarks: the Android native baseline's `virtualizedListScroll` and
   `listWithImages` swipe with event times on a fixed grid (12 moves, 33 ms
@@ -197,25 +245,24 @@
   it go out, 26 to 79 ms apart on the emulator, and both velocity trackers drop
   samples more than 40 ms apart: the Compose app flung after the last swipe in
   3 of 10 iterations and PAM Native in 9 of 10. Waiting only for UiAutomator's
-  idle state also cut the Compose fling out of the trace (board #1304).
+  idle state also cut the Compose fling out of the trace.
 
 - Benchmarks: `phpStateStream` starts with the list six swipes away from its
   top, and the swipes stop with the stream. From the top, the alternating
   swipes flung the list back into its edge, and the overscroll stretch frames
   (100-260 ms on the emulator, in both apps) were the scenario's P99. The
   swipes also kept going for up to 900 ms after the stream, and in
-  `phpStateStreamBare` the list came back at its top under them (board
-  #1307).
+  `phpStateStreamBare` the list came back at its top under them.
 
 - CI: the iOS jobs test the same PHP runtime as the Android ones, PHP 8.5.13
   and 8.4.28 from PAM v2.2.30. `runtime/catalog.json` still named 8.5.12-r1,
   an iOS runtime without shared memory, so OPcache ran in file-cache mode and
-  the iOS benchmarks measured a configuration no app gets (board #1258).
+  the iOS benchmarks measured a configuration no app gets.
   `scripts/prepare-android-runtime.sh` now fails when the repository's
   catalog differs from the pinned PAM release's, so a new runtime tag moves
   both platforms.
 
-- Performance (epic #702): the native tree encoder (Android and iOS) no
+- Performance: the native tree encoder (Android and iOS) no
   longer walks and encodes the whole tree on every frame. Like the PHP
   `TreeEncoder`, it now caches the encoded subtree of each keyed, DOM or
   reusable element by path, and the patch skips the subtrees the last frame
@@ -238,7 +285,7 @@
   frame after them drew without the new state: 50 of the 58 stream frames
   without a new state on the CI emulator with 4 vCPUs. An update now counts
   once per node and property, and a layout once per node, across the pending
-  batches (board #1290).
+  batches.
 
 - Performance: `VirtualizedList::of` keeps its keys across renders. The
   items of the list's previous render (an unchanged array, one with items
@@ -250,9 +297,9 @@
   for an unchanged list from 2.03 ms to 0.013 ms; a list replaced on every
   render also got faster (1.95 to 1.35 ms), with the same keys. It applies
   to the default key and to a `static` `$key` taking the item only; an
-  object item mutated in place keeps its key, like its row (board #1142).
+  object item mutated in place keeps its key, like its row.
 
-- App size (epic #702): release builds no longer package the `AGENTS.md`
+- App size: release builds no longer package the `AGENTS.md`
   and `CLAUDE.md` guides that `pam init` writes for coding agents, the SDK's
   seven CLI launchers (`packages/native/bin`) or the repository's
   `ci/quarantine.txt`, none of which the device reads. The launchers are
@@ -260,21 +307,19 @@
   `pam composer` resolves its command through them, and removed right after;
   `ci/` leaves the Composer dist. Debug bundles (`pam dev`) are unchanged.
   The empty-app benchmark APK (arm64, pam 2.2.43) goes from 9,319,742 to
-  9,302,372 bytes (board #1251).
+  9,302,372 bytes.
 
 - Benchmarks: the Compose reference app's `phpStateStream` and `chatStream`
   tick on the fixed cadence of `Timers::every(8)`, overdue ticks skipped,
   instead of a `delay(8)` loop that fell behind by each wake-up's delay. The
   native side made about 90 changes a second for the 125 asked, fewer than
-  PAM Native with `every(8)`, so the two apps no longer did the same work
-  (board #1224).
+  PAM Native with `every(8)`, so the two apps no longer did the same work.
 
 - Benchmarks: the Android native baseline records a heapprofd profile of
   each app from launch to the idle point and reports, in `native-heap.md`,
   which libraries and which engine functions hold the `malloc` memory still
   allocated there. PAM's native heap was 2.4 MiB above the Compose app's with
-  nothing to say where it went, and the idle memory target has 2 MiB left
-  (board #1225).
+  nothing to say where it went, and the idle memory target has 2 MiB left.
 
 - Contributing: a pull request describes its user-visible change in a
   fragment, a new file in `changelog.d/` (see `changelog.d/README.md`),
@@ -286,7 +331,7 @@
   workflow and `scripts/composer-package.sh validate-tag` refuse a release
   that leaves a fragment behind or has no section for its version.
 
-- Performance (epic #702): on Android and iOS, a structural patch (a row, a
+- Performance: on Android and iOS, a structural patch (a row, a
   toast or a badge joining or leaving the screen) lays out only what it
   touched, as property patches and the PAM Desktop engine already did. It
   used to lay out the whole tree and ask the host to measure every text
@@ -295,14 +340,14 @@
   the engine's instructions per patch dropped by 76%. The batches are
   byte-for-byte the same as with a full layout. A patch that follows a
   change of viewport, text scale, insets, keyboard, surface policy, text
-  measurer or fonts still lays out the whole tree (board #1213).
+  measurer or fonts still lays out the whole tree.
 
 - Fix: two cases where the incremental layout of a patch differed from a
   full layout. A modal (laid out on its own surface) inside a container that
   was laid out again kept the frames of its place in the container's flow,
   and a list row whose margins took its whole height reused a wrong row
   extent. `scripts/engine-check.sh` now checks the golden corpus against a
-  full-layout build of the engine (board #1213).
+  full-layout build of the engine.
 
 - `Timers::every()` and `$this->timers()->every()` accept intervals down to
   8 ms (one frame at 120 Hz), and `Timers::MIN_INTERVAL_MS` holds the limit.
@@ -310,7 +355,7 @@
   `Timers::timeout()` from each callback, and that chain fell behind by the
   host's and the worker's delay on every tick (about 92 updates a second for
   125 asked on the Android baseline). The showcase stream screens now use
-  `every(8)` (board #1197).
+  `every(8)`.
 
 - Android: a `Button` no longer lifts itself with the Material theme's
   state list animator (2 dp of elevation, 4 dp more while pressed). Every
@@ -318,9 +363,9 @@
   and the render thread drew it again on each frame that crossed it: on the
   120 Hz stream benchmark, two shadow ops per frame. The animator also reset
   an authored `elevation` on each press or enabled change. A button now has
-  only the elevation its style gives it; the press ripple stays (board #1211).
+  only the elevation its style gives it; the press ripple stays.
 
-- Performance (epic #702): a component passed as a child to an element
+- Performance: a component passed as a child to an element
   builder (`Column::make($this->clock)`) now updates without its parent
   rendering, as one placed by a `.pam` component tag already did. Before, a
   change in the child ran the parent's `render()` again and the encoder walked
@@ -339,8 +384,8 @@
   logcat reader, and they took the UI thread's CPU in the middle of the
   frame: in the `phpStateStreamBare` macrobenchmark, the UI thread spent
   0.51 ms per frame preempted inside the commit, against 0.005 ms in the
-  platform app, so the scoreboard of epic #702 counted a cost that release
-  builds never pay (board #1211). The `PamNative.mount` trace section still
+  platform app, so the performance scoreboard counted a cost that release
+  builds never pay. The `PamNative.mount` trace section still
   measures each commit; debug builds keep the full line behind
   `setprop log.tag.PamNativePerf DEBUG`.
 
@@ -352,8 +397,7 @@
   emulator (60 s; a device that does not come back gets no second attempt and
   a clear error), resets size, density, font scale, fold state, lock screen
   and foreground app (a reset command that fails is logged and the retry goes
-  on), and prints size, density and font scale before each attempt
-  (board #1124).
+  on), and prints size, density and font scale before each attempt.
 
 - Benchmarks: the cold-start reports break `PamActivity.onCreate` and the
   first mount down step by step (theme, appearance, views, runtime, modules,
@@ -361,24 +405,24 @@
   and compare the render thread's way to the first frame in both apps (the
   window's `setSurface`, the wait until the first `DrawFrames`, and that
   draw), so a gap after the bind shows whether it is the host's own work or
-  the main thread waiting for the EGL context (board #1198).
+  the main thread waiting for the EGL context.
 
 - `Timers::every()` keeps a fixed cadence. Each tick used to wait a whole
   interval after PHP handled the previous one, so the host's and the worker's
   delay added up: `every(16)` ran at about 54 Hz, and a clock ticking with
   `every(1_000)` fell behind by a few milliseconds a second. Now tick n is due
   n intervals after the call, and ticks that came due while PHP was busy are
-  skipped instead of run in a burst (board #1193).
+  skipped instead of run in a burst.
 
 - Android: a cold start reads the OPcache file cache into the page cache
   from the process start, on four threads beside the bundle install and the
   engine library load. When the app had not run for a while, PHP loaded each
   compiled script from disk one at a time, and the showcase's entry script
   took 160-500 ms in median on the 4-vCPU emulator; it now takes 55 ms, as
-  with a warm cache (board #1191). Only the page cache is filled (the app's
+  with a warm cache. Only the page cache is filled (the app's
   memory does not grow), at most 32 MiB, and the threads end once it is read.
 
-- Performance (epic #702): the native tree encoder keeps the encoded bytes of
+- Performance: the native tree encoder keeps the encoded bytes of
   large property values (4 KB and up, such as the packed rows of a
   `NativeList`) between frames while the component passes the same PHP
   string again. A render that only changes a status text next to a list of
@@ -396,22 +440,22 @@
 
 - Android: OPcache reserves 8 MiB for interned strings, PHP's default,
   instead of 16. The buffer's hash table, a quarter of it, is resident from
-  the start, so an idle application keeps 2 MiB less memory (board #1173).
+  the start, so an idle application keeps 2 MiB less memory.
   The showcase interns under 1 MiB of strings; an application that fills the
   buffer keeps working, with the extra strings stored per script.
 
 - Benchmarks: the Android baseline run fails when the idle memory of PAM
   Native, by `dumpsys meminfo` Pss Total (OPcache's shared memory included),
-  is more than native + 15 MB, the board #702 target (board #1179).
+  is more than native + 15 MB, the performance target.
 
-- Benchmarks: the board #702 goals are read on a 4-vCPU emulator, with a
-  2-vCPU pass beside it as a stress reading (ADR 0047). Pull requests run the
+- Benchmarks: the performance goals are read on a 4-vCPU emulator, with a
+  2-vCPU pass beside it as a stress reading. Pull requests run the
   4-vCPU pass; a weekly run and `workflow_dispatch` with `4,2` run both in one
   run. Every native baseline report's title gives the emulator's vCPU count,
   and `benchmarks/mobile/vcpus.py` puts the goal lines of both passes side by
   side (cold start, frame overrun P95/P99, idle RAM, new state per frame).
   Earlier baseline numbers came from 2 vCPUs and compare with the 2-vCPU
-  column only (board #1150).
+  column only.
 
 - Performance: a data-driven list (`VirtualizedList::of`) with a `static`
   row builder reuses its rows when its component renders again. A row whose
@@ -426,7 +470,7 @@
   is reused; any other builder (a plain `fn`, a callable such as
   `self::row(...)`) is built on every render. Items and captured variables
   are compared with `===`, so an object mutated in place keeps its row:
-  replace it (board #1095).
+  replace it.
 
 ## 1.61.0 - 2026-12-24
 
@@ -447,13 +491,12 @@
   the fields it needs, so prepare fails when an application turns it on
   without them. Nothing changes for plugins that do not use them.
 
-- Benchmarks: three Android scenarios for the board #702 goal lines that had
+- Benchmarks: three Android scenarios for the performance goal lines that had
   no score, each measured on PAM Native and on the Compose reference:
   `keyboardOpen` (the keyboard opens over a message field under a 10,000-row
   list and 24 characters are typed), `animation` (12 cards scale, fade and
   lift on the UI thread for 5 s) and `chatStream` (PHP adds a message every
-  8 ms to an inverted, keyed chat list that rests on the newest message)
-  (boards #1074 and #1095).
+  8 ms to an inverted, keyed chat list that rests on the newest message).
 - Benchmarks: the two scroll scenarios (`listWithImages`,
   `virtualizedListScroll`) save, for every frame, its overrun, the jank types
   SurfaceFlinger gave it, the self time of the main thread's and the
@@ -461,13 +504,13 @@
   native baseline report compares the slowest tenth of the frames with the
   others, PAM Native next to the platform-native app, so a worse
   `frameOverrunMs` P95 shows whether it is the app's own work, the emulator's
-  GPU or frames queued faster than they are shown (board #1138).
+  GPU or frames queued faster than they are shown.
 
 - Tests: a failure in the Android split-screen contract still ends the split
   screen, and the contract then checks that a new task takes the window focus
   (closing system dialogs and going home once if it does not), naming the
   window that holds the focus otherwise, instead of leaving 57 later tests
-  without window focus and the API 36 job out of time (board #1103).
+  without window focus and the API 36 job out of time.
 
 - Android 16 (API 36): an auto-focused input in a sheet that is closed and
   opened again could stay focused with no keyboard. The window's insets
@@ -484,31 +527,30 @@
   window, how much of it was the app and which other processes took the rest
   (`system_server`, graphics, perfetto, ART compilation, the harness, kernel
   threads), so a slow install shows whether it is its own work, waiting for a
-  CPU or waiting for the disk (board #1107).
+  CPU or waiting for the disk.
 
 - Benchmarks: the cold-start reports break `bindApplication` down for PAM
   Native and the platform-native app: the main thread's time by scheduler
   state (running, waiting for a CPU, disk wait, sleeping) and the platform's
   sections in it (`OpenDexFilesFromOat`, `GetBestInfo`, the App Startup
   initializers, `makeApplication`, graphics and resources setup), so a gap in
-  the bind shows whether it is the app's own work or the emulator's disk
-  (board #1096).
+  the bind shows whether it is the app's own work or the emulator's disk.
 
 - Benchmarks: the cold-start reports give the PAM Native ÷ native launch
   ratio with a 95% bootstrap interval and read it against the ≤ 1.20× goal
-  of board #702 (meets, misses, or does not settle it). Runs of the same code
+  (meets, misses, or does not settle it). Runs of the same code
   passed in the same order to `--pam` and `--native` are paired, so a slower
-  CI runner does not widen the interval (board #1094).
+  CI runner does not widen the interval.
 
 - Benchmarks: the cold-start reports (`startup.md`, `startup-installed.md`
   and `startup-ota.md`) give the absolute time to initial display
   (`timeToInitialDisplayMs`) of PAM Native and of the platform-native app,
   against the 400 ms the Google Play Apps Experience Program asks of an
   alternative UI toolkit. `androidx.benchmark` already reported it, and the
-  reports left it out (board #1071).
+  reports left it out.
 
-- Benchmarks: the contract measures the CPU of an idle screen (`idleCpu`,
-  board #1076), the #702 target that had no number. A cold start sits 8 s on
+- Benchmarks: the contract measures the CPU of an idle screen (`idleCpu`), the
+  performance target that had no number. A cold start sits 8 s on
   its launch screen, then `IdleCpuMetric` reads the scheduler slices of the
   app's threads over a 10 s window from the Perfetto trace: `idleCpuMs`,
   `idleWakeups` (a thread of the app put on a CPU) and
@@ -521,7 +563,7 @@
   frame ends, the next vsync is dispatched with its earlier timestamp, ahead
   of the deliveries the runtime worker posted meanwhile, so that frame drew
   without them; on the CI emulator, about 6% of the frames of a PHP state
-  stream missed a state that was already decoded (board #1057). A batch now
+  stream missed a state that was already decoded. A batch now
   also registers a frame callback from the runtime worker, and the
   deliveries keep their order. The state stream benchmark reports how many
   of its frames showed a new state, the same way for PAM Native and for the
@@ -533,16 +575,14 @@
   edge, so every message received pushed itself out of view until the user
   scrolled. The newest row counts as resting when it sits on the list's
   edge, so a row taller than the list (a photo with the keyboard open) is
-  followed too. A reader scrolled into the history still keeps their place
-  (board #1095).
+  followed too. A reader scrolled into the history still keeps their place.
 
 ## 1.60.0 - 2026-12-23
 
 - iOS: a native progress fill (`progress*`) added to a screen that is
   already shown grows from its leading edge and moves from its first frames.
   It was bound before its first layout, with no width: its first tick came
-  after half its duration and its shift left it scaled about its centre
-  (board #1008).
+  after half its duration and its shift left it scaled about its centre.
 
 - Android: a multi-touch release on a ScrollView no longer crashes the app.
   On `ACTION_POINTER_UP`, `HorizontalScrollView.onInterceptTouchEvent` and
@@ -556,7 +596,7 @@
   the content still rests on a page or snap point, and the next gesture
   scrolls normally. Lists (RecyclerView) already check the pointer index.
 
-- CI: one rule for flaky tests (ADR 0042 of the PAM team, board #994).
+- CI: one rule for flaky tests.
   A push to `main` now runs only the platform areas it changed, like a pull
   request, and a change of docs only (or of `ci/quarantine.txt`) runs no
   emulator and no macOS job; a daily schedule runs everything. A failed
@@ -574,11 +614,11 @@
   height meanwhile, and then hides; the focus hold counted that time as the
   keyboard being up and took the hide for the user closing it, so PHP got a
   blur and the keyboard came back with no input focused. A docked keyboard
-  now counts as up only once it is back with its height (board #993).
+  now counts as up only once it is back with its height.
 
 - README: the install section starts with the PAM CLI install line
   (`curl -fsSL https://pamphp.com/install | sh`), so `pam init` works on a
-  machine without PAM (board #981).
+  machine without PAM.
 - Android and iOS: a Firebase client file (`google-services.json`,
   `GoogleService-Info.plist`) no longer turns on Firebase Cloud Messaging by
   itself. An app with `pushinbr/pam-native-firebase` for Analytics or Remote
@@ -587,8 +627,8 @@
   `FirebaseMessaging` with `aps-environment` on iOS: push capabilities the app
   does not use, which the Play Console and App Review ask about. FCM now
   comes only when an installed plugin asks for it with
-  `android.firebaseMessaging` / `ios.firebaseMessaging` in its descriptor
-  (ADR 0034); the file alone only configures Firebase. On iOS the app's
+  `android.firebaseMessaging` / `ios.firebaseMessaging` in its descriptor;
+  the file alone only configures Firebase. On iOS the app's
   `ios.firebaseMessaging: false` still turns it off. **Migration:** an app
   that receives FCM pushes updates `pushinbr/pam-native-notifications` to
   0.4.0, which asks for Firebase Messaging, together with the core
@@ -602,7 +642,7 @@
   turn the flag on. A capability the provisioning profile must allow, such as
   Sign in with Apple, no longer reaches every app that installs the plugin.
   See "Options an application turns on" in `docs/plugins.md`.
-- Performance (board #924, epic #702): on Android, a PHP state update that
+- Performance: on Android, a PHP state update that
   arrives while the window already has a frame on its way is mounted in that
   frame. The host delivered batches with plain UI-thread messages, which the
   window holds behind its traversal barrier, so a decoded state waited for
@@ -656,7 +696,7 @@
   an answer without values instead of throwing. Plugins should move to these
   APIs from `Pam\Native\Internal\Wire`, which is now marked `@internal`
   and `@deprecated` for them.
-- Performance (board #890, epic #702): a release or benchmark launch
+- Performance: a release or benchmark launch
   registers the bundle's prebuilt components without loading the component
   compiler. Reading the pack moved to `Internal\PrebuiltComponents`; the
   compiler (220 KB of opcode cache) now loads only when a component has to
@@ -680,14 +720,14 @@
   form fields and possibly bytes of the uploaded file) in the app's
   `Caches`. A cancel that landed between choosing the body file and creating
   it found nothing to delete, and the writer then created the file and lost
-  track of it; it also made `HttpUploadTests` flaky (board #919).
+  track of it; it also made `HttpUploadTests` flaky.
 - Android: a tap that catches a paging `ScrollView` while it is still
   settling now leaves it on the nearest page. Caught more than halfway to the
   next page (50% to 82% of the way), it used to go back to the page it came
   from; a tap at rest at the end of a partial final page shorter than half a
   page used to pull it back one page. A drag or fling that starts between
-  two pages moves to the next page boundary in its direction (board #657).
-- Performance (board #822, epic #702): a component that renders a string list
+  two pages moves to the next page boundary in its direction.
+- Performance: a component that renders a string list
   (`FlatList`, `SectionList`, `NativeList`, the legacy `VirtualizedList`
   array) and re-renders on every state change no longer validates and packs
   every row each time: the same array reuses the previous packed rows (an
@@ -729,8 +769,8 @@
   lock, as on Android. Closing or reloading the runtime while such a result
   was in flight could free the native state under it (use-after-free).
 - CLI: `pam mobile doctor`, and so `pam release --check`, find Java the way
-  Gradle does: `$JAVA_HOME/bin/java` first, then `java` on the PATH
-  (push-in/pam-team#113). A JDK reachable only through `JAVA_HOME` (Android
+  Gradle does: `$JAVA_HOME/bin/java` first, then `java` on the PATH. A JDK reachable only through
+  `JAVA_HOME` (Android
   Studio's, SDKMAN's) was reported as `[missing] Java 17+`, and the release
   check of a new app failed although the app built. The row says where Java
   came from (`(JAVA_HOME)` or `(PATH)`), and a `JAVA_HOME` without
@@ -777,7 +817,7 @@
   (`string`, `url`, `bool` or `int`; `required` or a `default`). Prepare fails
   on a missing required field, a value of the wrong type, or text its target
   would not keep as is (`${` or a leading `@`/`?`, even after spaces, in a
-  manifest placeholder, `$(` or `${` in an Info.plist string; board #922),
+  manifest placeholder, `$(` or `${` in an Info.plist string),
   then writes each value as an Android resource or manifest placeholder of the
   plugin's library and as an `App/Info.plist` key. The plugin lock and
   `plugin:doctor` name the fields that have a value, never the values. A
@@ -827,7 +867,7 @@
   keyboard. The second change could read the keyboard as closed while it was
   coming back for the first, and a focus restore of the first remount could
   cancel the second one's, leaving the rebuilt input without its keyboard (or
-  focus) (board #921).
+  focus).
 - Android: `Permissions::requestKind()` asks only for the permissions the
   app's merged manifest declares. `LocationWhenInUse` with only the
   approximate location declared (`pushinbr/pam-native-location` 0.2.0) no
@@ -851,14 +891,14 @@
   the same advice when a newer build of the pinned series is all that is
   installed, and the advice to run `runtime-builder/android/build.sh` (in
   `runtime:use` and the build error) only appears in a PAM checkout, where
-  that script exists (board #939).
+  that script exists.
 - Android: a cold start with a valid OTA update active no longer waits for
   the embedded bundle's install, which it does not run: the host reads the
   embedded release name from the APK's bundle manifest and checks the OTA
   slot right away. The embedded install still completes in the background as
   the fallback of a later launch, and every fallback (digest mismatch,
   quarantine, a slot over another embedded release, no update) waits for it
-  as before (board #886).
+  as before.
 - Android: `onMomentumScrollEnd` of a paging or `snapToInterval` ScrollView
   reports the page the scroll snaps to. A release without a fling starts its
   snap on the next message, and when the main thread was busy as the finger
@@ -888,7 +928,7 @@
   manifest is built, so it can never be recorded on a device. The Android and
   iOS hosts accept version 2 slot metadata.
 - **Security:** on Android, secure mode (`Route::secure()`, `Screen::secure()`)
-  no longer stops at screenshots (push-in/pam-team#305). The screen also drops
+  no longer stops at screenshots. The screen also drops
   touches that pass through another app's window drawn over it
   (`filterTouchesWhenObscured`, tapjacking) and, on Android 14+, is hidden
   from accessibility services that are not accessibility tools
@@ -899,7 +939,7 @@
   extension property 1042) applies the two view layers to that element only;
   single-line password inputs get them by default. iOS ignores `sensitive`.
   See "Screen privacy and accessibility" in `docs/native-capabilities.md`.
-- Performance (epic #702): on Android, the renderer checks the UTF-8 of
+- Performance: on Android, the renderer checks the UTF-8 of
   text, list rows, section rows and native module payloads in place instead
   of opening a decoder per value. `Charsets.UTF_8.newDecoder()` is an ICU
   decoder on Android, with a native converter that only the GC frees:
@@ -916,7 +956,7 @@
   as the keyboard being up, took the restart's next hide for the user
   closing it, sent PHP a blur and left the input without a keyboard. Under
   the hold, a docked keyboard now counts as up only with a height above the
-  system bars (board #1016).
+  system bars.
 - Android: switching a loaded video between the platform player and the
   buffered one (changing `preloadSeconds` or `startBufferMs`, or a source
   change that crosses them) no longer leaves the poster and an `onError` in
@@ -926,14 +966,14 @@
   The same holds for a platform player that replaces one still being
   created (a quick source change). A quick back-and-forth creates only the
   last player. A platform player that fails to be created now reports
-  `onError` instead of ending the app (board #999).
+  `onError` instead of ending the app.
 
 - Android: the renderer's `PamAutoFocus` log names each `autoFocus` request,
   the hidden ancestor that defers it and the moment the input is shown, and
   the keyboard and slide-fade modal instrumented tests explain or avoid their
-  timing failures on API 36. No behavior change (boards #1027, #978).
+  timing failures on API 36. No behavior change.
 
-- Security (board #111): release builds no longer write the full report of
+- Security: release builds no longer write the full report of
   an uncaught PHP error to logcat or the iOS unified log. The host and the
   Android bridge log only the error class, the phase and the fingerprint
   (`docs/error-overlay.md`); debug builds still log the whole report.
@@ -958,7 +998,7 @@
   `-Ppam.projectRoot`, which the app build reads, so the cache entry of
   another path is not reused; a second build of the same project still
   reuses it. The "did not produce an APK" error now says to delete the
-  project's `.pam-native/` (board #285).
+  project's `.pam-native/`.
 
 ## 1.59.1 - 2026-12-17
 
