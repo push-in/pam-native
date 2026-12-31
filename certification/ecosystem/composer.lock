@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "23f8593ad5dcae8c63d126fb18b5c4c9",
+    "content-hash": "2adf7ec8d06c86970a67e58d47648041",
     "packages": [
         {
             "name": "pushinbr/pam-native",
@@ -791,16 +791,16 @@
         },
         {
             "name": "pushinbr/pam-native-bluetooth",
-            "version": "v0.3.0",
+            "version": "v0.3.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-bluetooth.git",
-                "reference": "aa942d7aa46fdbd02b254313e3421319f821e6e5"
+                "reference": "2fcbd55ff3ebd9ee146fbdc2878e1a1a00d096f0"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-bluetooth/zipball/aa942d7aa46fdbd02b254313e3421319f821e6e5",
-                "reference": "aa942d7aa46fdbd02b254313e3421319f821e6e5",
+                "url": "https://api.github.com/repos/push-in/pam-native-bluetooth/zipball/2fcbd55ff3ebd9ee146fbdc2878e1a1a00d096f0",
+                "reference": "2fcbd55ff3ebd9ee146fbdc2878e1a1a00d096f0",
                 "shasum": ""
             },
             "require": {
@@ -825,9 +825,9 @@
             "description": "Lifecycle-safe Bluetooth LE scanning, GATT and notifications for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-bluetooth/issues",
-                "source": "https://github.com/push-in/pam-native-bluetooth/tree/v0.3.0"
+                "source": "https://github.com/push-in/pam-native-bluetooth/tree/v0.3.1"
             },
-            "time": "2026-12-10T00:14:26+00:00"
+            "time": "2026-12-31T18:08:39+00:00"
         },
         {
             "name": "pushinbr/pam-native-calls",
@@ -888,16 +888,16 @@
         },
         {
             "name": "pushinbr/pam-native-camera",
-            "version": "v0.1.3",
+            "version": "v0.1.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-camera.git",
-                "reference": "7ff892215a8dacf6c42794fc3d719cc7d304a3ef"
+                "reference": "8f4365609b4de4a42d1b1a4e350daf1b82e23d06"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-camera/zipball/7ff892215a8dacf6c42794fc3d719cc7d304a3ef",
-                "reference": "7ff892215a8dacf6c42794fc3d719cc7d304a3ef",
+                "url": "https://api.github.com/repos/push-in/pam-native-camera/zipball/8f4365609b4de4a42d1b1a4e350daf1b82e23d06",
+                "reference": "8f4365609b4de4a42d1b1a4e350daf1b82e23d06",
                 "shasum": ""
             },
             "require": {
@@ -906,7 +906,7 @@
             },
             "require-dev": {
                 "phpstan/phpstan": "^2.1",
-                "pushinbr/pam-native-plugin-kit": "^0.2.0"
+                "pushinbr/pam-native-plugin-kit": "^0.6"
             },
             "type": "pam-native-plugin",
             "extra": {
@@ -928,9 +928,9 @@
             "support": {
                 "docs": "https://pamphp.com/packages/native-camera/",
                 "issues": "https://github.com/push-in/pam-native-camera/issues",
-                "source": "https://github.com/push-in/pam-native-camera/tree/v0.1.3"
+                "source": "https://github.com/push-in/pam-native-camera/tree/v0.1.4"
             },
-            "time": "2026-12-10T04:26:19+00:00"
+            "time": "2026-12-31T18:07:50+00:00"
         },
         {
             "name": "pushinbr/pam-native-canvas",
@@ -1227,25 +1227,25 @@
         },
         {
             "name": "pushinbr/pam-native-gpu",
-            "version": "v0.1.2",
+            "version": "v0.1.3",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-gpu.git",
-                "reference": "98fb0db97f030fd132048b40f0b2c78f19dd8e90"
+                "reference": "b154b005b22c4003dde7a6ace3f758d1fabe7ee5"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-gpu/zipball/98fb0db97f030fd132048b40f0b2c78f19dd8e90",
-                "reference": "98fb0db97f030fd132048b40f0b2c78f19dd8e90",
+                "url": "https://api.github.com/repos/push-in/pam-native-gpu/zipball/b154b005b22c4003dde7a6ace3f758d1fabe7ee5",
+                "reference": "b154b005b22c4003dde7a6ace3f758d1fabe7ee5",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
+                "pushinbr/pam-native": "^1.0"
             },
             "require-dev": {
                 "phpstan/phpstan": "^2.1",
-                "pushinbr/pam-native-plugin-kit": "^0.2.0"
+                "pushinbr/pam-native-plugin-kit": "^0.6"
             },
             "type": "pam-native-plugin",
             "extra": {
@@ -1265,9 +1265,9 @@
             "description": "Native Metal and OpenGL ES GPU surfaces for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-gpu/issues",
-                "source": "https://github.com/push-in/pam-native-gpu/tree/v0.1.2"
+                "source": "https://github.com/push-in/pam-native-gpu/tree/v0.1.3"
             },
-            "time": "2026-12-10T08:08:20+00:00"
+            "time": "2026-12-31T18:08:50+00:00"
         },
         {
             "name": "pushinbr/pam-native-health",
@@ -1394,16 +1394,16 @@
         },
         {
             "name": "pushinbr/pam-native-live-activities",
-            "version": "v0.3.0",
+            "version": "v0.3.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-live-activities.git",
-                "reference": "42319132164c1fd18e50ab67d0880ece9c7d3458"
+                "reference": "1ca64d1fc04ada435ddf9a5a8294efa45145ec71"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-live-activities/zipball/42319132164c1fd18e50ab67d0880ece9c7d3458",
-                "reference": "42319132164c1fd18e50ab67d0880ece9c7d3458",
+                "url": "https://api.github.com/repos/push-in/pam-native-live-activities/zipball/1ca64d1fc04ada435ddf9a5a8294efa45145ec71",
+                "reference": "1ca64d1fc04ada435ddf9a5a8294efa45145ec71",
                 "shasum": ""
             },
             "require": {
@@ -1428,9 +1428,9 @@
             "description": "ActivityKit Live Activities and Android ongoing live notifications for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-live-activities/issues",
-                "source": "https://github.com/push-in/pam-native-live-activities/tree/v0.3.0"
+                "source": "https://github.com/push-in/pam-native-live-activities/tree/v0.3.1"
             },
-            "time": "2026-12-15T01:57:49+00:00"
+            "time": "2026-12-31T18:08:04+00:00"
         },
         {
             "name": "pushinbr/pam-native-location",
@@ -1625,16 +1625,16 @@
         },
         {
             "name": "pushinbr/pam-native-nfc",
-            "version": "v0.2.3",
+            "version": "v0.2.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-nfc.git",
-                "reference": "d2192ea5c94b7da7100f6d4c8d8f26f6c02e1177"
+                "reference": "61e5043798b63280c9055b674307d7b0f2bdccb4"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-nfc/zipball/d2192ea5c94b7da7100f6d4c8d8f26f6c02e1177",
-                "reference": "d2192ea5c94b7da7100f6d4c8d8f26f6c02e1177",
+                "url": "https://api.github.com/repos/push-in/pam-native-nfc/zipball/61e5043798b63280c9055b674307d7b0f2bdccb4",
+                "reference": "61e5043798b63280c9055b674307d7b0f2bdccb4",
                 "shasum": ""
             },
             "require": {
@@ -1659,9 +1659,9 @@
             "description": "Lifecycle-safe NDEF reading and writing for PAM Native on Android and iOS.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-nfc/issues",
-                "source": "https://github.com/push-in/pam-native-nfc/tree/v0.2.3"
+                "source": "https://github.com/push-in/pam-native-nfc/tree/v0.2.4"
             },
-            "time": "2026-12-12T00:14:59+00:00"
+            "time": "2026-12-31T16:05:57+00:00"
         },
         {
             "name": "pushinbr/pam-native-notifications",
