@@ -94,13 +94,22 @@ final class Apple
         return $app;
     }
 
-    /** The simulator build command line (after `xcodebuild`). @return list<string> */
+    /**
+     * The simulator build command line (after `xcodebuild`). Code coverage
+     * is off: the project has no shared scheme, and a `build` with the scheme
+     * Xcode creates takes the coverage of its test action (`-profile-generate`
+     * in every Swift module). The build settings turn it off for Swift, Clang
+     * and the link; `-enableCodeCoverage NO` would too, but `xcodebuild build`
+     * refuses it ("only supported when testing").
+     *
+     * @return list<string>
+     */
     public static function xcodebuildArguments(string $os, string $configuration, string $derived, ?string $archs): array
     {
         return [
             '-project', 'PamNativeApp.xcodeproj', '-scheme', 'PamNativeApp', '-configuration', $configuration,
             '-destination', $os === 'ios' ? 'generic/platform=iOS Simulator' : 'generic/platform=tvOS Simulator',
-            '-derivedDataPath', $derived, ...($archs === null ? [] : [$archs]), 'CODE_SIGNING_ALLOWED=NO', 'build',
+            '-derivedDataPath', $derived, ...($archs === null ? [] : [$archs]), 'CODE_SIGNING_ALLOWED=NO', 'ENABLE_CODE_COVERAGE=NO', 'CLANG_COVERAGE_MAPPING=NO', 'build',
         ];
     }
 

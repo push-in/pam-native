@@ -61,7 +61,7 @@ build() {
     derived=$(mktemp -d)
     (cd "${workspace}" && xcodebuild -project PamNativeApp.xcodeproj -scheme PamNativeApp \
         -configuration Release -destination "platform=iOS Simulator,id=${udid}" \
-        -derivedDataPath "${derived}" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+        -derivedDataPath "${derived}" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO \
         SWIFT_ACTIVE_COMPILATION_CONDITIONS=PAM_BENCH 'GCC_PREPROCESSOR_DEFINITIONS=$(inherited) PAM_BENCH=1' \
         build) >"${derived}.log" 2>&1 \
         || { tail -40 "${derived}.log"; die "xcodebuild failed (${derived}.log)"; }

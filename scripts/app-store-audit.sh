@@ -8,9 +8,10 @@
 #       compiling, and the audit reads the merged manifest.
 #   scripts/app-store-audit.sh ios <project> <out-dir> [audit options]
 #       macOS with Xcode: builds the iOS engine of this checkout,
-#       `ios:prepare`, a Release build of the app (no signing), packs it as
-#       <out-dir>/<name>.ipa and audits the IPA plus the generated Xcode
-#       project (Info.plist and entitlements as Xcode signs them).
+#       `ios:prepare`, a Release archive of the app as `pam-native package ios`
+#       makes it (no signing), packs it as <out-dir>/<name>.ipa and audits
+#       the IPA plus the generated Xcode project (Info.plist and entitlements
+#       as Xcode signs them).
 #
 # Audit options (--allow, --allow-permission, --allow-background-mode) go to
 # app-store-audit.py; the
@@ -73,18 +74,23 @@ ios)
     "${cli[@]}" ios:prepare "${project}"
     workspace="${project}/.pam-native/ios/App"
     derived="${out}/DerivedData"
+    archive="${out}/${name}.xcarchive"
+    # What the store receives: the archive command of Apple::packageArguments,
+    # without the signing. A plain `build` also takes the code coverage of the
+    # scheme Xcode creates, so it is not what users ship.
+    rm -rf "${archive}"
     (cd "${workspace}" && xcodebuild -project PamNativeApp.xcodeproj -scheme PamNativeApp \
-        -configuration Release -destination 'generic/platform=iOS' \
-        -derivedDataPath "${derived}" CODE_SIGNING_ALLOWED=NO build) >"${out}/xcodebuild.log" 2>&1 \
+        -configuration Release -destination 'generic/platform=iOS' -archivePath "${archive}" \
+        -derivedDataPath "${derived}" CODE_SIGNING_ALLOWED=NO archive) >"${out}/xcodebuild.log" 2>&1 \
         || { tail -60 "${out}/xcodebuild.log"; die "xcodebuild failed (${out}/xcodebuild.log)"; }
-    app=$(find "${derived}/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' | head -1)
+    app=$(find "${archive}/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
     [ -n "${app}" ] || die "Xcode produced no .app"
     staging="${out}/ipa"
     rm -rf "${staging}" "${out}/${name}.ipa"
     mkdir -p "${staging}/Payload"
     cp -R "${app}" "${staging}/Payload/"
     (cd "${staging}" && zip -qry "${out}/${name}.ipa" Payload)
-    rm -rf "${staging}" "${derived}"
+    rm -rf "${staging}" "${derived}" "${archive}"
     status=0
     python3 "${root}/scripts/app-store-audit.py" ios "${out}/${name}.ipa" \
         --report "${out}/${name}-ios.app-store-audit.json" "$@" || status=$?

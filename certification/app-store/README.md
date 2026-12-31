@@ -23,6 +23,7 @@ or a vendor SDK fails CI before it reaches a review.
 | Advertising ID | — | `com.google.android.gms.permission.AD_ID` and `ACCESS_ADSERVICES_*` (often from an AAR) |
 | Privacy manifest | a `.app` or `.appex` whose executable calls a required-reason API (file timestamps, boot time, disk space, active keyboards, `UserDefaults`) without its own `PrivacyInfo.xcprivacy` | — |
 | Permissions | any `NS…UsageDescription` key | any runtime permission (camera, microphone, location, contacts, notifications…) |
+| Coverage instrumentation | a Mach-O with LLVM profile counters or coverage mapping (`__llvm_prf_*`, `__llvm_cov*`): built with code coverage, not the way the store receives it; no `--allow` applies | — |
 
 Every file of the bundle is searched for the symbols, so the Objective-C class
 references Swift code leaves in a binary are found even when nothing is
@@ -55,8 +56,9 @@ scripts/app-store-audit.sh android certification/app-store/empty dist/app-store 
 scripts/app-store-audit.sh ios certification/app-store/empty dist/app-store       # macOS with Xcode
 ```
 
-The iOS run builds the engine of the checkout, runs `ios:prepare`, builds the
-app for devices without signing, packs `dist/app-store/empty.ipa` and audits
+The iOS run builds the engine of the checkout, runs `ios:prepare`, archives
+the app for devices the way `pam-native package ios` does, without signing,
+packs `dist/app-store/empty.ipa` and audits
 the IPA plus the generated Xcode project (`App/Info.plist` and
 `App/PamNativeApp.entitlements`). The Android run merges the release manifest
 of the app, the core and every plugin AAR without compiling. Exit status: 0

@@ -334,12 +334,22 @@ LC_CODE_SIGNATURE = 0x1D
 LC_LOAD_DYLIB_COMMANDS = {0xC, 0x20, 0x80000018, 0x8000001F, 0x80000023}
 CSMAGIC_EMBEDDED_SIGNATURE = 0xFADE0CC0
 CSMAGIC_EMBEDDED_ENTITLEMENTS = 0xFADE7171
+# Not a store capability, so no --allow lets it through: a binary built with
+# code coverage is not what a store build ships.
+BUILD_CAPABILITY = "coverage-instrumentation"
+# What clang -fprofile-instr-generate and swiftc -profile-generate (Xcode's
+# code coverage) leave in an image: profile counters and coverage mapping, in
+# __DATA (__llvm_prf_cnts, __llvm_prf_data, __llvm_prf_names...) and in the
+# __LLVM_COV segment (__llvm_covfun, __llvm_covmap).
+LLVM_PROFILE_SECTION_PREFIXES = (b"__llvm_prf_", b"__llvm_cov")
 
 
 @dataclass
 class MachO:
     dylibs: list[str]
     entitlements: list[bytes]
+    # Profile and coverage sections (LLVM_PROFILE_SECTION_PREFIXES), as "segment,section".
+    profile_sections: list[str] = field(default_factory=list)
 
 
 def macho_slices(data: bytes) -> list[bytes] | None:
@@ -382,6 +392,7 @@ def parse_macho(image: bytes) -> MachO:
         raise AuditError("load commands run past the end of the Mach-O image")
     dylibs: list[str] = []
     entitlements: list[bytes] = []
+    profile_sections: list[str] = []
     offset = header
     for _ in range(ncmds):
         cmd, cmdsize = struct.unpack_from("<II", image, offset)
@@ -392,16 +403,21 @@ def parse_macho(image: bytes) -> MachO:
             raw = image[offset + name_offset : offset + cmdsize]
             dylibs.append(raw.split(b"\0", 1)[0].decode("utf-8", "replace"))
         elif cmd in (LC_SEGMENT, LC_SEGMENT_64):
-            entitlements.extend(_entitlement_sections(image, offset, wide=cmd == LC_SEGMENT_64))
+            for name, segment, size, file_offset in _sections(image, offset, wide=cmd == LC_SEGMENT_64):
+                # Simulator builds embed the entitlements as a plist in __TEXT,__entitlements.
+                if name == b"__entitlements":
+                    entitlements.append(image[file_offset : file_offset + size])
+                elif name.startswith(LLVM_PROFILE_SECTION_PREFIXES):
+                    profile_sections.append(f"{segment.decode()},{name.decode()}")
         elif cmd == LC_CODE_SIGNATURE:
             dataoff, datasize = struct.unpack_from("<II", image, offset + 8)
             entitlements.extend(_signature_entitlements(image[dataoff : dataoff + datasize]))
         offset += cmdsize
-    return MachO(dylibs, entitlements)
+    return MachO(dylibs, entitlements, profile_sections)
 
 
-def _entitlement_sections(image: bytes, offset: int, *, wide: bool) -> Iterator[bytes]:
-    # Simulator builds embed the entitlements as a plist in __TEXT,__entitlements.
+def _sections(image: bytes, offset: int, *, wide: bool) -> Iterator[tuple[bytes, bytes, int, int]]:
+    """(section name, segment name, size, file offset) of each section of the segment command at `offset`."""
     if wide:
         nsects = struct.unpack_from("<I", image, offset + 64)[0]
         base, stride = offset + 72, 80
@@ -411,14 +427,13 @@ def _entitlement_sections(image: bytes, offset: int, *, wide: bool) -> Iterator[
     for index in range(nsects):
         section = base + index * stride
         name = image[section : section + 16].split(b"\0", 1)[0]
-        if name != b"__entitlements":
-            continue
+        segment = image[section + 16 : section + 32].split(b"\0", 1)[0]
         if wide:
             size = struct.unpack_from("<Q", image, section + 40)[0]
             file_offset = struct.unpack_from("<I", image, section + 48)[0]
         else:
             size, file_offset = struct.unpack_from("<II", image, section + 36)
-        yield image[file_offset : file_offset + size]
+        yield name, segment, size, file_offset
 
 
 def _signature_entitlements(blob: bytes) -> Iterator[bytes]:
@@ -569,6 +584,15 @@ def _ios_macho(image: MachO, resource: str, report: Report) -> None:
         for capability, names in IOS_FRAMEWORKS.items():
             if framework.group(1) in names:
                 report.find(capability, "framework", resource, dylib)
+    if image.profile_sections:
+        report.find(
+            BUILD_CAPABILITY,
+            "llvm-profile",
+            resource,
+            "built with code coverage (swiftc -profile-generate or clang -fprofile-instr-generate): "
+            + ", ".join(image.profile_sections)
+            + "; every instrumented function bumps a counter and the binary carries the build machine's source paths",
+        )
     for blob in image.entitlements:
         report.count("entitlements")
         _ios_entitlements(_plist(blob, f"{resource} (embedded entitlements)"), resource, report)
@@ -794,7 +818,12 @@ def render(report: Report) -> str:
         )
     for note in report.notes:
         lines.append(f"  note {note['rule']}: {note['detail']} ({note['resource']})")
-    if report.findings:
+    if any(finding["capability"] == BUILD_CAPABILITY for finding in report.findings):
+        lines.append(
+            "  The app was not built the way the store receives it: turn code coverage off (xcodebuild"
+            " ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO, or archive it). --allow does not apply."
+        )
+    if any(finding["capability"] != BUILD_CAPABILITY for finding in report.findings):
         lines.append(
             "  A store reviewer reads these as messaging, calling or permission use the app does not offer"
             " (App Store guideline 2.5.19, Google Play's SMS and Call Log policy). Remove the code or the"
