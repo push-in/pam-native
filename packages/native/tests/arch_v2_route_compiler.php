@@ -79,10 +79,14 @@ $warm = RouteCompiler::check($manifest, $copy, [], $checkCache);
 sort($warm);
 $assert($warm === $errors, 'A warm check reports the same errors.');
 file_put_contents($copy.'/Broken.php', str_replace('chta', 'chat2', (string) file_get_contents($copy.'/Broken.php')));
+// An mtime from the second of the check or later, whatever the clock does
+// between the write and the check.
+touch($copy.'/Broken.php', time() + 2);
+clearstatcache();
 $edited = RouteCompiler::check($manifest, $copy, [], $checkCache);
 $assert(in_array('Broken.php:15: unknown route chat2.', $edited, true) && !in_array('Broken.php:15: unknown route chta.', $edited, true), 'An edited file is read again: '.implode(' | ', $edited));
 $stored = unserialize((string) file_get_contents($checkCache), ['allowed_classes' => false]);
-$assert(!isset($stored['files'][$copy.'/Broken.php']), 'A file modified in the same second as the check is not cached.');
+$assert(!isset($stored['files'][$copy.'/Broken.php']), 'A file modified in the second of the check or later is not cached.');
 
 // The bin end to end (what the CLI runs before a build).
 $output = $directory.'/Generated';
@@ -107,6 +111,8 @@ $assert($failed !== null && str_contains($failed, 'path {chatId} is not a parame
 
 array_map('unlink', glob($directory.'/Generated/*') ?: []);
 @rmdir($directory.'/Generated');
+array_map('unlink', glob($copy.'/*') ?: []);
+@rmdir($copy);
 array_map('unlink', glob($directory.'/*.*') ?: []);
 @rmdir($directory);
 Route::flush();
