@@ -60,7 +60,10 @@ public enum PamPhotoAssetURI {
     /// The asset has an edit without a file of its own (slow motion, an edit
     /// iCloud has not brought yet): only Photos can render it.
     static func needsRendering(_ asset: PHAsset) -> Bool {
-        needsRendering(PHAssetResource.assetResources(for: asset).map(\.type), video: asset.mediaType == .video)
+        needsRendering(
+            PHAssetResource.assetResources(for: asset).map(\.type) + (asset.hasAdjustments ? [.adjustmentData] : []),
+            video: asset.mediaType == .video
+        )
     }
 
     static func needsRendering(_ types: [PHAssetResourceType], video: Bool) -> Bool {
