@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 #if !os(tvOS)
 import QuickLook
@@ -805,6 +806,10 @@ final class FilesModule: NSObject, NativeModule, ClosableNativeModule {
             try FileManager.default.createDirectory(
                 at: destination.deletingLastPathComponent(), withIntermediateDirectories: true
             )
+            if PamPhotoAssetURI.needsRendering(asset) {
+                importRenderedAsset(asset, name: resource.originalFilename, completion: completion)
+                return
+            }
             let export = try BoundedPhotoAssetExport(destination: destination)
             let options = PHAssetResourceRequestOptions()
             options.isNetworkAccessAllowed = true
@@ -835,6 +840,82 @@ final class FilesModule: NSObject, NativeModule, ClosableNativeModule {
             export.setRequestID(requestID)
         } catch {
             completion(.failure, Data(error.localizedDescription.utf8))
+        }
+    }
+
+    /// Imports the picture or the video as Photos shows it. It fails instead of
+    /// handing out the original, which may show what the edit covers.
+    private func importRenderedAsset(_ asset: PHAsset, name: String, completion: @escaping ModuleCompletion) {
+        let maximumBytes = 64 * 1_024 * 1_024
+        let stem = (name as NSString).deletingPathExtension
+        func fail(_ error: Error?) {
+            let reason = error?.localizedDescription ?? "Photos cannot render the edited asset"
+            completion(.failure, Data(reason.utf8))
+        }
+        func finish(_ relative: String, _ file: URL, _ name: String, _ type: UTType) {
+            do {
+                let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                guard size > 0, size <= maximumBytes else { throw FileModuleError("Selected file exceeds 64 MiB") }
+                completion(.success, try WireMap.encode([
+                    "path": .text(relative),
+                    "name": .text(name),
+                    "mimeType": .text(type.preferredMIMEType ?? "application/octet-stream"),
+                    "size": .integer(Int64(size)),
+                ]))
+            } catch {
+                try? FileManager.default.removeItem(at: file)
+                fail(error)
+            }
+        }
+        func target(_ type: UTType) throws -> (relative: String, file: URL, name: String) {
+            let name = "\(stem.isEmpty ? "photo-asset" : stem).\(type.preferredFilenameExtension ?? "bin")"
+            let safeName = name.replacingOccurrences(of: "[^A-Za-z0-9_.-]", with: "_", options: .regularExpression).suffix(120)
+            let relative = "imports/\(UUID().uuidString)-\(safeName)"
+            return (relative, try resolve(relative), name)
+        }
+
+        if asset.mediaType == .video {
+            let options = PHVideoRequestOptions()
+            options.version = .current
+            options.deliveryMode = .highQualityFormat
+            options.isNetworkAccessAllowed = true
+            PHImageManager.default().requestExportSession(
+                forVideo: asset, options: options, exportPreset: AVAssetExportPresetHighestQuality
+            ) { session, info in
+                guard let session else { return fail(info?[PHImageErrorKey] as? Error) }
+                do {
+                    let output = try target(.mpeg4Movie)
+                    session.outputURL = output.file
+                    session.outputFileType = .mp4
+                    session.shouldOptimizeForNetworkUse = true
+                    // No fileLengthLimit: it can cut the video short and still complete. finish() checks the size.
+                    session.exportAsynchronously {
+                        self.queue.async {
+                            guard session.status == .completed else {
+                                try? FileManager.default.removeItem(at: output.file)
+                                return fail(session.error)
+                            }
+                            finish(output.relative, output.file, output.name, .mpeg4Movie)
+                        }
+                    }
+                } catch { fail(error) }
+            }
+            return
+        }
+        let options = PHImageRequestOptions()
+        options.version = .current
+        options.deliveryMode = .highQualityFormat
+        options.isNetworkAccessAllowed = true
+        PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, uti, _, info in
+            guard let data, let type = uti.flatMap({ UTType($0) }) else { return fail(info?[PHImageErrorKey] as? Error) }
+            self.queue.async {
+                do {
+                    guard data.count <= maximumBytes else { throw FileModuleError("Selected file exceeds 64 MiB") }
+                    let output = try target(type)
+                    try data.write(to: output.file, options: .atomic)
+                    finish(output.relative, output.file, output.name, type)
+                } catch { fail(error) }
+            }
         }
     }
 
