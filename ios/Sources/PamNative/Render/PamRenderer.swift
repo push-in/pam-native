@@ -1250,6 +1250,70 @@ public final class PamRenderer: @unchecked Sendable {
         return nil
     }
 
+    /// Points the list's string rows at the node's current `Items` or
+    /// `SectionItems`, row extent and text color (nil without either), then
+    /// lays them out.
+    private func applyStringRows(_ list: PamVirtualListView, nodeId: Int64) {
+        let properties = nodes[nodeId]?.properties ?? [:]
+        let source: PamStringRows.Source?
+        if case let .strings(items)? = properties[PamConstants.items] {
+            source = .items(items)
+        } else if case let .sections(sections)? = properties[PamConstants.sectionItems] {
+            source = .sections(sections)
+        } else {
+            source = nil
+        }
+        guard let source else {
+            if let rows = list.pamStringRows {
+                rows.removeAll()
+                list.pamStringRows = nil
+                syncStringRowsOutsideCommit(nodeId)
+            }
+            return
+        }
+        let rows: PamStringRows
+        if let current = list.pamStringRows {
+            current.replace(source)
+            rows = current
+        } else {
+            rows = PamStringRows(source)
+            list.pamStringRows = rows
+        }
+        rows.rowExtent = PamStringRows.rowExtent(properties[PamConstants.listRowHeight]?.decimalOrNil())
+        rows.textColor = properties[PamConstants.textColor]?.integerOrNil().map { UIColor(argb: $0) } ?? .label
+        syncStringRowsOutsideCommit(nodeId)
+    }
+
+    /// A commit syncs its changed lists once, after all their properties.
+    private func syncStringRowsOutsideCommit(_ nodeId: Int64) {
+        if !committing { syncVirtualList(nodeId) }
+    }
+
+    /// String rows: the content is `count * rowExtent` long, and the rows in
+    /// the viewport plus the prefetch window (at least half a viewport on
+    /// each side, like Android's ahead space) have a label.
+    private func syncStringRows(_ list: PamVirtualListView, rows: PamStringRows, horizontal: Bool, forceMinimal: Bool) {
+        let padding = list.pamContentPadding
+        let cross = horizontal
+            ? max(0, list.bounds.height - padding.top - padding.bottom)
+            : max(0, list.bounds.width - padding.left - padding.right)
+        let minimum = horizontal
+            ? max(0, list.bounds.width - padding.left - padding.right)
+            : max(0, list.bounds.height - padding.top - padding.bottom)
+        let viewport = horizontal ? list.bounds.width : list.bounds.height
+        let overscan = forceMinimal ? 0 : max(CGFloat(list.pamPrefetchItems) * rows.rowExtent, viewport / 2)
+        let layout = { rows.layout(in: list, horizontal: horizontal, crossExtent: cross, minimumLength: minimum, overscan: overscan) }
+        layout()
+        // `initialScrollIndex` lands once, on the first sync with rows.
+        if !list.pamInitialScrollIndexApplied, rows.count > 0 {
+            list.pamInitialScrollIndexApplied = true
+            if list.pamInitialScrollIndex > 0 {
+                list.scrollToLogicalOffset(CGFloat(min(list.pamInitialScrollIndex, rows.count - 1)) * rows.rowExtent)
+                layout()
+            }
+        }
+    }
+
     private func syncVirtualList(_ id: Int64, forceMinimal: Bool = false) {
         guard let list = views[id] as? PamVirtualListView,
               let listFrame = frames[id],
@@ -1267,6 +1331,10 @@ public final class PamRenderer: @unchecked Sendable {
         // listed; the others keep their views parked out of the list.
         let activeSection = nodes[id]?.properties[PamConstants.listActiveSection]?.textOrNil() ?? ""
         list.setContentPadding(Self.leafContentInsets(nodes[id]?.properties ?? [:]))
+        if let rows = list.pamStringRows, allCellIds.isEmpty {
+            syncStringRows(list, rows: rows, horizontal: horizontal, forceMinimal: forceMinimal)
+            return
+        }
         let sectionOf: (Int64) -> String? = { [nodes = self.nodes] cellId in
             nodes[cellId]?.properties[PamConstants.listSection]?.textOrNil().flatMap { $0.isEmpty ? nil : $0 }
         }
@@ -3540,8 +3608,14 @@ public final class PamRenderer: @unchecked Sendable {
         case PamConstants.sharedTransitionConfig:
             view.layer.setValue(value.textOrNil(), forKey: "pamSharedTransitionConfig")
         case PamConstants.textColor:
-            if let color = value.integerOrNil() {
+            if let list = view as? PamVirtualListView {
+                applyStringRows(list, nodeId: nodeId)
+            } else if let color = value.integerOrNil() {
                 PamTextColorPolicy.apply(argb: color, to: view)
+            }
+        case PamConstants.items, PamConstants.sectionItems, PamConstants.listRowHeight:
+            if let list = view as? PamVirtualListView {
+                applyStringRows(list, nodeId: nodeId)
             }
         case PamConstants.nativeTextColorResource:
             if let color = nativeColor(named: value.textOrNil()) {
@@ -4448,6 +4522,10 @@ public final class PamRenderer: @unchecked Sendable {
             (view as? PamVirtualListView)?.pamInitialScrollIndex = 0
         case PamConstants.listPrefetch:
             (view as? PamVirtualListView)?.pamPrefetchItems = 0
+        case PamConstants.items, PamConstants.sectionItems, PamConstants.listRowHeight, PamConstants.textColor:
+            if let list = view as? PamVirtualListView {
+                applyStringRows(list, nodeId: nodeId)
+            }
         case PamConstants.listRemoveClippedSubviews:
             (view as? PamVirtualListView)?.pamRemoveClippedSubviews = true
         case PamConstants.scrollEnabled:
