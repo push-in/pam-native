@@ -888,7 +888,7 @@ final class FilesModule: NSObject, NativeModule, ClosableNativeModule {
                     session.outputURL = output.file
                     session.outputFileType = .mp4
                     session.shouldOptimizeForNetworkUse = true
-                    session.fileLengthLimit = Int64(maximumBytes)
+                    // No fileLengthLimit: it can cut the video short and still complete. finish() checks the size.
                     session.exportAsynchronously {
                         self.queue.async {
                             guard session.status == .completed else {
