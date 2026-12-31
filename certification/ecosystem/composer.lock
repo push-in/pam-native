@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "97e6b53069c2b547c0dfdf07911da5df",
+    "content-hash": "23f8593ad5dcae8c63d126fb18b5c4c9",
     "packages": [
         {
             "name": "pushinbr/pam-native",
@@ -831,16 +831,16 @@
         },
         {
             "name": "pushinbr/pam-native-calls",
-            "version": "v0.2.5",
+            "version": "v0.2.7",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-calls.git",
-                "reference": "b81e467f8a05f5ef0af9a9a910716bf6a17989bd"
+                "reference": "d2c7d5cad2831af1e29d53f601b8b4287692db01"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-calls/zipball/b81e467f8a05f5ef0af9a9a910716bf6a17989bd",
-                "reference": "b81e467f8a05f5ef0af9a9a910716bf6a17989bd",
+                "url": "https://api.github.com/repos/push-in/pam-native-calls/zipball/d2c7d5cad2831af1e29d53f601b8b4287692db01",
+                "reference": "d2c7d5cad2831af1e29d53f601b8b4287692db01",
                 "shasum": ""
             },
             "require": {
@@ -848,6 +848,7 @@
                 "pushinbr/pam-native": "^1.53.1"
             },
             "require-dev": {
+                "pushinbr/pam-native-plugin-kit": "^0.6",
                 "pushinbr/pam-native-testing": "^0.2.1"
             },
             "type": "pam-native-plugin",
@@ -881,9 +882,9 @@
             "support": {
                 "docs": "https://pamphp.com/native/plugin-catalog/",
                 "issues": "https://github.com/push-in/pam-native-calls/issues",
-                "source": "https://github.com/push-in/pam-native-calls/tree/v0.2.5"
+                "source": "https://github.com/push-in/pam-native-calls/tree/v0.2.7"
             },
-            "time": "2026-12-10T04:25:18+00:00"
+            "time": "2026-12-28T22:37:56+00:00"
         },
         {
             "name": "pushinbr/pam-native-camera",
@@ -1181,21 +1182,21 @@
         },
         {
             "name": "pushinbr/pam-native-firebase",
-            "version": "v0.3.0",
+            "version": "v0.3.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-firebase.git",
-                "reference": "fb19d7ae818e57e2c64a00753c9a7ba274aac28f"
+                "reference": "47f6c2498329af4b44464f52f6d844255957a4c7"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-firebase/zipball/fb19d7ae818e57e2c64a00753c9a7ba274aac28f",
-                "reference": "fb19d7ae818e57e2c64a00753c9a7ba274aac28f",
+                "url": "https://api.github.com/repos/push-in/pam-native-firebase/zipball/47f6c2498329af4b44464f52f6d844255957a4c7",
+                "reference": "47f6c2498329af4b44464f52f6d844255957a4c7",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.5",
-                "pushinbr/pam-native": "^0.8 || ^0.9 || ^0.10 || ^1.0"
+                "pushinbr/pam-native": "^1.0"
             },
             "require-dev": {
                 "pushinbr/pam-native-testing": "^0.2.0"
@@ -1220,9 +1221,9 @@
             "support": {
                 "docs": "https://pamphp.com/packages/native-firebase/",
                 "issues": "https://github.com/push-in/pam-native-firebase/issues",
-                "source": "https://github.com/push-in/pam-native-firebase/tree/v0.3.0"
+                "source": "https://github.com/push-in/pam-native-firebase/tree/v0.3.1"
             },
-            "time": "2026-12-15T01:58:01+00:00"
+            "time": "2026-12-30T21:10:24+00:00"
         },
         {
             "name": "pushinbr/pam-native-gpu",
@@ -1270,16 +1271,16 @@
         },
         {
             "name": "pushinbr/pam-native-health",
-            "version": "v0.3.1",
+            "version": "v0.3.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-health.git",
-                "reference": "8ba7dd4583c6d6c9e8cbfcce0cd1eef7bca9c647"
+                "reference": "38859182a8bfcf203839c3e3bafc14f1325108d3"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-health/zipball/8ba7dd4583c6d6c9e8cbfcce0cd1eef7bca9c647",
-                "reference": "8ba7dd4583c6d6c9e8cbfcce0cd1eef7bca9c647",
+                "url": "https://api.github.com/repos/push-in/pam-native-health/zipball/38859182a8bfcf203839c3e3bafc14f1325108d3",
+                "reference": "38859182a8bfcf203839c3e3bafc14f1325108d3",
                 "shasum": ""
             },
             "require": {
@@ -1304,9 +1305,9 @@
             "description": "Health Connect and HealthKit authorization, reads and writes for PAM Native.",
             "support": {
                 "issues": "https://github.com/push-in/pam-native-health/issues",
-                "source": "https://github.com/push-in/pam-native-health/tree/v0.3.1"
+                "source": "https://github.com/push-in/pam-native-health/tree/v0.3.2"
             },
-            "time": "2026-12-10T22:35:36+00:00"
+            "time": "2026-12-31T11:30:49+00:00"
         },
         {
             "name": "pushinbr/pam-native-image",
@@ -1806,16 +1807,16 @@
         },
         {
             "name": "pushinbr/pam-native-realtime",
-            "version": "v0.4.3",
+            "version": "v0.4.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-realtime.git",
-                "reference": "4d2facb255aa16d20dceea8c5599e384328707b7"
+                "reference": "8854d47f46d6526abb51889e32efd1c8b207fd77"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-realtime/zipball/4d2facb255aa16d20dceea8c5599e384328707b7",
-                "reference": "4d2facb255aa16d20dceea8c5599e384328707b7",
+                "url": "https://api.github.com/repos/push-in/pam-native-realtime/zipball/8854d47f46d6526abb51889e32efd1c8b207fd77",
+                "reference": "8854d47f46d6526abb51889e32efd1c8b207fd77",
                 "shasum": ""
             },
             "require": {
@@ -1841,6 +1842,7 @@
                 "Apache-2.0"
             ],
             "description": "Laravel Echo style Pusher/Reverb channels and persistent native WebSockets for PAM Native.",
+            "homepage": "https://pamphp.com/packages/native-realtime/",
             "keywords": [
                 "laravel-echo",
                 "pam-native",
@@ -1850,10 +1852,11 @@
                 "websocket"
             ],
             "support": {
+                "docs": "https://pamphp.com/packages/native-realtime/",
                 "issues": "https://github.com/push-in/pam-native-realtime/issues",
-                "source": "https://github.com/push-in/pam-native-realtime/tree/v0.4.3"
+                "source": "https://github.com/push-in/pam-native-realtime/tree/v0.4.4"
             },
-            "time": "2026-11-19T00:22:18+00:00"
+            "time": "2026-12-31T11:30:59+00:00"
         },
         {
             "name": "pushinbr/pam-native-scanner",
@@ -2173,16 +2176,16 @@
         },
         {
             "name": "pushinbr/pam-native-webrtc",
-            "version": "v0.4.3",
+            "version": "v0.4.5",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-webrtc.git",
-                "reference": "484a4ea09a856f63908ee5383a5c96c60395170b"
+                "reference": "537394202587a78b37f4f415e22bbb431b70cb2c"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-webrtc/zipball/484a4ea09a856f63908ee5383a5c96c60395170b",
-                "reference": "484a4ea09a856f63908ee5383a5c96c60395170b",
+                "url": "https://api.github.com/repos/push-in/pam-native-webrtc/zipball/537394202587a78b37f4f415e22bbb431b70cb2c",
+                "reference": "537394202587a78b37f4f415e22bbb431b70cb2c",
                 "shasum": ""
             },
             "require": {
@@ -2220,9 +2223,9 @@
             "support": {
                 "docs": "https://pamphp.com/native/plugin-catalog/",
                 "issues": "https://github.com/push-in/pam-native-webrtc/issues",
-                "source": "https://github.com/push-in/pam-native-webrtc/tree/v0.4.3"
+                "source": "https://github.com/push-in/pam-native-webrtc/tree/v0.4.5"
             },
-            "time": "2026-12-27T14:04:10+00:00"
+            "time": "2026-12-28T22:37:58+00:00"
         },
         {
             "name": "pushinbr/pam-native-webview",
