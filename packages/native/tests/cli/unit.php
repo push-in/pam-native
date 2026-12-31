@@ -2181,13 +2181,22 @@ try {
     $write($packages . '/devtool/composer.json', json_encode(['name' => 'acme/devtool', 'version' => '1.0.0', 'bin' => ['bin/devtool'],
         'autoload' => ['psr-4' => ['Acme\\DevTool\\' => 'src/']]]));
     $write($packages . '/devtool/src/Tool.php', "<?php\nnamespace Acme\\DevTool;\nfinal class Tool {}\n");
+    // A PAM Native package (extra.pam-native), laid out as the SDK on Packagist: a nested package manifest beside its sources.
+    $widgetsComposer = ['name' => 'pam-community/widgets', 'version' => '1.0.0', 'description' => 'PAM Native widgets.',
+        'extra' => ['pam' => ['commands' => ['widgets' => ['bin' => 'bin/widgets', 'description' => 'A pam CLI command']]],
+            'pam-native' => ['protocol' => 1]],
+        'autoload' => ['psr-4' => ['Community\\Widgets\\' => 'packages/native/src/']]];
+    $write($packages . '/widgets/composer.json', json_encode($widgetsComposer, JSON_UNESCAPED_SLASHES));
+    $write($packages . '/widgets/packages/native/composer.json', json_encode(['name' => 'pam-community/widgets', 'scripts' => ['test' => 'phpunit']]));
+    $write($packages . '/widgets/bin/widgets', "#!/usr/bin/env php\n<?php\n");
+    $write($packages . '/widgets/packages/native/src/Widget.php', "<?php\nnamespace Community\\Widgets;\nfinal class Widget {}\n");
     $write($packages . '/devtool/bin/devtool', "#!/usr/bin/env php\n<?php\n");
     $app = $project('dev-packages-app', '{"version":1,"applicationId":"app.pam.devpackages","name":"DevPackages","entry":"index.php"}');
     $write($app . '/composer.json', json_encode([
         'name' => 'acme/app',
         'version' => '1.0.0',
         'repositories' => [['packagist.org' => false], ['type' => 'path', 'url' => $packages . '/*', 'options' => ['symlink' => false]]],
-        'require' => ['acme/lib' => '1.0.0'],
+        'require' => ['acme/lib' => '1.0.0', 'pam-community/widgets' => '1.0.0'],
         'require-dev' => ['acme/devtool' => '1.0.0'],
         'autoload' => ['psr-4' => ['App\\' => 'src/']],
         'autoload-dev' => ['psr-4' => ['App\\Tests\\' => 'tests/']],
@@ -2257,13 +2266,38 @@ try {
             && is_file($release . '/vendor/pushinbr/pam-native/packages/native/src/Sdk.php'),
             'the release bundle leaves the root agent guides and the SDK launchers out, and keeps the SDK and docs/');
         $slim = json_decode((string) file_get_contents($release . '/vendor/composer/installed.json'), true);
-        $assert(is_array($slim) && array_column($slim['packages'], 'name') === ['acme/lib'] && $slim['dev-package-names'] === []
+        $assert(is_array($slim) && array_column($slim['packages'], 'name') === ['acme/lib', 'pam-community/widgets'] && $slim['dev-package-names'] === []
             && $slim['packages'][0]['extra'] === ['acme' => ['channel' => 'stable']]
             && is_string($slim['packages'][0]['install-path']) && !isset($slim['packages'][0]['description'])
             && !isset($slim['packages'][0]['dist']) && !isset($slim['packages'][0]['bin']),
             'the release installed.json keeps the runtime packages with name, install-path and extra only');
         $assert(filesize($release . '/vendor/composer/installed.json') < filesize($app . '/vendor/composer/installed.json'),
             'the release installed.json is smaller than the project one');
+        // iOS and update bundles (stageAt without android) keep the pam CLI commands and the PAM Native manifests whole.
+        $assert($slim['packages'][1]['extra'] === $widgetsComposer['extra']
+            && (string) file_get_contents($release . '/vendor/pam-community/widgets/composer.json') === (string) file_get_contents($app . '/vendor/pam-community/widgets/composer.json')
+            && (string) file_get_contents($release . '/vendor/pam-community/widgets/packages/native/composer.json') === (string) file_get_contents($packages . '/widgets/packages/native/composer.json'),
+            'a release bundle that is not for Android keeps extra.pam and the PAM Native package manifests (#1421)');
+        try {
+            Bundle::$releaseStaging = true;
+            Bundle::stageAt($loaded, $devRoot . '/release-android', false, android: true);
+        } finally {
+            Bundle::$releaseStaging = false;
+        }
+        $androidRelease = $devRoot . '/release-android';
+        $androidSlim = json_decode((string) file_get_contents($androidRelease . '/vendor/composer/installed.json'), true);
+        $assert(is_array($androidSlim) && array_column($androidSlim['packages'], 'name') === ['acme/lib', 'pam-community/widgets']
+            && $androidSlim['packages'][0]['extra'] === ['acme' => ['channel' => 'stable']]
+            && $androidSlim['packages'][1]['extra'] === ['pam-native' => ['protocol' => 1]]
+            && $androidSlim['packages'][1]['install-path'] === $slim['packages'][1]['install-path'],
+            'an Android release installed.json drops extra.pam (the pam CLI commands) and keeps every other extra (#1421)');
+        $assert((string) file_get_contents($androidRelease . '/vendor/pam-community/widgets/composer.json') === "{\"name\":\"pam-community/widgets\"}\n"
+            && (string) file_get_contents($androidRelease . '/vendor/pam-community/widgets/packages/native/composer.json') === "{\"name\":\"pam-community/widgets\"}\n"
+            && (string) file_get_contents($androidRelease . '/vendor/acme/lib/composer.json') === (string) file_get_contents($app . '/vendor/acme/lib/composer.json')
+            && (string) file_get_contents($androidRelease . '/composer.json') === (string) file_get_contents($app . '/composer.json'),
+            'an Android release keeps each PAM Native package manifest as a name-only marker, and the app and other packages manifests whole (#1421)');
+        $assert(trim((string) file_get_contents($androidRelease . '/manifest.sha256')) === Bundle::directoryDigest($androidRelease),
+            'the Android release digest covers the slimmed metadata');
         $version = 'require $argv[1] . "/vendor/autoload.php"; echo \\Composer\\InstalledVersions::getVersion("acme/lib"), " ", '
             . '\\Composer\\InstalledVersions::isInstalled("acme/devtool", false) ? "dev" : "nodev";';
         $answer = trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n -r ' . escapeshellarg($version) . ' ' . escapeshellarg($release) . ' 2>&1'));
