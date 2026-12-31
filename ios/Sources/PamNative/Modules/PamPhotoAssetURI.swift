@@ -36,14 +36,22 @@ public enum PamPhotoAssetURI {
         return PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject
     }
 
+    /// The file that holds what Photos shows for the asset. An edited asset
+    /// keeps its original next to the rendered edit, and Photos lists the
+    /// original first: the edit wins, so nothing the user covered or cropped
+    /// out leaves the device.
     public static func primaryResource(for asset: PHAsset) -> PHAssetResource? {
         let resources = PHAssetResource.assetResources(for: asset)
-        if asset.mediaType == .video {
-            return resources.first { $0.type == .video || $0.type == .fullSizeVideo }
-                ?? resources.first
+        guard let index = primaryIndex(resources.map(\.type), video: asset.mediaType == .video) else { return nil }
+        return resources[index]
+    }
+
+    static func primaryIndex(_ types: [PHAssetResourceType], video: Bool) -> Int? {
+        let preferred: [PHAssetResourceType] = video ? [.fullSizeVideo, .video] : [.fullSizePhoto, .photo]
+        for type in preferred {
+            if let index = types.firstIndex(of: type) { return index }
         }
-        return resources.first { $0.type == .photo || $0.type == .fullSizePhoto }
-            ?? resources.first
+        return types.isEmpty ? nil : 0
     }
     #endif
 }
