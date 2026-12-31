@@ -35,6 +35,7 @@ function parity_switch_divergences(): array
         'renderer' => 'no prebuilt Android engine archive is downloaded; CMake compiles engine/ with the app',
         'cargo' => 'no cargo/rustup engine build; a missing engine source is reported instead',
         'ios-hint' => 'a mismatched iOS engine names scripts/build-ios-engine.sh instead of cargo',
+        'dev-auth' => 'the hot reload server answers only requests signed with the session token (board #112); the Rust reference serves anyone',
     ];
     $cases = [
         'doctor' => [
@@ -63,6 +64,15 @@ function parity_switch_divergences(): array
         'ios-hint' => [
             'apple-prepare-stale-engine', 'ios-prepare-engine-download-missing', 'ios-prepare-engine-download-unsafe',
             'ios-prepare-engine-download-stale', 'ios-prepare-engine-download-checksum',
+        ],
+        'dev-auth' => [
+            'dev-serve-session', 'dev-serve-quiet', 'dev-serve-entry', 'dev-serve-pamignore', 'dev-serve-
+            serial', 'dev-serve-no-device', 'dev-serve-two-devices', 'dev-serve-foreign-mapping', 'dev-
+            serve-own-mapping', 'dev-serve-no-shell', 'dev-serve-symlink', 'dev-serve-large-file', 'dev-
+            serve-unsafe-name', 'dev-serve-port-busy', 'dev-serve-errors', 'dev-session', 'dev-session-
+            connected-abi', 'dev-options', 'dev-port-invalid', 'dev-no-device', 'dev-foreign-mapping', 'dev-
+            reverse-fails', 'dev-install-fails', 'dev-build-fails', 'dev-not-isolated', 'dev-cleanup', 'ios-
+            dev', 'ios-dev-no-simulator',
         ],
     ];
     $map = [];

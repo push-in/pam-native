@@ -2,6 +2,9 @@ import Darwin
 import XCTest
 @testable import PamNative
 
+/// The session token the tests sign with ("ab" * 32, as in the CLI's unit tests).
+private let testAuth = PamHotReloadAuth(hex: String(repeating: "ab", count: 32))!
+
 final class PamHotReloadTests: XCTestCase {
     func testRetryBacksOffToThirtySecondsWhenTheDevServerStaysAway() {
         let delays = (1...12).map { PamHotReloadClient.backoffDelay(failures: $0) }
@@ -119,6 +122,7 @@ final class PamHotReloadClientReportTests: XCTestCase {
             baseURL: URL(string: "http://127.0.0.1:\(port)")!,
             destination: destination,
             initialEntryPath: nil,
+            auth: { testAuth },
             onReload: { _ in },
             onError: { _ in },
             onActivity: { event in
@@ -215,6 +219,7 @@ final class PamHotReloadClientReportTests: XCTestCase {
             baseURL: URL(string: "http://127.0.0.1:\(port)")!,
             destination: destination,
             initialEntryPath: nil,
+            auth: { testAuth },
             onReload: { _ in },
             onError: { _ in },
             onActivity: { event in
@@ -286,6 +291,7 @@ final class PamHotReloadClientReportTests: XCTestCase {
                 baseURL: URL(string: "http://127.0.0.1:\(port)")!,
                 destination: destination,
                 initialEntryPath: nil,
+                auth: { testAuth },
                 onReload: { _ in
                     lock.lock(); reloads += 1; lock.unlock()
                 },
@@ -342,6 +348,7 @@ final class PamHotReloadClientReportTests: XCTestCase {
             baseURL: URL(string: "http://127.0.0.1:\(port)")!,
             destination: destination,
             initialEntryPath: nil,
+            auth: { testAuth },
             onReload: { _ in
                 lock.lock(); reloads += 1; lock.unlock()
             },
@@ -402,6 +409,7 @@ final class PamHotReloadClientReportTests: XCTestCase {
             baseURL: URL(string: "http://127.0.0.1:\(port)")!,
             destination: destination,
             initialEntryPath: nil,
+            auth: { testAuth },
             onReload: { _ in
                 lock.lock(); reloads += 1; lock.unlock()
             },
@@ -423,6 +431,106 @@ final class PamHotReloadClientReportTests: XCTestCase {
         XCTAssertEqual(Self.paths(seen), ["/status", "/manifest"], "\(seen)")
         XCTAssertEqual(failed, [])
         XCTAssertEqual(reloaded, 0)
+    }
+
+    func testSignaturesAndProofsMatchTheCli() {
+        // Vectors from the CLI's DevToken::authFor()/proofFor() for token "ab" * 32.
+        let nonce = String(repeating: "1", count: 32)
+        XCTAssertEqual(testAuth.sign(nonce, method: "GET", target: "/status"), "\(nonce).bd7530345087840aede475ebc48efb70c5b6465286ac73171b21417ccc41a276")
+        XCTAssertEqual(testAuth.sign(nonce, method: "GET", target: "/status?version=&wait=1"), "\(nonce).783ab0c7c063463135b659097a3f44851b0705647c598e08d107e07a2870c301")
+        let signature = testAuth.sign(nonce, method: "GET", target: "/manifest?version=a")
+        XCTAssertNotEqual(signature, testAuth.sign(nonce, method: "GET", target: "/manifest?version=b"), "the query is signed")
+        XCTAssertNotEqual(signature, testAuth.sign(nonce, method: "POST", target: "/manifest?version=a"), "the method is signed")
+        XCTAssertEqual(PamHotReloadAuth.target(of: URL(string: "http://127.0.0.1:39100/status?delta=1&version=ab&wait=1")!), "/status?delta=1&version=ab&wait=1")
+        XCTAssertEqual(PamHotReloadAuth.target(of: URL(string: "http://127.0.0.1:39100/objects")!), "/objects")
+        XCTAssertEqual(PamHotReloadAuth.target(of: URL(string: "http://127.0.0.1:39100")!), "/")
+        XCTAssertEqual(testAuth.proof(nonce), "15f8241b33b4e9f2568928b890fa1993f1e9a0bc52aa1d3dda5b1debf87f9fdb")
+        XCTAssertTrue(testAuth.proves(nonce, proof: "15f8241b33b4e9f2568928b890fa1993f1e9a0bc52aa1d3dda5b1debf87f9fdb"))
+        XCTAssertFalse(testAuth.proves(nonce, proof: nil))
+        XCTAssertFalse(testAuth.proves(String(repeating: "2", count: 32), proof: testAuth.proof(nonce)), "the proof is bound to the nonce")
+        XCTAssertFalse(testAuth.proves(nonce, proof: testAuth.proof(nonce).uppercased()))
+        XCTAssertFalse(testAuth.proves(nonce, proof: String(testAuth.sign(nonce, method: "GET", target: "/status").split(separator: ".")[1])), "echoing the signature is not a proof")
+        XCTAssertFalse(PamHotReloadAuth(hex: String(repeating: "cd", count: 32))!.proves(nonce, proof: testAuth.proof(nonce)))
+        XCTAssertNil(PamHotReloadAuth(hex: String(repeating: "AB", count: 32)))
+        XCTAssertNil(PamHotReloadAuth(hex: String(repeating: "ab", count: 31)))
+        XCTAssertNotNil(PamHotReloadAuth(hex: String(repeating: "ab", count: 32) + "\n"))
+    }
+
+    func testTheTokenFileIsReadAndBounded() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pam-dev-token-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("token")
+        XCTAssertNil(PamHotReloadAuth.read(file), "no token yet")
+        try Data(String(repeating: "ab", count: 32).utf8).write(to: file)
+        XCTAssertEqual(PamHotReloadAuth.read(file)?.proof("x"), testAuth.proof("x"))
+        try Data((String(repeating: "ab", count: 32) + String(repeating: " ", count: 300)).utf8).write(to: file)
+        XCTAssertNil(PamHotReloadAuth.read(file), "oversized files are not read")
+    }
+
+    /// #112: a process that took the port answers without the proof; the
+    /// client must not act on the answer (here: never ask for the manifest).
+    func testAnswersWithoutTheProofAreNeverUsed() throws {
+        let version = String(repeating: "f", count: 64)
+        for proves in [true, false] {
+            let destination = FileManager.default.temporaryDirectory
+                .appendingPathComponent("pam-hot-reload-proof-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: destination) }
+            let lock = NSLock()
+            var targets: [String] = []
+            let server = ParkedStatusServer(answer: { $0.hasPrefix("/status") ? version : nil }, proves: proves) { target in
+                lock.lock(); targets.append(target); lock.unlock()
+            }
+            let port = try server.start()
+            defer { server.stop() }
+            let client = PamHotReloadClient(
+                baseURL: URL(string: "http://127.0.0.1:\(port)")!,
+                destination: destination,
+                initialEntryPath: nil,
+                auth: { testAuth },
+                onReload: { _ in },
+                onError: { _ in }
+            )
+            client.start()
+            let deadline = Date().addingTimeInterval(proves ? 10 : 3)
+            while Date() < deadline {
+                lock.lock(); let asked = targets.contains { $0.hasPrefix("/manifest") }; lock.unlock()
+                if asked { break }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            client.close()
+            lock.lock(); let seen = targets; lock.unlock()
+            XCTAssertEqual(server.refused, [], "every request is signed for its own method and target")
+            XCTAssertFalse(server.heads.contains { $0.contains(String(repeating: "ab", count: 32)) }, "the token itself was sent")
+            XCTAssertTrue(seen.contains { $0.hasPrefix("/status") }, "the client asked: \(seen)")
+            XCTAssertEqual(seen.contains { $0.hasPrefix("/manifest") }, proves, "proof \(proves): \(seen)")
+        }
+    }
+
+    func testWithoutASessionTokenNothingIsRequested() throws {
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pam-hot-reload-no-token-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let lock = NSLock()
+        var targets: [String] = []
+        let server = ParkedStatusServer(answer: { _ in "x" }) { target in
+            lock.lock(); targets.append(target); lock.unlock()
+        }
+        let port = try server.start()
+        defer { server.stop() }
+        let client = PamHotReloadClient(
+            baseURL: URL(string: "http://127.0.0.1:\(port)")!,
+            destination: destination,
+            initialEntryPath: nil,
+            auth: { nil },
+            onReload: { _ in },
+            onError: { _ in }
+        )
+        client.start()
+        Thread.sleep(forTimeInterval: 1.5)
+        client.close()
+        lock.lock(); let seen = targets; lock.unlock()
+        XCTAssertEqual(seen, [])
     }
 
     private static func paths(_ targets: [String]) -> [String] {
@@ -462,13 +570,31 @@ private final class ClientHolder: @unchecked Sendable {
 private final class ParkedStatusServer: @unchecked Sendable {
     private let answer: (String) -> String?
     private let onRequest: (String) -> Void
+    /// Answers with the session proof (false: a process that took the port).
+    private let proves: Bool
     private let lock = NSLock()
     private var listenFd: Int32 = -1
     private var clientFds: [Int32] = []
     private var stopped = false
+    private var receivedHeads: [String] = []
+    private var refusedHeads: [String] = []
 
-    init(answer: @escaping (String) -> String? = { _ in nil }, onRequest: @escaping (String) -> Void) {
+    /// Every request head received.
+    var heads: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return receivedHeads
+    }
+
+    /// Heads without a valid `X-Pam-Dev-Auth` for their own method and
+    /// target, answered with 401 and no proof, like `pam dev`.
+    var refused: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return refusedHeads
+    }
+
+    init(answer: @escaping (String) -> String? = { _ in nil }, proves: Bool = true, onRequest: @escaping (String) -> Void) {
         self.answer = answer
+        self.proves = proves
         self.onRequest = onRequest
     }
 
@@ -544,6 +670,10 @@ private final class ParkedStatusServer: @unchecked Sendable {
             guard poll(&poller, 1, 100) > 0 else { continue }
             let client = accept(fd, nil, nil)
             guard client >= 0 else { continue }
+            // The client may close first (a cancelled download, close()); a
+            // write must then fail with EPIPE, not kill the test process.
+            var noSigPipe: Int32 = 1
+            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
             lock.lock()
             if stopped {
                 lock.unlock()
@@ -571,13 +701,31 @@ private final class ParkedStatusServer: @unchecked Sendable {
             buffered.append(contentsOf: chunk[0..<count])
             guard let end = buffered.range(of: Data("\r\n\r\n".utf8)) else { continue }
             let head = String(decoding: buffered[..<end.lowerBound], as: UTF8.self)
-            let target = head.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+            let requestLine = head.split(separator: "\r\n").first.map { $0.split(separator: " ").map(String.init) } ?? []
+            let method = requestLine.first ?? ""
+            let target = requestLine.dropFirst().first ?? ""
             onRequest(target)
+            let auth = head.split(separator: "\r\n")
+                .first { $0.lowercased().hasPrefix("x-pam-dev-auth:") }
+                .map { $0.dropFirst("x-pam-dev-auth:".count).trimmingCharacters(in: .whitespaces) }
+            let nonce = auth.flatMap { $0.split(separator: ".").first.map(String.init) }
+            lock.lock()
+            receivedHeads.append(head)
+            lock.unlock()
+            guard let nonce, auth == testAuth.sign(nonce, method: method, target: target) else {
+                lock.lock()
+                refusedHeads.append(head)
+                lock.unlock()
+                let refusal = Array("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+                _ = refusal.withUnsafeBytes { write(client, $0.baseAddress, $0.count) }
+                return
+            }
+            let proof = proves ? "\(PamHotReloadAuth.proofHeader): \(testAuth.proof(nonce))\r\n" : ""
             let response: [UInt8]
             if target.hasPrefix("/reloaded") {
-                response = Array("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+                response = Array("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\(proof)Connection: close\r\n\r\n".utf8)
             } else if let body = answer(target) {
-                response = Array("HTTP/1.1 200 OK\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)".utf8)
+                response = Array("HTTP/1.1 200 OK\r\nContent-Length: \(body.utf8.count)\r\n\(proof)Connection: close\r\n\r\n\(body)".utf8)
             } else {
                 // Parked: hold the connection until the client or stop() closes it.
                 while read(client, &chunk, chunk.count) > 0 {}

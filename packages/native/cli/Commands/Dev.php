@@ -9,6 +9,7 @@ use Pam\Native\Cli\Dev\AndroidDevAdb;
 use Pam\Native\Cli\Dev\DevEvent;
 use Pam\Native\Cli\Dev\DevScanner;
 use Pam\Native\Cli\Dev\DevServer;
+use Pam\Native\Cli\Dev\DevToken;
 use Pam\Native\Cli\Dev\Manifest;
 use Pam\Native\Cli\Failure;
 use Pam\Native\Cli\Project\Project;
@@ -54,15 +55,16 @@ final class Dev
         $devicePort = AndroidDevAdb::devicePort($package);
         $hostPort = AndroidDevAdb::hostPort($devicePort);
         $serial = AndroidDevAdb::resolveSerial();
+        $token = DevToken::forSession();
         DevEvent::emit(DevEvent::SESSION_STARTING, DevEvent::SURFACE_ANDROID, $project->root, []);
         // The mapping and its teardown exist before the app starts, so the dev
         // client never connects to a port this session will not clean up.
-        $transport = new AdbReverse($serial, $package, $devicePort, $hostPort);
+        $transport = new AdbReverse($serial, $package, $devicePort, $hostPort, $token);
         try {
             $transport->establish();
-            AndroidBuild::installAndLaunch($project, $apk['path'], false);
+            AndroidBuild::installAndLaunch($project, $apk['path'], false, $transport->deliverToken(...));
 
-            return self::hotReloadServer($project, $devicePort, $hostPort, $transport);
+            return self::hotReloadServer($project, $devicePort, $hostPort, $transport, $token);
         } finally {
             $transport->finish();
         }
@@ -79,24 +81,41 @@ final class Dev
         $package = $project->debugApplicationId();
         $devicePort = AndroidDevAdb::devicePort($package);
         $hostPort = AndroidDevAdb::hostPort($devicePort);
+        $token = DevToken::forSession();
         $transport = null;
+        $file = null;
         if (getenv('PAM_NATIVE_DEV_NO_ADB') !== '1') {
             try {
                 $serial = AndroidDevAdb::resolveSerial();
             } catch (Failure) {
                 $serial = null;
             }
-            $transport = new AdbReverse($serial, $package, $devicePort, $hostPort);
+            $transport = new AdbReverse($serial, $package, $devicePort, $hostPort, $token);
             try {
                 $transport->establish();
+                $transport->deliverToken();
             } catch (Failure $error) {
                 echo 'Android sync: ' . $error->getMessage() . "; adb reverse is retried every 3 s\n";
             }
+        } else {
+            // never printed: terminals and CI logs keep what they show
+            $file = sys_get_temp_dir() . '/pam-native-dev-' . getmypid() . '/token';
+            $error = $token->writeFile($file);
+            if ($error !== null) {
+                throw new Failure('cannot write the hot reload session token: ' . $error);
+            }
+            echo 'Android sync: the app needs this session\'s token (in ' . $file . ', or fixed with PAM_NATIVE_DEV_TOKEN) at '
+                . DevToken::ANDROID_FILE . ' in its data directory: `adb shell run-as ' . $package . " sh -c 'umask 077; mkdir -p files/pam-dev; cat > "
+                . DevToken::ANDROID_FILE . "' < " . $file . "`\n";
         }
         try {
-            return self::hotReloadServer($project, $devicePort, $hostPort, $transport);
+            return self::hotReloadServer($project, $devicePort, $hostPort, $transport, $token);
         } finally {
             $transport?->finish();
+            if ($file !== null) {
+                @unlink($file);
+                @rmdir(dirname($file));
+            }
         }
     }
 
@@ -111,19 +130,25 @@ final class Dev
             DevScanner::collectSeeds();
             $simulator = Apple::bootedSimulator('ios');
             $app = Apple::buildIntermediate($project->root, false, 'ios');
-            Apple::installAndLaunch($project, $simulator, $app);
+            $token = DevToken::forSession();
+            Apple::installAndLaunch($project, $simulator, $app, static function (string $applicationId) use ($token, $simulator): void {
+                $error = $token->deliverToSimulator($simulator, $applicationId);
+                if ($error !== null) {
+                    throw new Failure('cannot hand the hot reload session token to ' . $applicationId . ': ' . $error);
+                }
+            });
             echo 'Pam Native iOS hot reload listening on 127.0.0.1:' . self::DEFAULT_PORT . ". Press Ctrl+C to stop.\n";
             $listener = self::bind(self::DEFAULT_PORT, $error);
             if ($listener === null) {
                 throw new Failure('cannot bind iOS hot reload server: ' . $error);
             }
 
-            return self::sync($project, $listener, 'iOS', DevEvent::SURFACE_IOS, [['deviceId', $simulator], ['port', self::DEFAULT_PORT]], static function (): void {
+            return self::sync($project, $listener, 'iOS', DevEvent::SURFACE_IOS, [['deviceId', $simulator], ['port', self::DEFAULT_PORT]], $token, static function (): void {
             });
         });
     }
 
-    private static function hotReloadServer(Project $project, int $devicePort, int $hostPort, ?AdbReverse $transport): int
+    private static function hotReloadServer(Project $project, int $devicePort, int $hostPort, ?AdbReverse $transport, DevToken $token): int
     {
         $listener = self::bind($hostPort, $error);
         if ($listener === null) {
@@ -133,7 +158,7 @@ final class Dev
         echo 'Pam Native hot reload listening on 127.0.0.1:' . $hostPort . ' (device port ' . $devicePort . ' for '
             . $project->debugApplicationId() . "). Press Ctrl+C to stop.\n";
 
-        return self::sync($project, $listener, 'Android', DevEvent::SURFACE_ANDROID, [['port', $hostPort]], static function (DevServer $server) use ($transport): void {
+        return self::sync($project, $listener, 'Android', DevEvent::SURFACE_ANDROID, [['port', $hostPort]], $token, static function (DevServer $server) use ($transport): void {
             $transport?->keepAlive($server->idleFor());
         });
     }
@@ -162,7 +187,7 @@ final class Dev
      * @param resource $listener
      * @param list<array{0: string, 1: mixed}> $ready
      */
-    private static function sync(Project $project, $listener, string $label, int $surface, array $ready, \Closure $keepAlive): never
+    private static function sync(Project $project, $listener, string $label, int $surface, array $ready, DevToken $token, \Closure $keepAlive): never
     {
         $started = microtime(true);
         $scanner = new DevScanner();
@@ -174,7 +199,7 @@ final class Dev
         echo $label . ' sync: indexed ' . count($initial->entries) . ' files (' . Manifest::formatBytes($total) . ') in '
             . self::elapsed($started) . " ms; the device fetches only files it does not hold\n";
         $ready[] = ['bundleVersion', $initial->version];
-        $server = new DevServer($listener, $initial, $label);
+        $server = new DevServer($listener, $initial, $label, $token);
         DevEvent::emit(DevEvent::SESSION_READY, $surface, $project->root, $ready);
         $fingerprint = $scanner->fingerprint($project->root);
         $changedAt = microtime(true);
