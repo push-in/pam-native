@@ -22,5 +22,15 @@ final class PhotoAssetResourceTests: XCTestCase {
         XCTAssertEqual(PamPhotoAssetURI.primaryIndex([.video], video: true), 0)
         XCTAssertEqual(PamPhotoAssetURI.primaryIndex([.alternatePhoto], video: false), 0)
         XCTAssertNil(PamPhotoAssetURI.primaryIndex([], video: false))
+        XCTAssertNil(PamPhotoAssetURI.primaryIndex([.adjustmentData, .pairedVideo], video: false))
+    }
+
+    func testAnEditWithoutAFileOfItsOwnIsRenderedInsteadOfGivingTheOriginal() {
+        XCTAssertTrue(PamPhotoAssetURI.needsRendering([.photo, .adjustmentData], video: false))
+        XCTAssertTrue(PamPhotoAssetURI.needsRendering([.video, .adjustmentData], video: true))
+        XCTAssertFalse(PamPhotoAssetURI.needsRendering([.photo, .adjustmentData, .fullSizePhoto], video: false))
+        XCTAssertFalse(PamPhotoAssetURI.needsRendering([.video, .adjustmentData, .fullSizeVideo], video: true))
+        XCTAssertFalse(PamPhotoAssetURI.needsRendering([.photo], video: false))
+        XCTAssertFalse(PamPhotoAssetURI.needsRendering([.photo, .pairedVideo], video: false))
     }
 }
