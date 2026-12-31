@@ -86,9 +86,9 @@
         {
             "repository": "pam-native-calls",
             "package": "pushinbr/pam-native-calls",
-            "version": "0.2.5",
-            "tag": "v0.2.5",
-            "commit": "b81e467f8a05f5ef0af9a9a910716bf6a17989bd",
+            "version": "0.2.7",
+            "tag": "v0.2.7",
+            "commit": "d2c7d5cad2831af1e29d53f601b8b4287692db01",
             "android": true,
             "ios": true,
             "prCi": false
@@ -146,9 +146,9 @@
         {
             "repository": "pam-native-devtools",
             "package": "pushinbr/pam-native-devtools",
-            "version": "0.3.3",
-            "tag": "v0.3.3",
-            "commit": "b9b5f897a6be5362587bddd664864acdedf67b83",
+            "version": "0.3.4",
+            "tag": "v0.3.4",
+            "commit": "2e657b7f6918a25957fe7d301a8c4d7b16cb573b",
             "android": false,
             "ios": false,
             "prCi": false
@@ -176,9 +176,9 @@
         {
             "repository": "pam-native-firebase",
             "package": "pushinbr/pam-native-firebase",
-            "version": "0.3.0",
-            "tag": "v0.3.0",
-            "commit": "fb19d7ae818e57e2c64a00753c9a7ba274aac28f",
+            "version": "0.3.1",
+            "tag": "v0.3.1",
+            "commit": "47f6c2498329af4b44464f52f6d844255957a4c7",
             "android": true,
             "ios": true,
             "prCi": false
@@ -196,9 +196,9 @@
         {
             "repository": "pam-native-health",
             "package": "pushinbr/pam-native-health",
-            "version": "0.3.1",
-            "tag": "v0.3.1",
-            "commit": "8ba7dd4583c6d6c9e8cbfcce0cd1eef7bca9c647",
+            "version": "0.3.2",
+            "tag": "v0.3.2",
+            "commit": "38859182a8bfcf203839c3e3bafc14f1325108d3",
             "android": true,
             "ios": true,
             "prCi": true
@@ -261,7 +261,7 @@
             "commit": "d10137f80ab6d51db446fd1c20bccef362bef0e3",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-maps",
@@ -336,9 +336,9 @@
         {
             "repository": "pam-native-realtime",
             "package": "pushinbr/pam-native-realtime",
-            "version": "0.4.3",
-            "tag": "v0.4.3",
-            "commit": "4d2facb255aa16d20dceea8c5599e384328707b7",
+            "version": "0.4.4",
+            "tag": "v0.4.4",
+            "commit": "8854d47f46d6526abb51889e32efd1c8b207fd77",
             "android": true,
             "ios": true,
             "prCi": false
@@ -391,7 +391,7 @@
             "commit": "989643636411a0c261a2cfc8853b6a4a276fc826",
             "android": true,
             "ios": true,
-            "prCi": false
+            "prCi": true
         },
         {
             "repository": "pam-native-sync",
@@ -456,9 +456,9 @@
         {
             "repository": "pam-native-webrtc",
             "package": "pushinbr/pam-native-webrtc",
-            "version": "0.4.3",
-            "tag": "v0.4.3",
-            "commit": "484a4ea09a856f63908ee5383a5c96c60395170b",
+            "version": "0.4.5",
+            "tag": "v0.4.5",
+            "commit": "537394202587a78b37f4f415e22bbb431b70cb2c",
             "android": true,
             "ios": true,
             "prCi": true
