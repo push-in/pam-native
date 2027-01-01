@@ -454,7 +454,7 @@ $assert($generate('make:feature', 'Checkout', $root) !== null, 'feature overwrit
 // generated component mounts under it (an unknown class only fails at mount).
 $templates = [];
 exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(dirname(__DIR__) . '/generated_templates.php') . ' ' . escapeshellarg($root) . ' 2>&1', $templates, $templatesStatus);
-$assert($templatesStatus === 0, "generated templates mount with the pamLab theme:\n" . implode("\n", $templates));
+$assert($templatesStatus === 0, "generated templates are formatted and mount with the pamLab theme:\n" . implode("\n", $templates));
 $assert($generate('make:native-view', 'CameraPreview', $root) === null, 'native view');
 $written = json_decode((string) file_get_contents($root . '/pam-native.json'), true);
 $assert(($written['views'][0]['class'] ?? null) === 'app.pam.generated.views.CameraPreviewFactory' && array_key_first($written) === '$schema', 'native view registered, keys sorted');

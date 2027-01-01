@@ -11,13 +11,15 @@ declare(strict_types=1);
  * Every static class (class="..." and the string literals of a :class array)
  * must be a pamLab theme class or a built-in utility, and every generated
  * component must mount under the theme with only its required props and with
- * all of its props set, so conditional branches are rendered too.
+ * all of its props set, so conditional branches are rendered too. Every
+ * generated component is also already in the layout `native:format` writes.
  * The CLI test generators_emit_templates_that_mount_with_the_default_theme runs it.
  */
 
 use Pam\Native\App;
 use Pam\Native\Internal\StyleUtilityCompiler;
 use Pam\Native\Theme;
+use Pam\Native\Tooling\PamFormatter;
 
 $assert = require __DIR__.'/arch_v2_bootstrap.php';
 
@@ -45,6 +47,7 @@ $known = static fn (string $class): bool => isset($theme->classes[$class])
 $components = [];
 foreach ($files as $file) {
     $source = (string) file_get_contents($file);
+    $assert(PamFormatter::format($source, $file) === $source, "{$file} is not in the layout native:format writes.");
     $template = substr($source, (int) strpos($source, '<template'));
     $classes = [];
     preg_match_all('/(?<![:\w-])class="([^"]*)"/', $template, $static);
