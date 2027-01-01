@@ -23,6 +23,7 @@ import dev.pam.nativeapp.protocol.WireMap
 import dev.pam.nativeapp.protocol.WireValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -456,35 +457,59 @@ class PamGestureAnimationInstrumentedTest {
         // the frame that saw it there: it must still rest on page 1. A fixed
         // delay caught it at a different place on every emulator, and between
         // 50% and 82% the pager used to go back to page 0 (pamOnePageTarget).
-        val events = pagerGesture(
-            path = dragThenHold(toDp = 140f),
-            beforeUp = { pager -> assertOffsetBetween(pager, minFraction = 0.18f, maxFraction = 0.5f) },
-            afterUp = { pager, recorded, touch ->
-                var caughtAt = -1
-                var extentPx = 0
-                waitUntil(2_000) {
-                    val offset = pager.snapshotOffsetPixels().first
-                    extentPx = pager.primaryViewportPixels()
-                    val settling = offset > extentPx / 2 && offset < extentPx
-                    if (settling) {
-                        caughtAt = offset
-                        touch(MotionEvent.ACTION_DOWN, 140f)
+        // On a loaded emulator the pager can come to rest before the test
+        // gets to tap: that attempt says nothing about the contract, so it is
+        // tried again. A valid attempt still fails on 0 or 2+ momentum ends.
+        val inconclusive = mutableListOf<String>()
+        repeat(SETTLING_TAP_ATTEMPTS) { attempt ->
+            var endedBeforeTap: String? = null
+            val events = pagerGesture(
+                path = dragThenHold(toDp = 140f),
+                beforeUp = { pager -> assertOffsetBetween(pager, minFraction = 0.18f, maxFraction = 0.5f) },
+                afterUp = { pager, recorded, touch ->
+                    var caughtAt = -1
+                    var lastOffset = -1
+                    var extentPx = 0
+                    // Read in the same main-thread turn as the tap: nothing
+                    // can end the momentum between the check and the DOWN.
+                    var ended = emptyList<Dispatched>()
+                    waitUntil(2_000) {
+                        val offset = pager.snapshotOffsetPixels().first
+                        lastOffset = offset
+                        extentPx = pager.primaryViewportPixels()
+                        ended = synchronized(recorded) {
+                            recorded.filter { it.kind == EventKind.MOMENTUM_SCROLL_END.value }
+                        }
+                        if (ended.isNotEmpty()) return@waitUntil true
+                        val settling = offset > extentPx / 2 && offset < extentPx
+                        if (settling) {
+                            caughtAt = offset
+                            touch(MotionEvent.ACTION_DOWN, 140f)
+                        }
+                        settling
                     }
-                    settling
-                }
-                assertTrue(
-                    "the tap caught the pager between half a page and page 1: offsetPx=$caughtAt extentPx=$extentPx",
-                    caughtAt > 0,
-                )
-                assertTrue(
-                    "the tap lands before the pager settles",
-                    synchronized(recorded) { recorded.none { it.kind == EventKind.MOMENTUM_SCROLL_END.value } },
-                )
-                SystemClock.sleep(32)
-                onMain(InstrumentationRegistry.getInstrumentation()) { touch(MotionEvent.ACTION_UP, 140f) }
-            },
-        )
-        assertMomentumEndOnPage(events, page = 1L, xDp = 360.0)
+                    if (ended.isNotEmpty()) {
+                        endedBeforeTap = "momentum ended before the tap at x=" +
+                            ended.joinToString { "${it.payload["x"]}" } +
+                            " (offsetPx=$lastOffset extentPx=$extentPx)"
+                        return@pagerGesture
+                    }
+                    assertTrue(
+                        "the tap caught the pager between half a page and page 1: offsetPx=$caughtAt lastOffsetPx=$lastOffset extentPx=$extentPx",
+                        caughtAt > 0,
+                    )
+                    SystemClock.sleep(32)
+                    onMain(InstrumentationRegistry.getInstrumentation()) { touch(MotionEvent.ACTION_UP, 140f) }
+                },
+            )
+            val reason = endedBeforeTap
+            if (reason == null) {
+                assertMomentumEndOnPage(events, page = 1L, xDp = 360.0)
+                return
+            }
+            inconclusive += "attempt ${attempt + 1}: $reason"
+        }
+        fail("the pager settled before the tap in every attempt: ${inconclusive.joinToString("; ")}")
     }
 
     @Test
@@ -890,6 +915,9 @@ class PamGestureAnimationInstrumentedTest {
     private companion object {
         /** PamModalHost's default scrim is argb(82, 0, 0, 0). */
         const val DEFAULT_BACKDROP_ALPHA = 82
+
+        /** Tries of the settling-tap contract before "settled before the tap" fails it. */
+        const val SETTLING_TAP_ATTEMPTS = 3
 
         /** The slide-fade entrance (320 ms) at 5x, so a late first frame of the window cannot skip it. */
         const val SLOW_MOTION_SCALE = 5f

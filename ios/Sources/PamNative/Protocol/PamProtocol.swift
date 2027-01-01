@@ -421,6 +421,7 @@ public enum PamConstants {
     public static let switchThumbColor = 194
     public static let scrollEnabled = 64
     public static let showsScrollIndicator = 65
+    public static let listRowHeight = 81
     public static let listPrefetch = 82
     public static let listHorizontal = 172
     public static let listInverted = 174

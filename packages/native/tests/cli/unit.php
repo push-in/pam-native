@@ -322,7 +322,10 @@ $write($directory . '/src/Screens/Extra.php', "<?php\n");
 $past();
 Routes::compile($directory, $routeOptions);
 $assert($compiles() === 3, 'a new source recompiles');
-touch($directory . '/routes.php');
+// From the second of the compilation or later, whatever the clock does
+// between the touch and the compilation.
+touch($directory . '/routes.php', time() + 2);
+clearstatcache();
 Routes::compile($directory, $routeOptions);
 Routes::compile($directory, $routeOptions);
 $assert($compiles() === 5, 'an input modified in the second of the compilation is never trusted');
@@ -977,6 +980,32 @@ $assert($backgroundModes('{}') === null, 'option off: no background mode');
 $onModes = $backgroundModes('{"audio":{"backgroundPlayback":true}}');
 $assert($onModes === ['audio'], 'option on: the fragment adds UIBackgroundModes');
 $assert($backgroundModes('{"audio":{"backgroundPlayback":true,"lockScreenOnly":true}}') === $onModes, 'two options with the same key merge once');
+// Fewer than four orientations keep UIRequiresFullScreen for
+// App Store validation and iPadOS before 26, and tell iPadOS 26 and later to
+// ignore it (the host locks the scene's orientation there instead).
+$orientedInfo = static function (string $ios) use ($optionsRoot, $write, $remove): array {
+    $write($optionsRoot . '/pam-native.json', '{"version":1,"applicationId":"app.pam.options","name":"Options","entry":"index.php","ios":' . $ios . ',"plugins":{}}');
+    $iosWorkspace = $optionsRoot . '/ios-workspace';
+    $remove($iosWorkspace);
+    @mkdir($iosWorkspace . '/App', 0755, true);
+    copy(dirname(__DIR__, 4) . '/ios-host/App/Info.plist', $iosWorkspace . '/App/Info.plist');
+    (new ReflectionMethod(AppleHost::class, 'mergeAppMetadata'))->invoke(null, Project::load($optionsRoot), $iosWorkspace);
+    $bytes = (string) file_get_contents($iosWorkspace . '/App/Info.plist');
+    $info = ApplePlist::read($iosWorkspace . '/App/Info.plist');
+    $remove($iosWorkspace);
+
+    return [$info instanceof JsonObject ? $info->get('UIRequiresFullScreen') : null, $info instanceof JsonObject ? $info->get('UIRequiresFullScreenIgnoredStartingWithVersion') : null, $bytes];
+};
+[$fullScreen, $ignoredFrom, $portraitBytes] = $orientedInfo('{"orientations":["portrait"]}');
+$assert($fullScreen === true && $ignoredFrom === '26', 'portrait only: UIRequiresFullScreen, ignored from iOS 26');
+$assert($orientedInfo('{"orientations":["portrait","landscapeLeft","landscapeRight"]}')[1] === '26', 'three orientations: ignored from iOS 26 too');
+foreach (['15.0', '18.0', '26.0'] as $minimum) {
+    $assert($orientedInfo('{"orientations":["portrait"],"minimumVersion":"' . $minimum . '"}')[2] === $portraitBytes, "portrait only: the same Info.plist with deployment target {$minimum}");
+}
+[$allFullScreen, $allIgnored] = $orientedInfo('{"orientations":["portrait","portraitUpsideDown","landscapeLeft","landscapeRight"]}');
+$assert($allFullScreen === null && $allIgnored === null, 'all four orientations: neither key');
+[$hostFullScreen, $hostIgnored] = $orientedInfo('{}');
+$assert($hostFullScreen === null && $hostIgnored === null, 'no ios.orientations: the host keeps its orientations and neither key');
 // Board #424: an option field with ios.plistKey reaches App/Info.plist.
 $plistFields = static function (string $fields, string $config, string $infoPlist = '') use ($optionsPlugin, $remove): mixed {
     $root = $optionsPlugin('{"configKey":"health","fields":' . $fields . '}', $config);
@@ -1598,6 +1627,81 @@ foreach (['S tcp:39573 tcp:39573\nS tcp:39100 tcp:39100\n' => true, 'S tcp:39573
 }
 array_map('unlink', glob($teardownRoot . '/*') ?: []);
 rmdir($teardownRoot);
+// `pam dev` when another program holds the device port on the host (39100-
+// 39899 lies inside the Linux ephemeral range): dev:serve against a fake adb
+// listens on a port the OS picks and maps the device port to it; a port set
+// through PAM_NATIVE_ANDROID_DEV_PORT, or a session without adb, keeps the
+// error.
+$portRoot = $temporary('dev-port');
+mkdir($portRoot . '/app/vendor/composer', 0755, true);
+mkdir($portRoot . '/bin');
+file_put_contents($portRoot . '/app/pam-native.json', json_encode(['version' => 1, 'applicationId' => 'dev.pam.portfallback', 'name' => 'Port fallback',
+    'entry' => 'index.php', 'runtime' => ['php' => '8.5', 'channel' => 'stable'], 'android' => ['minSdk' => 26, 'targetSdk' => 36], 'modules' => [], 'views' => []]));
+file_put_contents($portRoot . '/app/index.php', "<?php\n");
+file_put_contents($portRoot . '/app/vendor/autoload.php', "<?php\n");
+file_put_contents($portRoot . '/app/vendor/composer/installed.json', '{"packages": []}');
+// A stateful adb: `reverse --no-rebind` adds to a file that `reverse --list` prints.
+file_put_contents($portRoot . '/bin/adb', "#!/bin/sh\necho \"\$*\" >> '{$portRoot}/adb.log'\ncase \"\$*\" in\n"
+    . "  *'reverse --list'*) cat '{$portRoot}/reverses' 2>/dev/null ;;\n"
+    . "  *'reverse --no-rebind'*) echo \"\$2 \$5 \$6\" >> '{$portRoot}/reverses' ;;\n"
+    . "  *'reverse --remove'*) grep -v \" \$5 \" '{$portRoot}/reverses' > '{$portRoot}/reverses.new'; mv '{$portRoot}/reverses.new' '{$portRoot}/reverses' ;;\nesac\n");
+chmod($portRoot . '/bin/adb', 0755);
+$portDevice = AndroidDevAdb::devicePort('dev.pam.portfallback.debug');
+$occupier = @stream_socket_server('tcp://127.0.0.1:' . $portDevice, $errno, $message);
+$assert(is_resource($occupier), "the test occupies device port {$portDevice}: {$message}");
+// Runs dev:serve until it is ready (or exits); returns [exit status or null, output].
+$serve = static function (array $environment, ?Closure $whileReady = null) use ($portRoot): array {
+    $environment += ['PATH' => $portRoot . '/bin:' . getenv('PATH'), 'HOME' => (string) getenv('HOME'), 'ANDROID_SERIAL' => 'S'];
+    $process = proc_open([PHP_BINARY, dirname(__DIR__, 2) . '/bin/pam-native', 'dev:serve', $portRoot . '/app'],
+        [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, $environment);
+    $output = '';
+    $deadline = microtime(true) + 60;
+    while (microtime(true) < $deadline && !str_contains($output, 'sync: indexed') && ($line = fgets($pipes[1])) !== false) {
+        $output .= $line;
+    }
+    if (str_contains($output, 'sync: indexed')) {
+        $whileReady?->__invoke($output);
+        proc_terminate($process);
+    } else {
+        $output .= stream_get_contents($pipes[1]);
+    }
+    fclose($pipes[1]);
+    $status = proc_close($process);
+    $exit = str_contains($output, 'sync: indexed') ? null : $status;
+
+    return [$exit, $output];
+};
+$fallbackStatus = null;
+[$exit, $output] = $serve([], static function (string $output) use (&$fallbackStatus): void {
+    if (preg_match('/listening on 127\.0\.0\.1:(\d+) /', $output, $match) === 1) {
+        $socket = @stream_socket_client('tcp://127.0.0.1:' . $match[1], $errno, $error, 5);
+        if (is_resource($socket)) {
+            fwrite($socket, "GET /status HTTP/1.1\r\n\r\n");
+            $fallbackStatus = strtok((string) stream_get_contents($socket), "\r\n");
+            fclose($socket);
+        }
+    }
+});
+$fallbackPort = preg_match('/listening on 127\.0\.0\.1:(\d+) \(device port ' . $portDevice . ' /', $output, $match) === 1 ? (int) $match[1] : 0;
+$assert($exit === null && $fallbackPort !== 0 && $fallbackPort !== $portDevice
+    && str_contains($output, 'host port ' . $portDevice . ' is taken by another program; using ' . $fallbackPort), "a busy device port falls back to a port the OS picks:\n" . $output);
+$assert($fallbackStatus === 'HTTP/1.1 200 OK', 'the session serves on the port it reports');
+$assert(str_contains((string) @file_get_contents($portRoot . '/adb.log'), '-s S reverse --no-rebind tcp:' . $portDevice . ' tcp:' . $fallbackPort . "\n"),
+    "adb reverse maps the device port to the fallback port:\n" . @file_get_contents($portRoot . '/adb.log'));
+// The teardown watcher removes the mapping once dev:serve ends.
+for ($wait = 0; $wait < 100 && trim((string) @file_get_contents($portRoot . '/reverses')) !== ''; $wait++) {
+    usleep(100_000);
+}
+$assert(trim((string) @file_get_contents($portRoot . '/reverses')) === '', 'the teardown removes the fallback mapping');
+[$exit, $output] = $serve(['PAM_NATIVE_ANDROID_DEV_PORT' => (string) $portDevice]);
+$assert($exit === 1 && str_contains($output, 'cannot bind hot reload server on 127.0.0.1:' . $portDevice . ': Address already in use')
+    && str_contains($output, 'PAM_NATIVE_ANDROID_DEV_PORT=' . $portDevice . ' is taken by another program') && !str_contains($output, 'another `pam dev`'),
+    "a busy port set through PAM_NATIVE_ANDROID_DEV_PORT is never replaced:\n" . $output);
+[$exit, $output] = $serve(['PAM_NATIVE_DEV_NO_ADB' => '1']);
+$assert($exit === 1 && str_contains($output, 'cannot bind hot reload server on 127.0.0.1:' . $portDevice . ': Address already in use')
+    && str_contains($output, 'without adb the device reaches only this port'), "without adb nothing maps a fallback port:\n" . $output);
+fclose($occupier);
+$remove($portRoot);
 // The server in a child PHP: long poll woken with a delta, manifests,
 // objects, reports, method errors and a file edited after publication.
 $serverRoot = sys_get_temp_dir() . '/pam-dev-sync-' . getmypid() . '-' . hrtime(true);
@@ -2181,13 +2285,22 @@ try {
     $write($packages . '/devtool/composer.json', json_encode(['name' => 'acme/devtool', 'version' => '1.0.0', 'bin' => ['bin/devtool'],
         'autoload' => ['psr-4' => ['Acme\\DevTool\\' => 'src/']]]));
     $write($packages . '/devtool/src/Tool.php', "<?php\nnamespace Acme\\DevTool;\nfinal class Tool {}\n");
+    // A PAM Native package (extra.pam-native), laid out as the SDK on Packagist: a nested package manifest beside its sources.
+    $widgetsComposer = ['name' => 'pam-community/widgets', 'version' => '1.0.0', 'description' => 'PAM Native widgets.',
+        'extra' => ['pam' => ['commands' => ['widgets' => ['bin' => 'bin/widgets', 'description' => 'A pam CLI command']]],
+            'pam-native' => ['protocol' => 1]],
+        'autoload' => ['psr-4' => ['Community\\Widgets\\' => 'packages/native/src/']]];
+    $write($packages . '/widgets/composer.json', json_encode($widgetsComposer, JSON_UNESCAPED_SLASHES));
+    $write($packages . '/widgets/packages/native/composer.json', json_encode(['name' => 'pam-community/widgets', 'scripts' => ['test' => 'phpunit']]));
+    $write($packages . '/widgets/bin/widgets', "#!/usr/bin/env php\n<?php\n");
+    $write($packages . '/widgets/packages/native/src/Widget.php', "<?php\nnamespace Community\\Widgets;\nfinal class Widget {}\n");
     $write($packages . '/devtool/bin/devtool', "#!/usr/bin/env php\n<?php\n");
     $app = $project('dev-packages-app', '{"version":1,"applicationId":"app.pam.devpackages","name":"DevPackages","entry":"index.php"}');
     $write($app . '/composer.json', json_encode([
         'name' => 'acme/app',
         'version' => '1.0.0',
         'repositories' => [['packagist.org' => false], ['type' => 'path', 'url' => $packages . '/*', 'options' => ['symlink' => false]]],
-        'require' => ['acme/lib' => '1.0.0'],
+        'require' => ['acme/lib' => '1.0.0', 'pam-community/widgets' => '1.0.0'],
         'require-dev' => ['acme/devtool' => '1.0.0'],
         'autoload' => ['psr-4' => ['App\\' => 'src/']],
         'autoload-dev' => ['psr-4' => ['App\\Tests\\' => 'tests/']],
@@ -2257,13 +2370,38 @@ try {
             && is_file($release . '/vendor/pushinbr/pam-native/packages/native/src/Sdk.php'),
             'the release bundle leaves the root agent guides and the SDK launchers out, and keeps the SDK and docs/');
         $slim = json_decode((string) file_get_contents($release . '/vendor/composer/installed.json'), true);
-        $assert(is_array($slim) && array_column($slim['packages'], 'name') === ['acme/lib'] && $slim['dev-package-names'] === []
+        $assert(is_array($slim) && array_column($slim['packages'], 'name') === ['acme/lib', 'pam-community/widgets'] && $slim['dev-package-names'] === []
             && $slim['packages'][0]['extra'] === ['acme' => ['channel' => 'stable']]
             && is_string($slim['packages'][0]['install-path']) && !isset($slim['packages'][0]['description'])
             && !isset($slim['packages'][0]['dist']) && !isset($slim['packages'][0]['bin']),
             'the release installed.json keeps the runtime packages with name, install-path and extra only');
         $assert(filesize($release . '/vendor/composer/installed.json') < filesize($app . '/vendor/composer/installed.json'),
             'the release installed.json is smaller than the project one');
+        // iOS and update bundles (stageAt without android) keep the pam CLI commands and the PAM Native manifests whole.
+        $assert($slim['packages'][1]['extra'] === $widgetsComposer['extra']
+            && (string) file_get_contents($release . '/vendor/pam-community/widgets/composer.json') === (string) file_get_contents($app . '/vendor/pam-community/widgets/composer.json')
+            && (string) file_get_contents($release . '/vendor/pam-community/widgets/packages/native/composer.json') === (string) file_get_contents($packages . '/widgets/packages/native/composer.json'),
+            'a release bundle that is not for Android keeps extra.pam and the PAM Native package manifests');
+        try {
+            Bundle::$releaseStaging = true;
+            Bundle::stageAt($loaded, $devRoot . '/release-android', false, android: true);
+        } finally {
+            Bundle::$releaseStaging = false;
+        }
+        $androidRelease = $devRoot . '/release-android';
+        $androidSlim = json_decode((string) file_get_contents($androidRelease . '/vendor/composer/installed.json'), true);
+        $assert(is_array($androidSlim) && array_column($androidSlim['packages'], 'name') === ['acme/lib', 'pam-community/widgets']
+            && $androidSlim['packages'][0]['extra'] === ['acme' => ['channel' => 'stable']]
+            && $androidSlim['packages'][1]['extra'] === ['pam-native' => ['protocol' => 1]]
+            && $androidSlim['packages'][1]['install-path'] === $slim['packages'][1]['install-path'],
+            'an Android release installed.json drops extra.pam (the pam CLI commands) and keeps every other extra');
+        $assert((string) file_get_contents($androidRelease . '/vendor/pam-community/widgets/composer.json') === "{\"name\":\"pam-community/widgets\"}\n"
+            && (string) file_get_contents($androidRelease . '/vendor/pam-community/widgets/packages/native/composer.json') === "{\"name\":\"pam-community/widgets\"}\n"
+            && (string) file_get_contents($androidRelease . '/vendor/acme/lib/composer.json') === (string) file_get_contents($app . '/vendor/acme/lib/composer.json')
+            && (string) file_get_contents($androidRelease . '/composer.json') === (string) file_get_contents($app . '/composer.json'),
+            'an Android release keeps each PAM Native package manifest as a name-only marker, and the app and other packages manifests whole');
+        $assert(trim((string) file_get_contents($androidRelease . '/manifest.sha256')) === Bundle::directoryDigest($androidRelease),
+            'the Android release digest covers the slimmed metadata');
         $version = 'require $argv[1] . "/vendor/autoload.php"; echo \\Composer\\InstalledVersions::getVersion("acme/lib"), " ", '
             . '\\Composer\\InstalledVersions::isInstalled("acme/devtool", false) ? "dev" : "nodev";';
         $answer = trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n -r ' . escapeshellarg($version) . ' ' . escapeshellarg($release) . ' 2>&1'));

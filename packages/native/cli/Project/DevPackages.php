@@ -206,7 +206,7 @@ final class DevPackages
      * descriptions, authors, dist, source and support data. Composer's own
      * runtime API reads `installed.php`, which the dump wrote.
      */
-    public static function slimInstalledJson(string $destination): void
+    public static function slimInstalledJson(string $destination, bool $android = false): void
     {
         $file = Fs::join($destination, 'vendor/composer/installed.json');
         if (!is_file($file)) {
@@ -222,10 +222,49 @@ final class DevPackages
             if (!is_array($package) || !is_string($package['name'] ?? null) || isset($dev[$package['name']])) {
                 continue;
             }
-            $packages[] = array_intersect_key($package, array_flip(self::INSTALLED_FIELDS));
+            $kept = array_intersect_key($package, array_flip(self::INSTALLED_FIELDS));
+            if ($android && is_array($kept['extra'] ?? null)) {
+                // `extra.pam` registers commands of the `pam` CLI, which the device never runs.
+                unset($kept['extra']['pam']);
+            }
+            $packages[] = $kept;
         }
         $slim = ['packages' => $packages, 'dev' => false, 'dev-package-names' => []];
         Fs::writeAtomic($file, json_encode($slim, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+    }
+
+    /**
+     * Replaces each `composer.json` inside the staged PAM Native packages (the
+     * SDK and the plugins: `extra.pam-native` in `installed.json`) with a marker
+     * that holds only the package name. On the device these files are only
+     * looked at, never read: the nearest `composer.json` above a component is
+     * the boundary of its package (prebuilt cache root, `src/app.css` lookup),
+     * so each file stays, without the CLI commands, scripts and schemas a full
+     * manifest carries (16 KB per copy). Other packages keep theirs: a library
+     * may read its own manifest.
+     */
+    public static function markPamNativeManifests(string $destination): void
+    {
+        $file = Fs::join($destination, 'vendor/composer/installed.json');
+        $data = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+        $packages = is_array($data) && is_array($data['packages'] ?? null) ? $data['packages'] : [];
+        foreach ($packages as $package) {
+            if (!is_array($package) || !is_string($package['name'] ?? null) || !is_array($package['extra']['pam-native'] ?? null)) {
+                continue;
+            }
+            $path = self::packagePath($package['name'], $package['install-path'] ?? null);
+            if ($path === null || !is_dir(Fs::join($destination, $path))) {
+                continue;
+            }
+            foreach (Bundle::filesIn(Fs::join($destination, $path)) as $manifest) {
+                if (basename($manifest) !== 'composer.json' || Fs::entryType($manifest) !== 'file') {
+                    continue;
+                }
+                $name = json_decode((string) file_get_contents($manifest), true)['name'] ?? null;
+                $marker = json_encode(is_string($name) ? ['name' => $name] : new \stdClass(), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+                Fs::writeAtomic($manifest, $marker);
+            }
+        }
     }
 
     /** The package fields a release `installed.json` keeps. */
