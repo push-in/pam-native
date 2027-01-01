@@ -65,6 +65,26 @@ jobs:
             --main-ref origin/main \
             --remote origin \
             --notes "${RUNNER_TEMP}/release-notes.md"
+      # A new project downloads the Android runtime from the latest pam
+      # release: a PAM_CLI_RELEASE that pins other runtime builds stops the
+      # community first run at `pam dev`, an hour into the release.
+      - name: The pinned pam CLI pins the runtimes of the latest pam release
+        if: env.PAM_CLI_RELEASE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          channels() {
+            gh api -H 'Accept: application/vnd.github.raw' \
+              "repos/push-in/pam/contents/runtime/catalog.json?ref=$1" | jq -cS '{default, channels}'
+          }
+          latest="$(gh release view -R push-in/pam --json tagName -q .tagName)"
+          pinned_runtimes="$(channels "${PAM_CLI_RELEASE}")"
+          latest_runtimes="$(channels "${latest}")"
+          if [ "${pinned_runtimes}" != "${latest_runtimes}" ]; then
+            echo "::error::PAM_CLI_RELEASE ${PAM_CLI_RELEASE} pins the runtimes ${pinned_runtimes}, but a new project downloads them from pam ${latest} (${latest_runtimes}). Move PAM_CLI_RELEASE to ${latest}."
+            exit 1
+          fi
+          echo "pam ${PAM_CLI_RELEASE} and pam ${latest} pin the same runtimes: ${pinned_runtimes}"
 
   source-contracts:
     name: Certify source contracts and device hosts
