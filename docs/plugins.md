@@ -260,6 +260,10 @@ your plugin needs.
 Maven View libraries and precompiled Compose/View AARs work through
 `dependencies` or `localAars`. The plugin module participates in normal Android
 manifest merging, resource processing, R8 consumer rules, and JNI packaging.
+Plugin Kotlin sources and their dependencies compile with Kotlin 2.4 (the SDK
+declares the Kotlin Gradle plugin 2.4.21 over the 2.2.10 that the Android
+Gradle Plugin 9 bundles), so libraries built with Kotlin up to 2.4 work, and
+the application packages the matching `kotlin-stdlib`.
 
 `pam mobile ios:prepare` creates `.pam-native/ios/plugins.json` plus the local
 `.pam-native/ios/PamNativePlugins` Swift Package. Requirement kinds are exact
