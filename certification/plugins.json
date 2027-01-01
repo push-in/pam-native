@@ -76,9 +76,9 @@
         {
             "repository": "pam-native-bluetooth",
             "package": "pushinbr/pam-native-bluetooth",
-            "version": "0.3.0",
-            "tag": "v0.3.0",
-            "commit": "aa942d7aa46fdbd02b254313e3421319f821e6e5",
+            "version": "0.3.1",
+            "tag": "v0.3.1",
+            "commit": "2fcbd55ff3ebd9ee146fbdc2878e1a1a00d096f0",
             "android": true,
             "ios": true,
             "prCi": true
@@ -96,9 +96,9 @@
         {
             "repository": "pam-native-camera",
             "package": "pushinbr/pam-native-camera",
-            "version": "0.1.3",
-            "tag": "v0.1.3",
-            "commit": "7ff892215a8dacf6c42794fc3d719cc7d304a3ef",
+            "version": "0.1.4",
+            "tag": "v0.1.4",
+            "commit": "8f4365609b4de4a42d1b1a4e350daf1b82e23d06",
             "android": true,
             "ios": true,
             "prCi": true
@@ -186,9 +186,9 @@
         {
             "repository": "pam-native-gpu",
             "package": "pushinbr/pam-native-gpu",
-            "version": "0.1.2",
-            "tag": "v0.1.2",
-            "commit": "98fb0db97f030fd132048b40f0b2c78f19dd8e90",
+            "version": "0.1.3",
+            "tag": "v0.1.3",
+            "commit": "b154b005b22c4003dde7a6ace3f758d1fabe7ee5",
             "android": true,
             "ios": true,
             "prCi": true
@@ -236,9 +236,9 @@
         {
             "repository": "pam-native-live-activities",
             "package": "pushinbr/pam-native-live-activities",
-            "version": "0.3.0",
-            "tag": "v0.3.0",
-            "commit": "42319132164c1fd18e50ab67d0880ece9c7d3458",
+            "version": "0.3.1",
+            "tag": "v0.3.1",
+            "commit": "1ca64d1fc04ada435ddf9a5a8294efa45145ec71",
             "android": true,
             "ios": true,
             "prCi": false
@@ -286,9 +286,9 @@
         {
             "repository": "pam-native-nfc",
             "package": "pushinbr/pam-native-nfc",
-            "version": "0.2.3",
-            "tag": "v0.2.3",
-            "commit": "d2192ea5c94b7da7100f6d4c8d8f26f6c02e1177",
+            "version": "0.2.4",
+            "tag": "v0.2.4",
+            "commit": "61e5043798b63280c9055b674307d7b0f2bdccb4",
             "android": true,
             "ios": true,
             "prCi": false
@@ -396,9 +396,9 @@
         {
             "repository": "pam-native-sync",
             "package": "pushinbr/pam-native-sync",
-            "version": "0.2.2",
-            "tag": "v0.2.2",
-            "commit": "a418f905fd6fa22a8c46e4275334433e3ebe067c",
+            "version": "0.2.3",
+            "tag": "v0.2.3",
+            "commit": "7480c9b8da268bea13d0bacd4a5e9033f98f7ef0",
             "android": false,
             "ios": false,
             "prCi": false
