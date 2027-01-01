@@ -17,7 +17,7 @@ use function is_array;
  * A component that renders a NativeList (FlatList, SectionList, legacy
  * VirtualizedList) builds it again on every state change, even when only a
  * status text next to it changed. Packing 10,000 rows costs milliseconds per
- * render on a phone (board #822). When the component passes the same array
+ * render on a phone. When the component passes the same array
  * again (`===`: one pointer comparison when it is the same PHP array without references), the
  * previous BinaryValue is returned and nothing is validated or packed.
  *

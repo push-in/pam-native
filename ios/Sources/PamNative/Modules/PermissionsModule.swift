@@ -18,7 +18,7 @@ import UserNotifications
 /// location and Bluetooth builds only under its `PAM_PERMISSION_*` condition,
 /// which `pam mobile ios:prepare` sets from the app's usage descriptions: App
 /// Store review rejects a binary that references a protected API without one
-/// (ITMS-90683, board #738). A kind that is not built answers "unavailable"
+/// (ITMS-90683). A kind that is not built answers "unavailable"
 /// (status 5), like a permission Android pruned from the manifest.
 final class PermissionsModule: NSObject, NativeModule, ClosableNativeModule {
     #if PAM_PERMISSION_LOCATION

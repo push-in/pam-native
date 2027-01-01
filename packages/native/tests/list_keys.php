@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// VirtualizedList::of() keys kept across renders (board #1142): a long list
+// VirtualizedList::of() keys kept across renders: a long list
 // that gains, loses or edits a few items computes the keys of those items
 // only, and every render's keys are the ones computing all of them gives.
 

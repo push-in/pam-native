@@ -1,4 +1,4 @@
-# Tests kept out of ci.yml's gate (ADR 0042, board push-in/pam-team#992).
+# Tests kept out of ci.yml's gate (ADR 0042).
 #
 # One line per test: platform  Class#method  card  since
 #   platform      android or ios
@@ -14,5 +14,5 @@
 # back to the techlead. scripts/ci-quarantine.py check validates this file.
 
 # Races the first frame: animator_duration_scale is 0 on the CI emulator and
-# the test does not use PamAnimationsEnabledRule (triage on #992, 2026-12-21).
+# the test does not use PamAnimationsEnabledRule (triaged 2026-12-21).
 android dev.pam.nativeapp.render.PamModalRemountInstrumentedTest#aModalRemountedWithTheSameKeyReportsLayoutAndAnimatesItsEntranceAgain #992 2026-12-21

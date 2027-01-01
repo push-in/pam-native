@@ -158,7 +158,7 @@ class VcpusReportTest(unittest.TestCase):
             text = (root / "out" / "vcpus.md").read_text(encoding="utf-8")
             data = json.loads((root / "out" / "vcpus.json").read_text(encoding="utf-8"))
 
-        self.assertTrue(text.startswith("# Board #702 goals by emulator vCPUs\n"))
+        self.assertTrue(text.startswith("# Parity goals by emulator vCPUs\n"))
         self.assertIn("| 4 vCPUs (goal) | 2 vCPUs (stress) |", text)
         self.assertEqual(4, data["goalVcpus"])
         # The real contract: every frame scenario and both PHP state streams.

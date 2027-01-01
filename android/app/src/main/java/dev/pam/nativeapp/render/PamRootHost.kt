@@ -80,7 +80,7 @@ internal fun imeHideAbsorbedByHold(hold: Boolean, settled: Boolean): Boolean = h
  * next hide counts as a close. The restarted IME can show and hide more than
  * once: after a font scale remount on Android 11 it read visible for 281 ms,
  * hid, came back for 45 ms and hid again before it stayed up
- * (push-in/pam-team#909, ime-timings-font-scale-api30).
+ * (ime-timings-font-scale-api30).
  */
 internal const val IME_SETTLED_UNDER_HOLD_MS = 500L
 
@@ -89,7 +89,7 @@ private const val IME_HOLD_LOG = "PamAutoFocus"
 
 /**
  * Tells a restarting IME's own hides from a close while a configuration hold
- * lasts (push-in/pam-team#909). The keyboard settles once it has been up for
+ * lasts. The keyboard settles once it has been up for
  * [settledMs] in a row, counted from when it showed or from the start of the
  * hold if it was already up (a resize or a rotation may never hide it, and a
  * new change may restart it again). Times are uptime milliseconds.
@@ -100,7 +100,7 @@ private const val IME_HOLD_LOG = "PamAutoFocus"
  * see. After a tablet display change on an API 36 emulator, the Gboard took
  * its own density change 0.4 to 0.6 s after the app and hid then, 514 ms
  * after it read visible with no height: counted from that, the hide read as
- * the user's close and blurred the input (push-in/pam-team#993). A floating or
+ * the user's close and blurred the input. A floating or
  * fullscreen IME (visible with no inset outside a hold) is up while visible.
  *
  * Its height is what the keyboard covers above the system bars: an IME window
@@ -109,7 +109,7 @@ private const val IME_HOLD_LOG = "PamAutoFocus"
  * Gboard read visible with 96 px (the bar) at +973, +1665 and +1870 ms, came
  * back with 770 px at +2231 and hid once more at +2389: counted from the
  * 96 px, that hide read as the user's close, blurred the input and left it
- * without a keyboard (push-in/pam-team#1016, pam-native#404).
+ * without a keyboard (pam-native#404).
  */
 internal class ImeHoldSettle(private val settledMs: Long = IME_SETTLED_UNDER_HOLD_MS) {
     private var upSince = -1L
@@ -166,7 +166,7 @@ internal fun imeHeightAboveBars(inset: Int, bars: Int): Int = (inset - bars.coer
  * still coming back would take the restart's last hide for a close and blur
  * the input: on a slow Android 11 emulator the Gboard restarted four more
  * times after a tablet remount and only stayed up 1.8 s after it, so it settled
- * 0.4 s after the 2 s hold (push-in/pam-team#909, CI run 50617153203). While
+ * 0.4 s after the 2 s hold (CI run 50617153203). While
  * the input still [wantsKeyboard], the hold waits for the keyboard to settle
  * ([msUntilSettled], -1 while it is down: checked again in [recheckMs]), never
  * past [deadline]. Times are uptime milliseconds.
@@ -433,7 +433,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
         // keep the old visibility with a partial inset, and a closing
         // keyboard's last frames, under the navigation bar, would read as a
         // keyboard no longer up, so the close that ends the animation would
-        // read as the restart's hide (push-in/pam-team#1016).
+        // read as the restart's hide.
         val bars = stableSafeAreaInsets.bottom
         val closedAfterSettling = if (imeAnimating) {
             false
@@ -481,7 +481,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
 
     /**
      * The last hide came after the keyboard had settled ([ImeHoldSettle]):
-     * under a hold, it is a close and blurs the input (push-in/pam-team#909).
+     * under a hold, it is a close and blurs the input.
      */
     private var imeHidAfterSettling = false
 
@@ -501,7 +501,7 @@ internal class PamRootHost(context: Context) : FrameLayout(context) {
      * rebuilt, a rotation's new window): a keyboard that stayed up across the
      * remount settles from now, not from the start of the hold. Otherwise
      * the restart's hide, 0.2 s after the rebuilt editor took the focus on
-     * Android 11, read as the user's close (push-in/pam-team#909, CI run
+     * Android 11, read as the user's close (CI run
      * 50624815102).
      */
     internal fun imeStartedServingInput() {

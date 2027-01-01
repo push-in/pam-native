@@ -404,7 +404,7 @@ $interval->cancel();
 $assert($lastCall()['method'] === 'cancel' && !$interval->active(), 'Cancelling a timer must notify the native host.');
 Runtime::dispatchModuleResult($secondTick['requestId'], ModuleResultStatus::Success->value, '');
 
-// Repeating timers keep a fixed cadence (board #1193): the next tick is due one
+// Repeating timers keep a fixed cadence: the next tick is due one
 // interval after the previous due time, not one interval after PHP handled it.
 $clockMs = 1_000.0;
 \Pam\Native\System\Timers::useClock(static function () use (&$clockMs): float { return $clockMs; });
@@ -438,7 +438,7 @@ $assert($cadenceTicks === $handledBefore + 1, 'A late timer must run its callbac
 $assert($fire(1_000.0 + 16 * 66) === 16, 'A tick handled exactly on its due time waits a whole interval.');
 $cadence->cancel();
 $assert($lastCall()['method'] === 'cancel' && !$cadence->active(), 'Cancelling a fixed-cadence timer must notify the native host.');
-// 120 Hz state (board #1197): every() accepts one frame at 120 Hz. With the
+// 120 Hz state: every() accepts one frame at 120 Hz. With the
 // lateness the Android baseline measured on 8 ms timers (2.88 ms per tick),
 // 625 ticks still take 5 s instead of the 6.8 s a re-armed timeout() needs.
 $assert(

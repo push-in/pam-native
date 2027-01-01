@@ -7,7 +7,7 @@ import PackageDescription
 // Location, Bluetooth) only builds under its condition: App Store review
 // rejects a binary that references one without the Info.plist usage
 // description (ITMS-90683). Every condition is on here; `pam mobile
-// ios:prepare` rewrites this list for each app from its Info.plist (board #738).
+// ios:prepare` rewrites this list for each app from its Info.plist.
 let pamPermissionConditions: [String] = ["PAM_PERMISSION_BLUETOOTH", "PAM_PERMISSION_CAMERA", "PAM_PERMISSION_CONTACTS", "PAM_PERMISSION_LOCATION", "PAM_PERMISSION_MICROPHONE", "PAM_PERMISSION_PHOTOS"]
 
 let package = Package(

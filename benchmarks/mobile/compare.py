@@ -362,7 +362,7 @@ def render_stream(
     screen. ``PamNative.mount`` counts the patches PAM Native applied to its
     views; the native app has no such section. ``streamNewStateFrames`` of
     ``streamFrames`` is measured the same way in both apps
-    (``StreamStateFramesMetric``, board #1057): the frames of the stream that
+    (``StreamStateFramesMetric``): the frames of the stream that
     showed a state the frame before did not.
     """
 
@@ -434,10 +434,10 @@ def render_stream(
 PER_FRAME = "streamNewStatePerFrame"
 
 # The floor of the baseline gate on PER_FRAME, as PAM ÷ native of the iteration
-# medians (board #1313). After pam-native#462, six 4-vCPU runs of both streams
-# gave 0.989× to 1.01×; the commit deferral that change fixed (board #1290) gave
-# 0.975× to 0.989× and failed no job. A regression like the one board #822
-# fixed (0.73 new state per frame) fails by far.
+# medians. After pam-native#462, six 4-vCPU runs of both streams
+# gave 0.989× to 1.01×; the commit deferral that change fixed gave
+# 0.975× to 0.989× and failed no job. An earlier regression (0.73 new state
+# per frame) fails by far.
 MIN_NEW_STATE_RATIO = 0.98
 
 # Exit status of --fail-below-new-state-ratio when the report was written but a

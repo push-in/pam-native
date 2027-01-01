@@ -82,7 +82,7 @@ where it goes" below.
 
 ### PHP state stream, stage by stage
 
-Board #730. Every stage of an update is a trace section in the same Perfetto
+Every stage of an update is a trace section in the same Perfetto
 trace (`PamNative.*`, `benchmarks/mobile/stages.py`). The stream ran with the
 10,000-row list (`phpStateStream`) and without it (`phpStateStreamBare`, only
 the text and the bar), in three runs of `android-native-baseline.yml` on
@@ -148,7 +148,7 @@ penalty, not the 2× gap. With both, the list variant matches the bare one.
 
 ### Timers off the main thread (phase 3)
 
-Board #797. `TimersModule` fires PHP timers on its own `pam-timers` thread
+`TimersModule` fires PHP timers on its own `pam-timers` thread
 (Android) or serial queue (iOS) instead of the main thread. Three runs of
 `android-native-baseline.yml` on 2026-12-16 (pam-native runs 49801096613,
 49801105395 and 49801114275, head `0d00caa8`), 15 iterations per variant,
@@ -181,7 +181,7 @@ against the stream table above:
 
 ### Unchanged list in a re-rendered component (phase 2)
 
-Board #822. With the timers off the main thread (phase 3, board #797), the
+With the timers off the main thread (phase 3), the
 10,000-row list still held the PHP worker: `php.render` 9.52 ms in median and
 45.11 ms at P95, against 0.25 and 2.47 ms bare.
 
@@ -228,7 +228,7 @@ over phase 3 (pam-native runs 49837142379, 49837156628 and 49837171593, head
 
 ### Cold start, stage by stage
 
-Board #731. Every stage of a cold start is a trace section in the same
+Every stage of a cold start is a trace section in the same
 Perfetto trace (`PamNative.start.*`, `PamStartupStagesMetric`,
 `benchmarks/mobile/startup.py`), timed from the platform's
 `launching: <package>` slice, which runs from the intent to the first frame
@@ -430,7 +430,7 @@ Inside `bundleInstall` (1,240 → 409 ms):
   Composer JSON, XSD: 228 in an e2e app). Each one was fsynced before its
   rename, on the thread the install drains last.
 
-### Idle memory, where it goes (#732)
+### Idle memory, where it goes
 
 The +28.2 MiB of the first three runs (¹ above) was not idle memory of the
 launch screen. A cold start of the PAM app reopens the stack its `Router`
@@ -474,7 +474,7 @@ The engine is mapped straight from `base.apk` (`extractNativeLibs=false`), so
 smaps names its segments after the APK, not `libpam_native_android.so`.
 `idle_memory.py` counts the run of APK mappings around an executable one,
 with its `.bss`, as the engine. Its 636 KiB are mostly the relocated relro
-(564 KiB): fewer relocations in the engine (phase 6, package; #707) shrink
+(564 KiB): fewer relocations in the engine (phase 6, package) shrink
 them.
 
 Outside RssAnon, the OPcache shared memory is resident at 8,728 KiB
@@ -491,8 +491,8 @@ Levers, largest first, with the #702 phase that owns them:
    resident, so `opcache.memory_consumption` and `max_accelerated_files`
    barely count. The interned strings buffer does: its hash table, a quarter
    of the buffer, is filled at start-up and counts in the "used" figure
-   (4,698 KiB used = 4,096 KiB of table + about 600 KiB of strings). Since
-   board #1173 the host reserves PHP's default 8 MiB instead of 16: the
+   (4,698 KiB used = 4,096 KiB of table + about 600 KiB of strings). Now
+   the host reserves PHP's default 8 MiB instead of 16: the
    resident shared memory drops 2,048 KiB (8,624 → 6,576 KiB, Pss Total
    difference from native +15.2 → +11.9 MiB, runs 51678433705 and
    51678439749 against main's 51678436726 and 51678442961, 4 vCPUs).
@@ -500,7 +500,7 @@ Levers, largest first, with the #702 phase that owns them:
    segment.
 2. **Native malloc, about 2.7 MiB (phase 7).** Allocations outside the Zend
    heap, not attributed yet (engine start-up, the bridge and ICU are the
-   candidates). Since board #1225 the baseline's `native-heap.md` splits it
+   candidates). The baseline's `native-heap.md` splits it
    by library and engine function (heapprofd on the same idle point).
 3. **Zend MM chunks, about 2.4 MiB (phase 7).** Two 2 MiB chunks are
    resident for 1.4 MiB in use. Releasing the cached chunk after boot

@@ -10,7 +10,7 @@ import java.nio.ByteBuffer
  * It checks the bytes in place. On Android, `Charsets.UTF_8.newDecoder()` is
  * an ICU decoder that opens a native converter per call, freed only when the
  * GC finds the decoder: validating a 10,000-row list item by item allocated
- * ~3 MB on the Java heap plus a native converter per row (board #702).
+ * ~3 MB on the Java heap plus a native converter per row.
  */
 object StrictUtf8 {
     /**

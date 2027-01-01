@@ -586,7 +586,7 @@ final class Plugin
             throw new Failure('plugin ' . $package . ' has invalid iOS minimumVersion ' . Rust::debug($ios['minimum_version']) . '; expected major.minor');
         }
         // An iOS minimum above the app's only blocks iOS work (Project::requireIosPluginMinimum):
-        // Android builds and the doctors go on, and `doctor --fix` raises it (#785).
+        // Android builds and the doctors go on, and `doctor --fix` raises it.
         $directories = [...$ios['source_dirs'], ...$ios['resource_dirs']];
         foreach ($ios['extensions'] as $extension) {
             array_push($directories, ...$extension['source_dirs'], ...$extension['resource_dirs']);
@@ -755,7 +755,7 @@ final class Plugin
 
     /**
      * Why `$value` cannot be a value of `$field`, or null: not of its type, or
-     * text its targets would not keep as is (push-in/pam-team#922). The
+     * text its targets would not keep as is. The
      * Android manifest merger expands `${name}` again in the value a library
      * placeholder put in the manifest, and aapt2 reads an attribute starting
      * with `@` or `?`, after any white space, as a resource reference; Xcode

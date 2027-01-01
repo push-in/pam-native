@@ -204,9 +204,9 @@ inline void log_frame_trace(const char* message) {
 #endif
 
 // Trace sections of one PHP state update, from the timer or input that
-// starts it to the batch it publishes (board #730; Perfetto/systrace, read
+// starts it to the batch it publishes (Perfetto/systrace, read
 // by the phpStateStream macrobenchmark), and of the PHP boot on a cold start
-// (board #731, read by the coldStartup macrobenchmark). ATrace_isEnabled()
+// (read by the coldStartup macrobenchmark). ATrace_isEnabled()
 // is a single atomic load: outside a trace capture (every normal run) no
 // section, slice or counter call is made. A null name traces nothing.
 class TraceSection {
@@ -930,7 +930,7 @@ bool register_php_runtime_api(RuntimeState* state) {
 }
 
 // Perfetto counters of the PHP heap and the OPcache shared memory, for the
-// idle-memory breakdown of benchmarks/mobile (board #732). They cost one
+// idle-memory breakdown of benchmarks/mobile. They cost one
 // ATrace_isEnabled() check per drain unless a trace records this app.
 // ATrace_setCounter is API 29+ (minSdk is 26): resolved once at run time.
 using TraceCounterFn = void (*)(const char*, std::int64_t);

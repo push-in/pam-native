@@ -374,7 +374,7 @@ class PamConfigurationRemountStateInstrumentedTest {
      * twice in a row: the first remount's focus restore runs after the second
      * one started and must leave it the handoff, so the editor rebuilt last
      * gets the focus, selection and keyboard back without blur or focus
-     * events (push-in/pam-team#921).
+     * events.
      */
     @Test
     fun aFocusedInputKeepsFocusSelectionAndKeyboardAcrossTwoRemountsInARow() {
@@ -477,7 +477,7 @@ class PamConfigurationRemountStateInstrumentedTest {
             // The user closes the keyboard once it is back for good, still
             // within the configuration hold (it lasts 2 s, and longer while
             // the held keyboard has not settled): that is a close, and the
-            // keyboard stays down (push-in/pam-team#909). Before it settles,
+            // keyboard stays down. Before it settles,
             // a hide is the restarting IME's own: after a font scale remount
             // on Android 11 the IME shows and hides twice first, and after a
             // tablet remount on a slow one it settled 2.4 s after the change.
@@ -538,7 +538,7 @@ class PamConfigurationRemountStateInstrumentedTest {
      * each IME inset and configuration change, the input's blur and focus
      * events, and the renderer's PamAutoFocus log (logcat was cleared right
      * before the change). CI keeps no logcat, so this goes in the failure
-     * message (push-in/pam-team#1016).
+     * message.
      */
     private fun imeTrace(
         surface: Surface,
@@ -602,7 +602,7 @@ class PamConfigurationRemountStateInstrumentedTest {
      * to the user's close: `+<ms> <inset px>` (0 is hidden), into the
      * additional test output CI keeps (connected_android_test_additional_output).
      * A hide after the IME stayed up for IME_SETTLED_UNDER_HOLD_MS would be
-     * a restart the hold takes for a close (#909).
+     * a restart the hold takes for a close.
      */
     private fun writeImeTimings(name: String, insets: List<Pair<Long, Int>>, closedWithinHold: Boolean, changeStartedAt: Long) {
         // Without a configuration change reaching the Activity, from when the test started the change.

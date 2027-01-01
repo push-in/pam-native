@@ -39,7 +39,7 @@ class PamRuntimeInteractionPriorityInstrumentedTest {
 
     @Test
     fun smallStreamBatchesPiledUpInALongFrameStayInTheFrame() {
-        // A PHP state stream during one long frame (board #1290): 7 ticks that
+        // A PHP state stream during one long frame: 7 ticks that
         // each change the same text and width, 35 mutations, 2 distinct.
         val ticks = List(7) { tick ->
             List(5) { index ->

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build a PAM Native app the way a store receives it and audit what it ships
-# (scripts/app-store-audit.py; board #734, App Store guideline 2.5.19).
+# (scripts/app-store-audit.py; App Store guideline 2.5.19).
 #
 #   scripts/app-store-audit.sh android <project> <out-dir> [audit options]
 #       Linux or macOS, Android SDK: `pam-native prepare`, then Gradle merges

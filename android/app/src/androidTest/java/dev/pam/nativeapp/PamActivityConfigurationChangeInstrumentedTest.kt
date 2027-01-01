@@ -301,7 +301,7 @@ class PamActivityConfigurationChangeInstrumentedTest {
         )
         // A failure while split must still end the split: a window left split
         // and focused next to the test task fails every later test that needs
-        // the window focus (push-in/pam-team#1103).
+        // the window focus.
         var failure: Throwable? = null
         try {
             instrumentation.waitForIdleSync()
@@ -440,7 +440,7 @@ class PamActivityConfigurationChangeInstrumentedTest {
      * its window focus (PamGestureAnimationInstrumentedTest and 20 others). On
      * attempt 3 of run 51381546298, after this test failed in split screen, 57
      * later tests failed with "Test activity never gained window focus" and
-     * the job ran out of time (push-in/pam-team#1103). So after split screen
+     * the job ran out of time. So after split screen
      * a probe Activity in a new task must take the focus. Otherwise system
      * dialogs are closed and the device goes home once; if the probe still
      * gets no focus, this test fails and names the window that holds it.

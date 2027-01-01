@@ -2281,7 +2281,7 @@ internal enum class NativeImageCacheTrim { KEEP, HALVE, EVICT }
  * What a memory trim does to the decoded-photo cache, as Coil does with its
  * own. A hidden app keeps it: emptying it on TRIM_MEMORY_UI_HIDDEN (or the
  * 5 s fallback after onStop) made the first scroll back from a quick app
- * switch decode and upload every offscreen photo again (board #1351). A
+ * switch decode and upload every offscreen photo again. A
  * cached process (TRIM_MEMORY_BACKGROUND and up) or a critical trim empties
  * it; a trim while the app is shown halves it.
  */

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// VirtualizedList::of() rows reused across renders (board #1095): a chat that
+// VirtualizedList::of() rows reused across renders: a chat that
 // receives one message builds one row, not the whole window, and every frame
 // is the one a full rebuild sends.
 

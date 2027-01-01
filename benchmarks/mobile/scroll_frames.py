@@ -3,7 +3,7 @@
 
 Reads the ``<scenario>-<n>-frames.tsv`` files that ``ScrollFramesMetric``
 saves for every iteration of a scroll scenario (``listWithImages``,
-``virtualizedListScroll``; board #1138) and splits each app's frames in two:
+``virtualizedListScroll``) and splits each app's frames in two:
 the tail (frames whose overrun is at or above the iteration's P90, the frames
 behind the ``frameOverrunMs`` P95 and P99 of the comparison) and the rest.
 For both groups, both apps, it writes a Markdown report (and ``--json``):
@@ -188,7 +188,7 @@ def markdown(scenario: str, pam: dict[str, Any], native: dict[str, Any], top: in
     lines = [
         f"## Scroll frames: `{scenario}`",
         "",
-        "Where the slow frames of the scroll went (board #1138). Tail = the frames "
+        "Where the slow frames of the scroll went. Tail = the frames "
         f"whose overrun is at or above the P{int(TAIL_PERCENTILE * 100)} of their iteration "
         f"({pam['iterations']} PAM and {native['iterations']} native iterations); rest = the other frames. "
         "Milliseconds are means per frame. The emulator draws on the CPU and sends every GL call to "

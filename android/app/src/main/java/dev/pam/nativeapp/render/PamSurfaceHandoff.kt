@@ -5,8 +5,7 @@ package dev.pam.nativeapp.render
  * next one. A surface's buffer queue takes one producer at a time: a player
  * that connects while the previous one is still letting go on its own
  * thread gets BAD_VALUE (`setVideoSurfaceTexture failed: -22`) and dies
- * before it prepares, leaving the poster and an error where the video was
- * (board #999).
+ * before it prepares, leaving the poster and an error where the video was.
  *
  * The platform `MediaPlayer`s of a view are created and discarded in order
  * on one executor, so one following a prepared one needs no wait; a

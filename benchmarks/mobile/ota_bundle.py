@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Packs an extracted PAM Native release as an OTA update for the ``coldStartupOtaActive`` benchmark (board #875).
+"""Packs an extracted PAM Native release as an OTA update for the ``coldStartupOtaActive`` benchmark.
 
 ``scripts/ci-native-baseline-benchmark.sh`` pulls the release the benchmark
 app extracted (``files/pam/releases/<version>``), packs it with this script

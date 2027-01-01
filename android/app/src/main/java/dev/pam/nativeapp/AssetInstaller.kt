@@ -53,8 +53,7 @@ internal class AssetInstaller(
     }
 
     /**
-     * Installs the embedded bundle and returns as soon as PHP can run it
-     * (board #798). An extraction is renamed to its release right after the
+     * Installs the embedded bundle and returns as soon as PHP can run it. An extraction is renamed to its release right after the
      * last file is verified and written; the fsync of every file and
      * directory and the completion marker (written last) follow on the
      * sealing thread, off the first launch's path to its first frame. The
@@ -130,7 +129,7 @@ internal class AssetInstaller(
         val seal = java.util.concurrent.FutureTask {
             try {
                 // Writers do not fsync: one wide batch lets the filesystem merge the flushes.
-                // A pack's extraction already knows its files (board #898):
+                // A pack's extraction already knows its files:
                 // listing the tree again cost 160-240 ms of I/O and CPU right
                 // after the first frame, and would also list a file that
                 // appeared in the release since (the marker covers only what
@@ -645,7 +644,7 @@ private val RELEASE_NAME = Regex("[a-f0-9]{64}")
  * Stream, verify, then publish atomically; retries never expose a partial
  * file. [sync] fsyncs the file before it is published: an asset added to a
  * live release needs it, a file of a tree fsynced as a whole later does not
- * (one serial fsync per plain asset was 0.5 s of the first launch, #798).
+ * (one serial fsync per plain asset was 0.5 s of the first launch).
  */
 internal fun installPlainBundleFile(
     destination: File,

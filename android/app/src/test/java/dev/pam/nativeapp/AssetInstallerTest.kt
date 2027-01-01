@@ -17,7 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AssetInstallerTest {
-    /** Board #886: the release name comes from the manifest alone, before any extraction. */
+    /** The release name comes from the manifest alone, before any extraction. */
     @Test
     fun embeddedReleaseNameIsTheFirstManifestLine() {
         val release = "ab".repeat(32)
@@ -135,7 +135,7 @@ class AssetInstallerTest {
             (packed + plain).forEach { (path, text) ->
                 assertEquals(text, destination.resolve(path).toFile().readText())
             }
-            // What the seal lists instead of walking the tree (board #898): the same files at the same sizes.
+            // What the seal lists instead of walking the tree: the same files at the same sizes.
             assertEquals(
                 ReleaseIntegrity.inventory(destination.toFile()).sortedBy { it.first },
                 written.sortedBy { it.first },
@@ -474,7 +474,7 @@ class AssetInstallerTest {
     }
 
     /**
-     * Board #534: Gradle writes the third-party notices to `pam/NOTICES`
+     * Gradle writes the third-party notices to `pam/NOTICES`
      * after the CLI hashed the bundle. A tree without a pack or a listing
      * (the oldest install path) verifies every file but the manifest, so it
      * must leave that root asset out, and only that one.

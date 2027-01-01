@@ -7,7 +7,7 @@ import Glibc
 
 /// `ota-releases/<sha>/.source`: the `lstat` of the `active.bundle` whose
 /// SHA-256 matched `active.json` when that release was extracted or last
-/// verified (board #875). While `active.bundle` keeps the same device, inode,
+/// verified. While `active.bundle` keeps the same device, inode,
 /// size, modification and change time, a launch reuses the verified release
 /// instead of reading and hashing the whole bundle again.
 ///

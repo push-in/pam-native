@@ -41,7 +41,7 @@ internal object PamStartup {
             // The embedded install already started with the process
             // (PamBundleInstallProvider). Only a launch that runs the
             // embedded bundle waits for it: a valid OTA slot needs no more
-            // than the embedded release's name (board #886).
+            // than the embedded release's name.
             val entry = PamTrace.section(PamTrace.START_BUNDLE_RESOLVE) {
                 ActiveUpdateInstaller(application).resolve(
                     embeddedRelease = { PamBundleBootstrap.embeddedRelease(application) },

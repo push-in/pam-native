@@ -123,7 +123,7 @@ class NativeImageDecodePlanTest {
     @Test
     fun aHiddenAppKeepsItsDecodedPhotos() {
         // UI_HIDDEN or the 5 s fallback after onStop: a quick app switch
-        // must not decode every offscreen photo again (board #1351).
+        // must not decode every offscreen photo again.
         assertEquals(NativeImageCacheTrim.KEEP, nativeImageCacheTrim(critical = false, hidden = true, cached = false))
         // The process went to the cached list (TRIM_MEMORY_BACKGROUND and up).
         assertEquals(NativeImageCacheTrim.EVICT, nativeImageCacheTrim(critical = false, hidden = true, cached = true))

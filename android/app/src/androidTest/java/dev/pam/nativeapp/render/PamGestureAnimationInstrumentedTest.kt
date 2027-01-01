@@ -514,7 +514,7 @@ class PamGestureAnimationInstrumentedTest {
 
     @Test
     fun pagingMomentumEndWaitsForASnapThatStartsFramesLater() {
-        // CI failures of 2026-12-09 (board #355): frames ran before the posted
+        // CI failures of 2026-12-09: frames ran before the posted
         // snap moved, and the momentum end came at the dragged offset with the
         // page the pager was leaving. Here the snap starts only after more
         // stable frames than the end needs; the end must still wait for it.

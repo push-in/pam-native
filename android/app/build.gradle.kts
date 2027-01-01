@@ -545,7 +545,7 @@ val pamWebAbis = pamProperties.getProperty("webAbis", "")
 // `pam mobile build` also passes the project's path as -Ppam.projectRoot.
 // Reading it here makes it an input of the configuration cache: a project
 // copied with `cp -a` carries the original's cache entry, which still points
-// at the original's files and would build the original instead (board #285).
+// at the original's files and would build the original instead.
 val pamProjectRoot = providers.gradleProperty("pam.projectRoot")
     .orElse(pamProperties.getProperty("projectRoot", ""))
     .get()

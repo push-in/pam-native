@@ -339,7 +339,7 @@ class PamMediaPlaybackInstrumentedTest {
      * Switching between the buffered player and MediaPlayer with the media
      * loaded: the new player connects to the surface only after the previous
      * one let go of it. Connected earlier, it got BAD_VALUE from the surface's
-     * queue and died before preparing (board #999, API 26).
+     * queue and died before preparing (API 26).
      */
     @Test fun clearingTheForwardBufferReturnsToMediaPlayer() = withMedia(forwardBufferSeconds = 4) { media, _, source ->
         val swap = swapPlayers(media, source, listOf(0))

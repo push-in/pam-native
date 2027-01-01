@@ -8,7 +8,7 @@ use Pam\Native\Plugin\PluginManager;
 
 $assert ??= require __DIR__.'/arch_v2_bootstrap.php';
 
-// Board #890: prebuild() packs the component libraries of installed plugins
+// prebuild() packs the component libraries of installed plugins
 // (vendor/<plugin>/components) relative to the application root, but every
 // real plugin also has its own composer.json under vendor/. The pack lookup
 // must resolve the staged bundle (manifest.sha256 + pam-prebuilt), not the

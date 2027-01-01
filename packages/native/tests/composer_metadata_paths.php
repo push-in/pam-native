@@ -9,7 +9,7 @@ $assert ??= static function (bool $condition, string $message): void {
 // Every file the Composer metadata names exists relative to that
 // composer.json: the root one is the pushinbr/pam-native package installed
 // in applications, and its extra.pam-native schema paths once named a
-// resources/ directory the package root never had (board #651).
+// resources/ directory the package root never had.
 $repository = dirname(__DIR__, 3);
 foreach ([$repository, $repository.'/packages/native'] as $packageRoot) {
     $metadata = json_decode((string) file_get_contents($packageRoot.'/composer.json'), true, flags: JSON_THROW_ON_ERROR);

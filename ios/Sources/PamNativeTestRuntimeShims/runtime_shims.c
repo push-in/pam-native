@@ -12,7 +12,7 @@ typedef void (*PamNativeTestCallCallback)(
     size_t payload_size
 );
 
-// Fake bridge for PamRuntime tests (board #797). Off by default: start keeps
+// Fake bridge for PamRuntime tests. Off by default: start keeps
 // returning 0, so tests that never enable it see the runtime fail to start as
 // before. Enabled, start hands out a live handle, stop retires it, and
 // dispatch_module_result holds the call for `dispatch_delay_us` before checking

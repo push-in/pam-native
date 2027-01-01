@@ -5,7 +5,7 @@ import androidx.benchmark.macro.TraceMetric
 import androidx.benchmark.traceprocessor.TraceProcessor
 
 /**
- * Where one PHP state update spends its time (board #730): every
+ * Where one PHP state update spends its time: every
  * `PamNative.*` trace section of the target process, per stage, as sampled
  * metrics in milliseconds (`PamNative.<stage>Ms`, one sample per section),
  * plus a count per stage (`PamNative.<stage>Count`), the interval between

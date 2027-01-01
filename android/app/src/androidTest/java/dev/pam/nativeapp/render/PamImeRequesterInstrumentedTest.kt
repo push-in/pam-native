@@ -13,7 +13,7 @@ import org.junit.runner.RunWith
 /**
  * The keyboard tests explain a timeout with [PamImeRequester.timeoutDiagnostics];
  * if the logcat part silently came back empty or "logcat failed", the next
- * API 36 timeout would again say nothing about the IME (board #1027).
+ * API 36 timeout would again say nothing about the IME.
  */
 @RunWith(AndroidJUnit4::class)
 class PamImeRequesterInstrumentedTest {
@@ -34,7 +34,7 @@ class PamImeRequesterInstrumentedTest {
     /**
      * The window part names the focused window and the app's own windows:
      * without them a timeout cannot tell whether a leftover window of the
-     * previous case held the IME (board #1027).
+     * previous case held the IME.
      */
     @Test
     fun windowImeDumpNamesTheFocusAndTheAppWindows() {

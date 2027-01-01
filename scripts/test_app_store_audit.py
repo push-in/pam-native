@@ -159,7 +159,7 @@ class IosTest(Fixture):
         self.assertEqual({"bundles": 1, "files": 2, "infoPlists": 1, "machO": 1}, report.inspected)
 
     def test_background_modes_fail_unless_the_app_needs_them(self) -> None:
-        # Board #738 (A3): the core host declared remote-notification in every app.
+        # A3: the core host declared remote-notification in every app.
         target = self.app({"UIBackgroundModes": ["remote-notification"]})
         self.assertEqual(
             {("background", "background-mode", "UIBackgroundModes = remote-notification")},
@@ -175,7 +175,7 @@ class IosTest(Fixture):
         self.assertIn("allowed background/background-mode: UIBackgroundModes = remote-notification", AUDIT.render(allowed))
 
     def test_the_message_intent_the_core_host_declared_fails(self) -> None:
-        # Board #734: ios-host/App/Info.plist shipped this in every app.
+        # ios-host/App/Info.plist shipped this in every app.
         report = AUDIT.run("ios", self.app({"NSUserActivityTypes": ["INSendMessageIntent"]}), [], [])
         self.assertIn(("messaging", "intent", "NSUserActivityTypes = INSendMessageIntent"), self.rules(report))
         self.assertTrue(all(finding["resource"] == "Info.plist" for finding in report.findings))
@@ -269,7 +269,7 @@ class IosTest(Fixture):
         )
 
     def test_device_apis_the_app_never_asks_for_fail_by_capability(self) -> None:
-        # Board #738 (A2): what the minimal app must not link.
+        # A2: what the minimal app must not link.
         binary = macho(
             [
                 "/System/Library/Frameworks/CoreLocation.framework/CoreLocation",
@@ -305,7 +305,7 @@ class IosTest(Fixture):
         self.assertEqual([], AUDIT.run("ios", self.app(executable=pickers), [], []).findings)
 
     def test_a_bundle_calling_a_required_reason_api_needs_a_privacy_manifest(self) -> None:
-        # Board #740 (A5): every .appex too, not only the app.
+        # A5: every .appex too, not only the app.
         self.app()
         self.write(
             "App.app/PlugIns/Share.appex/Info.plist",
@@ -495,7 +495,7 @@ class AndroidTest(Fixture):
         self.assertEqual([], AUDIT.service_types(""))
 
     def test_querying_an_sms_composer_is_messaging_but_link_schemes_are_not(self) -> None:
-        # Board #737 (A1): pam-native-contacts merged a SENDTO smsto: query into every app.
+        # A1: pam-native-contacts merged a SENDTO smsto: query into every app.
         manifest = f"""<manifest xmlns:android="{ANDROID_NS}">
             <queries>
                 <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="tel" /></intent>
@@ -517,7 +517,7 @@ class AndroidTest(Fixture):
         self.assertIn(("messaging", "query", "scheme smsto:"), self.allowed_rules(allowed))
 
     def test_the_advertising_id_needs_an_explicit_permission(self) -> None:
-        # Board #739 (A4): AD_ID and AdServices come in through AARs.
+        # A4: AD_ID and AdServices come in through AARs.
         manifest = f"""<manifest xmlns:android="{ANDROID_NS}">
             <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
             <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" />

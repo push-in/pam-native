@@ -429,7 +429,7 @@ private fun Stream(state: StreamState, back: () -> Unit, start: (bare: Boolean) 
     // This scope recomposes only when it read a new value of the stream, and
     // a recomposition is applied in the frame that draws it: one section per
     // frame with a new state, the PamNative.mount of the PAM app
-    // (StreamStateFramesMetric, board #1057).
+    // (StreamStateFramesMetric).
     SideEffect {
         Trace.beginSection(STATE_SECTION)
         Trace.endSection()

@@ -63,7 +63,7 @@ class PamRuntimeBatchOrderInstrumentedTest {
     }
 
     /**
-     * Board #924: once a view asked for a traversal, the window holds
+     * Once a view asked for a traversal, the window holds
      * synchronous messages behind a barrier until that traversal ran. A batch
      * delivered behind it could only ask for the frame after, so the frame
      * already on its way drew without a state that was decoded in time.
@@ -114,7 +114,7 @@ class PamRuntimeBatchOrderInstrumentedTest {
     }
 
     /**
-     * Board #1057: a batch decoded while the UI thread is inside a long frame
+     * A batch decoded while the UI thread is inside a long frame
      * must show in the next frame. When the long frame ends, the vsync of the
      * next one is dispatched with its (earlier) vsync timestamp, ahead of the
      * delivery message, so only a frame callback that the worker registered

@@ -18,7 +18,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Requests ask only for what the merged manifest declares (board #360). */
+/** Requests ask only for what the merged manifest declares. */
 class PermissionDeclarationTest {
     private val coarse = Manifest.permission.ACCESS_COARSE_LOCATION
     private val fine = Manifest.permission.ACCESS_FINE_LOCATION

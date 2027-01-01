@@ -5,8 +5,7 @@ import androidx.benchmark.macro.TraceMetric
 import androidx.benchmark.traceprocessor.TraceProcessor
 
 /**
- * Where a cold start spends its time until the first frame is fully drawn
- * (board #731). For every stage it reports, per iteration, when the stage
+ * Where a cold start spends its time until the first frame is fully drawn. For every stage it reports, per iteration, when the stage
  * started (`PamNative.start.<stage>AtMs`) and how long it took
  * (`PamNative.start.<stage>Ms`), both from the start of the platform's
  * `launching: <package>` slice, which ends when the launch's first frame is
@@ -34,7 +33,7 @@ import androidx.benchmark.traceprocessor.TraceProcessor
  *   and whatever it renders), then the first `php.flush`, `php.render`,
  *   `engine.commit` and `decode`.
  *
- * Inside `bundleInstall` (board #798), every `PamNative.bundle.<step>`
+ * Inside `bundleInstall`, every `PamNative.bundle.<step>`
  * section of the launch is summed over its threads and occurrences
  * (`PamNative.bundle.<step>SumMs`, CPU-side cost: the chunk steps run on
  * several workers at once), spanned from its first start to its last end
@@ -43,17 +42,17 @@ import androidx.benchmark.traceprocessor.TraceProcessor
  * not run), so a launch that reuses an extracted release reports only
  * `manifest` and `reuse`.
  *
- * Inside `onCreate` (board #1198), each `PamNative.create.<step>` section
+ * Inside `onCreate`, each `PamNative.create.<step>` section
  * (`PamNative.create.<step>Ms`, zero when absent): the steps of
  * `PamActivity.onCreate`, one after the other. Inside the first `mount`, the
  * renderer's commit sections right under it (`PamNative.mount.<step>Ms`:
  * `PamCommit.mutations`, `slicedMount`, `lists`, `layout`).
  *
- * For any app (board #1198), the render thread's way to the first frame:
+ * For any app, the render thread's way to the first frame:
  * the window's `setSurface` (`PamNative.render.setSurfaceAtMs`/`…Ms`) and the
  * first `DrawFrames` after it (`PamNative.render.drawAtMs`/`…Ms`).
  *
- * Inside `bindApplication` (board #1096), for any app, the main thread's
+ * Inside `bindApplication`, for any app, the main thread's
  * time by scheduler state (`PamNative.bind.<state>Ms`: running, waiting for
  * a CPU, in uninterruptible sleep, the disk reads of page faults on the APK
  * and its oat files, and sleeping) and the platform's own sections in it
@@ -134,7 +133,7 @@ class PamStartupStagesMetric : TraceMetric() {
     }
 
     /**
-     * The render thread's way to the launch's first frame (board #1198), for
+     * The render thread's way to the launch's first frame, for
      * any app: the last `setSurface` that ends before the first `DrawFrames`
      * (the window's EGL surface and context) and that `DrawFrames`. The gap
      * between them is the main thread recording the frame after the surface
@@ -182,7 +181,7 @@ class PamStartupStagesMetric : TraceMetric() {
     }
 
     /**
-     * Inside `bundleInstall` (board #1107): every install thread's time by
+     * Inside `bundleInstall`: every install thread's time by
      * scheduler state, summed per role (the threads are told apart by the
      * sections they run, their names are truncated alike to 15 characters),
      * and how busy the CPUs were.
@@ -279,7 +278,7 @@ class PamStartupStagesMetric : TraceMetric() {
         const val MOUNT = "PamNative.mount."
         const val COMMIT = "PamCommit."
 
-        /** `PamTrace.CREATE_*`, in the order `PamActivity.onCreate` runs them (board #1198). */
+        /** `PamTrace.CREATE_*`, in the order `PamActivity.onCreate` runs them. */
         val CREATE_STEPS = listOf(
             "prepare",
             "theme",

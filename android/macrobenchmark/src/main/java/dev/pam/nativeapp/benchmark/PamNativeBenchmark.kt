@@ -84,7 +84,7 @@ class PamNativeBenchmark {
     }
 
     /**
-     * `coldStartupInstalled` with an OTA update active (board #875): the
+     * `coldStartupInstalled` with an OTA update active: the
      * host verifies `files/pam/updates/active.bundle` and runs its extracted
      * release. Only the PAM app has OTA, and the update must be staged from
      * outside the app first, so this runs only when
@@ -179,7 +179,7 @@ class PamNativeBenchmark {
     /**
      * The same stream without the 10,000-row list on screen (text and
      * progress bar only, the same swipes): the fixed cost of one update,
-     * apart from the cost of a large tree (board #730).
+     * apart from the cost of a large tree.
      */
     @Test
     fun phpStateStreamBare() = stateStream("benchmark-stream-start-bare", "phpStateStreamBare")
@@ -206,7 +206,7 @@ class PamNativeBenchmark {
                 // the overscroll stretch draws the whole list into an
                 // offscreen layer, and on the emulator every frame of it
                 // waits 100-260 ms on the GL fence. Those frames were the
-                // P99 of both apps (board #1307). Start far from the edge.
+                // P99 of both apps. Start far from the edge.
                 repeat(STREAM_LIST_OFFSET_SWIPES) {
                     device.swipeUp()
                 }
@@ -224,7 +224,7 @@ class PamNativeBenchmark {
                     // The stream starts with the click; finding the status
                     // took up to a few hundred ms on the emulator, and
                     // counting from there kept the swipes going after the
-                    // stream had ended (board #1307).
+                    // stream had ended.
                     val until = SystemClock.uptimeMillis() + STREAM_DURATION_MS
                     // Only shown while a stream runs (or before the first one):
                     // the previous iteration left "benchmark-stream-done".
@@ -392,8 +392,8 @@ class PamNativeBenchmark {
      * `su` on a userdebug image) every iteration also saves, at that instant,
      * `/proc/<pid>/status`, `/proc/<pid>/smaps` and `dumpsys meminfo -d` as
      * `idleMemory-<n>-<source>.txt`, and a last, unmeasured launch saves the
-     * Java heap as `idleMemory-heap.hprof` (board #732,
-     * `benchmarks/mobile/idle_memory.py` reads them).
+     * Java heap as `idleMemory-heap.hprof`
+     * (`benchmarks/mobile/idle_memory.py` reads them).
      */
     @Test
     fun idleMemory() {
@@ -420,7 +420,7 @@ class PamNativeBenchmark {
     }
 
     /**
-     * CPU of the launch screen while it sits untouched (board #1076): a cold
+     * CPU of the launch screen while it sits untouched: a cold
      * start, [IDLE_CPU_SETTLE_MS] to settle, then [IDLE_CPU_WINDOW_MS] inside
      * the [IdleCpuMetric.WINDOW_SECTION] section, which [IdleCpuMetric] reads
      * the scheduler slices of the app's threads in. The settle time is longer
@@ -459,7 +459,7 @@ class PamNativeBenchmark {
      * (`Router::restoreState()`, on by default). After `listWithImages` that
      * was the image list: every idle launch of the full contract decoded its
      * 48 bitmaps, about 22.5 MiB of the 28.2 MiB "idle" gap, while the native app
-     * always opens on its launch screen (board #732). Pop back to the launch
+     * always opens on its launch screen. Pop back to the launch
      * screen, leave it in the background and stop the process, so the
      * measured launch is cold and shows the screen it shows untouched.
      */
@@ -594,7 +594,7 @@ class PamNativeBenchmark {
      * Both VelocityTrackers drop samples more than 40 ms apart, so whether
      * the last swipe flung depended on how slow the app's frames were (the
      * Compose app flung in 3 of 10 iterations, PAM Native in 9 of 10). With
-     * the same times, both apps compute the same velocity (board #1304).
+     * the same times, both apps compute the same velocity.
      */
     private fun MacrobenchmarkScope.flingUp() {
         val automation = InstrumentationRegistry.getInstrumentation()
@@ -630,7 +630,7 @@ class PamNativeBenchmark {
      * `waitForIdle()` alone returns once accessibility events stop: a
      * RecyclerView keeps sending TYPE_VIEW_SCROLLED until its fling ends and
      * Compose does not, so the trace held PAM's whole fling (~30-45 frames)
-     * and 1-7 frames of the Compose one (board #1304).
+     * and 1-7 frames of the Compose one.
      */
     private fun MacrobenchmarkScope.settleAfterFling() {
         SystemClock.sleep(FLING_SETTLE_MS)
@@ -677,7 +677,7 @@ class PamNativeBenchmark {
         const val UI_TIMEOUT_MS = 5_000L
         const val STREAM_DURATION_MS = 5_000L
 
-        /** Swipes that take the stream's list away from its top (board #1307). */
+        /** Swipes that take the stream's list away from its top. */
         const val STREAM_LIST_OFFSET_SWIPES = 6
 
         /** Longer than the fling after a [SWIPE_STEPS] swipe on either app. */
@@ -693,7 +693,7 @@ class PamNativeBenchmark {
          * The pace a 12-step `UiDevice.swipe()` had on the emulator when the
          * app kept up (33-34 ms per event), below the trackers' 40 ms cut.
          * At 16 ms both apps ran every drag frame at the emulator's GL limit
-         * and the scenario no longer told them apart (board #1304).
+         * and the scenario no longer told them apart.
          */
         const val FLING_STEPS = SWIPE_STEPS
         const val FLING_STEP_MS = 33L

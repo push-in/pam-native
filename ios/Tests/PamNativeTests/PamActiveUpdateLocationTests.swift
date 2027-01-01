@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 @testable import PamNative
 
-/// Board #881: OTA slots live out of Documents and out of backups; a slot in
+/// OTA slots live out of Documents and out of backups; a slot in
 /// Documents (where a restored backup can put one) is discarded, never run.
 final class PamActiveUpdateLocationTests: XCTestCase {
     private var sandbox: URL!

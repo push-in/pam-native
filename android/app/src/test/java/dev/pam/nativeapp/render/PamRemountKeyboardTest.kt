@@ -4,7 +4,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The focused input's keyboard across a burst of configuration changes (push-in/pam-team#921). */
+/** The focused input's keyboard across a burst of configuration changes. */
 class PamRemountKeyboardTest {
     private val input = 7L
 
@@ -16,7 +16,7 @@ class PamRemountKeyboardTest {
     @Test fun theSecondChangeOfATabletBurstStillKnowsTheKeyboardWasOpen() {
         // The size change found the keyboard up and asked it back for input
         // 7; the density change runs before the IME is up again, after its
-        // first inset already cleared the hidden-under-hold mark (#921 on
+        // first inset already cleared the hidden-under-hold mark (on
         // main 8caca645: show at 21.318, the capture right after).
         assertTrue(remountKeyboardWanted(imeVisible = false, hiddenUnderHold = false, heldKeyboardInput = input, input = input))
     }

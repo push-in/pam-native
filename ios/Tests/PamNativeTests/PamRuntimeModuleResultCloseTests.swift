@@ -6,7 +6,7 @@ import XCTest
 
 /// Module results complete off the main thread (timers, HTTP). `close()` must
 /// never free the native state while such a result is inside the bridge
-/// (board #797, use-after-free found by the security review of pam-native#360).
+/// (use-after-free found by the security review of pam-native#360).
 final class PamRuntimeModuleResultCloseTests: XCTestCase {
     /// Time a result spends inside the fake bridge: long enough that an unsafe
     /// `close()` would certainly stop the handle in the middle of it.

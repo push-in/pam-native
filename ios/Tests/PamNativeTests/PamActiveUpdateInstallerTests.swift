@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 @testable import PamNative
 
-/// Board #875: a launch with an OTA update active reuses the verified release
+/// A launch with an OTA update active reuses the verified release
 /// without hashing `active.bundle` while the bundle's `lstat` matches the
 /// release's `PamOtaSourceStamp`; any other state hashes it as before, so a
 /// bundle that no longer matches `active.json` is still quarantined.

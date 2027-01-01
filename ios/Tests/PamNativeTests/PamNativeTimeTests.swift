@@ -140,7 +140,7 @@ final class PamNativeTimeTests: XCTestCase {
         try XCTSkipIf(window.windowScene?.activationState == .background, "host scene went to the background")
         XCTAssertFalse(PamRouteCoverage.isCovered(track), "the screen was never shown (scene: \(pamSceneState(window)))")
         // Added to the shown screen, the fill is bound before its layout
-        // (width 0). Board #1008: its first tick came after half its
+        // (width 0). Its first tick came after half its
         // duration (3 s here), and its shift, worked out for width 0, left
         // it scaled about its centre. 6 s over 300 pt is under 33 ms a
         // point at any screen scale, so the fill ticks on the display link.

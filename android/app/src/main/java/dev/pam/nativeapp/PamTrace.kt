@@ -7,11 +7,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Async trace slices for waits that start on one thread and end on another
- * (a timer between arm and fire, a batch between decode and mount; board
- * #730, read by the phpStateStream macrobenchmark). Outside a trace capture,
+ * (a timer between arm and fire, a batch between decode and mount, read by the phpStateStream macrobenchmark). Outside a trace capture,
  * or below API 29, [beginAsync] returns 0 and starts nothing.
  *
- * [section] wraps one cold-start stage (board #731, read by the
+ * [section] wraps one cold-start stage (read by the
  * coldStartup macrobenchmark). Outside a trace capture, or below API 29
  * (as [beginAsync]; it also keeps the JVM unit tests of the bundle
  * installer off the `android.os.Trace` stub), it only runs the block.
@@ -34,14 +33,14 @@ internal object PamTrace {
     const val START_FULLY_DRAWN = "PamNative.start.reportFullyDrawn"
 
     /**
-     * Inside `bundleInstall` (board #798), by thread: `pam-asset-install`
+     * Inside `bundleInstall`, by thread: `pam-asset-install`
      * reads the manifest, checks for a complete release (`reuse`), reads the
      * pack `index`, then each compressed chunk (`read`, after `backpressure`
      * when the workers are 16 MiB behind), waits for the workers (`drain`)
      * and renames staging to the release (`activate`); PHP can start from
      * there. `pam-release-seal` then lists the tree (`inventory`, only for a
      * bundle without a pack index: a pack's seal takes the extracted files from
-     * the index, board #898), fsyncs
+     * the index), fsyncs
      * files and directories (`syncFiles`, `syncDirectories`) and writes the
      * completion marker (`seal`). Each `pam-asset-install-worker` chunk is `inflate`,
      * `verify` (SHA-256 of its files) and `write`; `pam-asset-install-plain`
@@ -65,12 +64,12 @@ internal object PamTrace {
 
     /**
      * On `pam-opcache-prefetch`, from the start of the process: the OPcache
-     * file cache read into the page cache before PHP loads it (board #1191).
+     * file cache read into the page cache before PHP loads it.
      */
     const val BUNDLE_PREFETCH = "PamNative.bundle.prefetch"
 
     /**
-     * Inside [START_ON_CREATE] (board #1198), one after the other on the main
+     * Inside [START_ON_CREATE], one after the other on the main
      * thread: the bundle resolution kicked off (`prepare`), the theme and
      * `super.onCreate` (`theme`), the appearance exported to PHP
      * (`appearance`), the root host, dev tools and renderer (`views`), the

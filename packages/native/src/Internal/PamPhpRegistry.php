@@ -86,7 +86,7 @@ final class PamPhpRegistry
     public static function discover(string $sourcePath, string $cachePath): void
     {
         // A release bundle serves its components from the prebuilt pack
-        // without loading the compiler (board #890).
+        // without loading the compiler.
         $components = PrebuiltComponents::directory($sourcePath)
             ?? PamPhpCompiler::compileDirectory($sourcePath, $cachePath);
 

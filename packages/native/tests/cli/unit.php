@@ -167,7 +167,7 @@ $assert($fails(static fn () => Audit::parse(['a', 'b'])) !== null, 'audit takes 
 $assert(Tools::javaMajorVersion('openjdk version "17.0.12"') === 17 && Tools::javaMajorVersion('java version "1.8.0_402"') === 8
     && Tools::javaMajorVersion('openjdk version "21"') === 21 && Tools::javaMajorVersion('not java') === null, 'Java major versions');
 
-// doctor_finds_java_like_gradle: JAVA_HOME first, then the PATH (push-in/pam-team#113)
+// doctor_finds_java_like_gradle: JAVA_HOME first, then the PATH
 $javaScratch = sys_get_temp_dir() . '/pam-native-java-' . getmypid() . '-' . bin2hex(random_bytes(4));
 $fakeJdk = static function (string $directory, string $version) use ($javaScratch): string {
     $home = $javaScratch . '/' . $directory;
@@ -581,7 +581,7 @@ $assert(str_contains((string) $fails(static fn () => Project::load($root)), 'uns
 $remove($root);
 
 // A plugin iOS minimum above the app's only blocks iOS work; the doctors
-// report it with their other checks, and doctor --fix raises it (#785).
+// report it with their other checks, and doctor --fix raises it.
 $iosPlugins = static function (string $manifest, array $minimums) use ($project, $write): string {
     $root = $project('ios-minimum', $manifest);
     $installed = [];
@@ -783,7 +783,7 @@ $lock = json_decode((string) file_get_contents($noOptionsRoot . '/.pam-native/pl
 $assert(is_array($lock['plugins'][0] ?? null) && !array_key_exists('enabledOptions', $lock['plugins'][0]), 'a plugin without options keeps the lock entry it had before options');
 $remove($noOptionsRoot);
 
-// Board #424: option fields, values the app sets in plugins.<configKey>.<field>.
+// Option fields, values the app sets in plugins.<configKey>.<field>.
 $health = '{"configKey":"health","flags":{"backgroundSync":{"ios":{"infoPlist":"ios/background.plist"}}},"fields":{'
     . '"privacyPolicyUrl":{"type":"url","required":true,"description":"Privacy policy shown by Health Connect.","android":{"resource":"pam_health_privacy_policy_url"},"ios":{"plistKey":"PamHealthPrivacyPolicyURL"}},'
     . '"maxRecords":{"type":"int","default":100,"android":{"resource":"pam_health_max_records"}},'
@@ -848,7 +848,7 @@ foreach ([
     $assert(is_string($error) && ($message === null || $error === $message), 'invalid option fields ' . $options . ': ' . (is_string($error) ? $error : 'accepted'));
 }
 
-// Board #922: text a target would not keep as is fails prepare (the QA table of #424).
+// Text a target would not keep as is fails prepare.
 $targets = '{"configKey":"qa","fields":{'
     . '"label":{"type":"string","default":"plain","android":{"manifestPlaceholder":"qaLabel"}},'
     . '"site":{"type":"url","default":"https://e.com/","android":{"manifestPlaceholder":"qaSite"},"ios":{"plistKey":"QaSite"}},'
@@ -1043,7 +1043,7 @@ foreach (['15.0', '18.0', '26.0'] as $minimum) {
 $assert($allFullScreen === null && $allIgnored === null, 'all four orientations: neither key');
 [$hostFullScreen, $hostIgnored] = $orientedInfo('{}');
 $assert($hostFullScreen === null && $hostIgnored === null, 'no ios.orientations: the host keeps its orientations and neither key');
-// Board #424: an option field with ios.plistKey reaches App/Info.plist.
+// An option field with ios.plistKey reaches App/Info.plist.
 $plistFields = static function (string $fields, string $config, string $infoPlist = '') use ($optionsPlugin, $remove): mixed {
     $root = $optionsPlugin('{"configKey":"health","fields":' . $fields . '}', $config);
     if ($infoPlist !== '') {
@@ -1071,7 +1071,7 @@ $assert($plistFields('{"modes":{"type":"string","default":"fetch","ios":{"plistK
     === 'plugin vendor/audio option field modes conflicts with the existing iOS value for UIBackgroundModes', 'a field cannot replace a different Info.plist value');
 
 // iOS: a device permission's code builds into PamNative only with its usage
-// description, or for Photos with a plugin that links it (board #738).
+// description, or for Photos with a plugin that links it.
 $allPermissions = ['PAM_PERMISSION_BLUETOOTH', 'PAM_PERMISSION_CAMERA', 'PAM_PERMISSION_CONTACTS', 'PAM_PERMISSION_LOCATION', 'PAM_PERMISSION_MICROPHONE', 'PAM_PERMISSION_PHOTOS'];
 $permissionsOf = static fn (array $keys, array $plugins = []): array => AppleHost::permissionConditions(ApplePlist::object(array_fill_keys($keys, 'Why')), $plugins);
 $hostInfo = ApplePlist::read(dirname(__DIR__, 4) . '/ios-host/App/Info.plist');
@@ -1113,7 +1113,7 @@ $remove($plutilBin);
 $remove($optionsRoot);
 
 // iOS: an enabled option is a Swift compilation condition of that plugin's
-// target only, so opt-in code stays out of the binary of other apps (#734).
+// target only, so opt-in code stays out of the binary of other apps.
 $assert(PluginPlans::swiftOptionCondition('conversation') === 'PAM_OPTION_CONVERSATION'
     && PluginPlans::swiftOptionCondition('backgroundPlayback') === 'PAM_OPTION_BACKGROUND_PLAYBACK'
     && PluginPlans::swiftOptionCondition('aBC') === 'PAM_OPTION_A_B_C' && PluginPlans::swiftOptionCondition('aBc') === 'PAM_OPTION_A_BC'
@@ -1143,7 +1143,7 @@ $assert(str_contains($hostInfo, '<key>UILaunchScreen</key>') && !str_contains($h
 
 
 // build: the `Built` line comes after the cleanup that removes Gradle's own
-// output, and names the dist/ copy with the digest of its .sha256 (board #129).
+// output, and names the dist/ copy with the digest of its .sha256.
 $root = $project('deliver', '{"version":1,"applicationId":"app.pam.deliver","name":"Deliver App","entry":"index.php","modules":[],"views":[]}');
 $canonical = (string) realpath($root);
 $gradleApk = $canonical . '/.pam-native/android/app/build/outputs/apk/debug/app-debug.apk';
@@ -1182,7 +1182,7 @@ $remove($root);
 // Android build helpers (stage 4.4).
 $assert(AndroidBuild::humanBytes(0) === '0 B' && AndroidBuild::humanBytes(1023) === '1023 B' && AndroidBuild::humanBytes(1024) === '1.0 KiB'
     && AndroidBuild::humanBytes(1536) === '1.5 KiB' && AndroidBuild::humanBytes(5 * 1024 * 1024) === '5.0 MiB', 'human byte sizes');
-// Board #285: the project's path reaches Gradle as a property that the app
+// The project's path reaches Gradle as a property that the app
 // build reads at configuration time, so a `cp -a` copy does not reuse the
 // original's configuration cache entry (Gradle fingerprints only the Gradle
 // properties a build reads; an unread -P changes nothing).
@@ -2401,7 +2401,7 @@ try {
         $assert($classes($release) === '1100', 'release: runtime classes load, dev and autoload-dev classes do not (' . $classes($release) . ')');
         $assert(!file_exists($release . '/tests') && !file_exists($release . '/integration') && !file_exists($release . '/composer.lock')
             && !file_exists($release . '/vendor/bin') && is_file($release . '/vendor/acme/lib/bin/lib-tool'),
-            'the release bundle leaves the test suites, composer.lock and vendor/bin out (#708)');
+            'the release bundle leaves the test suites, composer.lock and vendor/bin out');
         $assert(!file_exists($release . '/AGENTS.md') && !file_exists($release . '/CLAUDE.md') && is_file($release . '/docs/AGENTS.md')
             && !file_exists($release . '/vendor/pushinbr/pam-native/packages/native/bin')
             && is_file($release . '/vendor/pushinbr/pam-native/packages/native/src/Sdk.php'),
@@ -2521,7 +2521,7 @@ try {
     $remove($devRoot);
 }
 
-// ios_prepare_names_an_unpublished_engine_release (#759): the version is on
+// ios_prepare_names_an_unpublished_engine_release: the version is on
 // Composer but its GitHub release (and so the engine asset) is not published.
 $engineServerRoot = $temporary('engine-404');
 // A one-file HTTP server run by this PHP (php or pam): it binds a free
@@ -2591,7 +2591,7 @@ try {
     $remove($engineServerRoot);
 }
 
-// runtime_install_refuses_a_runtime_of_another_pam_release (#939): the
+// runtime_install_refuses_a_runtime_of_another_pam_release: the
 // download comes from the latest PAM release, whose catalog can pin another
 // build of the PHP series than the catalog of the PAM that runs the CLI.
 $runtimeInstallRoot = $temporary('runtime-install');
@@ -2884,7 +2884,7 @@ function unit_zip(array $entries): string
     return $zip . $directory . pack('VvvvvVVv', 0x06054b50, 0, 0, count($entries), count($entries), strlen($directory), strlen($zip), 0);
 }
 
-// android_starting_window_follows_default_mode (#834): with defaultMode dark
+// android_starting_window_follows_default_mode: with defaultMode dark
 // the starting window theme carries the dark palette in every configuration;
 // light, system and no mode keep the DayNight theme of the host template.
 (static function () use ($assert, $temporary, $remove, $write): void {

@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import PamNative
 
-/// Timers fire off the main queue, cancel for real and stop on close (board #797).
+/// Timers fire off the main queue, cancel for real and stop on close.
 final class TimersModuleTests: XCTestCase {
     private func payload(milliseconds: Int64? = nil, timer: Int64? = nil) throws -> Data {
         var values: [String: WireValue] = [:]

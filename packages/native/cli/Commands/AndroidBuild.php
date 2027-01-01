@@ -429,7 +429,7 @@ final class AndroidBuild
      * (Gradle ignores a `-P` the build does not read). A project copied with
      * `cp -a` carries the original's entry in `.pam-native/android/.gradle`;
      * it still points at the original's files, and reusing it would build the
-     * original project instead of the copy (board #285).
+     * original project instead of the copy.
      *
      * @param list<string> $arguments
      * @return list<string>

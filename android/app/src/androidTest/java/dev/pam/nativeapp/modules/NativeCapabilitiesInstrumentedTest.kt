@@ -278,7 +278,7 @@ class NativeCapabilitiesInstrumentedTest {
         val firedOnMain = AtomicReference<Boolean>()
         val firedDuringFrame = AtomicReference<Boolean>()
         val status = AtomicReference<ModuleResultStatus>()
-        // A 300 ms frame on the real main looper right after arming an 8 ms timer (board #797).
+        // A 300 ms frame on the real main looper right after arming an 8 ms timer.
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             module.invoke("after", WireMap.encode(mapOf("milliseconds" to WireValue.Integer(8), "timer" to WireValue.Integer(1)))) { result, _ ->
                 status.set(result)
