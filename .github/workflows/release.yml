@@ -208,7 +208,7 @@ jobs:
         with:
           ref: ${{ env.PAM_RELEASE_COMMIT }}
           persist-credentials: false
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
@@ -422,7 +422,7 @@ jobs:
           ref: ${{ env.PAM_CLI_RELEASE || 'main' }}
           path: pam-cli
           persist-credentials: false
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
@@ -686,7 +686,7 @@ jobs:
         run: python3 scripts/release-assets.py dist "${PAM_RELEASE_TAG#v}"
       # Always a draft: no tag exists until the techlead publishes it
       # (gh release edit vX.Y.Z --draft=false). A rerun updates the same draft.
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+      - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ env.PAM_RELEASE_TAG }}
           target_commitish: ${{ env.PAM_RELEASE_COMMIT }}
