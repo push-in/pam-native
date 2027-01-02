@@ -79,6 +79,9 @@ final class Generators
 
     private static function writeNewFile(string $path, string $contents): void
     {
+        if (str_ends_with($path, '.pam')) {
+            $contents = self::formatComponent($contents, $path);
+        }
         $parent = dirname($path);
         Fs::createDirAll($parent);
         error_clear_last();
@@ -91,6 +94,33 @@ final class Generators
         if (!$written) {
             throw new Failure('cannot write ' . Fs::display($path) . ': ' . Fs::errorText($path));
         }
+    }
+
+    /**
+     * A generated component in the layout `native:format` writes, so that
+     * `native:format --check` accepts it as generated. The CLI runs without
+     * Composer's autoloader: the formatter and the template compiler it uses
+     * load from this package's src/.
+     */
+    private static function formatComponent(string $contents, string $path): string
+    {
+        static $registered = false;
+        if (!$registered) {
+            $source = dirname(__DIR__, 2) . '/src/';
+            spl_autoload_register(static function (string $class) use ($source): void {
+                $prefix = 'Pam\\Native\\';
+                if (!str_starts_with($class, $prefix) || str_starts_with($class, $prefix . 'Cli\\')) {
+                    return;
+                }
+                $file = $source . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+                if (is_file($file)) {
+                    require $file;
+                }
+            });
+            $registered = true;
+        }
+
+        return \Pam\Native\Tooling\PamFormatter::format($contents, Fs::display($path));
     }
 
     public static function screen(array $options): int
