@@ -1626,7 +1626,8 @@ The first two commands generate `src/Screens/Orders.pam` and
 `src/Components/MetricCard.pam`. All new templates use Language 2, typed
 `#[Prop]` inputs and `#[Action]` handlers. `make:feature` creates
 `src/Features/Checkout/` with a screen, summary component, pure PHP service,
-`RouteModule`, and a service test in `tests/Features/`. Register it inside a
+`RouteModule`, and a PHPUnit test of the service in `tests/Features/`, which
+`pam test` runs with the rest of `tests/`. Register it inside a
 stack with `Route::module(new App\Features\Checkout\CheckoutRoutes())`, after
 calling `App::components(__DIR__.'/src')`. Keep state and event handlers in the
 screen and domain calculations in the service. None of the generators overwrite

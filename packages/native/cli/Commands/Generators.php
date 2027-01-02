@@ -345,11 +345,14 @@ final class Generators
                 namespace Tests\\Features;
 
                 use {$namespace}\\{$name}Service;
+                use PHPUnit\\Framework\\TestCase;
 
-                require dirname(__DIR__, 2).'/vendor/autoload.php';
-
-                if ((new {$name}Service())->increment(0) !== 1) {
-                    throw new \\RuntimeException('{$name} service must increment a value.');
+                final class {$name}ServiceTest extends TestCase
+                {
+                    public function testIncrementAddsOne(): void
+                    {
+                        self::assertSame(1, (new {$name}Service())->increment(0));
+                    }
                 }
 
                 PHP,
