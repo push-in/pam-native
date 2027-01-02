@@ -85,7 +85,7 @@ $assert(
 $locale->set('en-US');
 $assert($locale->value === 'en-US' && $locale->language === 'en' && $locale->overridden && I18n::locale() === 'en', 'I18n::use() must override the device locale.');
 I18n::use(null);
-$assert($locale->value === 'pt-BR' && !$locale->overridden && I18n::locale() === 'en', 'I18n::use(null) must follow the device again.');
+$assert($locale->value === 'pt-BR' && !$locale->overridden && I18n::locale() === 'pt', 'I18n::use(null) must follow the device again.');
 $zone->set('Europe/Lisbon');
 $assert($zone->value === 'Europe/Lisbon' && $zone->overridden && I18n::timezone() === 'Europe/Lisbon', 'useTimezone()->set() must override the device zone.');
 $invalid = false;

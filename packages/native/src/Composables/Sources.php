@@ -137,6 +137,7 @@ final class Sources
                     DeviceInfo::get(static function (DeviceInfo $info) use (&$running, $push): void {
                         if (!$running) return;
                         self::$lastDevice = $info;
+                        self::applyDeviceLocale($info);
                         $push($info);
                     }, static function (): void {
                         // Keep the last known values; the next foreground asks again.
@@ -184,7 +185,16 @@ final class Sources
     public static function reportDevice(DeviceInfo $info): void
     {
         self::$lastDevice = $info;
+        self::applyDeviceLocale($info);
         self::device()->signal->set($info);
+    }
+
+    /** Without an override, t() follows the system language: a change renders everything again. */
+    private static function applyDeviceLocale(DeviceInfo $info): void
+    {
+        if ($info->locale !== '' && I18n::deviceLocale($info->locale)) {
+            \Pam\Native\Internal\DependencyTracker::invalidateAll();
+        }
     }
 
     /**
@@ -212,6 +222,7 @@ final class Sources
         self::$askDevice = null;
         self::$deviceAsked = false;
         self::$lastStatus = null;
+        I18n::forgetDevice();
         SharedSource::reset();
     }
 }

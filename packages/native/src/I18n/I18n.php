@@ -19,9 +19,12 @@ use InvalidArgumentException;
  *   `_other`.
  * - A missing key returns the key itself.
  *
- * The active locale is chosen once per run, as the app's language preference
- * or the system language ({@see self::resolve()}). Changing the language is
- * expected to restart the UI, so rendered copy never keeps the old one.
+ * The active locale is the app's override ({@see self::use()}) when it set
+ * one, else the device language the host reports, resolved against the
+ * registered catalogs ("pt-BR" → "pt", {@see self::resolve()}), else the
+ * source locale. Without an override it follows the device: when the host
+ * reports another system language, the next t() uses it, and the runtime
+ * renders again.
  */
 final class I18n
 {
@@ -35,6 +38,12 @@ final class I18n
     private static ?string $locale = null;
     /** The tag given to use() ("pt-BR"), before it was resolved to a catalog. */
     private static ?string $preferred = null;
+    /** The system language tag the host reported ("pt-BR"), null until it did. */
+    private static ?string $device = null;
+    /** False until $device was read from the boot metrics or reported. */
+    private static bool $deviceKnown = false;
+    /** resolve($device), kept until a catalog, the source or the device changes. */
+    private static ?string $deviceResolved = null;
     /** IANA time zone override (useTimezone()); null follows the device. */
     private static ?string $timezone = null;
     /** @var array<int, Closure(): void> */
@@ -55,12 +64,14 @@ final class I18n
         $locale = self::language($locale);
         self::$catalogs[$locale] = $catalog;
         unset(self::$loaded[$locale]);
+        self::$deviceResolved = null;
     }
 
     /** The locale whose copy is the source of truth and the fallback of every other one. */
     public static function source(string $locale): void
     {
         self::$source = self::language($locale);
+        self::$deviceResolved = null;
     }
 
     public static function sourceLocale(): string
@@ -147,7 +158,51 @@ final class I18n
 
     public static function locale(): string
     {
-        return self::$locale ?? self::$source;
+        if (self::$locale !== null) return self::$locale;
+        if (!self::$deviceKnown) {
+            self::$deviceKnown = true;
+            self::$device = self::bootLocale();
+        }
+        if (self::$device === null) return self::$source;
+
+        return self::$deviceResolved ??= self::resolve(self::$device);
+    }
+
+    /**
+     * @internal The host reported the system language (the boot metrics, a
+     * window metrics event or DeviceInfo). Returns true when the active
+     * locale changed: no override is set and the new tag resolves to another
+     * catalog, so what was rendered is in the old language.
+     */
+    public static function deviceLocale(?string $tag): bool
+    {
+        $tag = $tag === null ? null : trim($tag);
+        if ($tag === '') $tag = null;
+        $before = self::locale();
+        if ($tag === self::$device) return false;
+        self::$device = $tag;
+        self::$deviceResolved = null;
+
+        return self::locale() !== $before;
+    }
+
+    /**
+     * @internal Forgets the reported system language (tests, hot reload): the
+     * next read takes it from the boot metrics again.
+     */
+    public static function forgetDevice(): void
+    {
+        self::$device = null;
+        self::$deviceKnown = false;
+        self::$deviceResolved = null;
+    }
+
+    /** The system language tag the host reported ("pt-BR"), or null before it did. */
+    public static function deviceLocaleTag(): ?string
+    {
+        self::locale();
+
+        return self::$device;
     }
 
     /**
@@ -260,7 +315,25 @@ final class I18n
         self::$locale = null;
         self::$preferred = null;
         self::$timezone = null;
+        self::$device = null;
+        self::$deviceKnown = false;
+        self::$deviceResolved = null;
         if ($changed) self::notify();
+    }
+
+    /**
+     * The system language the host exported before PHP started
+     * (`locale` in `PAM_BOOT_METRICS`), so the first frame is already in it.
+     */
+    private static function bootLocale(): ?string
+    {
+        $raw = getenv('PAM_BOOT_METRICS');
+        $values = is_string($raw) && $raw !== '' && strlen($raw) < 4_096 ? json_decode($raw, true) : null;
+        $tag = is_array($values) ? ($values['locale'] ?? null) : null;
+        if (!is_string($tag)) return null;
+        $tag = trim($tag);
+
+        return $tag === '' || strlen($tag) > 64 ? null : $tag;
     }
 
     /** @param array<string, scalar|null> $params */

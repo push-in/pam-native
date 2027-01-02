@@ -1052,6 +1052,8 @@ public final class PamRuntime {
             "dynamicRange": screen.traitCollection.displayGamut == .P3 ? "high" : "standard",
             "memoryClass": memoryClass,
             "performanceTier": memoryClass >= 4_096 && refreshRate >= 90 ? 3.0 : (memoryClass >= 2_048 ? 2.0 : 1.0),
+            // The first frame's I18n locale; the same tag as DeviceInfo.
+            "locale": Locale.preferredLanguages.first ?? Locale.current.identifier,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: values),
               let json = String(data: data, encoding: .utf8) else { return }

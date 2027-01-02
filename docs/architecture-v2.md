@@ -228,9 +228,11 @@ example in `index.php` for `App::globals()`, lives as long as the app.
   the host answers, `known` is `false`, the locale is the I18n source locale
   and the zone is PHP's default. `I18n::use('en-US')` (or `->set()`) and
   `I18n::useTimezone('Europe/Lisbon')` override the device, reactively;
-  `null` follows the device again. `t()` keeps using `I18n::locale()`, so an
-  app that wants the device language calls `I18n::use($locale->value)` or
-  reads `$locale->language`.
+  `null` follows the device again. `t()` uses `I18n::locale()`: the
+  override, else the device language resolved against the registered
+  catalogs, else the source locale. The hosts export the device language in
+  `PAM_BOOT_METRICS`, so `t()` has it from the first frame, before `useLocale()`
+  is ever read.
 - `Runtime::shutdown()` (hot reload, test teardown) stops every shared
   source, including the app-lifetime ones from `index.php`. The next
   composable call starts a fresh subscription.
