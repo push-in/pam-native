@@ -1,7 +1,7 @@
 name: Android native baseline
 
 # PAM Native against a platform-native Compose app on
-# benchmarks/mobile/contract.json (board #702, phase 0). Linux only: one
+# benchmarks/mobile/contract.json (phase 0). Linux only: one
 # x86_64 emulator runs both apps, one after the other. Emulator numbers are
 # proportions (PAM ÷ native), not device values. A pull request that only
 # adds or edits this file does not run it (the scripts may not exist yet on
@@ -118,7 +118,7 @@ jobs:
         run: scripts/cleanup-build-artifacts.sh
 
   vcpus:
-    name: Board #702 goals, 4 vCPUs (goal) and 2 vCPUs (stress)
+    name: Parity goals, 4 vCPUs (goal) and 2 vCPUs (stress)
     needs: compare
     if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.emulator-cores == '4,2') }}
     runs-on: ubuntu-24.04
