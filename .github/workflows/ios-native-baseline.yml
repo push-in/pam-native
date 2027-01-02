@@ -1,0 +1,66 @@
+name: iOS native baseline
+
+# PAM Native against a plain UIKit app on benchmarks/mobile/contract.json
+# (board #725, phase 0 of #702). One simulator runs both apps with the same
+# XCTest UI tests, in ABBA order. Simulator numbers are proportions
+# (PAM ÷ native), not device values. A pull request that only adds or edits
+# this file does not run it (the scripts may not exist yet on that head);
+# run it with workflow_dispatch on the branch instead.
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: ABBA rounds (1 = PAM then native; 2 = PAM, native, native, PAM)
+        required: false
+        default: '2'
+  pull_request:
+    paths:
+      - benchmarks/ios-native-baseline/**
+      - scripts/ci-ios-native-baseline-benchmark.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-native-baseline-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+jobs:
+  compare:
+    name: PAM Native vs UIKit (iOS simulator)
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      ROUNDS: ${{ inputs.rounds || '2' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+      - name: Build the showcase, the UIKit app and the UI tests
+        run: scripts/ci-ios-native-baseline-benchmark.sh build "$RUNNER_TEMP/ios-native-baseline"
+      - name: Measure both apps on one simulator
+        run: scripts/ci-ios-native-baseline-benchmark.sh run "$RUNNER_TEMP/ios-native-baseline" "$ROUNDS"
+      - name: Compare
+        run: scripts/ci-ios-native-baseline-benchmark.sh report "$RUNNER_TEMP/ios-native-baseline"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ios-native-baseline
+          path: |
+            ${{ runner.temp }}/ios-native-baseline/
+            !${{ runner.temp }}/ios-native-baseline/build/
+            ${{ runner.temp }}/ios-native-baseline/build/*.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove regenerable build artifacts
+        if: always()
+        run: scripts/cleanup-build-artifacts.sh
