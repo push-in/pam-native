@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "2adf7ec8d06c86970a67e58d47648041",
+    "content-hash": "5a5fa06a01d36aff511d9af9c89dbfa5",
     "packages": [
         {
             "name": "pushinbr/pam-native",
@@ -2279,16 +2279,16 @@
         },
         {
             "name": "pushinbr/pam-native-widgets",
-            "version": "v0.2.2",
+            "version": "dev-pam-team/1749-widget-identifiers",
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-widgets.git",
-                "reference": "cc9a7eac59ca44e21056b2d673c6156244eb96a9"
+                "reference": "66e2ac1e6e0e7c483621551c2b6edb883989d9b9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-widgets/zipball/cc9a7eac59ca44e21056b2d673c6156244eb96a9",
-                "reference": "cc9a7eac59ca44e21056b2d673c6156244eb96a9",
+                "url": "https://api.github.com/repos/push-in/pam-native-widgets/zipball/66e2ac1e6e0e7c483621551c2b6edb883989d9b9",
+                "reference": "66e2ac1e6e0e7c483621551c2b6edb883989d9b9",
                 "shasum": ""
             },
             "require": {
@@ -2306,22 +2306,35 @@
                     "Pam\\Native\\Widgets\\": "src/"
                 }
             },
-            "notification-url": "https://packagist.org/downloads/",
+            "scripts": {
+                "test": [
+                    "php tests/run.php"
+                ]
+            },
             "license": [
                 "Apache-2.0"
             ],
             "description": "Android App Widgets and iOS WidgetKit timelines for PAM Native.",
             "support": {
-                "issues": "https://github.com/push-in/pam-native-widgets/issues",
-                "source": "https://github.com/push-in/pam-native-widgets/tree/v0.2.2"
+                "source": "https://github.com/push-in/pam-native-widgets/tree/pam-team/1749-widget-identifiers",
+                "issues": "https://github.com/push-in/pam-native-widgets/issues"
             },
-            "time": "2026-12-15T01:57:10+00:00"
+            "time": "2027-01-02T19:07:17+00:00"
         }
     ],
     "packages-dev": [],
-    "aliases": [],
+    "aliases": [
+        {
+            "package": "pushinbr/pam-native-widgets",
+            "version": "dev-pam-team/1749-widget-identifiers",
+            "alias": "0.2.3",
+            "alias_normalized": "0.2.3.0"
+        }
+    ],
     "minimum-stability": "stable",
-    "stability-flags": {},
+    "stability-flags": {
+        "pushinbr/pam-native-widgets": 20
+    },
     "prefer-stable": false,
     "prefer-lowest": false,
     "platform": {
