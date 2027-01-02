@@ -24,12 +24,13 @@
 `ci/quarantine.txt` lists the tests the gate leaves out, one per line:
 
 ```
-android dev.pam.nativeapp.render.SomeInstrumentedTest#someMethod #992 2026-12-21
-ios     PamSomethingTests#testSomething                         #992 2026-12-21
+# Why the test is here (triaged YYYY-MM-DD).
+android dev.pam.nativeapp.render.SomeInstrumentedTest#someMethod 2026-12-21
+ios     PamSomethingTests#testSomething                         2026-12-21
 ```
 
 - On Android the class is fully qualified; on iOS it is the `XCTestCase`
-  class of `PamNativeTests`. The card is the board card that tracks the test.
+  class of `PamNativeTests`. The comment above an entry says why it is there.
 - `python3 scripts/ci-quarantine.py check` (run by the contracts job)
   rejects a malformed line, a test the sources do not declare, a duplicate,
   a date in the future and more than 8 entries, and warns about an entry
@@ -37,7 +38,7 @@ ios     PamSomethingTests#testSomething                         #992 2026-12-21
 - The `quarantine-android` and `quarantine-ios` jobs run the listed tests
   five times on a push to `main` and on the daily schedule. They never block,
   and the Android job's summary says how many runs each test passed.
-- **Adding a test:** after the 15-minute triage on the stability card found
-  no product bug, open a pull request that changes only this file. It runs
-  no emulator and no macOS job.
+- **Adding a test:** after a 15-minute triage found no product bug, open a
+  pull request that changes only this file, with a comment above the entry
+  that says why. It runs no emulator and no macOS job.
 - **Removing a test:** with its fix merged and 20 green runs of the test.

@@ -3,19 +3,19 @@
 
 One line per test, fields separated by spaces:
 
-    platform  Class#method  card  since
+    platform  Class#method  since
 
 - platform: android or ios;
 - Class#method: the fully qualified test class on Android
   (dev.pam.nativeapp.render.PamModalRemountInstrumentedTest#aModal...), the
   XCTestCase class of the PamNativeTests target on iOS;
-- card: the board card that tracks it (#992 or a bug card), as #<number>;
 - since: the day it entered, YYYY-MM-DD.
 
-A line whose first non-blank character is # is a comment. A malformed line, a
+A line whose first non-blank character is # is a comment: the one above each
+entry says why the test is there. A malformed line, a
 test that does not exist in the sources, a duplicate or more than MAX_ENTRIES
 entries is an error: a typo must not leave a flaky test in the gate. An entry
-older than REVIEW_DAYS is a warning, for the techlead to decide on.
+older than REVIEW_DAYS is a warning: fix the test or take it off the list.
 
 Commands:
   check     validate the list (the contracts job runs it)
@@ -50,7 +50,6 @@ CLASS_PATTERN = {
     "ios": re.compile(IDENTIFIER),
 }
 METHOD_PATTERN = re.compile(IDENTIFIER)
-CARD_PATTERN = re.compile(r"#[1-9][0-9]*")
 
 
 class QuarantineError(ValueError):
@@ -62,7 +61,6 @@ class Entry:
     platform: str
     test_class: str
     method: str
-    card: str
     since: dt.date
     line: int
 
@@ -85,10 +83,10 @@ def parse(text: str, source: str = "ci/quarantine.txt") -> list[Entry]:
             continue
         where = f"{source}:{number}"
         fields = line.split()
-        if len(fields) != 4:
-            errors.append(f"{where}: expected 'platform Class#method card since', got {len(fields)} fields")
+        if len(fields) != 3:
+            errors.append(f"{where}: expected 'platform Class#method since', got {len(fields)} fields")
             continue
-        platform, test, card, since = fields
+        platform, test, since = fields
         if platform not in PLATFORMS:
             errors.append(f"{where}: platform must be android or ios, not {platform!r}")
             continue
@@ -96,9 +94,6 @@ def parse(text: str, source: str = "ci/quarantine.txt") -> list[Entry]:
         if not separator or not CLASS_PATTERN[platform].fullmatch(test_class) or not METHOD_PATTERN.fullmatch(method):
             shape = "a fully qualified class" if platform == "android" else "an XCTestCase class"
             errors.append(f"{where}: {test!r} is not Class#method with {shape}")
-            continue
-        if not CARD_PATTERN.fullmatch(card):
-            errors.append(f"{where}: card must be #<number>, not {card!r}")
             continue
         try:
             # fromisoformat alone also takes 20261221.
@@ -113,7 +108,7 @@ def parse(text: str, source: str = "ci/quarantine.txt") -> list[Entry]:
             errors.append(f"{where}: {platform} {test} is already on line {seen[key]}")
             continue
         seen[key] = number
-        entries.append(Entry(platform, test_class, method, card, day, number))
+        entries.append(Entry(platform, test_class, method, day, number))
     if len(entries) > MAX_ENTRIES:
         errors.append(
             f"{source}: {len(entries)} tests in quarantine, the limit is {MAX_ENTRIES} (ADR 0042): "
@@ -243,11 +238,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if options.command == "check":
         for entry in entries:
-            print(f"{entry.platform} {entry.test} {entry.card} since {entry.since}")
+            print(f"{entry.platform} {entry.test} since {entry.since}")
         for entry in stale(entries, options.today):
             print(
                 f"::warning::{entry.platform} {entry.test} is in quarantine since {entry.since} "
-                f"({(options.today - entry.since).days} days): back to the techlead (ADR 0042)"
+                f"({(options.today - entry.since).days} days): fix it or take it off the list (ADR 0042)"
             )
         print(f"{len(entries)} of {MAX_ENTRIES} tests in quarantine")
         return 0

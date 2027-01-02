@@ -16,8 +16,8 @@ subject = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = subject
 SPEC.loader.exec_module(subject)
 
-ANDROID = "android dev.pam.nativeapp.render.PamModalRemountInstrumentedTest#aModal #992 2026-12-21"
-IOS = "ios PamLiftedModalTests#testLift #936 2026-12-20"
+ANDROID = "android dev.pam.nativeapp.render.PamModalRemountInstrumentedTest#aModal 2026-12-21"
+IOS = "ios PamLiftedModalTests#testLift 2026-12-20"
 
 
 class ParseTests(unittest.TestCase):
@@ -25,26 +25,25 @@ class ParseTests(unittest.TestCase):
         entries = subject.parse(f"# comment\n\n   # indented comment\n{ANDROID}\n{IOS}\n")
         self.assertEqual(
             [
-                ("android", "dev.pam.nativeapp.render.PamModalRemountInstrumentedTest", "aModal", "#992", dt.date(2026, 12, 21), 4),
-                ("ios", "PamLiftedModalTests", "testLift", "#936", dt.date(2026, 12, 20), 5),
+                ("android", "dev.pam.nativeapp.render.PamModalRemountInstrumentedTest", "aModal", dt.date(2026, 12, 21), 4),
+                ("ios", "PamLiftedModalTests", "testLift", dt.date(2026, 12, 20), 5),
             ],
-            [(e.platform, e.test_class, e.method, e.card, e.since, e.line) for e in entries],
+            [(e.platform, e.test_class, e.method, e.since, e.line) for e in entries],
         )
 
     def test_malformed_lines_are_errors_not_skipped(self):
         for line, message in (
-            ("android a.B#c #1", "got 3 fields"),
-            ("android a.B#c #1 2026-12-21 extra", "got 5 fields"),
-            ("windows a.B#c #1 2026-12-21", "platform"),
-            ("android B#c #1 2026-12-21", "fully qualified"),
-            ("android a.B #1 2026-12-21", "Class#method"),
-            ("android a.B#c.d #1 2026-12-21", "Class#method"),
-            ("ios Pam.Lifted#testLift #1 2026-12-21", "XCTestCase"),
-            ("android a.B#c 992 2026-12-21", "card"),
-            ("android a.B#c #0 2026-12-21", "card"),
-            ("android a.B#c #1 21/12/2026", "YYYY-MM-DD"),
-            ("android a.B#c #1 20261221", "YYYY-MM-DD"),
-            ("android a.B#c #1 2026-02-30", "YYYY-MM-DD"),
+            ("android a.B#c", "got 2 fields"),
+            ("android a.B#c 2026-12-21 extra", "got 4 fields"),
+            ("windows a.B#c 2026-12-21", "platform"),
+            ("android B#c 2026-12-21", "fully qualified"),
+            ("android a.B 2026-12-21", "Class#method"),
+            ("android a.B#c.d 2026-12-21", "Class#method"),
+            ("ios Pam.Lifted#testLift 2026-12-21", "XCTestCase"),
+            ("android a.B#c #1 2026-12-21", "expected 'platform Class#method since'"),
+            ("android a.B#c 21/12/2026", "YYYY-MM-DD"),
+            ("android a.B#c 20261221", "YYYY-MM-DD"),
+            ("android a.B#c 2026-02-30", "YYYY-MM-DD"),
         ):
             with self.subTest(line=line):
                 with self.assertRaisesRegex(subject.QuarantineError, message):
@@ -53,16 +52,16 @@ class ParseTests(unittest.TestCase):
     def test_duplicates_and_more_than_eight_are_errors(self):
         with self.assertRaisesRegex(subject.QuarantineError, "already on line 1"):
             subject.parse(f"{ANDROID}\n{ANDROID}\n")
-        eight = "".join(f"android a.B#test{n} #992 2026-12-21\n" for n in range(8))
+        eight = "".join(f"android a.B#test{n} 2026-12-21\n" for n in range(8))
         self.assertEqual(8, len(subject.parse(eight)))
         with self.assertRaisesRegex(subject.QuarantineError, "9 tests in quarantine, the limit is 8"):
-            subject.parse(eight + "ios A#testNine #992 2026-12-21\n")
+            subject.parse(eight + "ios A#testNine 2026-12-21\n")
 
     def test_the_same_name_on_both_platforms_is_two_entries(self):
-        self.assertEqual(2, len(subject.parse("android a.B#c #1 2026-12-21\nios B#c #1 2026-12-21\n")))
+        self.assertEqual(2, len(subject.parse("android a.B#c 2026-12-21\nios B#c 2026-12-21\n")))
 
     def test_arguments_for_the_gate_and_the_quarantine_job(self):
-        entries = subject.parse(f"{ANDROID}\nandroid a.B#c #1 2026-12-21\n{IOS}\n")
+        entries = subject.parse(f"{ANDROID}\nandroid a.B#c 2026-12-21\n{IOS}\n")
         self.assertEqual(
             {
                 "android-exclude": "-Pandroid.testInstrumentationRunnerArguments.notClass="
@@ -81,7 +80,7 @@ class ParseTests(unittest.TestCase):
             subject.arguments([]),
         )
 
-    def test_entries_from_fourteen_days_on_go_back_to_the_techlead(self):
+    def test_entries_from_fourteen_days_on_are_stale(self):
         entries = subject.parse(f"{ANDROID}\n{IOS}\n")
         self.assertEqual([], subject.stale(entries, dt.date(2027, 1, 2)))
         self.assertEqual(["ios"], [e.platform for e in subject.stale(entries, dt.date(2027, 1, 3))])
@@ -122,10 +121,10 @@ class CommandTests(unittest.TestCase):
 
     def test_check_rejects_a_typo_that_would_leave_the_test_in_the_gate(self):
         for text in (
-            "android dev.pam.nativeapp.render.PamModalRemountInstrumentedTest#aModel #992 2026-12-21\n",
-            "android dev.pam.nativeapp.PamModalRemountInstrumentedTest#aModal #992 2026-12-21\n",
-            "ios PamLiftedModalTests#testLifted #936 2026-12-20\n",
-            "ios PamLiftModalTests#testLift #936 2026-12-20\n",
+            "android dev.pam.nativeapp.render.PamModalRemountInstrumentedTest#aModel 2026-12-21\n",
+            "android dev.pam.nativeapp.PamModalRemountInstrumentedTest#aModal 2026-12-21\n",
+            "ios PamLiftedModalTests#testLifted 2026-12-20\n",
+            "ios PamLiftModalTests#testLift 2026-12-20\n",
         ):
             with self.subTest(text=text):
                 result = self.run_script("check", text)
@@ -133,10 +132,10 @@ class CommandTests(unittest.TestCase):
                 self.assertIn("::error::ci/quarantine.txt:1: no ", result.stdout.replace(str(self.list), "ci/quarantine.txt"))
 
     def test_check_rejects_a_future_date_and_warns_on_an_old_one(self):
-        result = self.run_script("check", "ios PamLiftedModalTests#testLift #936 2026-12-22\n")
+        result = self.run_script("check", "ios PamLiftedModalTests#testLift 2026-12-22\n")
         self.assertEqual(1, result.returncode)
         self.assertIn("after 2026-12-21", result.stdout)
-        result = self.run_script("check", "ios PamLiftedModalTests#testLift #936 2026-12-07\n")
+        result = self.run_script("check", "ios PamLiftedModalTests#testLift 2026-12-07\n")
         self.assertEqual(0, result.returncode)
         self.assertIn("::warning::ios PamLiftedModalTests#testLift is in quarantine since 2026-12-07 (14 days)", result.stdout)
 
