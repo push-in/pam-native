@@ -2283,12 +2283,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/push-in/pam-native-widgets.git",
-                "reference": "66e2ac1e6e0e7c483621551c2b6edb883989d9b9"
+                "reference": "17d995d290d58f656a4212c5c5747addc104d682"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/push-in/pam-native-widgets/zipball/66e2ac1e6e0e7c483621551c2b6edb883989d9b9",
-                "reference": "66e2ac1e6e0e7c483621551c2b6edb883989d9b9",
+                "url": "https://api.github.com/repos/push-in/pam-native-widgets/zipball/17d995d290d58f656a4212c5c5747addc104d682",
+                "reference": "17d995d290d58f656a4212c5c5747addc104d682",
                 "shasum": ""
             },
             "require": {
@@ -2319,7 +2319,7 @@
                 "source": "https://github.com/push-in/pam-native-widgets/tree/pam-team/1749-widget-identifiers",
                 "issues": "https://github.com/push-in/pam-native-widgets/issues"
             },
-            "time": "2027-01-02T19:07:17+00:00"
+            "time": "2027-01-02T19:27:27+00:00"
         }
     ],
     "packages-dev": [],
