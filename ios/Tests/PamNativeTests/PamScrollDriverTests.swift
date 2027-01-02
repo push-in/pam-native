@@ -2,7 +2,7 @@ import XCTest
 import UIKit
 @testable import PamNative
 
-/// `scrollDriven` (#1067): the wire value PHP encodes, and a header that
+/// `scrollDriven`: the wire value PHP encodes, and a header that
 /// follows a scroll view's offset on every step with no PHP involved.
 final class PamScrollDriverTests: XCTestCase {
     /// `Worklet::input()->interpolate(0, 120, 1, 0)->clamp(0, 1)` on opacity (PHP encoding).

@@ -383,7 +383,7 @@ repeats within about 100 KiB between runs of the same code, unlike the
 startup and frame proportions. Every report is still written first. Where
 the difference goes is in `idle-memory.md` of the run's artifact.
 
-On an emulator with 4 vCPUs or more, the one the #702 goals are set on,
+On an emulator with 4 vCPUs or more, the one the native-parity goals are set on,
 `report` also fails when either PHP state stream shows a new state on fewer
 frames than the native app: the median `streamNewStatePerFrame` of PAM
 Native divided by the native app's is below 0.98×

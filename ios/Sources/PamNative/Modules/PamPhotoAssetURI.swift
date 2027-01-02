@@ -28,9 +28,9 @@ public enum PamPhotoAssetURI {
     }
 
     #if PAM_PERMISSION_PHOTOS
-    // The asset API builds with the core's photo-library support only (board
-    // #738): an app gets it from NSPhotoLibraryUsageDescription, or from a
-    // plugin that links Photos.
+    // The asset API builds with the core's photo-library support only: an
+    // app gets it from NSPhotoLibraryUsageDescription, or from a plugin that
+    // links Photos.
     public static func asset(_ source: String) -> PHAsset? {
         guard let identifier = identifier(source) else { return nil }
         return PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject

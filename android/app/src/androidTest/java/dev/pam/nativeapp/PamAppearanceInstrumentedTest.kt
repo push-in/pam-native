@@ -109,7 +109,7 @@ class PamAppearanceInstrumentedTest {
         val override = PamAppearance.overrideConfiguration(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             assertNull(override)
-            // attachBaseContext must not wait for the preferences file (#1357).
+            // attachBaseContext must not wait for the preferences file.
             val unreadable = object : android.content.ContextWrapper(context) {
                 override fun getApplicationContext(): Context = this
 

@@ -10,7 +10,7 @@
 //
 // Like the PHP encoder, it caches the encoded subtree of each keyed, DOM or
 // reusable element by path, and the patch skips the subtrees the last frame
-// emitted, so a frame costs what changed, not the tree size (#702): a full
+// emitted, so a frame costs what changed, not the tree size: a full
 // walk cost ~0.35-0.56 us per node and frame on the host. It also keeps the
 // encoded bytes of large values (a packed NativeList) by the PHP string they
 // came from: see kSharedValueBytes.
@@ -1133,7 +1133,7 @@ bool encode_node_body(Encoder& encoder, zend_object* element, std::uint64_t id, 
             // A list of keys (the VirtualizedList::of() case): rows outside the
             // window only grow the current run, so walk the window ranges and
             // build their rows instead of testing every row against the
-            // window. Same rows and order as the loop below (#702).
+            // window. Same rows and order as the loop below.
             const zend_long count = static_cast<zend_long>(zend_hash_num_elements(key_table));
             Ranges inside;
             for (const auto& [from, to] : window_copy) {

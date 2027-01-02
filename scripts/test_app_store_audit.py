@@ -330,7 +330,7 @@ class IosTest(Fixture):
         self.assertEqual([], AUDIT.run("ios", self.app(executable=binary), [], []).findings)
 
     def test_declarations_only_reads_plists_and_entitlements_not_sources(self) -> None:
-        # QA repro (#734): a generated Xcode project keeps the conversation
+        # Reproduction: a generated Xcode project keeps the conversation
         # sources the plugin's #if leaves out of the binary.
         project = self.root / "App"
         self.write("App/App/Info.plist", plist({"UIBackgroundModes": ["remote-notification"]}))
@@ -462,7 +462,7 @@ class AndroidTest(Fixture):
         )
 
     def test_typed_values_of_an_apk_manifest_are_decoded(self) -> None:
-        # QA repro (#734): aapt2 writes foregroundServiceType="phoneCall|microphone"
+        # Reproduction: aapt2 writes foregroundServiceType="phoneCall|microphone"
         # as the flags 0x84, and a @string scheme as a reference.
         tree = (
             "manifest",

@@ -4,7 +4,7 @@
 release.yml runs only by ``workflow_dispatch`` with a version and the full SHA
 of a commit on ``main``; it builds every asset from that commit into a draft
 GitHub release, and the tag ``vX.Y.Z`` only appears when the draft is
-published, with the iOS engine already attached (ADR 0035, #759). Until then
+published, with the iOS engine already attached (ADR 0035). Until then
 Packagist cannot see the version, so no application can install a release
 whose engine is missing.
 

@@ -90,7 +90,7 @@ internal class PamImeRequester(
          * Instrumentation thread: what a timed-out keyboard wait reports, the
          * [inputMethodDump] and the IME logcat of the last [logcatWindowMs].
          * The logcat goes in the failure message because the CI flaky retry
-         * replaces the per-test logcat files of the failed attempt (#1027).
+         * replaces the per-test logcat files of the failed attempt.
          */
         fun timeoutDiagnostics(logcatWindowMs: Long = 30_000): String =
             "input_method: ${inputMethodDump()}\nwindow: ${windowImeDump()}\n" +
@@ -102,7 +102,7 @@ internal class PamImeRequester(
          * own windows with their visibility and exit state. `dumpsys
          * input_method` can say the IME is shown for our client while the
          * focused window gets no IME inset: a dialog of the previous case
-         * still being removed may hold the control target (#1027). Each app
+         * still being removed may hold the control target. Each app
          * window keeps its own state lines: a Dialog over the activity often
          * has the very same `mViewVisibility`/`isOnScreen` text, and `mAttrs`
          * (type, `ALT_FOCUSABLE_IM`/`NOT_FOCUSABLE` flags) tells which window

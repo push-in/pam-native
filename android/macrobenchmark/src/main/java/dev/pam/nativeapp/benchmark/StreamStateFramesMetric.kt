@@ -5,8 +5,8 @@ import androidx.benchmark.macro.TraceMetric
 import androidx.benchmark.traceprocessor.TraceProcessor
 
 /**
- * How many of the frames a state stream drew showed a new state (board
- * #1057), measured the same way in both apps of the contract:
+ * How many of the frames a state stream drew showed a new state, measured the
+ * same way in both apps of the contract:
  *
  * - a frame is a `traversal` of the app's main thread (the views were
  *   measured, laid out and drawn);

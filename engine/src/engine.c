@@ -876,7 +876,7 @@ static bool commit_patch(engine *e, const uint8_t *frame, size_t length, pam_byt
 }
 
 /* The nodes a structural patch touched (desktop lib.rs; the mobile profile
- * too, #702): `dirty` (and their ancestors) are laid out again, `touched`
+ * too): `dirty` (and their ancestors) are laid out again, `touched`
  * measured again; `full` when the engine has no layout yet or the root
  * changed. Everything else keeps its layout and text measurement, which is
  * what a full layout would compute again for it. */

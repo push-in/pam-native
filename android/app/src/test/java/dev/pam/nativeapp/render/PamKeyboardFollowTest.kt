@@ -34,7 +34,7 @@ class PamKeyboardFollowTest {
     @Test fun aConfigurationHoldAbsorbsOnlyHidesBeforeTheKeyboardSettles() {
         // Rotation, resize or remount: the restarting IME's own hide.
         assertTrue(imeHideAbsorbedByHold(hold = true, settled = false))
-        // It had stayed up: that hide is the user's (#909).
+        // It had stayed up: that hide is the user's.
         assertFalse(imeHideAbsorbedByHold(hold = true, settled = true))
         // No hold: every hide is a close.
         assertFalse(imeHideAbsorbedByHold(hold = false, settled = false))
@@ -207,7 +207,7 @@ class PamKeyboardFollowTest {
 
     @Test fun aFloatingKeyboardIsUpWhileVisible() {
         // Gboard "Floating" reserves no area of the window, also outside a
-        // hold: the hold counts it up from when it is visible, as before #993.
+        // hold: the hold counts it up from when it is visible.
         val settle = ImeHoldSettle(settledMs = 500)
         settle.changed(-5_000, visible = true, inset = docked, holding = false)
         settle.changed(-4_000, visible = true, inset = 0, holding = false) // docked to floating

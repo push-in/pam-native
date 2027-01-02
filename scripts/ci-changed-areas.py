@@ -3,9 +3,9 @@
 
 macOS runners are shared by the whole organisation. A pull request that only
 changes Kotlin, docs or benchmarks cannot break the Swift package or what an
-iOS app ships, so ci.yml skips its macOS work on such pull requests (board
-#321). A change of docs only runs no emulator and no macOS job at all, on a
-pull request or on a push to main (ADR 0042). Releases through
+iOS app ships, so ci.yml skips its macOS work on such pull requests. A change
+of docs only runs no emulator and no macOS job at all, on a pull request or on
+a push to main (ADR 0042). Releases through
 workflow_call, workflow_dispatch and the daily schedule run every area.
 
 The decision fails open: when the changed files cannot be listed, the push

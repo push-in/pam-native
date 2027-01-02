@@ -17,7 +17,7 @@ mapping group, median of the iterations, PAM minus native.
 
 With ``--fail-above-target`` it exits with an error, after writing the
 report, when the ``dumpsys meminfo`` Pss Total of PAM Native is more than
-the #702 target above the native app's (``TARGET_PSS_TOTAL_DIFFERENCE_KB``).
+the native-parity target above the native app's (``TARGET_PSS_TOTAL_DIFFERENCE_KB``).
 Pss Total is what the system charges the app, shared memory included (the
 OPcache, which ``RssAnon`` leaves out), and on the emulator it repeats
 within about 100 KiB between runs of the same code.
@@ -546,7 +546,7 @@ def pss_total_difference(pam: dict[str, Any], native: dict[str, Any]) -> float |
 
 
 def target_failure(pam: dict[str, Any], native: dict[str, Any]) -> str | None:
-    """Why the idle memory misses the #702 target, or None when it meets it."""
+    """Why the idle memory misses the native-parity target, or None when it meets it."""
     difference = pss_total_difference(pam, native)
     if difference is None:
         return "idle memory target: no Pss Total in the dumpsys meminfo snapshots of both apps"
@@ -612,7 +612,7 @@ def markdown(pam: dict[str, Any], native: dict[str, Any], top: int = 12) -> str:
             "",
             f"Pss Total, which counts the shared memory RssAnon leaves out: PAM − native"
             f" {signed(pss_difference)} KiB ({pss_difference / KIB:+.2f} MiB)."
-            f" The #702 target for idle memory is native + 15 MB ({signed(TARGET_PSS_TOTAL_DIFFERENCE_KB)} KiB).",
+            f" The native-parity target for idle memory is native + 15 MB ({signed(TARGET_PSS_TOTAL_DIFFERENCE_KB)} KiB).",
         ]
     for title, report in (("PAM Native", pam), ("Native", native)):
         classes = report.get("javaClasses")
@@ -640,7 +640,7 @@ def main() -> None:
     parser.add_argument(
         "--fail-above-target",
         action="store_true",
-        help="exit with an error when the Pss Total difference misses the #702 target",
+        help="exit with an error when the Pss Total difference misses the native-parity target",
     )
     options = parser.parse_args()
     pam = summarize(options.pam, engine_in_apk=True)

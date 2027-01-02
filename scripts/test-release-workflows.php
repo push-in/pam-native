@@ -110,7 +110,7 @@ if (!str_contains($release, "find engine/include engine/src native/pam_native_en
     fail('release.yml must fingerprint the C engine sources as the CLI does');
 }
 // publish merges every pam-native-* artifact into dist/ and attaches dist/*:
-// only the release assets of the version may be there when it does (#229).
+// only the release assets of the version may be there when it does.
 $attach = strpos($release, 'softprops/action-gh-release@');
 $check = strpos($release, 'python3 scripts/release-assets.py dist "${PAM_RELEASE_TAG#v}"');
 if ($check === false || $attach === false || $check > $attach) {
@@ -123,7 +123,7 @@ if ($nextStep === false || !str_starts_with(substr($release, $nextStep), "\n    
 }
 // publish downloads the release artifacts by the IDs their packaging jobs
 // reported, never by name or pattern: any job of the run can upload an
-// artifact with a release artifact's name, or overwrite one (#229).
+// artifact with a release artifact's name, or overwrite one.
 if (preg_match('/^\s+pattern: pam-native-\*$/m', $release) === 1) {
     fail('release.yml must not download pam-native-* by pattern; download the release artifacts by ID');
 }
@@ -380,7 +380,7 @@ foreach (array_keys($needs) as $job) {
         fail("release.yml job {$job} must need release-ref, directly or through another job");
     }
 }
-// Only attest gets OIDC and attestations (#217). In a job with id-token:
+// Only attest gets OIDC and attestations. In a job with id-token:
 // write every step can request an attestation of this repository, and the
 // packaging jobs run xcodebuild, Gradle and its Maven dependencies: they hash
 // what they built, attest checks the downloaded artifacts against those

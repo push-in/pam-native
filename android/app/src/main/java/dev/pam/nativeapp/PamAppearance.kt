@@ -100,7 +100,7 @@ object PamAppearance {
      * configuration before its resources and theme are created. Android 12+
      * receives the persisted per-app night mode from the system instead, so
      * the preference is not even read there: `attachBaseContext` would wait
-     * for the file on the main thread for nothing (#1357).
+     * for the file on the main thread for nothing.
      */
     fun overrideConfiguration(base: Context): Configuration? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) null else overrideConfiguration(base, storedMode(base))

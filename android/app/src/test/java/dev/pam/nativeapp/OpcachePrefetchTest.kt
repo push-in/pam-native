@@ -32,7 +32,7 @@ class OpcachePrefetchTest {
     fun theReadBufferStaysOutOfTheLargeObjectSpace() {
         // ART puts a primitive array of three pages or more (12 KiB with
         // 4 KiB pages) in the large object space, which an idle app never
-        // gives back: four readers with 128 KiB buffers kept 512 KiB (#1362).
+        // gives back: four readers with 128 KiB buffers kept 512 KiB.
         assertTrue(OpcachePrefetch.BUFFER_BYTES < 3 * 4096)
     }
 

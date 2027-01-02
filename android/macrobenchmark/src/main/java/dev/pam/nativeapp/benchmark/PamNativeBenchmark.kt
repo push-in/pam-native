@@ -514,7 +514,7 @@ class PamNativeBenchmark {
             .use { it.readBytes() }
 
     /**
-     * The phase 0 scenarios of #702 run only when the instrumentation gets
+     * The native-parity contract scenarios run only when the instrumentation gets
      * `pamContractScenarios=all` (`scripts/ci-native-baseline-benchmark.sh`).
      * `pam mobile benchmark` and the renderer job of ci.yml keep the three
      * original scenarios and their run time.

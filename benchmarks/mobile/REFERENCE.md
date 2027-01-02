@@ -60,7 +60,7 @@ frame of both apps overruns, and absolute times are not device times.
 71,264 against 42,340 KiB (+28.2 MiB) with that list open; see "Idle memory,
 where it goes" below.
 
-- Startup is stable across runs and well above the #702 target (at most
+- Startup is stable across runs and well above the native-parity target (at most
   1.2×). Idle memory on the launch screen is within its target (native +
   15 MB).
 - The state stream asks for 625 state changes in 5 s. The produced counts are
@@ -300,7 +300,7 @@ script 216 ms), and the bridge to the first mount takes 27 ms.
    399 ms).
 
 On a later launch, levers 2 and 3 bring PAM Native from 2.1 s to about 1.8 s
-(~1.6×). The 1.2× target of #702 also needs a smaller bind and the work
+(~1.6×). The 1.2× native-parity target also needs a smaller bind and the work
 between `onCreate` and the first frame that only a boot snapshot removes;
 lever 1 is what keeps the first launch after an install or update in line.
 
@@ -389,7 +389,7 @@ the showcase opens with (its content draws its own dark colours either way),
 so the cold start ratios from here on compare equal launches. The tables
 above, measured before the change, carry the light/dark difference in their
 first draw. A dark app launches dark from the second launch on; its first
-launch after an install is the subject of #834's fix.
+launch after an install needs a separate fix.
 
 #### The first launch without waiting for the seal
 
@@ -468,7 +468,7 @@ range of the three runs:
 
 The named groups explain 102–103% of the RssAnon difference (smaps sums a
 few pages more than `/proc` status). The idle gap on the launch screen is
-about 6 MiB, under the #702 target of native + 15 MB.
+about 6 MiB, under the native-parity target of native + 15 MB.
 
 The engine is mapped straight from `base.apk` (`extractNativeLibs=false`), so
 smaps names its segments after the APK, not `libpam_native_android.so`.
@@ -484,7 +484,7 @@ the idle point: Zend heap 4,096 KiB reserved and 1,399 KiB used, OPcache
 21,036 KiB used by 125 scripts, interned strings 4,698 of 16,384 KiB. The Java
 heap after GC holds 1,294 KiB of app objects, 423 KiB of them `byte[]`.
 
-Levers, largest first, with the #702 phase that owns them:
+Levers, largest first, with the native-parity phase that owns them:
 
 1. **OPcache shared memory, about 8.5 MiB of PSS (phase 7, arenas).** 21 MiB
    of 128 MiB are used and 8.7 MiB are resident. Untouched pages are never

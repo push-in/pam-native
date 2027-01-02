@@ -377,7 +377,7 @@ class TargetTest(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn("exceeds +14,648 KiB", result.stderr)
         self.assertIn("| TOTAL | 53,148 | 32,419 | +20,729 |", report)
-        self.assertIn("The #702 target for idle memory is native + 15 MB (+14,648 KiB).", report)
+        self.assertIn("The native-parity target for idle memory is native + 15 MB (+14,648 KiB).", report)
 
     def test_snapshots_within_the_target_pass(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

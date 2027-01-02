@@ -384,7 +384,7 @@ foreach ([[2_000, 2_010], [2_003, 2_006], [4_990, 4_999], [100, 140]] as $step =
     $check("lazy#grown{$step}", $lp, $ln, $lazyAll);
 }
 // The list shrinks below grown window ranges: the native encoder clips them
-// to the rows left, down to a range of a single row (#702).
+// to the rows left, down to a range of a single row.
 $lazyShrink = new TreeEncoder(false);
 $lazyShrinkNative = new TreeEncoder(true);
 $check('lazy#shrink-full', $lazyShrink, $lazyShrinkNative, $lazyAll);
@@ -539,7 +539,7 @@ if ($back !== $prunePhp->encode($windowList(90))['frame']) {
     $fail('prune#back');
 }
 
-// Subtree reuse (#702): a memoized element (reusable, as a component that
+// Subtree reuse: a memoized element (reusable, as a component that
 // did not render again) under the same path is written from its cached
 // subtree, and a subtree the last frame emitted is skipped by the patch.
 // Covers a sibling changing next to it, a move to another index and parent

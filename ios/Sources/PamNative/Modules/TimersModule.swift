@@ -4,9 +4,9 @@ import Foundation
 ///
 /// Timers fire on a serial queue owned by the module, not on the main queue:
 /// the main thread spends most of a state stream drawing frames, so a
-/// main-queue timer armed for 8 ms waited for the frame to finish (board
-/// #730/#797). Completing a timer only hands a result to the PHP worker;
-/// mounting stays on the main thread.
+/// main-queue timer armed for 8 ms waited for the frame to finish. Completing
+/// a timer only hands a result to the PHP worker; mounting stays on the main
+/// thread.
 ///
 /// Each timer is a one-shot `DispatchSourceTimer`. Nothing is scheduled while
 /// no timer is pending, so an idle app has nothing woken by this module.

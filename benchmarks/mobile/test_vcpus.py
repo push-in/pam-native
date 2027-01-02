@@ -54,7 +54,7 @@ def write_run(root: Path, name: str, cpus: int, pam_launch: float, *, native: bo
 
 
 class VcpusReportTest(unittest.TestCase):
-    """benchmarks/mobile/vcpus.py: the #702 goal lines of a 4-vCPU and a 2-vCPU pass (ADR 0047)."""
+    """benchmarks/mobile/vcpus.py: the native-parity goal lines of a 4-vCPU and a 2-vCPU pass (ADR 0047)."""
 
     def test_reads_the_emulator_cpus_the_measure_step_wrote(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

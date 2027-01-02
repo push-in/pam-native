@@ -551,7 +551,7 @@ $doctor = $quiet(static fn () => Inspect::pluginDoctor($root));
 $assert(str_contains($doctor, 'community/example installed 1.2.3 but lock pins 1.2.4'), 'lock mismatch');
 
 // doctor: a PHP runtime that is not installed yet does not block, because
-// pam mobile build (and doctor --fix) download it before compiling (#157).
+// pam mobile build (and doctor --fix) download it before compiling.
 $runtimeRoot = $temporary('doctor-runtime');
 foreach (['lib/libphp.a', 'include/php/main/php.h', 'include/php/sapi/embed/php_embed.h'] as $file) {
     $write($runtimeRoot . '/arm64-v8a/' . $file, '');
@@ -2244,7 +2244,7 @@ try {
         && !file_exists($harness . '/' . PluginHarness::IOS_DIRECTORY . '/Sources/PamHarnessWidget/Info.plist'), 'extension targets get their sources without property lists');
     // SwiftPM names a local package after its directory: two local packages
     // with one name resolve to one, and a root in `harness/ios` turned the
-    // plugins' dependency on the SDK's `ios` package into a cycle (#144).
+    // plugins' dependency on the SDK's `ios` package into a cycle.
     $iosRoot = (string) realpath($harness . '/' . PluginHarness::IOS_DIRECTORY);
     $swiftPackages = [strtolower(basename($iosRoot)) => $iosRoot];
     $distinctPackages = $iosRoot !== '';
@@ -2309,7 +2309,7 @@ try {
     $remove($harnessRoot);
 }
 
-// release_bundles_leave_the_require_dev_packages_out (#195): a real Composer
+// release_bundles_leave_the_require_dev_packages_out: a real Composer
 // install from local path repositories, staged for release and for debug.
 $devRoot = $temporary('dev-packages');
 try {
@@ -2726,7 +2726,7 @@ try {
 }
 
 /** A PNG signature and IHDR of the given width. */
-// Third-party notices (#534): the runtime's sections once across ABIs, then
+// Third-party notices: the runtime's sections once across ABIs, then
 // one section per Composer package the staged bundle holds.
 (static function () use ($assert, $fails, $temporary, $remove): void {
     $root = $temporary('notices');

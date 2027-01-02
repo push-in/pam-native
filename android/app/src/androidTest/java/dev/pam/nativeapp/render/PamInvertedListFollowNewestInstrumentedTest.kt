@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
  * An inverted list resting on its newest row (a chat timeline) shows each row
  * that becomes the newest, like a React Native inverted FlatList at offset 0;
  * RecyclerView's own anchor used to keep the old newest row on the edge and
- * push every new message out of view (#702 `chatStream`). A reader scrolled
+ * push every new message out of view (the `chatStream` benchmark scenario). A reader scrolled
  * back into the history keeps their place.
  */
 @RunWith(AndroidJUnit4::class)

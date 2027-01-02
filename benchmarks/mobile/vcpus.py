@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Parity goal lines of native baseline runs on emulators with different vCPU counts, side by side.
 
-ADR 0047: the #702 goals are read on a 4-vCPU emulator; a 2-vCPU pass stays on
+ADR 0047: the native-parity goals are read on a 4-vCPU emulator; a 2-vCPU pass stays on
 the scoreboard as a stress reading, where the emulator's software composition
 competes with the app for half of the machine. Each run directory is what
 ``scripts/ci-native-baseline-benchmark.sh measure`` leaves (``pam/``,
@@ -19,7 +19,7 @@ from typing import Any, Callable
 import compare
 import startup
 
-# The vCPU count the #702 goals are measured on (ADR 0047).
+# The vCPU count the native-parity goals are measured on (ADR 0047).
 GOAL_VCPUS = 4
 
 # Parity goals read here.

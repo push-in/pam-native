@@ -19,7 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * `scrollDriven` (#1067): a view's opacity and translation follow the offset
+ * `scrollDriven`: a view's opacity and translation follow the offset
  * of the Scroll or list whose `nativeRef` it names, on every scroll step, with
  * no message to PHP while the user scrolls.
  */

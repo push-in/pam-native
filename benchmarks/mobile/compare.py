@@ -424,7 +424,7 @@ def render_stream(
         pam_median, native_median = medians
         lines.append(
             f"New state per frame, median: PAM Native {pam_median:.3f}, native {native_median:.3f}, "
-            f"PAM ÷ native {pam_median / native_median:.2f}× (higher is better; the #702 target is 1.00× ± 5%).",
+            f"PAM ÷ native {pam_median / native_median:.2f}× (higher is better; the native-parity target is 1.00× ± 5%).",
         )
     lines.append("")
     return "\n".join(lines)
@@ -526,7 +526,7 @@ def main() -> None:
         streams = [scenario for scenario in STREAMS if scenario in contract_scenarios(contract)]
         failures = new_state_failures(reports(options.pam), reports(options.native), streams)
         if failures:
-            print("The #702 goal of applying every PHP state the frame rate allows is missed:", file=sys.stderr)
+            print("The native-parity goal of applying every PHP state the frame rate allows is missed:", file=sys.stderr)
             for failure in failures:
                 print(f"- {failure}", file=sys.stderr)
             raise SystemExit(GOAL_MISSED)

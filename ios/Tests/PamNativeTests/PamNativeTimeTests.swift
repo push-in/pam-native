@@ -132,7 +132,7 @@ final class PamNativeTimeTests: XCTestCase {
             .layout(id: 2, frame: Frame(x: 0, y: 100, width: 390, height: 200)),
             .setRoot(1),
         ]])
-        // The case of #1008 needs a screen that is already shown: until the
+        // This case needs a screen that is already shown: until the
         // root's entry ends (hidden or transparent ancestor), a new fill
         // waits and takes its width when it is woken, with or without the fix.
         let track = try XCTUnwrap(controller.view.viewWithTag(2))

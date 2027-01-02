@@ -30,8 +30,8 @@
 #            results-dir/scroll-frames-images.md and scroll-frames-list.md,
 #            appended to the summary. Each report's title ends with the
 #            emulator's vCPU count (device.txt). Fails, after writing every
-#            report, when the idle Pss Total of PAM is more than the #702
-#            target (native + 15 MB) above the native app's.
+#            report, when the idle Pss Total of PAM is more than the
+#            native-parity target (native + 15 MB) above the native app's.
 #
 # An emulator measures proportions, not absolute device numbers.
 set -euo pipefail
@@ -326,7 +326,7 @@ report() {
   # 0047): every report's title says which one measured it.
   local cpus
   cpus=$(sed -n 's/^cpus=\([0-9][0-9]*\)$/\1/p' "$results/device.txt")
-  # The #702 goals are set at 4 vCPUs. There, a PHP state stream that shows a
+  # The native-parity goals are set at 4 vCPUs. There, a PHP state stream that shows a
   # new state on fewer frames than the native app fails the job
   # once the other reports are written; fewer vCPUs are a stress pass that
   # only reports.
@@ -351,7 +351,7 @@ report() {
     echo "- Benchmark time in seconds: $(tr '\n' ' ' < "$results/durations.txt")"
     echo "- Native app dependencies: \`native-dependencies.txt\` in the artifact (no PAM package)."
   } >> "$results/comparison.md"
-  # Idle memory is the one #702 target the emulator measures without noise
+  # Idle memory is the one native-parity target the emulator measures without noise
   # (Pss Total within ~100 KiB between runs of the same code): over the
   # target, the job fails once the other reports are written.
   python3 "$root/benchmarks/mobile/idle_memory.py" \

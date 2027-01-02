@@ -348,7 +348,7 @@ static layout_optf retained_row_extent(const layout_context *context, const pam_
     for (size_t column = 0; column < count; column++) {
         const pam_node *child = row[column];
         /* A modal's previous frame is its surface's (layout_modal_surfaces
-         * runs last), not its cell in the list (#702). */
+         * runs last), not its cell in the list. */
         if (pam_u64_map_get(context->dirty_path, child->id) != NULL || child->kind == PAM_KIND_MODAL) {
             return layout_none();
         }
@@ -364,7 +364,7 @@ static layout_optf retained_row_extent(const layout_context *context, const pam_
             return layout_none();
         }
         /* A cell whose margins took the whole row height was clamped to 0:
-         * its frame no longer tells the row's extent (#702). */
+         * its frame no longer tells the row's extent. */
         if (frame.height <= 0.0f) {
             return layout_none();
         }
@@ -1861,7 +1861,7 @@ static layout_status layout_node(layout_context *context, uint64_t id, pam_layou
         /* Also restored when `output` has the node at another frame: a
          * pass that laid it out elsewhere first (a modal in its parent's
          * flow, before its surface pass) must not leave those frames
-         * behind (#702). */
+         * behind. */
         const pam_map_value *current = pam_u64_map_get(output, id);
         if (current == NULL || !pam_layout_equal(current->layout, frame)) {
             LAYOUT_TRY(restore_previous_subtree(context, id, output));

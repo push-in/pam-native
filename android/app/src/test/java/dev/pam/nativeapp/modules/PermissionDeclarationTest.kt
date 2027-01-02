@@ -37,7 +37,7 @@ class PermissionDeclarationTest {
 
     @Test
     fun photosWithoutMediaLinesAreUnavailable() {
-        // pam-native-media 0.8.0 no longer declares them: the app does (#364).
+        // pam-native-media 0.8.0 no longer declares them: the app does.
         assertNull(declaredRuntimePermissions(KIND_PHOTOS, 34, setOf(Manifest.permission.CAMERA)))
         assertNull(declaredRuntimePermissions(KIND_PHOTOS, 33, emptySet()))
         // READ_EXTERNAL_STORAGE capped at API 32 is not a 13+ media permission

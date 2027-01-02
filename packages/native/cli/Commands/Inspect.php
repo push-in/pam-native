@@ -183,7 +183,7 @@ final class Inspect
     /**
      * The `ios.minimumVersion` row: it must meet the highest iOS minimum of
      * the installed plugins. Only iOS work needs it, so the other checks go
-     * on, and `doctor --fix` raises it (#785).
+     * on, and `doctor --fix` raises it.
      */
     private static function iosMinimumCheck(Project $project): bool
     {
