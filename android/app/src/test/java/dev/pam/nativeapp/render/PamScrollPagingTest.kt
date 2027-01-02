@@ -139,7 +139,7 @@ class PamScrollPagingTest {
 
     @Test
     fun aPagingMomentumWaitsForItsSnapBetweenPages() {
-        // The 2026-12-09 CI failures (board #355): three frames ran before the
+        // The 2026-12-09 CI failures: three frames ran before the
         // posted snap moved, and the end was reported at the dragged offset.
         assertFalse(pamMomentumEnded(stableFrames = 3, restsHere = false))
         assertFalse(pamMomentumEnded(stableFrames = PamScrollContainer.MOMENTUM_SNAP_WAIT_FRAMES - 1, restsHere = false))

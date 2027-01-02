@@ -2,7 +2,7 @@
 # usage: scripts/ci-android-repeat.sh <runs> <Class#method>[,<Class#method>...]
 # On the booted emulator, after the instrumented contracts: runs the given
 # tests of the core app <runs> times in a row and stops at the first failure.
-# Tests that used to fail on the emulator's timing (board #355) show this way
+# Tests that used to fail on the emulator's timing show this way
 # that they no longer depend on it.
 #
 # connectedDebugAndroidTest uninstalls the app and its tests, so they are

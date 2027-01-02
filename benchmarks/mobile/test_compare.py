@@ -490,7 +490,7 @@ class CompareReportsTest(unittest.TestCase):
     def test_stream_section_compares_the_frames_that_showed_a_new_state(self) -> None:
         import tempfile
 
-        # Board #1057: StreamStateFramesMetric in both apps (run 51049440407
+        # StreamStateFramesMetric in both apps (run 51049440407
         # for PAM Native, from its traces; the native values are made up).
         pam_entries = [{"name": "phpStateStream", "metrics": {
             "streamFrames": {"runs": [183.0, 182.0, 192.0, 198.0, 196.0]},
@@ -521,10 +521,10 @@ class CompareReportsTest(unittest.TestCase):
         self.assertIn("| new state per frame (`streamNewStatePerFrame`) | 0.940, 0.951, 0.906, 0.944, 0.934 | missing |", pam_only)
         self.assertNotIn("PAM ÷ native", pam_only)
 
-    # Board #1313: streamNewStatePerFrame per iteration, 4 vCPUs. After
+    # streamNewStatePerFrame per iteration, 4 vCPUs. After
     # pam-native#462, run 52044129209 (phpStateStreamBare) has the lowest
     # PAM ÷ native of six runs; run 52014277976 (phpStateStream) is the main
-    # before it, with the commit deferral of board #1290.
+    # before it, with the commit deferral.
     AFTER_FIX = ([0.989, 0.989, 0.985, 0.990, 0.985], [0.994, 1.0, 1.0, 1.0, 1.0])
     DEFERRED_COMMITS = ([0.902, 0.963, 0.988, 0.969, 0.975], [0.988, 1.0, 0.994, 0.994, 0.994])
 
@@ -553,7 +553,7 @@ class CompareReportsTest(unittest.TestCase):
             self.per_frame_entries("phpStateStream", native),
             ["phpStateStream"],
         )
-        # Board #1057's PAM Native runs against a native app at 1.00.
+        # The PAM Native runs against a native app at 1.00.
         fewer = compare.new_state_failures(
             self.per_frame_entries("phpStateStream", [0.93989, 0.95055, 0.90625, 0.94444, 0.93367]),
             self.per_frame_entries("phpStateStream", [1.0, 0.99444, 1.0, 0.98947, 1.0]),
@@ -626,7 +626,7 @@ class CompareReportsTest(unittest.TestCase):
 
 
 class StreamStagesTest(unittest.TestCase):
-    """benchmarks/mobile/stages.py: the per-update stage table of board #730."""
+    """benchmarks/mobile/stages.py: the per-update stage table."""
 
     FIXTURE = Path(__file__).resolve().parent / "fixtures" / "stream-stages.json"
 
@@ -701,7 +701,7 @@ class StreamStagesTest(unittest.TestCase):
 
 
 class ColdStartStagesTest(unittest.TestCase):
-    """benchmarks/mobile/startup.py: the cold-start path of board #731."""
+    """benchmarks/mobile/startup.py: the cold-start path."""
 
     # One iteration (ms from the launch intent): (stage, started at, duration).
     ITERATION = (
@@ -962,8 +962,8 @@ class ColdStartStagesTest(unittest.TestCase):
         def verdict(low: float, high: float) -> str:
             return startup.goal_verdict(startup.RatioInterval((low + high) / 2, low, high, True))
 
-        self.assertEqual("meets the ≤ 1.20× cold-start goal of board #702", verdict(1.05, 1.2))
-        self.assertEqual("misses the ≤ 1.20× cold-start goal of board #702", verdict(1.21, 1.4))
+        self.assertEqual("meets the ≤ 1.20× cold-start goal", verdict(1.05, 1.2))
+        self.assertEqual("misses the ≤ 1.20× cold-start goal", verdict(1.21, 1.4))
         self.assertTrue(verdict(1.13, 1.28).startswith("does not settle the ≤ 1.20× cold-start goal"))
         self.assertIn("pool more runs", verdict(1.2, 1.21))
 
@@ -1203,7 +1203,7 @@ def decode_pna1(bundle: bytes) -> dict[str, bytes]:
 
 
 class OtaBundleTest(unittest.TestCase):
-    """benchmarks/mobile/ota_bundle.py: the OTA update of the coldStartupOtaActive benchmark (board #875)."""
+    """benchmarks/mobile/ota_bundle.py: the OTA update of the coldStartupOtaActive benchmark."""
 
     def release(self, root: Path) -> Path:
         release = root / "release"

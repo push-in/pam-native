@@ -16,7 +16,7 @@ internal class ActiveUpdateInstaller(private val context: Context) {
      * only when a slot exists), otherwise [embeddedEntry]. A valid slot never
      * calls [embeddedEntry], so
      * a launch with an update active does not wait for the embedded install
-     * it does not run (board #886); that install keeps going in the
+     * it does not run; that install keeps going in the
      * background as the fallback of a later launch.
      */
     fun resolve(embeddedRelease: () -> String, embeddedEntry: () -> File): File {

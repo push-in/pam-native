@@ -41,7 +41,7 @@ final class Wire
 
         $count = count($items);
         // One UTF-8 check for the whole list (a per-item preg_match was most
-        // of the packing time of a 10,000-row list, board #822): joined by an
+        // of the packing time of a 10,000-row list): joined by an
         // ASCII byte, the text is valid UTF-8 exactly when every item is.
         $joined = implode("\n", $items);
         if (4 + 4 * $count + strlen($joined) - max(0, $count - 1) > self::MAX_VALUE_BYTES) {

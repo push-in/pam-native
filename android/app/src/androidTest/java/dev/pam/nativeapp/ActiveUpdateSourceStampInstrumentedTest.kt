@@ -18,7 +18,7 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 
 /**
- * Board #875: a launch with an OTA update active reuses the verified slot
+ * A launch with an OTA update active reuses the verified slot
  * without hashing `active.bundle` while the bundle's stat matches the slot's
  * [OtaSourceStamp]; any other state hashes it as before, so a bundle that no
  * longer matches `active.json` is still quarantined.
@@ -181,7 +181,7 @@ class ActiveUpdateSourceStampInstrumentedTest {
     }
 
     /**
-     * Board #886: the launch passes callbacks for the embedded release's
+     * The launch passes callbacks for the embedded release's
      * name (read from the APK manifest) and for the embedded entry (waits for
      * the install). A valid slot never calls the second one; every fallback
      * does, and gets the embedded entry back. Without an update the name is

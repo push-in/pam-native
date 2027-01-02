@@ -3,7 +3,7 @@
 
 Apple rejects apps under guideline 2.5.19 ("hidden features") when the binary
 or Info.plist carries messaging or calling capability that the app does not
-offer (board #734: the core Info.plist declared INSendMessageIntent in every
+offer (the core Info.plist declared INSendMessageIntent in every
 app). `pam mobile audit` checks what an app *declares*; this script checks
 what the build *contains*, so capability that leaks from the host template, a
 plugin or a vendor SDK fails CI before it reaches a review.

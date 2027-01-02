@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # usage: scripts/ci-native-baseline-benchmark.sh build|measure|report [results-dir]
 #
-# PAM Native against a platform-native app on benchmarks/mobile/contract.json
-# (board #706). Both apps run the same macrobenchmark class
+# PAM Native against a platform-native app on benchmarks/mobile/contract.json. Both apps run the same macrobenchmark class
 # (android/macrobenchmark PamNativeBenchmark) on the same emulator, one after
 # the other:
 #   - PAM:    examples/showcase, prepared by pam-native (benchmark build, R8);
@@ -14,25 +13,25 @@
 #            then idleMemory again with the memory detail and a heapprofd
 #            profile of each app's idle native heap (rooted adb), then
 #            coldStartupOtaActive of the PAM app (an OTA update staged with
-#            rooted adb; #875);
+#            rooted adb);
 #   report   compare.py --pam --native, plus the stream updates and the
 #            emulator, into results-dir/comparison.md (and the job summary),
-#            idle_memory.py (where the idle RAM goes; #732) into
+#            idle_memory.py (where the idle RAM goes) into
 #            results-dir/idle-memory.md, native_heap.py (who holds the idle
-#            native heap; #1225) into results-dir/native-heap.md, idle_cpu.py (which threads use the
-#            CPU of the idle screen; #1076) into results-dir/idle-cpu.md,
-#            stages.py --pam (time per stream update, by stage; #730) into
+#            native heap) into results-dir/native-heap.md, idle_cpu.py (which threads use the
+#            CPU of the idle screen) into results-dir/idle-cpu.md,
+#            stages.py --pam (time per stream update, by stage) into
 #            results-dir/stages.md and startup.py
-#            (the cold-start path to the first full frame; #731) into
+#            (the cold-start path to the first full frame) into
 #            results-dir/startup.md (first launch), startup-installed.md
 #            (a later launch) and startup-ota.md (a later launch with an OTA
 #            update active), and scroll_frames.py (what the slow frames of
-#            the two scrolls were spent on; #1138) into
+#            the two scrolls were spent on) into
 #            results-dir/scroll-frames-images.md and scroll-frames-list.md,
 #            appended to the summary. Each report's title ends with the
 #            emulator's vCPU count (device.txt). Fails, after writing every
 #            report, when the idle Pss Total of PAM is more than the #702
-#            target (native + 15 MB) above the native app's (#1179).
+#            target (native + 15 MB) above the native app's.
 #
 # An emulator measures proportions, not absolute device numbers.
 set -euo pipefail
@@ -120,7 +119,7 @@ measure() {
 }
 
 # idleMemory again, with pamIdleMemoryDetail=true: smaps, meminfo and a heap
-# dump at the idle point (board #732). /proc/<pid>/smaps of another app needs
+# dump at the idle point. /proc/<pid>/smaps of another app needs
 # a rooted adb (google_apis images allow it). Separate from the runs above,
 # which stay unrooted: as root, Macrobenchmark drops the page cache before
 # each cold start and the startup numbers would no longer compare.
@@ -146,7 +145,7 @@ idle_memory_detail() {
   return "$failed"
 }
 
-# Who holds the native malloc memory at the idle point (board #1225): one
+# Who holds the native malloc memory at the idle point: one
 # heapprofd recording per app, from a cold launch to 5 s after its first frame
 # (the idle point of idleMemory), stopped there so the unreleased allocations
 # are what the app holds. Runs under the rooted adb of idle_memory_detail. A
@@ -209,7 +208,7 @@ native_heap_missing() {
   echo "$2" > "$1/missing.txt"
 }
 
-# coldStartupOtaActive (board #875): a later cold start with an OTA update
+# coldStartupOtaActive: a later cold start with an OTA update
 # active. The update is the release the app extracted itself, packed again
 # (benchmarks/mobile/ota_bundle.py) and installed in files/pam/updates as
 # UpdateSlotManager::activate() leaves it, so only the host's OTA path
@@ -294,7 +293,7 @@ ota_active() {
 perfetto_version=v59.1
 perfetto_sha256=7deb8c2572c6ae7ec80cd719d388041079827b0c44a1659694d5d88faa4f501e
 
-# native-heap.md (board #1225) from the heapprofd traces of measure, the
+# native-heap.md from the heapprofd traces of measure, the
 # engine's frames named with the unstripped libraries of the build. A
 # diagnostic: whatever fails, the report says so and the job goes on.
 native_heap_report() {
@@ -328,7 +327,7 @@ report() {
   local cpus
   cpus=$(sed -n 's/^cpus=\([0-9][0-9]*\)$/\1/p' "$results/device.txt")
   # The #702 goals are set at 4 vCPUs. There, a PHP state stream that shows a
-  # new state on fewer frames than the native app (board #1313) fails the job
+  # new state on fewer frames than the native app fails the job
   # once the other reports are written; fewer vCPUs are a stress pass that
   # only reports.
   local new_state_gate=()

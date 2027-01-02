@@ -15,7 +15,7 @@ import androidx.lifecycle.LifecycleOwner
  * A fold through `cmd device_state` can leave a foldable emulator asleep or
  * locked on its outer screen. On the pixel_fold job of run 48384106460, every
  * test after the fold then saw no configuration change at all, a locale or a
- * font scale included (push-in/pam-team#140). The job keeps no logcat, so a
+ * font scale included. The job keeps no logcat, so a
  * failure describes the screen in its message.
  *
  * Call from the test thread, never inside `runOnMainSync`.
@@ -26,7 +26,7 @@ object DeviceScreen {
      * lands while SystemUI is still moving GONE -> LOCKSCREEN after a fold is
      * dropped; on run 50885175726 the only one sent landed mid-transition,
      * 96 ms after the lock was requested, and the Activity stayed stopped
-     * behind the lock screen for the rest of the test (push-in/pam-team#996).
+     * behind the lock screen for the rest of the test.
      */
     private const val RESEND_MS = 500L
 

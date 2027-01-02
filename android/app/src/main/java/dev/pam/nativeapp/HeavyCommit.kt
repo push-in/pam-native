@@ -15,7 +15,7 @@ import dev.pam.nativeapp.protocol.PropKey
  * every 8 ms piles up several small batches while one long frame runs (7
  * batches of 5 updates on the CI emulator); counted one by one they passed
  * the threshold, the frame after them drew without the new state, and about
- * 3% of the stream's frames showed none (board #1290). Forty different texts
+ * 3% of the stream's frames showed none. Forty different texts
  * still count forty.
  */
 internal fun <T> isHeavyCommit(

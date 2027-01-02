@@ -10,7 +10,7 @@ import org.junit.Test
 /**
  * Release builds log only the error class, phase and fingerprint of an
  * uncaught error: its message may carry a token or a URL with its query
- * string, and logcat ends up in bug reports and crash SDKs (board #111).
+ * string, and logcat ends up in bug reports and crash SDKs.
  */
 class RuntimeErrorReportLogTest {
     private val secret = "access_token=SECRET"

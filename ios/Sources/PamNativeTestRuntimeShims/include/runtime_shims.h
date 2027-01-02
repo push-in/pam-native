@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/// Counters of the fake bridge that PamRuntime tests can enable (board #797).
+/// Counters of the fake bridge that PamRuntime tests can enable.
 typedef struct {
     int32_t dispatch_entered;
     int32_t delivered;

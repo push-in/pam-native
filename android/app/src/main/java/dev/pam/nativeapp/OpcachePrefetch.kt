@@ -10,7 +10,7 @@ import java.util.concurrent.locks.LockSupport
 
 /**
  * Reads the OPcache file cache (`<state>/opcache`) into the page cache as
- * the process starts, so PHP finds its opcodes in memory (board #1191).
+ * the process starts, so PHP finds its opcodes in memory.
  *
  * A cold start of an installed app whose pages left the page cache (it has
  * not run for a while) found every compiled script on disk: PHP loads them
@@ -21,7 +21,7 @@ import java.util.concurrent.locks.LockSupport
  *
  * Only the page cache is filled: nothing is mapped or kept, and the readers
  * stop once the tree is read. Each reader copies through a [BUFFER_BYTES]
- * array, small enough to stay out of ART's large object space (board #1362).
+ * array, small enough to stay out of ART's large object space.
  * The cache always belongs to the release the launch will run, because
  * [OpcacheStamp] drops it whenever the release changes; the read is
  * capped at [maxBytes] all the same. A file or directory that disappears

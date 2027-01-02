@@ -6,7 +6,7 @@ capability the app does not offer. In December 2026 a payments app built on
 PAM Native was rejected that way: the core's `ios-host/App/Info.plist`
 declared `NSUserActivityTypes = [INSendMessageIntent]` in every app, and
 `pam-native-notifications` linked the conversation notification code into
-apps that only show plain notifications (board push-in/pam-team#734).
+apps that only show plain notifications.
 
 `pam mobile audit` checks what an app *declares*. This audit checks what the
 build *contains*, so capability that leaks from the host template, a plugin

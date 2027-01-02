@@ -190,7 +190,7 @@ extension HttpUploadTests {
     }
 
     /// A cancel that lands after the body file was handed to the transfer but
-    /// before the file exists must not leave it behind (push-in/pam-team#919).
+    /// before the file exists must not leave it behind.
     func testCancelBeforeTheMultipartBodyExistsLeavesNoFile() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let root = directory.appendingPathComponent("files")

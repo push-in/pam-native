@@ -5,7 +5,7 @@ macOS runners are shared by the whole organisation. A pull request that only
 changes Kotlin, docs or benchmarks cannot break the Swift package or what an
 iOS app ships, so ci.yml skips its macOS work on such pull requests (board
 #321). A change of docs only runs no emulator and no macOS job at all, on a
-pull request or on a push to main (ADR 0042, board #994). Releases through
+pull request or on a push to main (ADR 0042). Releases through
 workflow_call, workflow_dispatch and the daily schedule run every area.
 
 The decision fails open: when the changed files cannot be listed, the push
@@ -35,7 +35,7 @@ NEUTRAL_SUFFIXES = (".md",)
 #  - ios: the Swift package contracts. They build ios/ and open two fixture
 #    trees, engine/tests/fixtures (fonts) and packages/native/tests/Fixtures
 #    (crypto vectors). They never run the PHP SDK or the CLI.
-#  - ios-app: the App Store audit of an empty app's IPA (board #734). The
+#  - ios-app: the App Store audit of an empty app's IPA. The
 #    CLI generates the host from ios-host/ and the SDK in ios/, builds the
 #    engine and bundles the PHP SDK; ios:prepare picks the PHP runtime from
 #    runtime/catalog.json; the audit scripts and the empty app count too.

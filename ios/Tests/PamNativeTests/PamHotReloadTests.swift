@@ -256,7 +256,7 @@ final class PamHotReloadClientReportTests: XCTestCase {
     /// `close()` between two downloads of one sync (a reload, a dev server
     /// switch, the owning screen going away): the next download used to
     /// create its task on the invalidated session, an Objective-C exception
-    /// that ended the process (board #726). Deterministic: the client is
+    /// that ended the process. Deterministic: the client is
     /// closed from its own signal that `/status` has answered, on the sync
     /// queue, right before the sync asks for the manifest. The sync must end
     /// without that request, without an error or a reload, and release the

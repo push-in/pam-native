@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Frame percentiles of PAM Native ÷ platform native across runs, with a 95% interval (board #1315).
+"""Frame percentiles of PAM Native ÷ platform native across runs, with a 95% interval.
 
 One run of ``android-native-baseline`` does not settle the "frame P99 within
-±5% of native" goal of board #702: on the same commit, the
+±5% of native" goal: on the same commit, the
 ``phpStateStream`` CPU P99 ratio was 1.13×, 1.29× and 1.01× in three runs.
 This report reads N runs of each app (the Macrobenchmark report directories
 ``compare.py`` reads, one per run) and, for every frame scenario and
@@ -45,9 +45,9 @@ METRICS = (
     ("frameDurationCpuMs", 99),
     ("frameOverrunMs", 99),
 )
-# The frame goal of board #702: PAM Native within 5% of the native app.
+# The frame goal of PAM Native within 5% of the native app.
 GOAL = 1.05
-# StreamStateFramesMetric (android/macrobenchmark, board #1057): per
+# StreamStateFramesMetric (android/macrobenchmark): per
 # iteration, the share of the stream's frames that showed a new state.
 PER_FRAME = "streamNewStatePerFrame"
 # Its goal is 1.00× ± 5%; more new states per frame than native is not a miss.
@@ -230,7 +230,7 @@ def render(frame: list[dict[str, Any]], per_frame: list[dict[str, Any]], runs: i
         "",
         f"{runs} PAM run(s). The ratio is {how}; the {100 * CONFIDENCE:.0f}% interval is a percentile",
         f"bootstrap ({RESAMPLES:,} resamples, fixed seed) of the iterations within each run. Lower is better.",
-        f"Goal (board #702): at most {GOAL:.2f}× native. It meets the goal when the whole interval is at or",
+        f"Goal: at most {GOAL:.2f}× native. It meets the goal when the whole interval is at or",
         "below it, misses it when the whole interval is above, and is undecided otherwise.",
         "",
         "| Scenario | Metric | Statistic | " + "".join(f"{head} | " for head in heads) + "Ratio | 95% interval | ≤ 1.05× |",

@@ -1,7 +1,7 @@
 @testable import PamNative
 import XCTest
 
-/// Parity with Android `HeavyCommitTest` (board #1290).
+/// Parity with Android `HeavyCommitTest`.
 final class PamHeavyCommitTests: XCTestCase {
     private func heavy(_ batches: [Mutation]...) -> Bool {
         isHeavyCommit(batches, threshold: 32) { $0 }

@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
  * (fsynced and marked complete) on its own thread after the entry is
  * returned ([AssetInstaller.launch]), once the first frame is drawn: on a
  * device with few cores its fsync of every file slowed the entry script and
- * the first draw by 100-300 ms (#798).
+ * the first draw by 100-300 ms.
  */
 internal object PamBundleBootstrap {
     private var pending: FutureTask<File>? = null
@@ -78,7 +78,7 @@ internal object PamBundleBootstrap {
     /**
      * The embedded release name, read from the APK's bundle manifest without
      * waiting for the install: all a launch with an active OTA slot needs of
-     * the embedded bundle (board #886).
+     * the embedded bundle.
      */
     fun embeddedRelease(context: Context): String = release ?: embeddedReleaseName { path ->
         (context.applicationContext ?: context).assets.open(path, AssetManager.ACCESS_STREAMING)
@@ -104,8 +104,7 @@ internal object PamBundleBootstrap {
  * `onCreate`) and the text scale PHP boots with (`launchRuntime`). The first
  * `getSharedPreferences` of a file starts a loader thread and the first read
  * waits for it; on a cold start that thread competes with the bundle
- * install's threads for creation and the main thread slept up to 65 ms on it
- * (#1357). Started from `pam-asset-install` at the start of the process, the
+ * install's threads for creation and the main thread slept up to 65 ms on it. Started from `pam-asset-install` at the start of the process, the
  * files are loaded long before the activity asks.
  */
 internal object StartupPreferences {

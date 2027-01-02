@@ -511,7 +511,7 @@ On the Mac (VM or host) with Xcode, PHP 8.5, Rust and the iOS Simulator:
    must print nothing (repeat with `tvos:prepare` and `.pam-native/tvos/App`).
 6. Real builds with the PHP CLI: `php ../../packages/native/bin/pam-native ios:build .`
    and `tvos:build .` must print `Built dist/…-ios-debug.app` (`-tvos-debug.app`;
-   before board #129 they printed the deleted `DerivedData` app and `Preserved dist/…`);
+   they used to print the deleted `DerivedData` app and `Preserved dist/…`);
    with a booted iPhone simulator, `ios:run .`, `ios:logs .` (Ctrl+C),
    `ios:screenshot .`, `ios:devtools .` and `ios:diagnostics .` must work;
    with a booted Apple TV simulator, `tvos:run .`.

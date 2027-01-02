@@ -214,7 +214,7 @@ class GitRangeTests(unittest.TestCase):
         self.assertEqual({"ios": "true", "ios-app": "true", "android": "true"}, outputs)
 
     def test_a_push_of_docs_only_runs_no_platform(self):
-        # main went red on b1da51d4 (board #992), a commit of README.md and
+        # main went red on b1da51d4, a commit of README.md and
         # CHANGELOG.md only, because a push ran every area.
         before = self.git("rev-parse", "HEAD")
         after = self.commit({"README.md": "install", "CHANGELOG.md": "docs"}, "docs")

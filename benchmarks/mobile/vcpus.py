@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Board #702 goal lines of native baseline runs on emulators with different vCPU counts, side by side.
+"""Parity goal lines of native baseline runs on emulators with different vCPU counts, side by side.
 
 ADR 0047: the #702 goals are read on a 4-vCPU emulator; a 2-vCPU pass stays on
 the scoreboard as a stress reading, where the emulator's software composition
@@ -22,7 +22,7 @@ import startup
 # The vCPU count the #702 goals are measured on (ADR 0047).
 GOAL_VCPUS = 4
 
-# Goals of board #702 read here.
+# Parity goals read here.
 STARTUP_GOAL = startup.STARTUP_GOAL
 RAM_GOAL_MB = 15.0
 PER_FRAME_TOLERANCE = 0.05
@@ -190,7 +190,7 @@ def ordered(runs: list[Run]) -> list[Run]:
 def report(runs: list[Run], contract: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     runs = ordered(runs)
     lines = [
-        "# Board #702 goals by emulator vCPUs",
+        "# Parity goals by emulator vCPUs",
         "",
         f"The goals are read on {GOAL_VCPUS} vCPUs (ADR 0047). With fewer, the emulator's software composition",
         "competes with the app for the CPU: that column is a stress reading, where a change of more than 5%",

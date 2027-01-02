@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the window holds synchronous messages behind a barrier until its next
  * traversal ran. A batch held there missed that frame: its delivery could
  * only ask for the frame after it, so a PHP state stream drew about one frame
- * in ten without the state that was already decoded (board #924). An
+ * in ten without the state that was already decoded. An
  * asynchronous delivery passes the barrier, arrives before the vsync, and
  * the batch mounts in the animation phase of the frame that draws next.
  * Asynchronous messages keep their order among themselves, and against
@@ -49,7 +49,7 @@ internal fun Handler.postRuntimeDelivery(delivery: Runnable): Boolean {
  * vsync timestamp, earlier than the messages of those batches, so the next
  * `Choreographer#doFrame` runs first and draws without them: a state that
  * was decoded in time showed one frame late, in about 6% of the frames of
- * a PHP state stream on the CI emulator (board #1057). A frame callback
+ * a PHP state stream on the CI emulator. A frame callback
  * that the worker registers itself (Choreographer is thread safe) is
  * already in that frame's queue, so the batch mounts in it.
  */

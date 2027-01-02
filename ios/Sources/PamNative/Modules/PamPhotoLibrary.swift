@@ -12,7 +12,7 @@ import UIKit
 /// ios:prepare` sets when the app declares NSPhotoLibraryUsageDescription or a
 /// plugin links Photos. Otherwise the binary references no Photos API (App
 /// Store review rejects one without the usage description, ITMS-90683) and
-/// every call answers "unavailable" (board #738).
+/// every call answers "unavailable".
 enum PamPhotoLibrary {
     typealias RequestID = Int32
 

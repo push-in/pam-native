@@ -2,7 +2,7 @@
 """Where the idle memory of PAM Native goes, against the platform-native app.
 
 Reads what ``PamNativeBenchmark.idleMemory`` saves with
-``pamIdleMemoryDetail=true`` (board #732), for each app:
+``pamIdleMemoryDetail=true``, for each app:
 
 - ``idleMemory-<n>-status.txt``: ``/proc/<pid>/status`` (``RssAnon``, the
   number the ``memoryRssAnonLastKb`` metric samples);
@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Iterable
 
 KIB = 1024
-# Board #702: idle memory at most native + 15 MB (15,000,000 bytes).
+# Idle memory at most native + 15 MB (15,000,000 bytes).
 TARGET_PSS_TOTAL_DIFFERENCE_KB = 15_000_000 // KIB
 ZEND_CHUNK = 2 * 1024 * 1024
 
@@ -553,7 +553,7 @@ def target_failure(pam: dict[str, Any], native: dict[str, Any]) -> str | None:
     if difference > TARGET_PSS_TOTAL_DIFFERENCE_KB:
         return (
             f"idle memory target missed: Pss Total PAM − native {signed(difference)} KiB"
-            f" exceeds {signed(TARGET_PSS_TOTAL_DIFFERENCE_KB)} KiB (native + 15 MB, board #702)"
+            f" exceeds {signed(TARGET_PSS_TOTAL_DIFFERENCE_KB)} KiB (native + 15 MB)"
         )
     return None
 

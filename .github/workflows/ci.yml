@@ -41,7 +41,7 @@ defaults:
 
 jobs:
   # Pull requests and pushes to main skip the platform work they cannot
-  # break (board #321, ADR 0042; scripts/ci-changed-areas.py has the rules):
+  # break (ADR 0042; scripts/ci-changed-areas.py has the rules):
   # a change of docs only runs no emulator and no macOS job. Releases
   # (workflow_call), manual runs and the schedule run everything. The job
   # also reads ci/quarantine.txt: the tests the gate leaves out and the
@@ -172,7 +172,7 @@ jobs:
           node --check editors/vscode/extension.js
           node editors/vscode/test.js
           python3 editors/vscode/test_package.py
-      # Board #734: the host template every iOS app starts from declares no
+      # The host template every iOS app starts from declares no
       # messaging or calling capability (App Store guideline 2.5.19).
       - name: App Store hidden features in the iOS host template
         run: python3 scripts/app-store-audit.py ios ios-host
@@ -304,7 +304,7 @@ jobs:
             # With the default RAM the 16 KB image ran out of memory right
             # after boot: the low memory killer ended the foreground app.
             ram-size: 4096M
-          # Android 11 (board #294): the configuration and keyboard contracts
+          # Android 11: the configuration and keyboard contracts
           # only, for the order of the IME and the configuration change
           # (ime-timings-*-api30.txt in the artifact).
           - api-level: 30
@@ -510,7 +510,7 @@ jobs:
             ${QUARANTINE_SKIP} \
             CODE_SIGNING_ALLOWED=NO \
             test
-      # The three tests that used to fail on the runner's timing (board #178)
+      # The three tests that used to fail on the runner's timing
       # prove their case by order, explicit frames and scheduled work: 20 runs
       # in a row.
       - name: Timing-sensitive tests, 20 runs in a row
@@ -575,7 +575,7 @@ jobs:
           php-version: '8.5'
           tools: composer:v2
           coverage: none
-      # Board #734: what an empty app ships, as an IPA (App Store guideline
+      # What an empty app ships, as an IPA (App Store guideline
       # 2.5.19: no messaging or calling capability the app does not offer).
       - name: App Store hidden features in an empty app (IPA)
         if: needs.changes.outputs.ios-app != 'false'
@@ -584,7 +584,7 @@ jobs:
           PAM_NATIVE_HOME: ${{ github.workspace }}
         run: |
           composer install --working-dir=certification/app-store/empty --no-interaction --no-progress
-          # No --allow: since board #738 an app without usage descriptions
+          # No --allow: an app without usage descriptions
           # links none of the device APIs.
           scripts/app-store-audit.sh ios certification/app-store/empty "${RUNNER_TEMP}/app-store"
       - uses: actions/upload-artifact@v7

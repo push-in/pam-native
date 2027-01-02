@@ -21,13 +21,13 @@ import java.util.UUID
  * `<size> <relative path>` line per file. The installation id changes on
  * every extraction so caches keyed by path (the OPcache file cache) can tell
  * a re-extracted release from the one they compiled. An embedded extraction
- * runs before its marker is sealed (board #798), so its id is also staged
+ * runs before its marker is sealed, so its id is also staged
  * in `.pam-installation` beside the files, where [installationId] finds it
  * until the marker exists.
  *
  * The files listed are the ones the extraction wrote: a packed bundle's
- * come from its index, each verified by SHA-256 as it was written (board
- * #898), so a file that appears in the release before the seal (the first
+ * come from its index, each verified by SHA-256 as it was written,
+ * so a file that appears in the release before the seal (the first
  * launch runs meanwhile) is neither listed nor required. Bundles without
  * a pack index are listed with [inventory].
  */

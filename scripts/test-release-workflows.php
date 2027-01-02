@@ -147,7 +147,7 @@ requireFragments($ci, 'ci.yml', [
     "      artifact-id: \${{ steps.upload.outputs.artifact-id }}\n",
 ]);
 // Pull requests and pushes to main skip the platform work by changed area
-// (board #321, ADR 0042). Only ci.yml's own pull_request and push triggers
+// (ADR 0042). Only ci.yml's own pull_request and push triggers
 // may classify: a release (workflow_call), a forced push, a manual run and
 // the schedule take --all. A failed classification runs everything
 // (!= 'false'). The Linux contract jobs always run.
@@ -225,7 +225,7 @@ foreach (['quarantine-android', 'quarantine-ios'] as $quarantineJob) {
     }
 }
 // Each half of the iOS job runs on its own area: the Swift contracts on ios,
-// the IPA audit of board #734 on ios-app. A step's area comes from what it
+// the IPA audit on ios-app. A step's area comes from what it
 // runs, so a step gated on the other half's output is caught.
 $iosJob = null;
 foreach ($ciJobs as [, $job, $body]) {
@@ -327,7 +327,7 @@ requireFragments($release, 'release.yml', [
     "        uses: actions/attest-sbom@",
 ]);
 // A release builds a validated commit of main into a draft; the tag only
-// exists once the draft is published with every asset (ADR 0035, #759).
+// exists once the draft is published with every asset (ADR 0035).
 // A tag trigger would let Packagist offer the version before its iOS engine.
 $triggers = substr($release, 0, (int) strpos($release, "\npermissions:"));
 if (preg_match('/^\s+(push|tags|release|create):/m', $triggers) === 1 || !str_contains($triggers, "on:\n  workflow_dispatch:\n")) {

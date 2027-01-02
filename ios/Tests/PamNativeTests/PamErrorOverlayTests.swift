@@ -72,7 +72,7 @@ final class PamErrorOverlayTests: XCTestCase {
     }
 
     /// Release builds log only the class, phase and fingerprint: the message
-    /// may carry a token or a URL with its query string (board #111).
+    /// may carry a token or a URL with its query string.
     func testReleaseLogLineLeavesTheMessageOut() {
         let report = PamRuntimeErrorReport.parse(payload(fatal: false, message: "HTTP 401 from GET https://api.example.test/me?access_token=SECRET."))
         let line = report.logText(debugBuild: false)

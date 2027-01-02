@@ -2776,7 +2776,7 @@ try {
 $assert($tooManyPackedItemsRejected, 'Packed string lists must reject item 100,001.');
 unset($maximumPackedItems);
 
-// Board #822: one UTF-8 check for the whole packed list must still reject
+// One UTF-8 check for the whole packed list must still reject
 // every malformed item, also when two halves would join into valid text.
 $assert(
     Wire::stringList(['olá', '', '日本', 'x']) === pack('V', 4).pack('V', 4).'olá'.pack('V', 0).pack('V', 6).'日本'.pack('V', 1).'x',
@@ -2792,7 +2792,7 @@ foreach ([["\xc3", "\xa9"], ['ok', "\xa9"], ["\xe6\x97", "\xa5"], ["ok\xc3"]] as
     $assert($malformedRejected, 'Packed string lists must reject a malformed item next to another one: '.bin2hex(implode('|', $malformedItems)));
 }
 
-// Board #822: a list rendered again from the same array reuses its packed
+// A list rendered again from the same array reuses its packed
 // items instead of validating and packing every row on each state change.
 $packedEntries = static fn (): int => count((new ReflectionProperty(Pam\Native\Internal\PackedLists::class, 'entries'))->getValue() ?? []);
 gc_collect_cycles();
@@ -2852,7 +2852,7 @@ for ($list = 0; $list < 40; $list++) {
 $assert($packedEntries() <= 16, 'Packed list reuse must compare at most 16 live lists.');
 unset($heldLists, $reusedRows, $equalRows, $changedRows, $reusedSections);
 
-// Board #822 (QA): an element that is a PHP reference changes without
+// An element that is a PHP reference changes without
 // separating the array, so the same array (===, same HashTable) can hold new
 // rows. A foreach-by-reference leftover or a property holding &$rows[$i] must
 // not get the packed rows of the previous render.
@@ -7306,7 +7306,7 @@ $assert(
     is_dir(dirname($runtimeStatePath).'/updates'),
     'Runtime OTA slots must default to the private directory beside the state directory (Android).',
 );
-// iOS keeps OTA slots out of Documents and out of backups (board #881)
+// iOS keeps OTA slots out of Documents and out of backups
 $hostUpdatesPath = dirname($runtimeStatePath, 2).'/Library/Application Support/pam/updates';
 putenv('PAM_NATIVE_UPDATES_DIR='.$hostUpdatesPath);
 \Pam\Native\Update\UpdateSlotManager::forRuntime();

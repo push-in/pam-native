@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Timers fire on a dedicated thread, not on the main looper: the main thread
  * spends most of a state stream inside `Choreographer#doFrame`, so a main-looper
- * timer armed for 8 ms fired after 34-41 ms (board #730/#797). Completing a
+ * timer armed for 8 ms fired after 34-41 ms. Completing a
  * timer only hands a result to the PHP worker; mounting stays on the main
  * thread, on vsync.
  *

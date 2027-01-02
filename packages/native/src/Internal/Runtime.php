@@ -361,7 +361,7 @@ final class Runtime
 
     /**
      * A render phase: a profiler span ($span), and a native trace section while a
-     * trace is being captured (Android bridge, Perfetto; board #730). Without
+     * trace is being captured (Android bridge, Perfetto). Without
      * a capture the bridge answers false and opens nothing.
      *
      * @template T

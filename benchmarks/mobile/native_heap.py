@@ -3,8 +3,7 @@
 
 Reads one heapprofd trace per app (``heap.pftrace`` in ``--pam`` and
 ``--native``), recorded by ``scripts/ci-native-baseline-benchmark.sh`` from the
-app's launch to the idle point of ``idleMemory`` (5 s after the first frame;
-board #1225). An allocation still unreleased when the trace stops is memory
+app's launch to the idle point of ``idleMemory`` (5 s after the first frame). An allocation still unreleased when the trace stops is memory
 the app holds at the idle point: the ``Native Heap`` row of ``dumpsys
 meminfo`` that ``idle_memory.py`` reports as one number.
 

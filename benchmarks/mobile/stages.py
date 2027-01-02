@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Where one PHP state update of the stream spends its time (board #730).
+"""Where one PHP state update of the stream spends its time.
 
 Reads the ``PamNative.*`` stage metrics that ``PamUpdateStagesMetric`` adds
 to the ``phpStateStream`` and ``phpStateStreamBare`` scenarios of PAM

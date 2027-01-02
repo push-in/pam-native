@@ -352,7 +352,7 @@ class TargetTest(unittest.TestCase):
         self.assertEqual(target, idle_memory.pss_total_difference(at, native))
         self.assertIsNone(idle_memory.target_failure(at, native))
         self.assertEqual(
-            "idle memory target missed: Pss Total PAM − native +14,649 KiB exceeds +14,648 KiB (native + 15 MB, board #702)",
+            "idle memory target missed: Pss Total PAM − native +14,649 KiB exceeds +14,648 KiB (native + 15 MB)",
             idle_memory.target_failure(above, native),
         )
 

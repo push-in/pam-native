@@ -195,7 +195,7 @@ try {
     putenv($previousStrict === false ? 'PAM_NATIVE_STRICT' : 'PAM_NATIVE_STRICT='.$previousStrict);
 }
 // A release launch registers a staged bundle's components without loading
-// the compiler (board #890: 220 KB of opcode cache on the launch path): the
+// the compiler (220 KB of opcode cache on the launch path): the
 // pack listing and metadata are read by PrebuiltComponents, a component's
 // files are written from the pack on first use. A component the pack does not
 // serve still compiles, through the compiler, as before.

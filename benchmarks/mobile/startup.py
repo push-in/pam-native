@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Where a PAM Native cold start spends its time until the first full frame (board #731).
+"""Where a PAM Native cold start spends its time until the first full frame.
 
 Reads the ``PamNative.start.*`` metrics that ``PamStartupStagesMetric`` adds
 to the ``coldStartup`` scenario, the first launch after an install, and to
@@ -50,7 +50,7 @@ LAUNCH = "launch"
 # toolkit: time to initial display below 400 ms (board ADR 0046 tracks it).
 AEP_TTID_MS = 400.0
 
-# The cold-start goal of board #702: PAM Native's launch at most 1.2× the
+# The cold-start goal of PAM Native's launch at most 1.2× the
 # platform-native app's.
 STARTUP_GOAL = 1.2
 
@@ -96,7 +96,7 @@ DETAILS = (
 
 BUNDLE = "PamNative.bundle."
 
-# Inside bundleInstall (board #798): (step, thread, what). PamStartupStagesMetric
+# Inside bundleInstall: (step, thread, what). PamStartupStagesMetric
 # reports each one's sum over threads, its span (first start to last end) and
 # its count.
 BUNDLE_STEPS = (
@@ -111,17 +111,17 @@ BUNDLE_STEPS = (
     ("plain", "plain", "copies the plain APK assets (not deferred), each verified"),
     ("drain", "asset-install", "waits for the workers and the plain copy after the last chunk"),
     ("activate", "asset-install", "renames staging to the release: PHP can start (end of `bundleInstall`)"),
-    ("inventory", "seal", "after `bundleInstall`: lists the release with sizes (bundles without a pack index; 0 with a pack, #898)"),
+    ("inventory", "seal", "after `bundleInstall`: lists the release with sizes (bundles without a pack index; 0 with a pack)"),
     ("syncFiles", "seal + sync", "after `bundleInstall`: fsyncs every file (16 threads)"),
     ("syncDirectories", "seal", "after `bundleInstall`: fsyncs every directory, deepest first"),
     ("seal", "seal", "after `bundleInstall`: writes the completion marker"),
-    ("prefetch", "opcache-prefetch", "beside the install, from the process start: reads the OPcache file cache into the page cache (#1191)"),
+    ("prefetch", "opcache-prefetch", "beside the install, from the process start: reads the OPcache file cache into the page cache"),
 )
 
 
 CREATE = "PamNative.create."
 
-# Inside onCreate (board #1198): (step, what), in the order PamActivity.onCreate
+# Inside onCreate: (step, what), in the order PamActivity.onCreate
 # runs them. PamStartupStagesMetric reports each one's duration.
 CREATE_STEPS = (
     ("prepare", "starts the library load and the bundle resolution (`PamStartup.prepare`)"),
@@ -137,7 +137,7 @@ CREATE_STEPS = (
 
 MOUNT = "PamNative.mount."
 
-# Inside the first mount (board #1198): the renderer's commit sections.
+# Inside the first mount: the renderer's commit sections.
 MOUNT_STEPS = (
     ("mutations", "applies the batch's mutations (views created, attached, props)"),
     ("slicedMount", "mounts the subtrees deferred by the mutations"),
@@ -214,7 +214,7 @@ def render_thread(flat: list[dict[str, float]], native_flat: list[dict[str, floa
 
 BIND = "PamNative.bind."
 
-# Inside bindApplication (board #1096): (metric, what). PamStartupStagesMetric
+# Inside bindApplication: (metric, what). PamStartupStagesMetric
 # reports them for both apps: the main thread's time by scheduler state, and
 # the platform's sections in the bind.
 BIND_ROWS = (
@@ -289,7 +289,7 @@ def bundle_steps(flat: list[dict[str, float]]) -> list[str]:
 
 INSTALL = "PamNative.install."
 
-# Inside bundleInstall (board #1107): (role, thread, what). The roles are told
+# Inside bundleInstall: (role, thread, what). The roles are told
 # apart by the sections their threads run.
 INSTALL_ROLES = (
     ("installer", "asset-install", "reads the pack, parses the index, renames the release"),
@@ -428,11 +428,11 @@ def goal_verdict(interval: RatioInterval, goal: float = STARTUP_GOAL) -> str:
     """Whether the interval of the ratio settles the cold-start goal."""
     low, high = interval.low, interval.high
     if high <= goal:
-        return f"meets the ≤ {goal:.2f}× cold-start goal of board #702"
+        return f"meets the ≤ {goal:.2f}× cold-start goal"
     if low > goal:
-        return f"misses the ≤ {goal:.2f}× cold-start goal of board #702"
+        return f"misses the ≤ {goal:.2f}× cold-start goal"
     return (
-        f"does not settle the ≤ {goal:.2f}× cold-start goal of board #702 (the interval contains it):"
+        f"does not settle the ≤ {goal:.2f}× cold-start goal (the interval contains it):"
         " pool more runs of the same code, `--pam <run> <run> … --native <run> <run> …`"
     )
 

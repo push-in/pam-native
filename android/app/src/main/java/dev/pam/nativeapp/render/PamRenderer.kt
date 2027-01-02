@@ -352,8 +352,7 @@ internal fun isLocalModalSelectionEvent(properties: PropValue?): Boolean {
  * or the focus hold of a change in the same burst hid it or is still asking
  * it back for that input ([heldKeyboardInput]). A tablet display arrives as
  * a size, then a density: the second capture can run 17 ms after the first
- * remount asked the keyboard back, before the IME is up again
- * (push-in/pam-team#921).
+ * remount asked the keyboard back, before the IME is up again.
  */
 internal fun remountKeyboardWanted(imeVisible: Boolean, hiddenUnderHold: Boolean, heldKeyboardInput: Long, input: Long): Boolean =
     imeVisible || hiddenUnderHold || (input != 0L && heldKeyboardInput == input)
@@ -1961,9 +1960,9 @@ class PamRenderer(
             // keyboard settles from its show for the rebuilt editor. A
             // keyboard left up across the remount would read as settled and
             // the restarting IME's hide (font scale, density) as the user's
-            // close (push-in/pam-team#921, API 30), so it also settles from
+            // close (API 30), so it also settles from
             // the IME's new connection to the rebuilt editor
-            // (PamRootHost.imeStartedServingInput, push-in/pam-team#909).
+            // (PamRootHost.imeStartedServingInput).
             (host as? PamRootHost)?.holdInputFocus = true
             remountViewState?.let(::holdKeyboardFor)
             scheduleConfigurationFocusRelease()
@@ -11508,7 +11507,7 @@ class PamRenderer(
                 return@postDelayed
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && attempt == AUTO_FOCUS_IME_RESET_ATTEMPT) {
-                // API 36 (#1027): after a sheet is closed and remounted, the
+                // API 36: after a sheet is closed and remounted, the
                 // window's insets controller can keep the IME as requested
                 // visible while the window never receives the IME inset (the
                 // previous show animation was cancelled). Every new show() is
@@ -13312,7 +13311,7 @@ class PamRenderer(
         const val CONFIGURATION_FOCUS_HOLD_MS = 2_000L
         /**
          * How long past [CONFIGURATION_FOCUS_HOLD_MS] the hold may wait for a
-         * held keyboard to settle (push-in/pam-team#909: 0.4 s on a slow
+         * held keyboard to settle (0.4 s on a slow
          * Android 11 emulator). A keyboard still restarting then is left to
          * the root host, as without a hold.
          */

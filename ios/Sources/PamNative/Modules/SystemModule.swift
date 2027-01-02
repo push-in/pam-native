@@ -408,7 +408,7 @@ public final class SystemModule: NativeModule, ClosableNativeModule, @unchecked 
     }
 
     /// Each permission answers `false` unless the app declares its usage
-    /// description, which compiles its code in (board #738).
+    /// description, which compiles its code in.
     private func checkPermission(_ permission: String) -> Bool {
         switch permission {
         #if !os(tvOS) && PAM_PERMISSION_CAMERA

@@ -39,7 +39,7 @@ final class AppleHost
     /**
      * Swift condition of each device permission the PamNative target can
      * compile, with the Info.plist usage description that turns it on and the
-     * framework that turns it on when a plugin links it (board #738).
+     * framework that turns it on when a plugin links it.
      *
      * @var array<string, array{0: string, 1: ?string}>
      */
@@ -390,7 +390,7 @@ final class AppleHost
     /**
      * The release asset of this version's engine does not exist: the version
      * reached Composer before its GitHub release was published (a tag pushed
-     * by hand; release.yml only creates the tag with the release, #759).
+     * by hand; release.yml only creates the tag with the release).
      */
     private static function unpublishedEngine(string $version, string $url): string
     {
@@ -621,7 +621,7 @@ final class AppleHost
      * builds only when the merged Info.plist declares its usage description,
      * or for Photos when a plugin links the framework. App Store review
      * rejects a binary that references a protected API without the usage
-     * description (ITMS-90683, board #738).
+     * description (ITMS-90683).
      *
      * @param list<Plugin> $plugins
      * @return list<string>

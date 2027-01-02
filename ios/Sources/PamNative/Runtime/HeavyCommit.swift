@@ -12,7 +12,7 @@ import Foundation
 /// every 8 ms piles up several small batches while one long frame runs;
 /// counted one by one they passed the threshold, the frame after them drew
 /// without the new state, and about 3% of the stream's frames showed none on
-/// the Android CI emulator (board #1290). Forty different texts still count
+/// the Android CI emulator. Forty different texts still count
 /// forty.
 func isHeavyCommit<Batches: Collection>(
     _ batches: Batches,

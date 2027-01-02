@@ -7,7 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 
 /**
- * CPU the app uses while its screen sits untouched (board #1076, the #702
+ * CPU the app uses while its screen sits untouched (the
  * target "idle CPU and battery ≈ 0, no background work").
  *
  * The window is the [WINDOW_SECTION] trace section that

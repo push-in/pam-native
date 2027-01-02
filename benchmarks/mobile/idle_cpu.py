@@ -2,7 +2,7 @@
 """Which threads use the CPU of an idle screen, PAM Native against native.
 
 Reads the ``idleCpu-<n>-threads.tsv`` files that ``IdleCpuMetric`` saves for
-every iteration of ``PamNativeBenchmark.idleCpu`` (board #1076): the CPU time
+every iteration of ``PamNativeBenchmark.idleCpu``: the CPU time
 and the number of times each thread of the app was put on a CPU inside the
 idle window. Writes a Markdown report (and ``--json``): the totals per
 iteration, then the threads, median of the iterations, PAM next to native.
@@ -133,7 +133,7 @@ def summarize(runs: list[Iteration]) -> dict[str, Any]:
 
 def markdown(pam: dict[str, Any], native: dict[str, Any], top: int = 12) -> str:
     lines = [
-        "## Idle CPU (idleCpu, board #1076)",
+        "## Idle CPU (idleCpu)",
         "",
         "The launch screen untouched, 8 s after its first frame, over the window",
         "of each iteration. A wakeup is a thread of the app put on a CPU.",

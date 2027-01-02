@@ -7,8 +7,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 
 /**
- * What the frames of a scroll were spent on, frame by frame (board #1138,
- * the #702 targets "% of late frames and frame time p99 equal to native").
+ * What the frames of a scroll were spent on, frame by frame (the
+ * targets "% of late frames and frame time p99 equal to native").
  *
  * `FrameTimingMetric` says how late the slow frames were, not why. For every
  * frame of the app in Perfetto's FrameTimeline (`actual_frame_timeline_slice`)
