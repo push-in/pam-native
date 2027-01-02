@@ -748,6 +748,11 @@ final class Runtime
                 );
                 Appearance::synchronize($values, $previousAppearance);
                 if (is_string($values['locale'] ?? null)) {
+                    // Without an override, copy follows the system language:
+                    // a change renders every component again, as t() reads it.
+                    if (\Pam\Native\I18n\I18n::deviceLocale($values['locale'])) {
+                        DependencyTracker::invalidateAll();
+                    }
                     \Pam\Native\Composables\Sources::deviceLocaleReported($values['locale']);
                 }
                 // Hosts re-send the window on every surface bind (also right

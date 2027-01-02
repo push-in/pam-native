@@ -1366,6 +1366,8 @@ class PamActivity : FragmentActivity(), ActivityResultHost, PermissionHost, Nati
             .put("inputMode", environment.inputMode)
             .put("memoryClass", environment.memoryClass.toDouble())
             .put("performanceTier", environment.performanceTier.toDouble())
+            // The first frame's I18n locale; the same tag as the dimensions event.
+            .put("locale", java.util.Locale.getDefault().toLanguageTag())
         runCatching { android.system.Os.setenv("PAM_BOOT_METRICS", json.toString(), true) }
     }
 
