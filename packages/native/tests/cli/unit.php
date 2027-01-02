@@ -447,6 +447,43 @@ foreach (['CheckoutScreen.pam', 'CheckoutSummary.pam', 'CheckoutService.php', 'C
     $assert(is_file($root . '/src/Features/Checkout/' . $file), "feature {$file}");
 }
 $assert(is_file($root . '/tests/Features/CheckoutServiceTest.php'), 'feature test');
+// The template runs PHPUnit on tests/ (phpunit.xml), which loads each file and
+// needs a TestCase class named like it: a loose script made `pam test` exit 1
+// ("Class CheckoutServiceTest cannot be found"). This runs the generated test,
+// as PHPUnit would, against the generated service (TestCase stand-in: the
+// repository has no PHPUnit).
+$featureTest = [];
+exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg(<<<'PHP'
+    namespace PHPUnit\Framework {
+        abstract class TestCase
+        {
+            public static int $assertions = 0;
+
+            public static function assertSame(mixed $expected, mixed $actual): void
+            {
+                ++self::$assertions;
+                if ($expected !== $actual) throw new \RuntimeException('assertSame failed');
+            }
+        }
+    }
+    namespace {
+        [, $root] = $argv;
+        require $root . '/src/Features/Checkout/CheckoutService.php';
+        $declared = get_declared_classes();
+        require $root . '/tests/Features/CheckoutServiceTest.php';
+        $classes = array_values(array_diff(get_declared_classes(), $declared));
+        $class = $classes[0] ?? '';
+        if (count($classes) !== 1 || substr($class, strrpos($class, '\\') + 1) !== 'CheckoutServiceTest'
+            || !is_subclass_of($class, \PHPUnit\Framework\TestCase::class)) {
+            fwrite(STDERR, 'not one TestCase named like the file: ' . implode(', ', $classes));
+            exit(1);
+        }
+        $tests = array_filter(get_class_methods($class), static fn (string $method): bool => str_starts_with($method, 'test'));
+        foreach ($tests as $test) (new $class())->{$test}();
+        echo count($tests), ' ', \PHPUnit\Framework\TestCase::$assertions;
+    }
+    PHP) . ' ' . escapeshellarg($root) . ' 2>&1', $featureTest, $featureTestStatus);
+$assert($featureTestStatus === 0 && $featureTest === ['1 1'], "feature test is a PHPUnit TestCase that passes:\n" . implode("\n", $featureTest));
 $assert(str_contains((string) file_get_contents($root . '/src/Features/Checkout/CheckoutScreen.pam'), '<template language="2">'), 'feature screen template');
 $assert($generate('make:feature', 'Checkout', $root) !== null, 'feature overwrite refused');
 // generators_emit_templates_that_mount_with_the_default_theme: every class in
